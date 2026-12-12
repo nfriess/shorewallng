@@ -1,0 +1,5 @@
+$FW	all	ACCEPT
+loc	net	ACCEPT
+net	loc	BLACKLIST	info
+net	all	DROP		info
+all	all	REJECT		info

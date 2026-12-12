@@ -1,0 +1,196 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+-A PREROUTING -i eth1 -p 6 --syn --dport 2121 -j CT --helper ftp-0
+-A PREROUTING -p 6 --syn --dport 21 -i eth0 -j CT --helper ftp-0
+-A PREROUTING -p 17 --dport 53 -i eth0 -j CT --notrack
+-A OUTPUT -p 17 --dport 514 -m owner --uid-owner 0 -j CT --notrack
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A FORWARD -j MARK --set-mark 0/0xff
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:A_DROP - [0:0]
+:AllowICMPs - [0:0]
+:Broadcast - [0:0]
+:dynamic - [0:0]
+:fw-loc - [0:0]
+:fw-net - [0:0]
+:loc-fw - [0:0]
+:loc-net - [0:0]
+:logdrop - [0:0]
+:logflags - [0:0]
+:logreject - [0:0]
+:net-fw - [0:0]
+:net-loc - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:tcpflags - [0:0]
+:~blacklist0 - [0:0]
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -p 58 -j AllowICMPs
+-A INPUT -j Broadcast
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+-A INPUT -g reject
+-A FORWARD -i eth0 -o eth1 -j net-loc
+-A FORWARD -i eth1 -o eth0 -j loc-net
+-A FORWARD -p 58 -j AllowICMPs
+-A FORWARD -j Broadcast
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o eth1 -j fw-loc
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -p 58 -j AllowICMPs
+-A OUTPUT -j Broadcast
+-A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+-A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "OUTPUT REJECT "
+-A OUTPUT -g reject
+-A A_DROP -j AUDIT --type drop
+-A A_DROP -j DROP
+-A AllowICMPs -p 58 --icmpv6-type 1 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 2 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 3 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 4 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 133 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 135 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 136 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 141 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -p 58 --icmpv6-type 142 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 130 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 131 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 132 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 134 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s :: -p 58 --icmpv6-type 143 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 143 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s :: -p 58 --icmpv6-type 148 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 148 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 149 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 151 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 152 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A AllowICMPs -s fe80::/10 -p 58 --icmpv6-type 153 -j ACCEPT -m comment --comment "Needed ICMP types (RFC4890)"
+-A Broadcast -m addrtype --dst-type BROADCAST -j DROP
+-A Broadcast -m addrtype --dst-type ANYCAST -j DROP
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A fw-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-loc -p 58 -j ACCEPT
+-A fw-loc -p 58 -j AllowICMPs
+-A fw-loc -j Broadcast
+-A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+-A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-loc REJECT "
+-A fw-loc -g reject
+-A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-net -p 17 --dport 53 -j ACCEPT -m comment --comment "DNS"
+-A fw-net -p 6 --dport 53 -j ACCEPT -m comment --comment "DNS"
+-A fw-net -p 58 -j ACCEPT
+-A fw-net -p 6 --dport 25 -m owner --uid-owner 0 -j ACCEPT
+-A fw-net -p 58 -j AllowICMPs
+-A fw-net -j Broadcast
+-A fw-net -m addrtype --dst-type MULTICAST -j DROP
+-A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-net REJECT "
+-A fw-net -g reject
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 6 --dport 22 -j ACCEPT -m comment --comment "SSH"
+-A loc-fw -p 58 --icmpv6-type 128 -j ACCEPT -m comment --comment "Ping"
+-A loc-fw -p 6 --dport 3128 -m condition --condition proxy -j ACCEPT
+-A loc-fw -p 6 --dport 8000 -j ACCEPT
+-A loc-fw -p 6 -m multiport --dports 8001,8002 -j ACCEPT
+-A loc-fw -p 58 -j AllowICMPs
+-A loc-fw -j Broadcast
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+-A loc-fw -g reject
+-A loc-net -o eth1 -g sfilter
+-A loc-net -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc-net -p tcp -j tcpflags
+-A loc-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-net -p 6 --dport 8080 -m mark --mark 0x10/0xff -j ACCEPT
+-A loc-net -p 6 --dport 21 -m time --utc --timestart 08:00 --timestop 17:00 -j ACCEPT
+-A loc-net -p 6 --dport 2121 -j ACCEPT
+-A loc-net -p 6 --dport 6000 -j NFQUEUE --queue-balance 2:4 --queue-bypass
+-A loc-net -p 6 --dport 6001 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j NFLOG --nflog-group 1 --nflog-range 0 --nflog-threshold 1 --nflog-prefix "loc-net LOG "
+-A loc-net -j ACCEPT
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
+-A logflags -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j ~blacklist0
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net-fw -p tcp -j tcpflags
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -m conntrack --ctstate INVALID -p 6 -j DROP
+-A net-fw -p 58 --icmpv6-type 128 -j DROP -m comment --comment "Ping"
+-A net-fw -p 6 --dport 22 -m hashlimit --hashlimit-upto 3/min --hashlimit-burst 5 --hashlimit-name ssh --hashlimit-mode srcip --hashlimit-htable-expire 60000 -j ACCEPT
+-A net-fw -p 6 --dport 443 -m connlimit ! --connlimit-above 4 --connlimit-mask 64 -g reject
+-A net-fw -m ipv6header --header hop,frag --soft -j DROP
+-A net-fw -p 6 --dport 6004 -g A_DROP
+-A net-fw -p 6 --dport 6007 -j TARPIT --reset
+-A net-fw -p 6 --dport 6008 -j SET --add-set bad6 src --timeout 300 --exist
+-A net-fw -p 6 --dport 6012 -j REJECT --reject-with tcp-reset
+-A net-fw -p 58 -j AllowICMPs
+-A net-fw -j Broadcast
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP "
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -j ~blacklist0
+-A net-loc -o eth0 -g sfilter
+-A net-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net-loc -p tcp -j tcpflags
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -m conntrack --ctstate INVALID -p 6 -j DROP
+-A net-loc -p 58 -j AllowICMPs
+-A net-loc -j Broadcast
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
+-A net-loc -j DROP
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s ff00::/8 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 58 -j REJECT --reject-with icmp6-addr-unreachable
+-A reject -j REJECT --reject-with icmp6-adm-prohibited
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sfilter DROP "
+-A sfilter -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+-A ~blacklist0 -s 2001:db8:1::1 -j RETURN
+-A ~blacklist0 -s 2001:db8:2::/48 -j DROP
+COMMIT
+__EOF__
+
+
+Shorewall6 configuration verified

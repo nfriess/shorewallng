@@ -1,0 +1,4 @@
+# Feature case: unsectioned (legacy) accounting file with user chains
+family = 4
+capabilities = "full"
+expect = "script"

@@ -1,0 +1,3 @@
+#NAME	NUMBER	MARK	DUPLICATE	INTERFACE	GATEWAY		OPTIONS			COPY
+ISP1	1	0x100	-		eth0		206.124.146.254	track,load=0.6,mtu=1492
+ISP2	2	0x200	-		eth1		detect		track,load=0.3,src=192.0.2.1

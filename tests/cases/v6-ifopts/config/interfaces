@@ -1,0 +1,4 @@
+?FORMAT 2
+net	NET_IF		tcpflags,dbl=src-dst,rpfilter,wait=10,physical=eth0
+loc	br0		bridge,mss=1400,sfilter=2001:db8:1::/64,required
+br	br0:eth3

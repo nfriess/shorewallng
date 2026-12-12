@@ -1,0 +1,8 @@
+?FORMAT 2
+SNAT([2001:db8::1])			2001:db8:1::/64	eth0
+SNAT([2001:db8::2]-[2001:db8::3])	2001:db8:2::/64	eth0
+SNAT([2001:db8::4]:1000-2000)		2001:db8:3::/64	eth0	tcp
+SNAT(2001:db8::6)			2001:db8:4::/64	eth0:[2001:db8:ff::/48]
+MASQUERADE(random)			2001:db8:6::/64	eth0
+MASQUERADE				2001:db8:7::/64	eth0	udp	53
+mysnat6					-		eth0

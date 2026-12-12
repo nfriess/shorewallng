@@ -1,0 +1,6 @@
+# Feature case: multi-ISP providers (balance, fallback, track, loose,
+# persistent, duplicate/copy), an optional non-provider interface
+# (pseudo-provider), the routes and rtrules files, SAME in the mangle file
+family = 4
+capabilities = "full"
+expect = "script"

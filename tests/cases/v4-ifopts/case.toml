@@ -1,0 +1,6 @@
+# Feature case: interface options (wait, required, mss, upnp, upnpclient,
+# rpfilter, filter, dbl, dhcp on a bridge), the nodbl host option, ipset-based
+# dynamic blacklisting and SAVE_IPSETS
+family = 4
+capabilities = "full"
+expect = "script"

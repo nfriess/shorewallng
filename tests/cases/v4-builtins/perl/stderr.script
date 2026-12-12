@@ -1,0 +1,4 @@
+   WARNING: The Limit action is deprecated in favor of per-IP rate limiting using the RATE LIMIT column /PERLREF/share/shorewall/action.Limit (line 70)
+      from /PERLREF/cfg-v4-builtins/rules (line 3)
+   WARNING: The Limit action is deprecated in favor of per-IP rate limiting using the RATE LIMIT column /PERLREF/share/shorewall/action.Limit (line 70)
+      from /PERLREF/cfg-v4-builtins/rules (line 4)

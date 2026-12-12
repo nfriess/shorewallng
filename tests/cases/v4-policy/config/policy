@@ -1,0 +1,11 @@
+#SOURCE	DEST	POLICY			LOGLEVEL	RATE		CONNLIMIT
+$FW	all	ACCEPT
+loc	net	ACCEPT			-		10/sec:40	20
+loc	dmz	NFQUEUE(3)
+dmz	loc	NFQUEUE(2,bypass):Broadcast(DROP)
+dmz	net	ACCEPT:audit
+net	dmz	DROP:audit		info
+net	loc	REJECT:audit
+loc	$FW	CONTINUE		-		s:ssh:5/min:10
+net	all	DROP			info		2/sec:4
+all	all	REJECT			info

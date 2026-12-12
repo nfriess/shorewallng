@@ -1,0 +1,5 @@
+?FORMAT 2
+net	eth0		tcpflags
+loc	br0		bridge
+lp	br0:eth2
+lp	br0:eth3

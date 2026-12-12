@@ -1,0 +1,15 @@
+#
+# Shorewall -- /usr/share/shorewall/action.DropSmurfs
+#
+# Drop Smurfs Action
+#
+# Accepts a single optional parameter:
+#
+# -     = Do not Audit
+# audit = Audit dropped packets.
+#
+###############################################################################
+
+DEFAULTS -
+
+?BUILTIN DropSmurfs

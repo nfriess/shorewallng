@@ -1,0 +1,4 @@
+# Feature case: sectioned accounting file (shorewall-accounting(5) examples)
+family = 4
+capabilities = "full"
+expect = "script"

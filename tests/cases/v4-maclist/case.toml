@@ -1,0 +1,5 @@
+# Feature case: maclist option, hosts with exclusions and the maclist file
+# (shorewall-maclist(5) examples)
+family = 4
+capabilities = "full"
+expect = "script"

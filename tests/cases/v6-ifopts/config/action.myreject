@@ -1,0 +1,2 @@
+INLINE	-	-	tcp	;; -j REJECT --reject-with tcp-reset
+DROP

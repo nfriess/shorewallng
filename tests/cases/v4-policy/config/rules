@@ -1,0 +1,3 @@
+?SECTION NEW
+ACCEPT	net	dmz	tcp	80
+ACCEPT	loc	$FW	tcp	22

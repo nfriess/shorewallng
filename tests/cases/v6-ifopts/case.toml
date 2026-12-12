@@ -1,0 +1,6 @@
+# Feature case: IPv6 zone types (ipsec, bport), interface options
+# (rpfilter, dbl, mss, sfilter, required, wait, bridge), ipset blacklisting and
+# REJECT_ACTION
+family = 6
+capabilities = "full6"
+expect = "script"

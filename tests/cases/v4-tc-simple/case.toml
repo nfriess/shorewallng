@@ -1,0 +1,7 @@
+# Feature case: simple traffic shaping (tcinterfaces with IN-BANDWIDTH,
+# estimated policing and tbf OUT-BANDWIDTH; tcpri format 2), load-balanced
+# providers (load=, src=, mtu=) on tc interfaces, TRACK_PROVIDERS=No and
+# PROVIDER_OFFSET and NULL_ROUTE_RFC1918 with providers
+family = 4
+capabilities = "full"
+expect = "script"

@@ -1,0 +1,4 @@
+# Feature case: IPv6 netmap and proxyndp files (shorewall6-netmap(5), shorewall6-proxyndp(5))
+family = 6
+capabilities = "full6"
+expect = "script"

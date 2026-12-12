@@ -1,0 +1,5 @@
+# Feature case: policy file features (audit, NFQUEUE, LIMIT:BURST,
+# CONNLIMIT, policy actions with levels)
+family = 4
+capabilities = "full"
+expect = "script"

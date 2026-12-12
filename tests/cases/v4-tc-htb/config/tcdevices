@@ -1,0 +1,5 @@
+#NUMBER:INTERFACE	IN-BANDWIDTH	OUT-BANDWIDTH	OPTIONS				REDIRECTED
+1:eth0			-		10mbit		linklayer=atm,overhead=32,mtu=1500,tsize=128
+eth2			20mbit:20kb	100mbit		flow=nfct-src
+eth3			-		1mbit
+ifb0			-		5mbit		-				eth3

@@ -1,0 +1,6 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+net	NET_IF		dhcp,tcpflags,nosmurfs,rpfilter,upnp,dbl=src-dst,wait=10,physical=eth0
+loc	LOC_IF		dhcp,bridge,mss=1400,upnpclient,sfilter=192.168.1.0/24,required,physical=br0
+dmz	DMZ_IF		sfilter=(10.1.0.0/16,10.2.0.0/16),dbl=src,optional,upnpclient,physical=eth2
+wan	ppp+		required,wait=5,mss=1452

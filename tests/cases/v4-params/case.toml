@@ -1,0 +1,4 @@
+# Feature case: a params file (values exported into the script) , DISABLE_IPV6 and INCLUDE in a user exit
+family = 4
+capabilities = "full"
+expect = "script"

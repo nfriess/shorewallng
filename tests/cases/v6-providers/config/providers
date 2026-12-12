@@ -1,0 +1,4 @@
+#NAME	NUMBER	MARK	DUPLICATE	INTERFACE		GATEWAY			OPTIONS			COPY
+ISP1	1	1	-		eth0:2001:db8:1::1	2001:db8:1::fe		track,balance		-
+ISP2	2	2	-		eth0:2001:db8:2::1	2001:db8:2::fe		track,balance=3		-
+ISP3	3	3	-		eth1			detect			track,fallback,optional

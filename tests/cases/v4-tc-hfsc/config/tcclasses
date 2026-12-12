@@ -1,0 +1,8 @@
+#INTERFACE:CLASS	MARK	RATE			CEIL		PRIORITY	OPTIONS
+eth0:10			-	2mbit:10ms:1500b	full		1		tcp-ack:7
+eth0:20			-	-			1mbit:full	2		default
+eth0:30			-	full/2			full		3
+eth0:30:31		-	1mbit:20		4mbit		-		flow=src
+eth0:30:32		-	2mbit			4mbit		-		limit=50
+eth2:10			1:200	10mbit			full		1		default
+eth2:11			2	20mbit			50mbit		2		tos=0x10:400

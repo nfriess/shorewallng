@@ -1,0 +1,8 @@
+?FORMAT 3
+#ACTION			SOURCE		DEST		PROTO	DPORT	SPORT	USER	SWITCH
+CT:helper:ftp:P		NET_IF		-		tcp	21
+NOTRACK:P		NET_IF		-		udp	53
+DROP:P			NET_IF:9.9.9.9	-
+IPTABLES(NOTRACK):P	NET_IF		-		udp	123
+CT:notrack:O		-		-		udp	514	-	root
+CT:notrack:P		NET_IF		-		udp	161	-	-	snmp

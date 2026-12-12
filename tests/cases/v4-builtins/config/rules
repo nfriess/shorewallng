@@ -1,0 +1,15 @@
+#ACTION					SOURCE		DEST		PROTO	DPORT
+?SECTION NEW
+Limit:info:SSHA,3,60			net		$FW		tcp	22
+Limit(SSHB,4,30)			net		$FW		tcp	23
+DropSmurfs				net		$FW
+DropSmurfs(audit):info			loc		$FW
+forwardUPnP				net		loc
+AutoBL(SSH,60,2,2,300,DROP,info)		net		$FW		tcp	2222
+SetEvent(FOO)				loc		$FW		tcp	80
+ResetEvent(FOO,DROP,dst)		loc		$FW		tcp	81
+IfEvent(FOO,ACCEPT,10,3,src,reset)	net		$FW		tcp	25
+IfEvent(BAR,REJECT,-,1,dst,update:ttl)	net		$FW		tcp	26
+IfEvent(BAZ,ACCEPT,20,2,src,check:reap)	net		$FW		tcp	27
+IfEvent(QUX,DNAT,-,1)			net		loc:192.168.1.5	tcp	8080
+SetEvent(QUX,DNAT,src)			net		loc:192.168.1.6	tcp	8081

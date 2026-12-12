@@ -1,0 +1,1 @@
+   WARNING: arptables versions through 0.3.4 ignore '!' after '--opcode' /PERLREF/cfg-v4-arprules/arprules (line 4)

@@ -1,0 +1,3 @@
+MARK(3)		-	-	tcp	80
+CONNMARK(4)	-	-	udp
+SAVE

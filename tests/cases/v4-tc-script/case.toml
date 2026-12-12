@@ -1,0 +1,6 @@
+# Feature case: TC_ENABLED=Yes (a tcstart script; tcpri is ignored),
+# TC_EXPERT=Yes, BALANCE_PROVIDERS=Yes, a GATEWAY 'none' provider, the
+# primary/hostroute/noautosrc options and a tproxy provider with TPROXY
+family = 4
+capabilities = "full"
+expect = "script"

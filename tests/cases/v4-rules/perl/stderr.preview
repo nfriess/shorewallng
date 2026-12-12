@@ -1,0 +1,2 @@
+   WARNING: The destination zone (loc) is ignored in DNAT rules /PERLREF/cfg-v4-rules/rules (line 38)
+   WARNING: The destination zone (loc) is ignored in NONAT rules /PERLREF/cfg-v4-rules/rules (line 40)

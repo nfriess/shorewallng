@@ -1,0 +1,3 @@
+ACCEPT	net	$FW	tcp	22
+ACCEPT	br	net	tcp	80
+REJECT	net	loc	tcp	23

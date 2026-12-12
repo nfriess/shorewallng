@@ -1,0 +1,5 @@
+#SECMARK				CHAIN:STATE	SOURCE	DEST	PROTO	DPORT
+system_u:object_r:ssh_packet_t:s0	I:N	eth0	-	tcp	22
+SAVE					I:N
+RESTORE					I:ER
+system_u:object_r:http_packet_t:s0	O	-	eth0	tcp	80

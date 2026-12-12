@@ -1,0 +1,4 @@
+?FORMAT 2
+net	eth0		tcpflags
+net	ppp0		optional
+loc	eth1

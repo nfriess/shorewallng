@@ -1,0 +1,3 @@
+#NUMBER:INTERFACE	IN-BANDWIDTH	OUT-BANDWIDTH	OPTIONS
+eth0			10mbit		20mbit		htb,flow=src
+eth2			-		100mbit		hfsc

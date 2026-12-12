@@ -1,0 +1,4 @@
+#INTERFACE	TYPE		IN-BANDWIDTH	OUT-BANDWIDTH
+eth0		External	50mbit:200kb	10mbit:100kb:200ms:20mbit:2kb
+eth1		-		~20mbit:250ms:4sec	-
+eth3		Internal	-		1gbit

@@ -1,0 +1,6 @@
+# Feature case: rules file columns, targets, sections, inline matches, blrules,
+# conntrack and actions (shorewall-rules(5), shorewall-blrules(5),
+# shorewall-conntrack(5) examples)
+family = 4
+capabilities = "full"
+expect = "script"

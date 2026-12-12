@@ -1,0 +1,7 @@
+#SOURCE	DEST	POLICY		LOGLEVEL
+$FW	all	ACCEPT
+loc	net	ACCEPT
+vpn	loc	ACCEPT
+br	net	ACCEPT
+net	all	DROP		info
+all	all	REJECT		info

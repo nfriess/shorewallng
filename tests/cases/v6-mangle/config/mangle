@@ -1,0 +1,12 @@
+#ACTION		SOURCE		DEST		PROTO	DPORT	SPORT	USER	TEST	LENGTH	TOS	CONNBYTES	HELPER	HEADERS	PROBABILITY	DSCP	STATE
+MARK(1)		eth1		-		tcp	22
+MARK(2):F	eth1:[2001:db8::/64]	eth0
+MARK(5-8)	eth1		-		tcp	80
+HL(-1)		eth1
+HL(64):P	eth0
+DSCP(EF):T	-		eth0		tcp	25
+MARK(9)		eth0		-		-	-	-	-	-	-	-	-	-	ipv6-frag
+TPROXY(3128,[::1])	eth0	-	tcp	80
+IP6TABLES(MARK --set-mark 13)	eth1	-	udp
+CONTINUE	eth1		-		tcp	8080	-	-	-	-	-	-	-	-	-	-	NEW
+mymark6		eth1

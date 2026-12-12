@@ -1,0 +1,4 @@
+# Feature case: DOCKER=Yes with the docker0 bridge as an interface
+family = 4
+capabilities = "full"
+expect = "script"

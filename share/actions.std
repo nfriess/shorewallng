@@ -1,0 +1,89 @@
+#
+# Shorewallng - Actions.std File (merged IPv4 / IPv6)
+#
+# /usr/share/shorewallng/actions.std
+#
+#	Please see https://shorewall.org/Actions.html for additional
+#	information.
+#
+###############################################################################
+#ACTION
+?if __IPV4
+A_REJECT     noinline,logjump	# Audits then rejects a connection request
+A_REJECT!    inline		# Audits then rejects a connection request
+AllowICMPs   inline		# Allow Required ICMP packets
+?else
+AllowICMPs   proto=58		# Accept needed ICMP6 types
+?endif
+allowBcast   inline		# Silently Allow Broadcast
+?if __IPV4
+allowinUPnP  inline		# Allow UPnP inbound (to firewall) traffic
+?endif
+allowInvalid inline		# Accepts packets in the INVALID conntrack state
+allowMcast   inline		# Silently Allow Multicast
+AutoBL	     noinline		# Auto-blacklist IPs that exceed thesholds
+AutoBLL	     noinline		# Helper for AutoBL
+BLACKLIST    logjump,section	# Add sender to the dynamic blacklist
+?if __IPV6
+Broadcast    noinline		# Handles Broadcast/Anycast
+?elsif __ADDRTYPE
+Broadcast    inline,audit	# Handles Broadcast/Anycast
+?else
+Broadcast    noinline,audit	# Handles Broadcast/Anycast
+?endif
+?if __IPV4
+DNSAmp	     proto=17		# Matches one-question recursive DNS queries
+?endif
+dropBcast    inline		# Silently Drop Broadcast
+dropBcasts   inline		# Silently Drop Broadcast
+dropInvalid  inline		# Drops packets in the INVALID conntrack state
+dropMcast    inline		# Silently Drop Multicast
+dropNotSyn   noinline,proto=6	# Silently Drop Non-syn TCP packets
+DropDNSrep   inline,proto=17	# Drops DNS replies
+DropSmurfs   noinline		# Drop smurf packets
+Established  inline,\		# Handles packets in the ESTABLISHED state
+	     state=ESTABLISHED	#
+?if __IPV4
+FIN	     inline,audit,\	# Handles ACK,FIN packets
+?else
+FIN	     inline,audit,\	# Handles ACK,FIN,PSH packets
+?endif
+	     proto=6
+forwardUPnP  noinline		# Allow traffic that upnpd has redirected from 'upnp' interfaces.
+?if __IPV4
+GlusterFS    inline		# Handles GlusterFS
+?endif
+IfEvent	     noinline		# Perform an action based on an event
+Invalid	     inline,audit,\	# Handles packets in the INVALID conntrack state
+	     state=INVALID	#
+?if __IPV4
+Limit	     noinline		# Limit the rate of connections from each individual IP address
+?endif
+?if __IPV6
+Multicast    noinline		# Handles Multicast
+?elsif __ADDRTYPE
+Multicast    inline,audit	# Handles Multicast
+?else
+Multicast    noinline,audit	# Handles Multicast
+?endif
+New	     inline,state=NEW	# Handles packets in the NEW conntrack state
+?if __IPV4
+NotSyn	     inline,audit,\	# Handles TCP packets which do not have SYN=1 and ACK=0
+	     proto=6
+?else
+NotSyn	     inline,proto=6	# Handles TCP packets that do not have SYN=1 and ACK=0
+?endif
+rejNotSyn    noinline,proto=6	# Silently Reject Non-syn TCP packets
+Related	     inline,\		# Handles packets in the RELATED conntrack state
+	     state=RELATED	#
+ResetEvent   inline		# Reset an Event
+?if __IPV4
+RST	     inline,audit,\	# Handle packets with RST set
+	     proto=6
+?else
+RST	     inline,proto=6	# Handle packets with RST set
+?endif
+SetEvent     inline		# Initialize an event
+TCPFlags     proto=6		# Handle bad flag combinations.
+Untracked    inline,\		# Handles packets in the UNTRACKED conntrack state
+	     state=UNTRACKED	#

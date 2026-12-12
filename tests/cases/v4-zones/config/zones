@@ -1,0 +1,11 @@
+#ZONE	TYPE	OPTIONS		IN_OPTIONS	OUT_OPTIONS
+fw	firewall
+net	ipv4
+loc	ipv4
+sub:loc	ipv4
+vpn	ipsec	mode=tunnel	-		mss=1400
+br:loc	bport
+vs	vserver
+lcl	local
+dmz	ipv4
+ips	ipv4

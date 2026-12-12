@@ -1,0 +1,4 @@
+?FORMAT 2
+net	eth0		tcpflags,forward=1
+net	eth1		optional,forward=1
+loc	eth2		forward=1

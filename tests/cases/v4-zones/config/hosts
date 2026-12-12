@@ -1,0 +1,5 @@
+#ZONE	HOSTS			OPTIONS
+sub	LOC_IF:192.168.2.0/24	-
+vpn	NET_IF:0.0.0.0/0	ipsec
+vs	LOC_IF:192.168.1.5	-
+ips	NET_IF:+locset		-

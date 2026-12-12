@@ -1,0 +1,7 @@
+WEB=192.168.1.10
+PORTS=80,443
+GREETING="hello world"
+QUOTED='it"s'
+PARENS="a(b)"
+EMPTY=
+LOC_NET=192.168.1.0/24

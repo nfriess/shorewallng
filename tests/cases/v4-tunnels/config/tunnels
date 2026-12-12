@@ -1,0 +1,19 @@
+#TYPE			ZONE	GATEWAY(S)		GATEWAY ZONE
+ipsec			net	4.33.99.124		loc
+ipsec:ah		net	4.33.99.125
+ipsecnat:noah		net	-			vpn
+ipip			net	4.33.99.126
+gre			net	4.33.99.127
+6to4			net	206.191.148.9
+pptpclient		net	192.168.1.4
+pptpserver		net	-
+openvpn			net	4.33.99.128
+openvpn:tcp		net	4.33.99.129
+openvpn:7777		net	4.33.99.130
+openvpnclient:tcp:1195	net	4.33.99.131
+openvpnserver		net	4.33.99.132,4.33.99.133
+l2tp			net	4.33.99.134
+tinc			net	4.33.99.135
+generic:udp:4000	net	4.33.99.136
+generic:47		net	4.33.99.137
+generic			vpn	-

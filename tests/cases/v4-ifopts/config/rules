@@ -1,0 +1,2 @@
+?SECTION NEW
+ACCEPT	net	dmz	tcp	80

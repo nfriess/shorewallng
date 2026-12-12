@@ -1,0 +1,5 @@
+fw	firewall
+net	ipv6
+loc	ipv6
+vpn	ipsec	mode=tunnel	-	mss=1400
+br:loc	bport

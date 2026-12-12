@@ -1,0 +1,32 @@
+[package]
+name = "shorewallng"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "GPL-2.0-or-later"
+description = "Shorewall firewall configuration compiler (Rust port of the Shorewall 5.2.9 compiler)"
+
+[features]
+# OpenWrt default paths (plan 6.3)
+openwrt = []
+
+[dependencies]
+lexopt = "0.3"
+thiserror = "2"
+indexmap = "2"
+regex-lite = "0.1"
+ipnet = "2"
+sha1_smol = "1"
+glob = "0.3"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+similar-asserts = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

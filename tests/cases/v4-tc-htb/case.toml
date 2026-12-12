@@ -1,0 +1,9 @@
+# Feature case: complex traffic shaping with HTB (tcdevices with numbers,
+# IN-BANDWIDTH, linklayer/stab, flow and an IFB device; tcclasses with full
+# expressions, nested classes, occurs, red, fq_codel, pfifo, tos, tcp-ack and
+# default; u32 tcfilters with port ranges, ICMP, TOS, LENGTH and the
+# IPV4/IPV6/ALL sections), CLASSIFY with TC_ENABLED=Internal,
+# NULL_ROUTE_RFC1918 and main/default routes without providers
+family = 4
+capabilities = "full"
+expect = "script"

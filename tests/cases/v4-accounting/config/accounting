@@ -1,0 +1,16 @@
+?SECTION INPUT
+#ACTION			CHAIN	SOURCE		DEST		PROTO	DPORT	SPORT	USER	MARK	IPSEC	HEADERS
+COUNT			-	NET_IF		-		tcp	80
+DONE			-	NET_IF		-		udp	53
+web:COUNT		-	NET_IF		-		tcp	443
+ACCOUNT(tbl,192.168.1.0/24)	-	-	-
+NFLOG(1,0,1)		-	-		-		icmp
+?SECTION OUTPUT
+COUNT			-	-		NET_IF		tcp	-	-	root
+NFACCT(cnt1,cnt2!)	-	-		-		udp
+COUNT			-	-		-		-	-	-	-	1
+?SECTION FORWARD
+fwdweb:JUMP	-	NET_IF		LOC_IF
+COUNT			fwdweb	-		192.168.1.5	tcp	80
+INLINE			-	-		-		;; -m length --length 100:200
+COUNT			-	LOC_IF		NET_IF		-	-	-	-	-	-	-	;; -m length --length 1:99

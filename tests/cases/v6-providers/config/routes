@@ -1,0 +1,3 @@
+#PROVIDER	DEST			GATEWAY		DEVICE
+ISP1		2001:db8:40::/48	2001:db8:1::fd
+main		2001:db8:50::/48	-		eth2

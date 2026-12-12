@@ -1,0 +1,2 @@
+WHITELIST	net:2001:db8:1::1	all
+DROP		net:2001:db8:2::/48	all

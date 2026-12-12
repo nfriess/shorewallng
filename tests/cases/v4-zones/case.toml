@@ -1,0 +1,6 @@
+# Feature case: zone types (ipsec, bport, vserver, local, nested), bridge
+# ports, nets=, hosts with ipsets and ipsec, LOGALLNEW, REJECT_ACTION and
+# run-time address variables
+family = 4
+capabilities = "full"
+expect = "script"

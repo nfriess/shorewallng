@@ -1,0 +1,6 @@
+# Feature case: the snat file (SNAT/MASQUERADE/CONTINUE/LOG forms, options,
+# run-time addresses, columns, inline matches), nat-table actions (chain and
+# inline) and ADD_SNAT_ALIASES
+family = 4
+capabilities = "full"
+expect = "script"

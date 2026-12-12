@@ -1,0 +1,13 @@
+#INTERFACE:CLASS	MARK	RATE		CEIL		PRIORITY	OPTIONS
+1:10			1	full/4		full		1		tcp-ack,tos-minimize-delay
+1:20			2	2mbit		full		2		default,tos=0x08/0x08:300
+1:30			3	full/10		5mbit		3
+1:30:31			4	500kbit		5mbit		3		red=(min=30000,max=90000,limit=1000000,avpkt=1000,burst=55,probability=0.02,ecn)
+1:30:32			5	300kbit		5mbit		4		fq_codel=(target=5ms,flows=1024),limit=100
+1:40			6	100kbit		1mbit		5		pfifo
+eth2:2			9	10mbit		full		1		default
+eth2:20			-	1mbit		full		3		occurs=3
+eth2:10			7	30mbit		full		2		flow=dst,tcp-ack:5
+eth3:2			8	500kbit		full		1		default
+ifb0:11			-	1mbit		full		1		default
+ifb0:12			-	2mbit		4mbit		2

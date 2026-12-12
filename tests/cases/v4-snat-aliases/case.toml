@@ -1,0 +1,4 @@
+# Feature case: ADD_SNAT_ALIASES (addresses, ranges, aliases)
+family = 4
+capabilities = "full"
+expect = "script"

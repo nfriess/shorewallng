@@ -1,0 +1,5 @@
+# Feature case: the IPv6 snat file (bracketed addresses, ranges, ports,
+# MASQUERADE options, DEST networks) and a nat-table action
+family = 6
+capabilities = "full6"
+expect = "script"

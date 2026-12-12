@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+//! Script comparison (plan 11.3): split a generated script into shell functions and
+//! compare the runtime commands after normalizing whitespace, comments, progress
+//! messages and the fixed Perl-to-shorewallng substitutions. The rulesets inside
+//! `setup_netfilter` and `stop_firewall` are compared separately by `canon`.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+
+/// Where the two scripts differ in environment.
+pub struct Env<'a> {
+    /// Directory the Perl reference was generated with (`/PERLREF/cfg-<case>/`).
+    pub perl_cfg: String,
+    /// Configuration directory used for the Rust run (with trailing slash).
+    pub rust_cfg: String,
+    /// Parent of the `shorewallng` share directory used for the Rust run.
+    pub rust_share_parent: &'a str,
+}
+
+/// Fixed substitutions applied to the Perl reference (Perl product names to ours).
+/// Only text that is not a comment survives to the comparison, so these cover
+/// commands, messages and the usage text edited per share/runtime/CHANGES.
+const PERL_TO_NG: &[(&str, &str)] = &[
+    ("/PERLREF/etc/shorewall6", "/etc/shorewallng6"),
+    ("/PERLREF/etc/shorewall", "/etc/shorewallng"),
+    ("/PERLREF/var/shorewall6", "/var/lib/shorewallng6"),
+    ("/PERLREF/var/shorewall", "/var/lib/shorewallng"),
+    ("/PERLREF/var", "/var/lib"),
+    ("/PERLREF/etc", "/etc"),
+    ("/PERLREF/share", "/usr/share"),
+    ("/usr/share/shorewall6", "/usr/share/shorewallng"),
+    ("/usr/share/shorewall", "/usr/share/shorewallng"),
+    ("g_product=Shorewall6", "g_product=Shorewallng6"),
+    ("g_product=Shorewall", "g_product=Shorewallng"),
+    ("g_program=shorewall6", "g_program=shorewallng6"),
+    ("g_program=shorewall", "g_program=shorewallng"),
+    ("shorewall6.conf", "shorewallng6.conf"),
+    ("shorewall.conf", "shorewallng.conf"),
+    ("Standard Shorewall verbosity", "Standard Shorewallng verbosity"),
+];
+
+/// One function (or the top level) of a script: normalized command lines.
+pub type Functions = Vec<(String, Vec<String>)>;
+
+fn replace_all_guarded(s: &str, from: &str, to: &str) -> String {
+    // do not touch text that already carries the new name
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(p) = rest.find(from) {
+        out.push_str(&rest[..p]);
+        let after = &rest[p + from.len()..];
+        if after.starts_with("ng") {
+            out.push_str(from);
+        } else {
+            out.push_str(to);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// True for the first line of a shell function definition at column 0.
+fn function_name(line: &str) -> Option<&str> {
+    let name_end = line.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))?;
+    if name_end == 0 || line.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    let rest = &line[name_end..];
+    let name = &line[..name_end];
+    if rest.starts_with("()") && !matches!(name, "if" | "then" | "while" | "case") {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn normalize_ws(l: &str) -> String {
+    l.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Split a script into functions with normalized lines. `side_perl` applies the
+/// Perl-to-ng substitutions and the Perl config directory.
+pub fn normalize(text: &str, cfg: &str, share_parent: Option<&str>, perl: bool) -> Functions {
+    let mut out: Functions = vec![("<main>".into(), Vec::new())];
+    let mut in_ruleset_doc = false;
+    let mut in_loop = false;
+    for raw in text.lines() {
+        let mut line = raw.to_string();
+        if perl {
+            for (from, to) in PERL_TO_NG {
+                line = replace_all_guarded(&line, from, to);
+            }
+        }
+        if let Some(sp) = share_parent {
+            line = line.replace(&format!("{}/shorewallng", sp), "/usr/share/shorewallng").replace(sp, "/usr/share");
+        }
+        line = line.replace(cfg, "<CFG>/");
+        // here-documents of iptables-restore input
+        if in_ruleset_doc {
+            if raw.trim() == "__EOF__" {
+                in_ruleset_doc = false;
+            }
+            continue;
+        }
+        if in_loop {
+            if raw.trim() == "done" {
+                in_loop = false;
+            }
+            continue;
+        }
+        let t = raw.trim();
+        if t == "cat >&3 << __EOF__" || t == "cat << __EOF__ >&3" {
+            in_ruleset_doc = true;
+            push_marker(&mut out);
+            continue;
+        }
+        if t.starts_with("for address in $ALL_BCASTS; do") || t.starts_with("for address in $ALL_ACASTS; do") || (t.starts_with("for ") && t.contains("; do") && t.contains("ALL_")) {
+            // loops that generate rules at run time are part of the ruleset
+            if t.contains("ALL_BCASTS") || t.contains("ALL_ACASTS") {
+                in_loop = true;
+                push_marker(&mut out);
+                continue;
+            }
+        }
+        if t.starts_with("[ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3") || (t.starts_with("[ -s /${VARDIR}/.") && t.ends_with(">&3")) {
+            push_marker(&mut out);
+            continue;
+        }
+        // comments and blank lines
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = function_name(&line) {
+            out.push((name.to_string(), Vec::new()));
+        }
+        let mut norm = normalize_ws(&line);
+        if norm.starts_with("CONFIG_PATH=") {
+            norm = "CONFIG_PATH=<path>".into();
+        }
+        if norm.starts_with("g_basedir=") {
+            norm = "g_basedir=<dir>".into();
+        }
+        for lvl in ["progress_message3", "progress_message2", "progress_message"] {
+            if norm.starts_with(lvl) && norm[lvl.len()..].starts_with(' ') {
+                norm = format!("{} <msg>", lvl);
+                break;
+            }
+        }
+        out.last_mut().unwrap().1.push(norm);
+    }
+    out
+}
+
+fn push_marker(out: &mut Functions) {
+    let v = &mut out.last_mut().unwrap().1;
+    if v.last().map(String::as_str) != Some("<RULESET>") {
+        v.push("<RULESET>".into());
+    }
+}
+
+/// Compare the two scripts. Returns a report of the first difference per function.
+pub fn compare(perl: &str, rust: &str, env: &Env) -> Option<String> {
+    compare_accepting(perl, rust, env, &[])
+}
+
+/// An accepted command difference: a normalized Perl command line and the
+/// normalized Rust line that replaces it (case.toml `accepted_command`).
+pub type AcceptedCommand = (String, String);
+
+/// `compare`, with accepted command differences: each Perl command line equal
+/// (after normalization) to the Perl side of an entry is replaced by the
+/// entry's Rust side before comparing. An entry that matches no Perl line is
+/// itself reported, so stale entries cannot hide anything.
+pub fn compare_accepting(perl: &str, rust: &str, env: &Env, accepted: &[AcceptedCommand]) -> Option<String> {
+    let mut p = normalize(perl, &env.perl_cfg, None, true);
+    let r = normalize(rust, &env.rust_cfg, Some(env.rust_share_parent), false);
+    let mut report = Vec::new();
+    for (from, to) in accepted {
+        let (from, to) = (normalize_ws(from), normalize_ws(to));
+        let mut used = false;
+        for line in p.iter_mut().flat_map(|f| f.1.iter_mut()) {
+            if *line == from {
+                *line = to.clone();
+                used = true;
+            }
+        }
+        if !used {
+            report.push(format!("accepted_command matches no Perl command: {}", from));
+        }
+    }
+    let pn: Vec<&str> = p.iter().map(|f| f.0.as_str()).collect();
+    let rn: Vec<&str> = r.iter().map(|f| f.0.as_str()).collect();
+    if pn != rn {
+        let pm: BTreeMap<&str, ()> = pn.iter().map(|n| (*n, ())).collect();
+        let rm: BTreeMap<&str, ()> = rn.iter().map(|n| (*n, ())).collect();
+        let missing: Vec<&&str> = pm.keys().filter(|k| !rm.contains_key(*k)).collect();
+        let extra: Vec<&&str> = rm.keys().filter(|k| !pm.contains_key(*k)).collect();
+        report.push(format!("function lists differ: missing {:?}, extra {:?}, perl order {:?} rust order {:?}", missing, extra, pn.len(), rn.len()));
+    }
+    // functions may be defined twice (the IPv4 and IPv6 variants): pair them by position
+    for (idx, (name, plines)) in p.iter().enumerate() {
+        let Some((_, rlines)) = r.get(idx).filter(|(n, _)| n == name) else { continue };
+        if plines != rlines {
+            let mut i = 0;
+            while i < plines.len() && i < rlines.len() && plines[i] == rlines[i] {
+                i += 1;
+            }
+            report.push(format!(
+                "function {}: first difference at command {}\n    perl: {}\n    rust: {}",
+                name,
+                i + 1,
+                plines.get(i).map(String::as_str).unwrap_or("<end>"),
+                rlines.get(i).map(String::as_str).unwrap_or("<end>")
+            ));
+        }
+    }
+    if report.is_empty() {
+        None
+    } else {
+        Some(report.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env() -> Env<'static> {
+        Env { perl_cfg: "/PERLREF/cfg-x/".into(), rust_cfg: "/r/config/".into(), rust_share_parent: "/r/share" }
+    }
+
+    #[test]
+    fn comments_blank_lines_whitespace_and_progress_messages_are_ignored() {
+        let a = "#!/bin/sh\n# c\nfoo()\n{\n    progress_message2 Hello there\n\tbar   baz\n}\n";
+        let b = "#!/bin/sh\nfoo()\n{\n\n  # other\n  progress_message2 Something else\n  bar baz\n}\n";
+        assert_eq!(compare(a, b, &env()), None);
+    }
+
+    #[test]
+    fn a_changed_command_is_reported_with_its_function() {
+        let a = "foo()\n{\n    echo 1\n}\n";
+        let b = "foo()\n{\n    echo 2\n}\n";
+        let d = compare(a, b, &env()).unwrap();
+        assert!(d.contains("function foo"), "{}", d);
+        assert!(d.contains("echo 1") && d.contains("echo 2"));
+    }
+
+    #[test]
+    fn missing_function_is_reported() {
+        let d = compare("foo()\n{\n    true\n}\n", "bar()\n{\n    true\n}\n", &env()).unwrap();
+        assert!(d.contains("function lists differ"), "{}", d);
+    }
+
+    #[test]
+    fn paths_and_products_are_substituted() {
+        let a = "initialize()\n{\n    g_confdir=/PERLREF/etc/shorewall\n    g_product=Shorewall\n    set_state Started /PERLREF/cfg-x/\n}\n";
+        let b = "initialize()\n{\n    g_confdir=/etc/shorewallng\n    g_product=Shorewallng\n    set_state Started /r/config/\n}\n";
+        assert_eq!(compare(a, b, &env()), None);
+    }
+
+    #[test]
+    fn accepted_commands_replace_exact_perl_lines_only() {
+        let a = "foo()\n{\n    run_ip rule add eth2:[::1] pref 1\n    echo x\n}\n";
+        let b = "foo()\n{\n    run_ip rule add iif eth2 from ::1 pref 1\n    echo x\n}\n";
+        let acc = vec![("run_ip  rule add eth2:[::1] pref 1".to_string(), "run_ip rule add iif eth2 from ::1 pref 1".to_string())];
+        assert!(compare(a, b, &env()).is_some());
+        assert_eq!(compare_accepting(a, b, &env(), &acc), None);
+        // the Rust side must still match exactly
+        let c = b.replace("pref 1", "pref 2");
+        assert!(compare_accepting(a, &c, &env(), &acc).is_some());
+        // an entry that matches nothing is reported
+        let stale = vec![("no such line".to_string(), "x".to_string())];
+        let d = compare_accepting(a, a, &env(), &stale).unwrap();
+        assert!(d.contains("matches no Perl command"), "{}", d);
+    }
+
+    #[test]
+    fn ruleset_here_documents_are_left_to_the_canonicalizer() {
+        let a = "setup_netfilter()\n{\n    cat >&3 << __EOF__\n-A INPUT -j ACCEPT\n__EOF__\n    done_it\n}\n";
+        let b = "setup_netfilter()\n{\n    cat >&3 << __EOF__\n-A INPUT -j DROP\n__EOF__\n    done_it\n}\n";
+        assert_eq!(compare(a, b, &env()), None);
+    }
+}

@@ -1,0 +1,3 @@
+#NUMBER:INTERFACE	IN-BANDWIDTH		OUT-BANDWIDTH	OPTIONS		REDIRECTED
+eth0			~50mbit:500ms:8sec	10mbit		hfsc,classify
+eth2			-			100mbit		hfsc

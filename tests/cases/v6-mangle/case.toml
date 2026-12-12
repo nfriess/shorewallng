@@ -1,0 +1,5 @@
+# Feature case: the IPv6 mangle file (HL, HEADERS, DSCP, TPROXY with an IPv6
+# address, IP6TABLES, mark ranges), a mangle-table action and secmarks
+family = 6
+capabilities = "full6"
+expect = "script"

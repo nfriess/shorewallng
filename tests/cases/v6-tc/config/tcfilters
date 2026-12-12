@@ -1,0 +1,5 @@
+#INTERFACE:CLASS	SOURCE			DEST			PROTO	DPORT	SPORT	TOS	LENGTH
+eth0:10			2001:db8:10::/64	-			tcp	22,80
+eth0:20			-			2001:db8::/32		udp	-	500
+eth2:20			-			-			tcp	8000:8003
+eth2:10			-			-			-	-	-	0x10/0x1c	256

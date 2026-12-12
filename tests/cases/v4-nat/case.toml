@@ -1,0 +1,5 @@
+# Feature case: nat (one-to-one NAT), netmap and proxyarp files
+# (shorewall-nat(5), shorewall-netmap(5), shorewall-proxyarp(5) examples)
+family = 4
+capabilities = "full"
+expect = "script"

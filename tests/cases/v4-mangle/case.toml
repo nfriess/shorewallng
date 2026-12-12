@@ -1,0 +1,7 @@
+# Feature case: the mangle file (marks, mark ranges, CONNMARK, SAVE/RESTORE,
+# TTL, DSCP, TOS, TCPMSS, ECN, IPMARK, CLASSIFY, DIVERT, TPROXY, ADD/DEL,
+# nat-table designators, INLINE, IPTABLES), mangle-table actions (inline and
+# chain), the ecn file and the secmarks file
+family = 4
+capabilities = "full"
+expect = "script"

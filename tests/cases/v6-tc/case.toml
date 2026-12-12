@@ -1,0 +1,6 @@
+# Feature case: IPv6 complex traffic shaping (HTB and HFSC devices, u32
+# tcfilters with IPv6 addresses and ports, TOS and LENGTH), CLEAR_TC and
+# CLASSIFY with TC_ENABLED=Internal
+family = 6
+capabilities = "full6"
+expect = "script"

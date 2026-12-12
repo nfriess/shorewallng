@@ -1,0 +1,13 @@
+#INTERFACE:CLASS	SOURCE		DEST		PROTO	DPORT		SPORT	TOS	LENGTH	PRIORITY
+1:10			192.168.1.0/24	-		tcp	22,80
+1:10			-		-		tcp	1024:2047	-
+1:20			-		10.0.0.0/8	udp	-		53
+1:20			-		-		icmp	echo-request
+1:20			-		-		-	-		-	0x10	64
+1:20			-		-		tcp	25		1025:1030	-	-	100
+IPV6
+1:10			2001:db8::/32	-		tcp	22
+ALL
+eth2:10			-		-		udp	500
+IPV4
+ifb0:12			-		172.16.0.0/12

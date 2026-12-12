@@ -1,0 +1,7 @@
+# Feature case: complex traffic shaping with HFSC (rate:dmax:umax, LS curves,
+# nested classes, the classify device option, an estimated IN-BANDWIDTH), basic
+# tcfilters (BASIC_FILTERS=Yes: ipsets, port ranges, ICMP lists, TOS, LENGTH,
+# IPv6 address words) and CLASSIFY with TC_ENABLED=Internal
+family = 4
+capabilities = "full"
+expect = "script"

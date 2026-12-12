@@ -1,0 +1,9 @@
+#ACTION		CHAIN		SOURCE		DEST		PROTO	DPORT
+mail:COUNT	-		-		NET_IF		tcp	25
+mail:COUNT	-		NET_IF		-		tcp	25
+DONE		mail
+COUNT		accounting	192.168.1.0/24	-
+pop3		-		-		NET_IF		tcp	110
+COUNT		pop3		-		NET_IF
+DONE		pop3
+COUNT		accipsecin	-		-		-	-	-	-	-	mode=tunnel

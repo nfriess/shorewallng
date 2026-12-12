@@ -1,0 +1,2 @@
+?SECTION NEW
+ACCEPT		loc		$FW		tcp	22

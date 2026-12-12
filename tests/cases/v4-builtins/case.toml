@@ -1,0 +1,5 @@
+# Feature case: the formerly-Perl builtin actions (Limit, DropSmurfs,
+# forwardUPnP, AutoBL, IfEvent, SetEvent, ResetEvent)
+family = 4
+capabilities = "full"
+expect = "script"

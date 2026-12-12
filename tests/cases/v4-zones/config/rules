@@ -1,0 +1,8 @@
+?SECTION NEW
+ACCEPT	net	dmz	tcp	80
+ACCEPT	net	$FW:&{MYADDR}	tcp	443
+ACCEPT	loc	net:%NET_IF	udp	53
+DNAT	net	loc:192.168.1.3	tcp	%{WEBPORT}
+ACCEPT	vs	net
+ACCEPT	br	loc	tcp	22
+ACCEPT	lcl	$FW	tcp	25

@@ -1,0 +1,15 @@
+Changes made to the Shorewall 5.2.9 runtime files for shorewallng (plan R8).
+Originals: Shorewall/Perl/lib.runtime, Shorewall/Perl/prog.footer,
+Shorewall-core/lib.common.
+
+lib.common   line 2   header path comment: /usr/share/shorewallng/runtime/lib.common
+prog.footer  line 2   header path comment: /usr/share/shorewallng/runtime/prog.footer
+prog.footer  line 51  usage text: "Shorewall" -> "Shorewallng"
+lib.runtime  line 52  header path comment
+lib.runtime  line 323 progress message: "Shorewall-generated" -> "Shorewallng-generated"
+lib.runtime  line 959 message: shorewall.conf -> shorewallng.conf
+
+Not changed on purpose: the netfilter chain named "shorewall" (used by the
+runtime to detect a running firewall) is emitted by the compiler and kept
+for equivalence with the Perl output; the $VARDIR / $SHAREDIR / $CONFDIR
+variables are set by the generated script, so no path edits were needed.

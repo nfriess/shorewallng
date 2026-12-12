@@ -1,0 +1,2 @@
+ACCEPT	net	loc:$WEB	tcp	$PORTS
+ACCEPT	loc:$LOC_NET	net

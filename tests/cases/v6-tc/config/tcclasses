@@ -1,0 +1,5 @@
+#INTERFACE:CLASS	MARK	RATE		CEIL		PRIORITY	OPTIONS
+eth0:10			1	5mbit		full		1		default,tcp-ack
+eth0:20			2	full/4		full		2		tos-maximize-throughput
+eth2:10			3	10mbit		full		1		default
+eth2:20			4	50mbit:5	full		2

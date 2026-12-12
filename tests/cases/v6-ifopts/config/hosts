@@ -1,0 +1,1 @@
+vpn	NET_IF:[::/0]	ipsec
