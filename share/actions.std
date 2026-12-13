@@ -40,9 +40,18 @@ dropInvalid  inline		# Drops packets in the INVALID conntrack state
 dropMcast    inline		# Silently Drop Multicast
 dropNotSyn   noinline,proto=6	# Silently Drop Non-syn TCP packets
 DropDNSrep   inline,proto=17	# Drops DNS replies
+?if __IPV4
 DropSmurfs   noinline		# Drop smurf packets
+?else
+DropSmurfs   noinline		# Handles packets with a broadcast source address
+?endif
+?if __IPV4
 Established  inline,\		# Handles packets in the ESTABLISHED state
 	     state=ESTABLISHED	#
+?else
+Established  inline,\		# Handles packets in the ESTABLISHED state
+	     state=ESTABLISHED
+?endif
 ?if __IPV4
 FIN	     inline,audit,\	# Handles ACK,FIN packets
 ?else
@@ -54,8 +63,13 @@ forwardUPnP  noinline		# Allow traffic that upnpd has redirected from 'upnp' int
 GlusterFS    inline		# Handles GlusterFS
 ?endif
 IfEvent	     noinline		# Perform an action based on an event
+?if __IPV4
 Invalid	     inline,audit,\	# Handles packets in the INVALID conntrack state
 	     state=INVALID	#
+?else
+Invalid	     inline,audit,\	# Handles packets in the INVALID conntrack state
+	     state=INVALID
+?endif
 ?if __IPV4
 Limit	     noinline		# Limit the rate of connections from each individual IP address
 ?endif
@@ -74,8 +88,13 @@ NotSyn	     inline,audit,\	# Handles TCP packets which do not have SYN=1 and ACK
 NotSyn	     inline,proto=6	# Handles TCP packets that do not have SYN=1 and ACK=0
 ?endif
 rejNotSyn    noinline,proto=6	# Silently Reject Non-syn TCP packets
+?if __IPV4
 Related	     inline,\		# Handles packets in the RELATED conntrack state
 	     state=RELATED	#
+?else
+Related	     inline,\		# Handles packets in the RELATED conntrack state
+	     state=RELATED
+?endif
 ResetEvent   inline		# Reset an Event
 ?if __IPV4
 RST	     inline,audit,\	# Handle packets with RST set
@@ -84,6 +103,15 @@ RST	     inline,audit,\	# Handle packets with RST set
 RST	     inline,proto=6	# Handle packets with RST set
 ?endif
 SetEvent     inline		# Initialize an event
+?if __IPV4
 TCPFlags     proto=6		# Handle bad flag combinations.
+?else
+TCPFlags     proto=6		# Handles bad flags combinations
+?endif
+?if __IPV4
 Untracked    inline,\		# Handles packets in the UNTRACKED conntrack state
 	     state=UNTRACKED	#
+?else
+Untracked    inline,\		# Handles packets in the UNTRACKED conntrack state
+	     state=UNTRACKED
+?endif

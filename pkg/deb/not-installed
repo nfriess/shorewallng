@@ -1,0 +1,6 @@
+# The symlink and the man page link are made in shorewallng6 (.links).
+usr/sbin/shorewallng6
+usr/share/man/man8/shorewallng6.8
+# The samples are installed as examples (shorewallng.examples and
+# shorewallng6.examples).
+usr/share/shorewallng/Samples/*

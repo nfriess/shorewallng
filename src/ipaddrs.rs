@@ -328,15 +328,12 @@ pub fn normalize_6addr(addr: &str) -> String {
             .collect()
     };
     let mut h = norm(head);
-    match tail {
-        Some(t) => {
-            let t = norm(t);
-            while h.len() + t.len() < 8 {
-                h.push("0".into());
-            }
-            h.extend(t);
+    if let Some(t) = tail {
+        let t = norm(t);
+        while h.len() + t.len() < 8 {
+            h.push("0".into());
         }
-        None => {}
+        h.extend(t);
     }
     h.join(":")
 }

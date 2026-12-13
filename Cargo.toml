@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "GPL-2.0-or-later"
+repository = "https://github.com/nfriess/shorewallng"
 description = "Shorewall firewall configuration compiler (Rust port of the Shorewall 5.2.9 compiler)"
 
 [features]

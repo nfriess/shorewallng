@@ -549,14 +549,13 @@ impl Ctx {
                 self.require_capability("HASHLIMIT_MATCH", "Per-ip rate limiting", true)?;
                 mode = if g(1) == "s" { "srcip" } else { "dstip" };
             }
-            let m;
-            if !mode.is_empty() || !g(2).is_empty() || !g(4).is_empty() || !g(5).is_empty() {
+            let m = if !mode.is_empty() || !g(2).is_empty() || !g(4).is_empty() || !g(5).is_empty() {
                 limit.push_str("-m hashlimit ");
-                m = "hashlimit-upto";
+                "hashlimit-upto"
             } else {
                 limit.push_str("-m limit ");
-                m = "limit";
-            }
+                "limit"
+            };
             limit.push_str(&format!("--{} {} ", m, g(7)));
             if c.get(11).is_some() {
                 if numeric_value(g(11)).unwrap_or(0) == 0 {

@@ -1,28 +1,32 @@
-# Use cargo from PATH; fall back to the rustup stable toolchain if it isn't there.
-ifeq ($(shell command -v cargo 2>/dev/null),)
-export PATH := $(HOME)/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:$(PATH)
-endif
+# Ubuntu 24.04's versioned toolchain (packages rustc-1.91 and cargo-1.91).
+# Override with e.g. `make CARGO=cargo` to use another toolchain.
+CARGO ?= cargo-1.91
+# cargo-1.91 does not search its own directory for subcommands such as
+# cargo-clippy (package rust-1.91-clippy) or for rustdoc (doc tests), so put
+# it on PATH for those.
+RUST_BIN ?= /usr/lib/rust-1.91/bin
+# Extra cargo options for build, release and test (debian/rules passes
+# --locked --offline).
+CARGOFLAGS ?=
 
-CARGO ?= cargo
-
-.PHONY: all build release run test clean perl-ref test-kernel cov size openwrt clippy install
+.PHONY: all build release run test clean perl-ref test-kernel test-cli size openwrt clippy install uninstall man deb
 
 all: build
 
 build:
-	$(CARGO) build
+	$(CARGO) build $(CARGOFLAGS)
 
 release:
-	$(CARGO) build --release
+	$(CARGO) build --release $(CARGOFLAGS)
 
 run:
 	$(CARGO) run
 
 test:
-	$(CARGO) test
+	PATH="$(RUST_BIN):$$PATH" $(CARGO) test $(CARGOFLAGS)
 
 clippy:
-	$(CARGO) clippy --all-targets
+	PATH="$(RUST_BIN):$$PATH" $(CARGO) clippy --all-targets
 
 clean:
 	$(CARGO) clean
@@ -33,10 +37,14 @@ perl-ref:
 
 # Opt-in kernel acceptance tests (unshare -rn only; never touches the host firewall).
 test-kernel:
-	$(CARGO) test --test kernel -- --ignored
+	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test kernel --test lock -- --ignored
 
-cov:
-	$(CARGO) llvm-cov
+# Opt-in side-by-side tests of the lifecycle commands against a sandbox install
+# of the original Shorewall 5.2.9 (staged from ../old/shorewall, read only),
+# each side in its own unshare -rnm namespace.
+test-cli:
+	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test cli_side -- --ignored
+
 
 size:
 	$(CARGO) build --release
@@ -46,20 +54,90 @@ size:
 openwrt:
 	$(MAKE) -C ../openwrt package/shorewallng/compile
 
-# Installation (plan 6.3). Use DESTDIR for staging; nothing here runs the
-# compiled firewall. Existing configuration directories are left alone.
+# Man pages (phase 14): DocBook XML in docs/man, rendered with the
+# docbook-xsl manpages stylesheet into target/man (not committed). Offline:
+# xmllint and xsltproc resolve the DTD and the stylesheet through the local
+# XML catalog (packages xsltproc, docbook-xsl, docbook-xml). Any output from
+# xmllint or xsltproc fails the build. @VERSION@ and @DATE@ in the sources
+# are replaced with the crate version and SOURCE_DATE_EPOCH (or today).
+# The `.it 1 an-trap` lines that docbook-xsl 1.79.2 writes in admonitions are
+# removed: groff 1.23 no longer defines an-trap and warns on every page.
+MAN_XSL  ?= /usr/share/xml/docbook/stylesheet/docbook-xsl/manpages/docbook.xsl
+VERSION  := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+MAN_DATE := $(shell date -u -d "@$${SOURCE_DATE_EPOCH:-$$(date +%s)}" +%Y-%m-%d)
+
+MAN_SRC   := $(wildcard docs/man/*.xml)
+# Stamp of the last complete render; `make install MANDIR=...` re-renders
+# when it is missing or older than a source or Cargo.toml (the version).
+MAN_STAMP := target/man/.stamp
+
+define render_man
+	mkdir -p target/man
+	rm -f $(MAN_STAMP) target/man/*.5 target/man/*.8
+	@set -e; for f in $(MAN_SRC); do \
+	    log=$$(sed -e 's/@VERSION@/$(VERSION)/g' -e 's/@DATE@/$(MAN_DATE)/g' $$f | \
+	        xmllint --nonet --valid - 2>&1 >/dev/null) || { echo "$$f:"; echo "$$log"; exit 1; }; \
+	    if [ -n "$$log" ]; then echo "$$f:"; echo "$$log"; exit 1; fi; \
+	    log=$$(sed -e 's/@VERSION@/$(VERSION)/g' -e 's/@DATE@/$(MAN_DATE)/g' $$f | \
+	        (cd target/man && xsltproc --nonet \
+	            --param man.authors.section.enabled 0 \
+	            --param man.output.quietly 1 \
+	            $(MAN_XSL) - 2>&1)) || { echo "$$f:"; echo "$$log"; exit 1; }; \
+	    if [ -n "$$log" ]; then echo "$$f:"; echo "$$log"; exit 1; fi; \
+	done
+	sed -i '/^\.it 1 an-trap$$/d' target/man/*.5 target/man/*.8
+	touch $(MAN_STAMP)
+	@ls target/man | wc -l | sed 's|$$| pages in target/man|'
+endef
+
+# `make man` always re-renders.
+man:
+	$(render_man)
+
+$(MAN_STAMP): $(MAN_SRC) Cargo.toml
+	$(render_man)
+
+# Installation (plan 6.3, 8.1). Use DESTDIR for staging (no root needed);
+# nothing here runs the compiled firewall or touches systemd. Existing
+# configuration directories and defaults files are left alone.
 PREFIX   ?= /usr
 SBINDIR  ?= $(PREFIX)/sbin
 SHAREDIR ?= $(PREFIX)/share/shorewallng
 CONFDIR  ?= /etc
 INSTALL  ?= install
+# Optional parts; each is skipped when empty (the default):
+#   MANDIR        man pages, e.g. $(PREFIX)/share/man (rendered first when
+#                 target/man is missing or stale; needs xsltproc,
+#                 docbook-xsl, docbook-xml and xmllint)
+#   SERVICEDIR    systemd units, e.g. /usr/lib/systemd/system
+#   INITDIR       SysV init scripts, e.g. /etc/init.d
+#   SYSCONFDIR    defaults files (OPTIONS, STARTOPTIONS, ...), e.g.
+#                 /etc/default (Debian) or /etc/sysconfig (Red Hat)
+#   LOGROTATEDIR  logrotate configuration, e.g. /etc/logrotate.d
+MANDIR       ?=
+SERVICEDIR   ?=
+INITDIR      ?=
+SYSCONFDIR   ?=
+LOGROTATEDIR ?=
 
-install: release
+# Paths written into the units and the init script: SBINDIR, and the
+# defaults directory (SYSCONFDIR, or /etc/default when it is not installed).
+DEFAULTSDIR = $(if $(SYSCONFDIR),$(SYSCONFDIR),/etc/default)
+UNIT_SED = -e 's|/usr/sbin/|$(SBINDIR)/|g' -e 's|/etc/default/|$(DEFAULTSDIR)/|g'
+INIT_SED = -e 's|^SBINDIR=.*|SBINDIR=$(SBINDIR)|' -e 's|^SYSCONFDIR=.*|SYSCONFDIR=$(DEFAULTSDIR)|'
+# The IPv6 init script: PRODUCT and the LSB header.
+INIT6_SED = -e 's/^PRODUCT=shorewallng$$/PRODUCT=shorewallng6/' \
+	-e 's/^\(. Provides: *\)shorewallng$$/\1shorewallng6/' \
+	-e 's/^\(. Should-Start:.*\)$$/\1 shorewallng/' \
+	-e 's/^\(. Short-Description: shorewallng\) IPv4/\1 IPv6/'
+
+install: release $(if $(MANDIR),$(MAN_STAMP))
 	$(INSTALL) -d $(DESTDIR)$(SBINDIR) $(DESTDIR)$(SHAREDIR)
 	$(INSTALL) -m 0755 target/release/shorewallng $(DESTDIR)$(SBINDIR)/shorewallng
 	ln -sf shorewallng $(DESTDIR)$(SBINDIR)/shorewallng6
 	cd share && find . -type d ! -path './configfiles*' -exec $(INSTALL) -d $(DESTDIR)$(SHAREDIR)/{} \;
 	cd share && find . -type f ! -path './configfiles/*' -exec $(INSTALL) -m 0644 {} $(DESTDIR)$(SHAREDIR)/{} \;
+	chmod 0755 $(DESTDIR)$(SHAREDIR)/wait4ifup
 	for f in 4 6; do \
 	    if [ $$f = 6 ]; then d=$(DESTDIR)$(CONFDIR)/shorewallng6; else d=$(DESTDIR)$(CONFDIR)/shorewallng; fi; \
 	    if [ ! -d $$d ]; then \
@@ -67,3 +145,85 @@ install: release
 	        for c in share/configfiles/ipv$$f/*; do $(INSTALL) -m 0600 $$c $$d/; done; \
 	    fi; \
 	done
+	if [ -n "$(MANDIR)" ]; then \
+	    $(INSTALL) -d $(DESTDIR)$(MANDIR)/man5 $(DESTDIR)$(MANDIR)/man8; \
+	    for m in target/man/*.5; do $(INSTALL) -m 0644 $$m $(DESTDIR)$(MANDIR)/man5/; done; \
+	    for m in target/man/*.8; do $(INSTALL) -m 0644 $$m $(DESTDIR)$(MANDIR)/man8/; done; \
+	fi
+	if [ -n "$(SERVICEDIR)" ]; then \
+	    $(INSTALL) -d $(DESTDIR)$(SERVICEDIR); \
+	    for p in shorewallng shorewallng6; do \
+	        sed $(UNIT_SED) pkg/$$p.service > $(DESTDIR)$(SERVICEDIR)/$$p.service; \
+	        chmod 0644 $(DESTDIR)$(SERVICEDIR)/$$p.service; \
+	    done; \
+	fi
+	if [ -n "$(INITDIR)" ]; then \
+	    $(INSTALL) -d $(DESTDIR)$(INITDIR); \
+	    sed $(INIT_SED) pkg/init.sh > $(DESTDIR)$(INITDIR)/shorewallng; \
+	    sed $(INIT_SED) $(INIT6_SED) pkg/init.sh > $(DESTDIR)$(INITDIR)/shorewallng6; \
+	    chmod 0755 $(DESTDIR)$(INITDIR)/shorewallng $(DESTDIR)$(INITDIR)/shorewallng6; \
+	fi
+	if [ -n "$(SYSCONFDIR)" ]; then \
+	    $(INSTALL) -d $(DESTDIR)$(SYSCONFDIR); \
+	    for p in shorewallng shorewallng6; do \
+	        [ -e $(DESTDIR)$(SYSCONFDIR)/$$p ] || $(INSTALL) -m 0644 pkg/default $(DESTDIR)$(SYSCONFDIR)/$$p; \
+	    done; \
+	fi
+	if [ -n "$(LOGROTATEDIR)" ]; then \
+	    $(INSTALL) -d $(DESTDIR)$(LOGROTATEDIR); \
+	    $(INSTALL) -m 0644 pkg/logrotate $(DESTDIR)$(LOGROTATEDIR)/shorewallng; \
+	fi
+
+# Removes what install installed, with the same variables. Keeps the
+# configuration (CONFDIR/shorewallng[6], the defaults files) and the state
+# in /var/lib/shorewallng[6]. Stop and disable the services first.
+uninstall:
+	rm -f $(DESTDIR)$(SBINDIR)/shorewallng $(DESTDIR)$(SBINDIR)/shorewallng6
+	cd share && find . -type f ! -path './configfiles/*' -exec rm -f $(DESTDIR)$(SHAREDIR)/{} \;
+	cd share && find . -mindepth 1 -depth -type d ! -path './configfiles*' -exec rmdir $(DESTDIR)$(SHAREDIR)/{} \; 2>/dev/null || true
+	rmdir $(DESTDIR)$(SHAREDIR) 2>/dev/null || true
+	if [ -n "$(MANDIR)" ]; then \
+	    rm -f $(DESTDIR)$(MANDIR)/man5/shorewallng*.5 \
+	          $(DESTDIR)$(MANDIR)/man8/shorewallng.8 $(DESTDIR)$(MANDIR)/man8/shorewallng6.8; \
+	fi
+	if [ -n "$(SERVICEDIR)" ]; then \
+	    rm -f $(DESTDIR)$(SERVICEDIR)/shorewallng.service $(DESTDIR)$(SERVICEDIR)/shorewallng6.service; \
+	fi
+	if [ -n "$(INITDIR)" ]; then \
+	    rm -f $(DESTDIR)$(INITDIR)/shorewallng $(DESTDIR)$(INITDIR)/shorewallng6; \
+	fi
+	if [ -n "$(LOGROTATEDIR)" ]; then \
+	    rm -f $(DESTDIR)$(LOGROTATEDIR)/shorewallng; \
+	fi
+	@echo "Kept: $(DESTDIR)$(CONFDIR)/shorewallng, $(DESTDIR)$(CONFDIR)/shorewallng6$(if $(SYSCONFDIR),$(comma) $(DESTDIR)$(SYSCONFDIR)/shorewallng[6]) and /var/lib/shorewallng[6]"
+
+comma := ,
+
+# Debian packages (plan 8.2): a clean build tree in target/deb with
+# pkg/deb copied in as debian/ and the crates vendored (offline, from the
+# local cargo registry), built with dpkg-buildpackage as a normal user under
+# fakeroot. The .deb files are left in target/deb. Never installed here.
+DEB_DIR := target/deb
+DEB_SRC := $(DEB_DIR)/shorewallng-$(VERSION)
+
+deb:
+	@v=$$(dpkg-parsechangelog -l pkg/deb/changelog -S Version) && \
+	    [ "$$v" = "$(VERSION)" ] || { echo "pkg/deb/changelog version ($$v) differs from Cargo.toml ($(VERSION))"; exit 1; }
+	rm -rf $(DEB_DIR)
+	mkdir -p $(DEB_SRC)
+	tar -cf - --anchored \
+	    --exclude=./.git --exclude=./target --exclude=./largetest \
+	    --exclude=./debian --exclude=./vendor --exclude=./.cargo \
+	    --exclude=./.source_dir --exclude='./.prepared*' --exclude='./.configured*' \
+	    --exclude='./.built*' --exclude=./.pkgdir --exclude='./.quilt_*' \
+	    --exclude=./.dep_files --exclude=./.autoremove \
+	    --exclude='./ipkg-*' --exclude='./apk-*' . | tar -xf - -C $(DEB_SRC)
+	@if [ -e $(DEB_SRC)/largetest ] || [ -e $(DEB_SRC)/target ]; then \
+	    echo "largetest or target leaked into $(DEB_SRC)"; exit 1; fi
+	cp -a pkg/deb $(DEB_SRC)/debian
+	cd $(DEB_SRC) && $(CARGO) vendor --offline --locked vendor >/dev/null
+	mkdir -p $(DEB_SRC)/.cargo
+	printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
+	    '[source.vendored-sources]' 'directory = "vendor"' > $(DEB_SRC)/.cargo/config.toml
+	cd $(DEB_SRC) && dpkg-buildpackage -us -uc -b -rfakeroot
+	@ls -l $(DEB_DIR)/*.deb

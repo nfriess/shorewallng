@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd">
+<refentry>
+  <refentryinfo>
+    <author>
+      <firstname>Tom</firstname>
+
+      <surname>Eastep</surname>
+
+      <contrib>Shorewall</contrib>
+    </author>
+
+    <date>@DATE@</date>
+
+    <productname>shorewallng</productname>
+
+    <productnumber>@VERSION@</productnumber>
+  </refentryinfo>
+
+  <refmeta>
+    <refentrytitle>shorewallng-proxyndp</refentrytitle>
+
+    <manvolnum>5</manvolnum>
+
+    <refmiscinfo class="manual">Configuration Files</refmiscinfo>
+  </refmeta>
+
+  <refnamediv>
+    <refname>shorewallng-proxyndp</refname>
+
+    <refpurpose>shorewallng6 Proxy NDP file</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+    <cmdsynopsis>
+      <command>/etc/shorewallng6/proxyndp</command>
+    </cmdsynopsis>
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para>This file was added in Shorewall 4.4.16 and is used to define Proxy
+    NDP. There is one entry in this file for each IPv6 address to be
+    proxied.</para>
+
+    <para>The columns in the file are as follows.</para>
+
+    <variablelist>
+      <varlistentry>
+        <term><emphasis role="bold">ADDRESS</emphasis> -
+        <emphasis>address</emphasis></term>
+
+        <listitem>
+          <para>IPv6 Address.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">INTERFACE</emphasis> -
+        <emphasis>interface</emphasis> (Optional)</term>
+
+        <listitem>
+          <para>Local interface where system with the ip address in ADDRESS is
+          connected. Only required when the HAVEROUTE column is left empty or
+          is set to <emphasis role="bold">no</emphasis> or <emphasis
+          role="bold">No</emphasis>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">EXTERNAL</emphasis> -
+        <emphasis>interface</emphasis></term>
+
+        <listitem>
+          <para>External Interface to be used to access this system from the
+          Internet.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">HAVEROUTE</emphasis> - [<emphasis
+        role="bold">-</emphasis>|<emphasis
+        role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
+
+        <listitem>
+          <para>If there is already a route from the firewall to the host
+          whose address is given, enter <emphasis role="bold">Yes</emphasis>
+          or <emphasis role="bold">yes</emphasis> in this column. Otherwise,
+          enter <emphasis role="bold">no</emphasis> or <emphasis
+          role="bold">No</emphasis> or leave the column empty and shorewallng
+          will add the route for you. If shorewallng6 adds the route, its
+          persistence depends on the value of the<emphasis
+          role="bold">PERSISTENT</emphasis> column contains <emphasis
+          role="bold">Yes</emphasis>; otherwise, <emphasis
+          role="bold">shorewallng6 stop</emphasis> or <emphasis
+          role="bold">shorewallng clear6</emphasis> will delete the
+          route.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">PERSISTENT</emphasis> - [<emphasis
+        role="bold">-</emphasis>|<emphasis
+        role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
+
+        <listitem>
+          <para>If HAVEROUTE is <emphasis role="bold">No</emphasis> or
+          <emphasis role="bold">no</emphasis>, then the value of this column
+          determines if the route added by shorewallng persists after a
+          <emphasis role="bold">shorewallng6 stop</emphasis> or a <emphasis
+          role="bold">shorewallng6 clear</emphasis>. If this column contains
+          <emphasis role="bold">Yes</emphasis> or <emphasis
+          role="bold">yes</emphasis> then the route persists; If the column is
+          empty or contains <emphasis role="bold">No</emphasis> or <emphasis
+          role="bold">no</emphasis> then the route is deleted by
+          <command>shorewallng6 stop</command> or <command>shorewallng6
+          clear</command>.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1>
+    <title>Example</title>
+
+    <variablelist>
+      <varlistentry>
+        <term>Example 1:</term>
+
+        <listitem>
+          <para>Host with IPv6 2001:470:b:227::44 is connected to interface
+          eth1 and we want hosts attached via eth0 to be able to access it
+          using that address.</para>
+
+          <programlisting>       #ADDRESS             INTERFACE       EXTERNAL
+       2001:470:b:227::44   eth1            eth0</programlisting>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1>
+    <title>FILES</title>
+
+    <para>/etc/shorewallng6/proxyndp</para>
+  </refsect1>
+
+  <refsect1>
+    <title>See ALSO</title>
+
+    <para><ulink url="https://shorewall.org/configuration_file_basics.htm#Pairs">https://shorewall.org/configuration_file_basics.htm#Pairs</ulink></para>
+
+    <para>shorewallng(8), shorewallng-accounting(5), shorewallng-actions(5),
+    shorewallng-exclusion(5), shorewallng-hosts(5),
+    shorewallng-interfaces(5), shorewallng-maclist(5),
+    shorewallng-nesting(5), shorewallng-netmap(5), shorewallng-params(5),
+    shorewallng-policy(5), shorewallng-providers(5), shorewallng-rtrules(5),
+    shorewallng-rules(5), shorewallng.conf(5), shorewallng-secmarks(5),
+    shorewallng-tcclasses(5), shorewallng-tcdevices(5),
+    shorewallng-mangle(5), shorewallng-tunnels(5), shorewallng-zones(5)</para>
+  </refsect1>
+</refentry>

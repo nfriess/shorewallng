@@ -837,7 +837,7 @@ pub fn is_generated(name: &str) -> bool {
 }
 
 fn target_of(rule: &str) -> Option<&str> {
-    let (_, t) = rule.rsplit_once(" ; ").map(|(a, b)| (a, b)).unwrap_or(("", rule));
+    let (_, t) = rule.rsplit_once(" ; ").unwrap_or(("", rule));
     let t = t.trim();
     t.strip_prefix("-j ").or_else(|| t.strip_prefix("-g ")).map(|s| s.split(' ').next().unwrap_or(""))
 }

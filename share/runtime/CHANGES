@@ -8,6 +8,14 @@ prog.footer  line 51  usage text: "Shorewall" -> "Shorewallng"
 lib.runtime  line 52  header path comment
 lib.runtime  line 323 progress message: "Shorewall-generated" -> "Shorewallng-generated"
 lib.runtime  line 959 message: shorewall.conf -> shorewallng.conf
+lib.common   lines 350 and 404 (reload_kernel_modules, load_kernel_modules):
+             the default MODULESDIR starts with /lib/modules/$uname, so modules
+             installed flat in that directory (OpenWrt) are found. Plan decision
+             S10, applied on every platform; the same change as OpenWrt's
+             shorewall-core 110-lib.common.patch. The 44 test cases' Perl
+             references keep the original line; the test harness accepts this
+             one difference globally (tests/support/script_cmp.rs
+             GLOBAL_ACCEPTED_COMMANDS).
 
 Not changed on purpose: the netfilter chain named "shorewall" (used by the
 runtime to detect a running firewall) is emitted by the compiler and kept

@@ -992,6 +992,7 @@ impl Ctx {
 
     /// Expand a macro rule from the rules file.
     // Perl: Rules.pm::process_macro
+    #[allow(clippy::too_many_arguments, reason = "mirrors the Perl function's argument list")]
     pub fn process_macro(&mut self, macro_name: &str, chainref: Option<ChainId>, matches: Vec<Match>, matches1: Vec<Match>, target: &str, param: &str, c: Cols) -> Result<bool> {
         let mut generated = false;
         let mut param = param.to_string();

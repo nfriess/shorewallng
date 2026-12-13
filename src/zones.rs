@@ -392,7 +392,7 @@ impl Zones {
 
     // Perl: Zones.pm::all_real_interfaces
     pub fn all_real_interfaces(&self) -> Vec<String> {
-        self.order_if.iter().filter(|n| !self.interfaces[*n].root.is_empty() && self.interfaces[*n].opt("ignore") == 0 || false).cloned().collect()
+        self.order_if.iter().filter(|n| n.as_str() != "%vserver%" && self.interfaces[*n].opt("unmanaged") == 0).cloned().collect()
     }
 
     // Perl: Zones.pm::managed_interfaces
@@ -740,7 +740,7 @@ fn process_zone(ctx: &mut Ctx, cols: Vec<String>) -> Result<String> {
     // the optional family digit after ip/ipsec/bport
     let digit_ok = |rest: &str| rest.is_empty() || rest == fam_digit;
     let digit_valid = |rest: &str| rest.is_empty() || rest == "4" || rest == "6";
-    let t: u32 = if lt == "ip" || ((lt == "ipv4" || lt == "ipv6") && true) {
+    let t: u32 = if lt == "ip" || lt == "ipv4" || lt == "ipv6" {
         if lt != "ip" && !digit_ok(&lt[3..]) {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
         }
@@ -1091,7 +1091,7 @@ fn process_interface(ctx: &mut Ctx, cols: Vec<String>, format: u32, nextinum: u3
         if ctx.zones.lookup(&port).is_some() {
             return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate Interface ({})", port)));
         }
-        if !ctx.zones.lookup(&interface).is_some_and(|i| i.opt("bridge") != 0) {
+        if ctx.zones.lookup(&interface).is_none_or(|i| i.opt("bridge") == 0) {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("{} is not a defined bridge", interface)));
         }
         let bname = ctx.zones.lookup(&interface).map(|i| i.name.clone()).unwrap_or_default();

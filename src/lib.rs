@@ -3,6 +3,7 @@
 //! shorewallng: a Rust port of the Shorewall 5.2.9 compiler.
 
 pub mod chains;
+pub mod cli;
 pub mod compiler;
 pub mod config;
 pub mod context;

@@ -506,7 +506,7 @@ impl Reader {
             return Err(self.err(ErrorKind::Syntax, "INCLUDEs/Scripts nested too deeply"));
         }
         let path = env.config_path.find_file(words[1]);
-        if !path.exists() || path.is_dir() && false {
+        if !path.exists() {
             return Err(self.err(ErrorKind::File, format!("INCLUDE file {} not found", path.display())));
         }
         if path.is_dir() {
@@ -704,6 +704,8 @@ impl Reader {
                         return Err(derr("missing RESET variable".into()));
                     }
                     let (sigil, name) = parse_set_var(&var).ok_or_else(|| derr(format!("invalid RESET variable ({})", var)))?;
+                    // Perl: `$var = $2 || 'chain'`
+                    let name = if sigil == '@' && name == "0" { "chain".to_string() } else { name };
                     if sigil == '@' {
                         if !env.ex.act.active {
                             return Err(derr("Shorewall variables may only be RESET in the body of an action".into()));
@@ -902,20 +904,20 @@ fn parse_set_var(v: &str) -> Option<(char, String)> {
     } else {
         ('$', v)
     };
+    // The '@' pattern is not anchored at the end: Perl's $2 is the leading
+    // digits, or a letter followed by word characters; the rest is ignored.
+    let digits = name.bytes().take_while(|c| c.is_ascii_digit()).count();
     let ok = if sigil == '@' {
-        let digits = name.bytes().take_while(|c| c.is_ascii_digit()).count();
-        if digits > 0 {
-            digits == name.len() || true
-        } else {
-            name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        }
+        digits > 0 || name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
     } else {
         name.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
     if !ok || name.is_empty() {
         return None;
     }
-    let name: String = if sigil == '@' {
+    let name: String = if sigil == '@' && digits > 0 {
+        name[..digits].to_string()
+    } else if sigil == '@' {
         name.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
     } else {
         name.to_string()
@@ -925,6 +927,22 @@ fn parse_set_var(v: &str) -> Option<(char, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn set_variable_names_follow_the_perl_patterns() {
+        use super::parse_set_var;
+        assert_eq!(parse_set_var("$abc"), Some(('$', "abc".to_string())));
+        assert_eq!(parse_set_var("abc_1"), Some(('$', "abc_1".to_string())));
+        assert_eq!(parse_set_var("1abc"), None);
+        assert_eq!(parse_set_var("$a-b"), None);
+        assert_eq!(parse_set_var("@abc"), Some(('@', "abc".to_string())));
+        assert_eq!(parse_set_var("@a-b"), Some(('@', "a".to_string())));
+        assert_eq!(parse_set_var("@12"), Some(('@', "12".to_string())));
+        // /^(@)(\d+|[a-zA-Z]\w*)/ is not anchored at the end: $2 is "1"
+        assert_eq!(parse_set_var("@1abc"), Some(('@', "1".to_string())));
+        assert_eq!(parse_set_var("@-1"), None);
+        assert_eq!(parse_set_var("@"), None);
+    }
+
     use super::super::capabilities::Capabilities;
     use super::super::conf::Conf;
     use super::super::vars::{ActParams, Variables};

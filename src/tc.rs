@@ -831,7 +831,7 @@ impl Ctx {
                 number = self.tc.devices[&device].number as u64;
             }
             if let Some(sub) = subnumber {
-                if !cls.is_some_and(|c| c != 0) {
+                if cls.is_none_or(|c| c == 0) {
                     return Err(self.tc_err(format!("Invalid interface/class number ({})", devclass)));
                 }
                 parentclass = cls.unwrap();

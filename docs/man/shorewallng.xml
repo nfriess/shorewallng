@@ -1,0 +1,2026 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd">
+<refentry>
+  <refentryinfo>
+    <author>
+      <firstname>Tom</firstname>
+
+      <surname>Eastep</surname>
+
+      <contrib>Shorewall</contrib>
+    </author>
+
+    <date>@DATE@</date>
+
+    <productname>shorewallng</productname>
+
+    <productnumber>@VERSION@</productnumber>
+  </refentryinfo>
+
+  <refmeta>
+    <refentrytitle>shorewallng</refentrytitle>
+
+    <manvolnum>8</manvolnum>
+
+    <refmiscinfo class="manual">Administrative Commands</refmiscinfo>
+  </refmeta>
+
+  <refnamediv>
+    <refname>shorewallng</refname>
+
+    <refname>shorewallng6</refname>
+
+    <refpurpose>Administration tool for shorewallng, a Rust port of the
+    Shoreline Firewall (Shorewall) for IPv4 and IPv6</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+    <cmdsynopsis>
+      <command>shorewallng[6]</command>
+
+      <arg rep="repeat"><replaceable>global-option</replaceable></arg>
+
+      <arg choice="plain"><replaceable>command</replaceable></arg>
+
+      <arg rep="repeat"><replaceable>command-option</replaceable></arg>
+
+      <arg rep="repeat"><replaceable>argument</replaceable></arg>
+    </cmdsynopsis>
+
+    <para>where the <replaceable>global-option</replaceable>s are:</para>
+
+    <cmdsynopsis>
+      <arg>-4 | -6 | --family=4|6</arg>
+
+      <arg>-q</arg>
+
+      <arg>-v[-1|0|1|2]</arg>
+
+      <arg>-t</arg>
+
+      <arg>-T</arg>
+
+      <arg>-D</arg>
+
+      <arg>-N</arg>
+
+      <arg>-x</arg>
+
+      <arg>-n</arg>
+
+      <arg>-f</arg>
+
+      <arg>-p</arg>
+
+      <arg>-c <replaceable>directory</replaceable></arg>
+
+      <arg>--rc=<replaceable>file</replaceable></arg>
+
+      <arg>--share-dir=<replaceable>directory</replaceable></arg>
+
+      <arg>-h | --help</arg>
+
+      <arg>-V | --version</arg>
+    </cmdsynopsis>
+
+    <para>and the <replaceable>command</replaceable>s are:</para>
+
+    <cmdsynopsis>
+      <command>add</command>
+
+      <arg choice="req"><replaceable>interface</replaceable>[:<replaceable>host-list</replaceable>]... <replaceable>zone</replaceable> | <replaceable>zone</replaceable> <replaceable>host-list</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>allow</command>
+
+      <arg>from|to</arg>
+
+      <arg choice="plain" rep="repeat"><replaceable>address</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>blacklist[!]</command>
+
+      <arg choice="plain"><replaceable>address</replaceable></arg>
+
+      <arg rep="repeat"><replaceable>option</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>call</command>
+
+      <arg choice="plain"><replaceable>function</replaceable></arg>
+
+      <arg rep="repeat"><replaceable>parameter</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>check|ck</command>
+
+      <arg>-r</arg>
+
+      <arg rep="repeat"><replaceable>compiler-option</replaceable></arg>
+
+      <arg><replaceable>directory</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>clear</command>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>close</command>
+
+      <arg choice="req"><replaceable>open-number</replaceable> | <replaceable>source</replaceable> <replaceable>dest</replaceable> [ <replaceable>protocol</replaceable> [ <replaceable>port</replaceable> ] ]</arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>compile|co</command>
+
+      <arg rep="repeat"><replaceable>compiler-option</replaceable></arg>
+
+      <arg><replaceable>directory</replaceable></arg>
+
+      <arg><replaceable>pathname</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>delete</command>
+
+      <arg choice="req"><replaceable>interface</replaceable>[:<replaceable>host-list</replaceable>]... <replaceable>zone</replaceable> | <replaceable>zone</replaceable> <replaceable>host-list</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>disable</command>
+
+      <arg choice="req"><replaceable>interface</replaceable> | <replaceable>provider</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>drop</command>
+
+      <arg>from|to</arg>
+
+      <arg choice="plain" rep="repeat"><replaceable>address</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>dump</command>
+
+      <arg>-x</arg>
+
+      <arg>-l</arg>
+
+      <arg>-m</arg>
+
+      <arg>-c</arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>enable</command>
+
+      <arg choice="req"><replaceable>interface</replaceable> | <replaceable>provider</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>forget</command>
+
+      <arg><replaceable>filename</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>help</command>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>hits</command>
+
+      <arg>-t</arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>ipcalc</command>
+
+      <arg choice="req"><replaceable>address</replaceable> <replaceable>netmask</replaceable> | <replaceable>address</replaceable>/<replaceable>vlsm</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>ipdecimal</command>
+
+      <arg choice="req"><replaceable>address</replaceable> | <replaceable>integer</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>iprange</command>
+
+      <arg choice="plain"><replaceable>address1</replaceable>-<replaceable>address2</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>iptrace</command>
+
+      <arg choice="plain"><replaceable>iptables-match-expression</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>logdrop</command>
+
+      <arg>from|to</arg>
+
+      <arg choice="plain" rep="repeat"><replaceable>address</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>logreject</command>
+
+      <arg>from|to</arg>
+
+      <arg choice="plain" rep="repeat"><replaceable>address</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>logwatch</command>
+
+      <arg>-m</arg>
+
+      <arg>-v</arg>
+
+      <arg>-q</arg>
+
+      <arg><replaceable>refresh-interval</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>noiptrace</command>
+
+      <arg choice="plain"><replaceable>iptables-match-expression</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>open</command>
+
+      <arg choice="plain"><replaceable>source</replaceable></arg>
+
+      <arg choice="plain"><replaceable>dest</replaceable></arg>
+
+      <arg><replaceable>protocol</replaceable> <arg><replaceable>port</replaceable>[,<replaceable>port</replaceable>]...</arg></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>reenable</command>
+
+      <arg choice="req"><replaceable>interface</replaceable> | <replaceable>provider</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>reject</command>
+
+      <arg>from|to</arg>
+
+      <arg choice="plain" rep="repeat"><replaceable>address</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>reload</command>
+
+      <arg>-n</arg>
+
+      <arg>-p</arg>
+
+      <arg>-f</arg>
+
+      <arg>-c</arg>
+
+      <arg>-C</arg>
+
+      <arg><replaceable>directory</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>reset</command>
+
+      <arg rep="repeat"><replaceable>chain</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>restart</command>
+
+      <arg>-n</arg>
+
+      <arg>-p</arg>
+
+      <arg>-f</arg>
+
+      <arg>-c</arg>
+
+      <arg>-C</arg>
+
+      <arg><replaceable>directory</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>restore</command>
+
+      <arg>-n</arg>
+
+      <arg>-p</arg>
+
+      <arg>-C</arg>
+
+      <arg><replaceable>filename</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>run</command>
+
+      <arg choice="plain"><replaceable>command</replaceable></arg>
+
+      <arg rep="repeat"><replaceable>parameter</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>safe-start|safe-restart|safe-reload</command>
+
+      <arg>-n</arg>
+
+      <arg>-t <replaceable>timeout</replaceable></arg>
+
+      <arg><replaceable>directory</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>save</command>
+
+      <arg>-C</arg>
+
+      <arg><replaceable>filename</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>savesets</command>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>show|list|ls</command>
+
+      <arg rep="repeat"><replaceable>show-option</replaceable></arg>
+
+      <arg><replaceable>what</replaceable> <arg rep="repeat"><replaceable>argument</replaceable></arg></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>start</command>
+
+      <arg>-f</arg>
+
+      <arg>-p</arg>
+
+      <arg>-c</arg>
+
+      <arg>-C</arg>
+
+      <arg><replaceable>directory</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>status</command>
+
+      <arg>-i</arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>stop</command>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>try</command>
+
+      <arg>-n</arg>
+
+      <arg choice="plain"><replaceable>directory</replaceable></arg>
+
+      <arg><replaceable>timeout</replaceable></arg>
+    </cmdsynopsis>
+
+    <cmdsynopsis>
+      <command>version</command>
+
+      <arg>-a</arg>
+    </cmdsynopsis>
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para><command>shorewallng</command> controls shorewallng, a Rust port
+    of the Shoreline Firewall (Shorewall) 5.2.9. One program serves both
+    address families: it compiles the configuration in
+    <filename>/etc/shorewallng</filename> (IPv4) or
+    <filename>/etc/shorewallng6</filename> (IPv6) into a shell script,
+    <filename>$VARDIR/firewall</filename>, that loads the ruleset with
+    iptables-restore or ip6tables-restore, and it starts, stops and inspects
+    the running firewall. Only iptables is supported (no nftables).</para>
+
+    <para><command>shorewallng6</command> is a symbolic link to
+    <command>shorewallng</command>. When the program is invoked under that
+    name, the address family is IPv6, as if <option>-6</option> had been
+    given; otherwise it is IPv4. An explicit <option>-4</option>,
+    <option>-6</option> or <option>--family</option> always wins.</para>
+
+    <para>The two families differ as follows:</para>
+
+    <itemizedlist>
+      <listitem>
+        <para>configuration directory <filename>/etc/shorewallng</filename>
+        and <filename>shorewallng.conf</filename> for IPv4,
+        <filename>/etc/shorewallng6</filename> and
+        <filename>shorewallng6.conf</filename> for IPv6;</para>
+      </listitem>
+
+      <listitem>
+        <para>state directory (VARDIR) <filename>/var/lib/shorewallng</filename>
+        or <filename>/var/lib/shorewallng6</filename> (see <citerefentry><refentrytitle>shorewallng-vardir</refentrytitle><manvolnum>5</manvolnum></citerefentry>);</para>
+      </listitem>
+
+      <listitem>
+        <para>the tools: iptables, iptables-restore and arptables for IPv4,
+        ip6tables and ip6tables-restore for IPv6;</para>
+      </listitem>
+
+      <listitem>
+        <para><command>ipcalc</command>, <command>iprange</command>,
+        <command>ipdecimal</command>, <command>hits</command> and
+        <command>show ipa</command> are IPv4 only; in
+        <command>add</command> and <command>delete</command>, an IPv6
+        interface and host are separated by "|" instead of ":".</para>
+      </listitem>
+    </itemizedlist>
+
+    <para>The shared data (actions, macros, the runtime library) is in
+    <filename>/usr/share/shorewallng</filename> for both families. Version
+    notes in the shorewallng pages, such as "Added in Shorewall 4.6.0", refer
+    to the Shorewall release that introduced a feature; shorewallng has
+    every feature of Shorewall 5.2.9 except those listed under <link
+    linkend="notsupported">NOT SUPPORTED</link> below.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>Global Options</title>
+
+    <para>Global options come before the command. Single-letter options may
+    be combined (for example <option>-vvT</option>). <option>-</option> or
+    <option>--</option> ends the global options. For compatibility, a first
+    argument <option>nolock</option> is the same as
+    <option>-N</option>.</para>
+
+    <variablelist>
+      <varlistentry>
+        <term><option>-4</option>, <option>-6</option>,
+        <option>--family=</option>{<option>4</option>|<option>6</option>}</term>
+
+        <listitem>
+          <para>Select the IPv4 or the IPv6 configuration. The default is
+          IPv6 when the program is run as <command>shorewallng6</command>,
+          IPv4 otherwise.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-q</option></term>
+
+        <listitem>
+          <para>Each instance subtracts 1 from the effective verbosity. If
+          neither <option>-v</option> nor <option>-q</option> is given, the
+          verbosity is the VERBOSITY setting in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-v</option>[<replaceable>verbosity</replaceable>]</term>
+
+        <listitem>
+          <para>Without a <replaceable>verbosity</replaceable>, each
+          instance adds 1 to the effective verbosity. With a
+          <replaceable>verbosity</replaceable> (-1, 0, 1 or 2, with no
+          white-space after <option>-v</option>), the command runs at that
+          VERBOSITY.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-t</option></term>
+
+        <listitem>
+          <para>Timestamp all progress messages.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-T</option></term>
+
+        <listitem>
+          <para>If the command runs the generated firewall script, the
+          script's execution is traced to standard error.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-D</option></term>
+
+        <listitem>
+          <para>If the command runs the generated firewall script, the
+          ruleset is loaded with individual ip[6]tables commands instead of
+          ip[6]tables-restore. This helps to diagnose ip[6]tables-restore
+          failures on a COMMIT.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-N</option></term>
+
+        <listitem>
+          <para>Do not take the lock (LOCKFILE, MUTEX_TIMEOUT). The command
+          line interface and the generated script share one lock,
+          <filename>$VARDIR/lock</filename> by default, with the protocol of
+          Shorewall 5.2.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-x</option></term>
+
+        <listitem>
+          <para>Show exact packet and byte counters (<command>show</command>,
+          <command>dump</command>).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-n</option></term>
+
+        <listitem>
+          <para>Do not change the routing configuration (start, restart,
+          reload, restore and the other commands that run the
+          script).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-f</option></term>
+
+        <listitem>
+          <para>The same as giving <option>-f</option> to
+          <command>start</command>, <command>restart</command> or
+          <command>reload</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-p</option></term>
+
+        <listitem>
+          <para>Do not send the output through a pager. Otherwise the
+          commands that page their output (tables, chains, logs,
+          connections, <command>dump</command>, ...) use PAGER from
+          <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          (or DEFAULT_PAGER from an <option>--rc</option> file), and only
+          when standard output is a terminal.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-c</option> <replaceable>directory</replaceable></term>
+
+        <listitem>
+          <para>Look in <replaceable>directory</replaceable> first for the
+          configuration files, as when a <replaceable>directory</replaceable>
+          is given to <command>start</command> or <command>check</command>.
+          The directory must exist.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--rc=</option><replaceable>file</replaceable></term>
+
+        <listitem>
+          <para>Read the installation paths from
+          <replaceable>file</replaceable>, in the syntax of Shorewall's
+          shorewallrc (CONFDIR, SHAREDIR, VARLIB or VARDIR, DEFAULT_PAGER).
+          No shorewallrc file is installed or read otherwise; the paths are
+          built into the program.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--share-dir=</option><replaceable>directory</replaceable></term>
+
+        <listitem>
+          <para>Use <replaceable>directory</replaceable> instead of
+          <filename>/usr/share/shorewallng</filename>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-h</option>, <option>--help</option></term>
+
+        <listitem>
+          <para>Print the command summary (the same as
+          <command>help</command>).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-V</option>, <option>--version</option></term>
+
+        <listitem>
+          <para>Print the program's version. (In Shorewall, -V was
+          another spelling of -v.)</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+
+    <para>The compiler options of <command>compile</command> and
+    <command>check</command> (see below) may also be given before the
+    command.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>Commands</title>
+
+    <para>The commands that change or read the state of the kernel need
+    root. In the list below, "requires a running firewall" means that the
+    firewall must be in the started state.</para>
+
+    <variablelist>
+      <varlistentry>
+        <term><emphasis role="bold">add</emphasis> {
+        <replaceable>interface</replaceable>[:<replaceable>host-list</replaceable>]...
+        <replaceable>zone</replaceable> | <replaceable>zone</replaceable>
+        <replaceable>host-list</replaceable> }</term>
+
+        <listitem>
+          <para>Adds a list of hosts or subnets to a dynamic zone, usually
+          used with VPNs. The <replaceable>interface</replaceable> names an
+          interface defined in <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
+          A <replaceable>host-list</replaceable> is a comma-separated list
+          of host or network addresses. In IPv6, the interface and the host
+          list are separated by "|" (for example
+          <literal>eth0|2001:db8::/64</literal>).</para>
+
+          <para>The <emphasis role="bold">dynamic_shared</emphasis> zone
+          option (<citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+          allows a single ipset to handle entries for multiple interfaces.
+          For such a zone, the zone name may precede the
+          <replaceable>host-list</replaceable>.</para>
+
+          <para>Requires a running firewall and the
+          <command>ipset</command> utility.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">allow</emphasis> [<option>from</option>|<option>to</option>]
+        <replaceable>address</replaceable> ...</term>
+
+        <listitem>
+          <para>Re-enables receipt of packets from hosts previously
+          blacklisted by a <emphasis role="bold">blacklist</emphasis>,
+          <emphasis role="bold">drop</emphasis>, <emphasis
+          role="bold">logdrop</emphasis>, <emphasis
+          role="bold">reject</emphasis>, or <emphasis
+          role="bold">logreject</emphasis> command, in the dynamic chain and
+          in the DYNAMIC_BLACKLIST ipset. <option>from</option> and
+          <option>to</option> select source (the default) or destination
+          entries for the addresses that follow.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">blacklist</emphasis>[<emphasis
+        role="bold">!</emphasis>] <replaceable>address</replaceable> [
+        <replaceable>option</replaceable> ... ]</term>
+
+        <listitem>
+          <para>Requires the ipset form of DYNAMIC_BLACKLIST in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
+          Causes packets from the given host or network
+          <replaceable>address</replaceable> to be dropped, based on the
+          setting of BLACKLIST. The <replaceable>address</replaceable> and
+          any <replaceable>option</replaceable>s are passed to
+          <command>ipset add</command>, with the
+          <option>timeout=</option> of DYNAMIC_BLACKLIST unless an option
+          gives a timeout (without <option>timeout=</option> the set's
+          default applies). For example, to blacklist 192.0.2.22
+          permanently:</para>
+
+          <programlisting>    shorewallng blacklist 192.0.2.22 timeout 0</programlisting>
+
+          <para>or, shorter:</para>
+
+          <programlisting>    shorewallng blacklist! 192.0.2.22</programlisting>
+
+          <para>With the <option>log</option> option of DYNAMIC_BLACKLIST,
+          the command is logged. With <option>disconnect</option> (or
+          <option>src-dst</option>), the address's connections are deleted
+          with <command>conntrack</command>; if the effective verbosity is
+          &gt; 0, a message gives the number of flows deleted, and if it is
+          &gt; 1 the deleted entries are also shown.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">call</emphasis>
+        <replaceable>function</replaceable> [
+        <replaceable>parameter</replaceable> ... ]</term>
+
+        <listitem>
+          <para>Calls a shell function of the generated script
+          (<filename>$VARDIR/firewall</filename>), for example one declared in
+          <filename>lib.private</filename>, passing the
+          <replaceable>parameter</replaceable>s. (Shorewall first looked for
+          a function of its own command line libraries; shorewallng has
+          none.)</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">check</emphasis>, <emphasis
+        role="bold">ck</emphasis> [<option>-r</option>]
+        [ <replaceable>compiler-option</replaceable> ... ] [
+        <replaceable>directory</replaceable> ]</term>
+
+        <listitem>
+          <para>Compiles the configuration and discards the result. The
+          configuration directory is <replaceable>directory</replaceable>
+          (also <option>-d</option> <replaceable>directory</replaceable>),
+          else the one given with the global <option>-c</option>, else
+          <filename>/etc/shorewallng[6]</filename>. With
+          <option>-r</option> (or <option>--preview</option>), the
+          generated ruleset is printed to standard output.</para>
+
+          <para>The <replaceable>compiler-option</replaceable>s of
+          <command>check</command> and <command>compile</command>
+          are:</para>
+
+          <variablelist>
+            <varlistentry>
+              <term><option>-4</option>, <option>-6</option>,
+              <option>--family=</option>{<option>4</option>|<option>6</option>}</term>
+
+              <listitem>
+                <para>The address family.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-d</option>, <option>--directory=</option><replaceable>directory</replaceable></term>
+
+              <listitem>
+                <para>The configuration directory.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-v</option>, <option>--verbose</option>,
+              <option>-q</option>, <option>--quiet</option></term>
+
+              <listitem>
+                <para>More or less output.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-t</option>, <option>--timestamp</option></term>
+
+              <listitem>
+                <para>Timestamp the progress messages.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-l</option>, <option>--log=</option><replaceable>file</replaceable>,
+              <option>--log-verbosity=</option><replaceable>n</replaceable></term>
+
+              <listitem>
+                <para>Also write the progress messages to
+                <replaceable>file</replaceable>, at verbosity
+                <replaceable>n</replaceable>.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>--config-path=</option><replaceable>path</replaceable></term>
+
+              <listitem>
+                <para>Override CONFIG_PATH.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>--capabilities=</option><replaceable>file</replaceable></term>
+
+              <listitem>
+                <para>Read the capabilities from
+                <replaceable>file</replaceable> (as written by
+                <command>shorewallng show -f capabilities</command>)
+                instead of a <filename>capabilities</filename> file in the
+                configuration directory. Without either, the compiler probes
+                the running kernel, which needs root (it creates and removes
+                two scratch chains).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>--test</option></term>
+
+              <listitem>
+                <para>Deterministic output: no timestamps or versions in the
+                script.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>--rc=</option><replaceable>file</replaceable>,
+              <option>--share-dir=</option><replaceable>directory</replaceable></term>
+
+              <listitem>
+                <para>As the global options.</para>
+              </listitem>
+            </varlistentry>
+          </variablelist>
+
+          <para>The Perl compiler's <option>-e</option> (compile for
+          export), <option>-d</option> (Perl debugger),
+          <option>-p</option> (profiler), <option>-T</option> (Perl stack
+          traces), <option>-i</option> and <option>-D</option> options of
+          <command>check</command> and <command>compile</command> do not
+          exist; <option>-d</option> names the directory and
+          <option>-e</option>/<option>--export</option> is an error.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">clear</emphasis></term>
+
+        <listitem>
+          <para>Removes all rules and chains installed by shorewallng. The
+          firewall is then wide open and unprotected. Existing connections
+          are untouched. Clear is often used to see if the firewall is
+          causing connection problems. The command is carried out by
+          <filename>$VARDIR/firewall</filename>; the exit status is 0.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">close</emphasis> {
+        <replaceable>open-number</replaceable> |
+        <replaceable>source</replaceable> <replaceable>dest</replaceable> [
+        <replaceable>protocol</replaceable> [ <replaceable>port</replaceable>
+        ] ] }</term>
+
+        <listitem>
+          <para>Closes a temporary open created by the
+          <command>open</command> command. In the first form, an
+          <replaceable>open-number</replaceable> (the <emphasis
+          role="bold">num</emphasis> column of <command>shorewallng show
+          opens</command>) specifies the open to be closed. In the second
+          form, the parameters must match those of the earlier
+          <command>open</command> command.</para>
+
+          <para>Requires a running firewall with the dynamic chain
+          (DYNAMIC_BLACKLIST in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+          The exit status is 2 on failure.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">compile</emphasis>, <emphasis
+        role="bold">co</emphasis> [
+        <replaceable>compiler-option</replaceable> ... ] [
+        <replaceable>directory</replaceable> ] [
+        <replaceable>pathname</replaceable> ]</term>
+
+        <listitem>
+          <para>Compiles the configuration into the executable file
+          <replaceable>pathname</replaceable>; without one, into
+          <filename>$VARDIR/firewall</filename>. A
+          <replaceable>pathname</replaceable> of '-' sends the script to
+          standard output (use <option>-v-1</option> or <option>-q</option>
+          to suppress the progress messages). The
+          <replaceable>compiler-option</replaceable>s are those of
+          <command>check</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">delete</emphasis> {
+        <replaceable>interface</replaceable>[:<replaceable>host-list</replaceable>]...
+        <replaceable>zone</replaceable> | <replaceable>zone</replaceable>
+        <replaceable>host-list</replaceable> }</term>
+
+        <listitem>
+          <para>Reverses the effect of an earlier <emphasis
+          role="bold">add</emphasis> command; the arguments are as for
+          <command>add</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">disable</emphasis> {
+        <replaceable>interface</replaceable> |
+        <replaceable>provider</replaceable> }</term>
+
+        <listitem>
+          <para>Disables an optional interface, or the optional provider
+          associated with the interface or named
+          <replaceable>provider</replaceable>. Where more than one provider
+          shares an interface, a <replaceable>provider</replaceable> name
+          must be given. <replaceable>interface</replaceable> may be the
+          logical or physical name of the interface. The command removes any
+          routes added from <citerefentry><refentrytitle>shorewallng-routes</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          and any traffic shaping configuration for the interface. Requires
+          a running firewall.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">drop</emphasis> [<option>from</option>|<option>to</option>]
+        <replaceable>address</replaceable> ...</term>
+
+        <listitem>
+          <para>Causes traffic from (or, after <option>to</option>, to) the
+          listed <replaceable>address</replaceable>es to be silently
+          dropped. An address may be a range
+          (<replaceable>a</replaceable>-<replaceable>b</replaceable>).
+          Requires a running firewall compiled with DYNAMIC_BLACKLIST=Yes
+          (or an ipset form, which also creates the dynamic chain) in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
+          As in Shorewall, the exit status is 0 even when a rule could not
+          be changed (the tool's message is shown).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">dump</emphasis> [<option>-x</option>]
+        [<option>-l</option>] [<option>-m</option>]
+        [<option>-c</option>]</term>
+
+        <listitem>
+          <para>Produces a verbose report about the firewall configuration
+          for the purpose of problem analysis, filtered through the
+          <filename>dumpfilter</filename> user exit if there is one.</para>
+
+          <para><option>-x</option> shows exact packet and byte counts;
+          <option>-m</option> shows the MAC addresses in log messages;
+          <option>-l</option> shows the rule number of each rule;
+          <option>-c</option> also dumps the route cache.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">enable</emphasis> {
+        <replaceable>interface</replaceable> |
+        <replaceable>provider</replaceable> }</term>
+
+        <listitem>
+          <para>Enables an optional interface, or the optional provider
+          associated with the interface or named
+          <replaceable>provider</replaceable>. The command sets the
+          <filename>/proc</filename> entries for the interface, adds any
+          route from <citerefentry><refentrytitle>shorewallng-routes</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          and installs the interface's traffic shaping configuration, if
+          any. Requires a running firewall. Hotplug scripts (for example on
+          OpenWrt) run <command>shorewallng enable</command> and
+          <command>disable</command> when interfaces go up and down.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">forget</emphasis> [
+        <replaceable>filename</replaceable> ]</term>
+
+        <listitem>
+          <para>Deletes <filename>$VARDIR/</filename><replaceable>filename</replaceable>
+          (and its -iptables, -ipsets and -arptables companions) and
+          <filename>$VARDIR/save</filename>. Without a
+          <replaceable>filename</replaceable>, RESTOREFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          (default <filename>restore</filename>) is assumed.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">help</emphasis></term>
+
+        <listitem>
+          <para>Displays a syntax summary.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">hits</emphasis>
+        [<option>-t</option>]</term>
+
+        <listitem>
+          <para>Generates several reports (by address, port and date) from
+          the shorewallng log messages in the log (see LOGFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+          With <option>-t</option>, only today's messages are counted. IPv4
+          only.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">ipcalc</emphasis> {
+        <replaceable>address</replaceable> <replaceable>netmask</replaceable>
+        | <replaceable>address</replaceable>/<replaceable>vlsm</replaceable>
+        }</term>
+
+        <listitem>
+          <para>Displays the network address, broadcast address, network in
+          CIDR notation and netmask corresponding to the input. IPv4 only;
+          does not need root.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">ipdecimal</emphasis> {
+        <replaceable>address</replaceable> |
+        <replaceable>integer</replaceable> }</term>
+
+        <listitem>
+          <para>Converts a dotted-quad address to a decimal integer, or an
+          integer to a dotted-quad address. IPv4 only; does not need
+          root.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis
+        role="bold">iprange</emphasis> <replaceable>address1</replaceable>-<replaceable>address2</replaceable></term>
+
+        <listitem>
+          <para>Decomposes the specified range of IP addresses into the
+          equivalent list of network/host addresses. IPv4 only; does not
+          need root.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">iptrace</emphasis>
+        <replaceable>iptables-match-expression</replaceable></term>
+
+        <listitem>
+          <para>A low-level debugging command that causes iptables TRACE log
+          records to be created. See iptables(8) for details. The
+          <replaceable>iptables-match-expression</replaceable> must be one
+          or more matches that may appear in both the raw table OUTPUT and
+          raw table PREROUTING chains. The log message destination is
+          determined by the currently selected logging backend (see <citerefentry><refentrytitle>shorewallng-logging</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+          Requires a running firewall; the exit status is that of
+          ip[6]tables.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">list</emphasis>, <emphasis
+        role="bold">ls</emphasis></term>
+
+        <listitem>
+          <para>Synonyms for <command>show</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">logdrop</emphasis> [<option>from</option>|<option>to</option>]
+        <replaceable>address</replaceable> ...</term>
+
+        <listitem>
+          <para>As <command>drop</command>, but the traffic is logged first,
+          at the BLACKLIST_LOG_LEVEL of <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">logreject</emphasis> [<option>from</option>|<option>to</option>]
+        <replaceable>address</replaceable> ...</term>
+
+        <listitem>
+          <para>As <command>reject</command>, but the traffic is logged
+          first, at the BLACKLIST_LOG_LEVEL of <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">logwatch</emphasis> [<option>-m</option>]
+        [<option>-v</option>] [<option>-q</option>] [
+        <replaceable>refresh-interval</replaceable> ]</term>
+
+        <listitem>
+          <para>Monitors the log and produces an audible alarm when new
+          shorewallng messages are logged: the <command>show log</command>
+          screen, refreshed every <replaceable>refresh-interval</replaceable>
+          seconds (default 30). <option>-m</option> shows the MAC address of
+          each packet source if available; <option>-v</option> and
+          <option>-q</option> change the verbosity. You can enter a negative
+          interval by preceding the number with "--" (e.g.,
+          <command>shorewallng logwatch -- -30</command>); then, when a
+          packet count changes, you are prompted to hit a key to resume
+          refreshing.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">noiptrace</emphasis>
+        <replaceable>iptables-match-expression</replaceable></term>
+
+        <listitem>
+          <para>Cancels a trace started by a preceding
+          <command>iptrace</command> command with the same
+          <replaceable>iptables-match-expression</replaceable>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">open</emphasis>
+        <replaceable>source</replaceable> <replaceable>dest</replaceable> [
+        <replaceable>protocol</replaceable> [
+        <replaceable>port</replaceable>[,<replaceable>port</replaceable>]...
+        ] ]</term>
+
+        <listitem>
+          <para>Temporarily opens the firewall for connections matching the
+          parameters, with ACCEPT rules at the top of the dynamic chain (see
+          <command>show opens</command>). Requires a running firewall with
+          the dynamic chain (DYNAMIC_BLACKLIST in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
+
+          <para>The <replaceable>source</replaceable> and
+          <replaceable>dest</replaceable> may each be <emphasis
+          role="bold">all</emphasis>; otherwise each must be a host or
+          network address or a DNS name. The
+          <replaceable>protocol</replaceable> may be a number or a name
+          from /etc/protocols; the <replaceable>port</replaceable>s may be
+          numbers or names from /etc/services. For ICMP (IPv4 protocol
+          <literal>icmp</literal> or <literal>1</literal>), the fourth
+          argument is an ICMP type.</para>
+
+          <para>To reverse the effect of a successful
+          <command>open</command>, use <command>close</command> with the
+          same parameters, or restart the firewall. Example:</para>
+
+          <programlisting>    shorewallng open all 192.168.1.1 tcp 22
+    shorewallng close all 192.168.1.1 tcp 22</programlisting>
+
+          <para>The exit status is 2 on failure.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">reenable</emphasis> {
+        <replaceable>interface</replaceable> |
+        <replaceable>provider</replaceable> }</term>
+
+        <listitem>
+          <para>Equivalent to a <command>disable</command> followed by an
+          <command>enable</command> of the interface or provider.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">reject</emphasis> [<option>from</option>|<option>to</option>]
+        <replaceable>address</replaceable> ...</term>
+
+        <listitem>
+          <para>As <command>drop</command>, but the traffic is
+          rejected.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">reload</emphasis> [<option>-n</option>]
+        [<option>-p</option>] [<option>-f</option>] [<option>-c</option>]
+        [<option>-C</option>] [ <replaceable>directory</replaceable> ]</term>
+
+        <listitem>
+          <para>Like <command>start</command> except that it assumes that
+          the firewall is already started: existing connections are
+          maintained. Unless AUTOMAKE finds <filename>$VARDIR/firewall</filename>
+          up to date (see below), the configuration is compiled to
+          <filename>$VARDIR/.reload</filename> and that script is run; a
+          script that has started the firewall copies itself to
+          <filename>$VARDIR/firewall</filename>. If a
+          <replaceable>directory</replaceable> is given, shorewallng looks
+          in that directory first for configuration files (and always
+          compiles). Requires STARTUP_ENABLED=Yes.</para>
+
+          <variablelist>
+            <varlistentry>
+              <term><option>-n</option></term>
+
+              <listitem>
+                <para>Do not update the routing table(s).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-p</option></term>
+
+              <listitem>
+                <para>Flush the connection tracking table; the
+                <command>conntrack</command> utility must be
+                installed.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-f</option></term>
+
+              <listitem>
+                <para>Do not compile: run <filename>$VARDIR/firewall</filename>.
+                May not be combined with a
+                <replaceable>directory</replaceable>.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-c</option></term>
+
+              <listitem>
+                <para>Compile unconditionally, overriding AUTOMAKE.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-C</option></term>
+
+              <listitem>
+                <para>If <filename>$VARDIR/firewall</filename> is used and
+                is the script that generated the running configuration, the
+                running netfilter configuration is reloaded as is, which
+                preserves the packet and byte counters.</para>
+              </listitem>
+            </varlistentry>
+          </variablelist>
+
+          <para>AUTOMAKE (<citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+          skips the compile when no file in the CONFIG_PATH directories is
+          newer than <filename>$VARDIR/firewall</filename>. The options
+          <option>-d</option>, <option>-T</option>, <option>-D</option> and
+          <option>-i</option> of the Perl compiler are accepted and
+          ignored.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">reset</emphasis> [
+        <replaceable>chain</replaceable> ... ]</term>
+
+        <listitem>
+          <para>Resets the packet and byte counters in the specified
+          <replaceable>chain</replaceable>s, or in the whole firewall if
+          none is given. A <replaceable>chain</replaceable> may be written
+          as <replaceable>table</replaceable>:<replaceable>chain</replaceable>
+          (e.g., mangle:PREROUTING); chain names after it without a table
+          name are in the same table. The default table is filter. The exit
+          status is 0.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">restart</emphasis> [<option>-n</option>]
+        [<option>-p</option>] [<option>-f</option>] [<option>-c</option>]
+        [<option>-C</option>] [ <replaceable>directory</replaceable> ]</term>
+
+        <listitem>
+          <para>Performs a true restart: the firewall is completely stopped
+          as if a <command>stop</command> command had been issued, then
+          started again. The options and the compile step are those of
+          <command>reload</command> (the script is
+          <filename>$VARDIR/.restart</filename>). The RESTART option of
+          <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          decides what the script does for a restart.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">restore</emphasis> [<option>-n</option>]
+        [<option>-p</option>] [<option>-C</option>] [
+        <replaceable>filename</replaceable> ]</term>
+
+        <listitem>
+          <para>Restores the firewall to a state saved with
+          <command>shorewallng save</command>. Existing connections are
+          maintained. The <replaceable>filename</replaceable> names a
+          restore file in VARDIR; without one, RESTOREFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          (default <filename>restore</filename>) is used. The exit status is
+          2 if the file does not exist. Unlike <command>start</command>,
+          <command>restore</command> works with STARTUP_ENABLED=No.</para>
+
+          <caution>
+            <para>If your ruleset depends on variables that are detected at
+            run-time, either in your params file or by generated code,
+            <command>restore</command> uses the values that were current
+            when the ruleset was saved, which may differ from the current
+            values.</para>
+          </caution>
+
+          <para><option>-n</option> and <option>-p</option> are as for
+          <command>reload</command>. With <option>-C</option>, the counters
+          saved by <command>save -C</command> are restored.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">run</emphasis>
+        <replaceable>command</replaceable> [
+        <replaceable>parameter</replaceable> ... ]</term>
+
+        <listitem>
+          <para>Executes <replaceable>command</replaceable> in the context of
+          the generated script, passing the
+          <replaceable>parameter</replaceable>s. Normally the
+          <replaceable>command</replaceable> is a function declared in
+          <filename>lib.private</filename>. Before executing it, the script
+          detects the configuration, setting all SW_* variables, and runs
+          your <filename>init</filename> extension script with
+          $COMMAND = 'run'. If files in the CONFIG_PATH were modified after
+          <filename>$VARDIR/firewall</filename> was generated, a warning
+          says that it is not up to date.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">safe-reload</emphasis>,
+        <emphasis role="bold">safe-restart</emphasis> [<option>-n</option>]
+        [<option>-t</option> <replaceable>timeout</replaceable> ] [
+        <replaceable>directory</replaceable> ]</term>
+
+        <listitem>
+          <para>The current configuration is saved in
+          <filename>$VARDIR/.safe</filename>, then a
+          <command>reload</command> (or <command>restart</command>) is
+          done; if the firewall is not running, a <command>start</command>
+          is done instead. You are then asked whether to accept the new
+          configuration. If you answer anything but "y", or do not answer
+          within the timeout (such as when the new configuration has
+          disabled communication with your terminal), the saved
+          configuration is restored (or the firewall is stopped) and the
+          exit status is 2. If a <replaceable>directory</replaceable> is
+          given, shorewallng looks in that directory first for configuration
+          files.</para>
+
+          <para>The <replaceable>timeout</replaceable> (default 60 seconds)
+          may be followed by an <option>s</option>, <option>m</option> or
+          <option>h</option> suffix (e.g., 5m) for seconds, minutes or
+          hours. <option>-n</option> is as for <command>reload</command>.
+          If the compile fails, the exit status is the compiler's
+          (Shorewall exits 0 there).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">safe-start</emphasis>
+        [<option>-n</option>] [<option>-t</option>
+        <replaceable>timeout</replaceable> ] [
+        <replaceable>directory</replaceable> ]</term>
+
+        <listitem>
+          <para>The firewall is started normally; then you are asked whether
+          everything went all right. If you answer anything but "y", or do
+          not answer within the timeout, the firewall is stopped and the
+          exit status is 2. If the firewall is already running, nothing is
+          done. Options are as for <command>safe-restart</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">save</emphasis> [<option>-C</option>]
+        [ <replaceable>filename</replaceable> ]</term>
+
+        <listitem>
+          <para>Creates a snapshot of the running firewall in
+          <filename>$VARDIR/</filename><replaceable>filename</replaceable>
+          for use by <command>shorewallng restore</command>. Without a
+          <replaceable>filename</replaceable>, RESTOREFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          is used. Depending on SAVE_ARPTABLES and SAVE_IPSETS, the
+          arptables ruleset and the ipsets are saved as well. With
+          <option>-C</option>, the packet and byte counters are saved with
+          the chains and rules.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">savesets</emphasis></term>
+
+        <listitem>
+          <para>Saves the ipset contents to
+          <filename>$VARDIR/ipsets.save</filename>, as the
+          <command>stop</command> command does when SAVE_IPSETS is set in
+          <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
+          Use it to save your ipsets proactively in case the system fails
+          before a <command>stop</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">show</emphasis> [
+        <replaceable>show-option</replaceable> ... ] [
+        <replaceable>what</replaceable> ]</term>
+
+        <listitem>
+          <para>Displays information about the firewall. <emphasis
+          role="bold">list</emphasis> and <emphasis
+          role="bold">ls</emphasis> are synonyms. The
+          <replaceable>show-option</replaceable>s are <option>-x</option>
+          (exact counters), <option>-l</option> (rule numbers),
+          <option>-b</option> (brief), <option>-t</option>
+          <replaceable>table</replaceable>, <option>-m</option> (MAC
+          addresses), <option>-f</option> (capabilities file format),
+          <option>-c</option> (route cache) and <option>-v</option> (more
+          output); each applies to the forms below that mention it. The
+          forms marked "no root" may be used by any user; the others need
+          root.</para>
+
+          <variablelist>
+            <varlistentry>
+              <term>[<option>-b</option>] [<option>-x</option>]
+              [<option>-l</option>] [<option>-t</option>
+              {<option>filter</option>|<option>mangle</option>|<option>nat</option>|<option>raw</option>}]
+              [ <emphasis role="bold">chain</emphasis> ] [
+              <replaceable>chain</replaceable> ... ]</term>
+
+              <listitem>
+                <para>The rules in each <replaceable>chain</replaceable> are
+                displayed with <command>iptables -L</command>
+                <replaceable>chain</replaceable> <option>-n -v</option>. If
+                no <replaceable>chain</replaceable> is given, all chains of
+                the table are displayed. <option>-t</option> selects the
+                table (default filter). <option>-b</option> ('brief') omits
+                rules with zero packet and byte counts, and chains with no
+                rules displayed. <option>-l</option> shows the rule numbers.
+                Without <option>-t</option> and the <emphasis
+                role="bold">chain</emphasis> keyword, a chain that does not
+                exist is an error.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>[<option>-x</option>] {<emphasis
+              role="bold">filter</emphasis>|<emphasis
+              role="bold">mangle</emphasis>|<emphasis
+              role="bold">nat</emphasis>|<emphasis
+              role="bold">raw</emphasis>}</term>
+
+              <listitem>
+                <para>Displays a whole Netfilter table (<command>iptables -t
+                </command><replaceable>table</replaceable><command> -L -n
+                -v</command>).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">action</emphasis>
+              <replaceable>action</replaceable></term>
+
+              <listitem>
+                <para>Lists the named action file. No root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">actions</emphasis></term>
+
+              <listitem>
+                <para>Lists the available actions (built-in, standard and
+                user-defined). No root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">arptables</emphasis></term>
+
+              <listitem>
+                <para>Displays the arptables ruleset (IPv4).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>[<option>-x</option>] {<emphasis
+              role="bold">bl</emphasis>|<emphasis
+              role="bold">blacklists</emphasis>}</term>
+
+              <listitem>
+                <para>Displays the dynamic blacklist (the dynamic chain or the
+                DYNAMIC_BLACKLIST ipset) and the chains produced by <citerefentry><refentrytitle>shorewallng-blrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>[<option>-f</option>] <emphasis
+              role="bold">capabilities</emphasis></term>
+
+              <listitem>
+                <para>Probes and displays your kernel/iptables capabilities.
+                With <option>-f</option>, the output is a capabilities file
+                that the compiler can read (<option>--capabilities</option>,
+                or a <filename>capabilities</filename> file in the
+                configuration directory).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>{<emphasis
+              role="bold">classifiers</emphasis>|<emphasis
+              role="bold">filters</emphasis>}</term>
+
+              <listitem>
+                <para>Displays the packet classifiers (tc filters) defined
+                by the traffic shaping configuration.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>[<option>-f</option>] <emphasis
+              role="bold">config</emphasis></term>
+
+              <listitem>
+                <para>Displays the default CONFIG_PATH, VARDIR and the
+                installation directories. No root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">connections</emphasis> [
+              <replaceable>filter-parameter</replaceable> ... ]</term>
+
+              <listitem>
+                <para>Displays the connections currently being tracked. If
+                the <command>conntrack</command> utility is installed, the
+                connections shown can be limited by conntrack filter
+                parameters (-p, -s, --dport, etc.; see conntrack(8)); the
+                output goes through the <filename>scfilter</filename> user
+                exit if there is one.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">dynamic</emphasis> [
+              <replaceable>zone</replaceable> ]</term>
+
+              <listitem>
+                <para>Without a zone, the dynamic chain; with one, the
+                members of the dynamic zone's ipsets.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">event</emphasis>
+              <replaceable>event</replaceable> ...</term>
+
+              <listitem>
+                <para>Displays the named events (xt_recent lists) and their
+                age.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">events</emphasis></term>
+
+              <listitem>
+                <para>Displays all events.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">ip</emphasis></term>
+
+              <listitem>
+                <para>Displays the system's addresses (<command>ip
+                addr</command>). No root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">ipa</emphasis></term>
+
+              <listitem>
+                <para>Displays the per-IP accounting counters (<citerefentry><refentrytitle>shorewallng-accounting</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+                IPv4 only.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">ipsec</emphasis></term>
+
+              <listitem>
+                <para>Displays the IPsec Security Policy Database (SPD) and
+                Security Association Database (SAD). SAD keys are not
+                displayed.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>[<option>-m</option>] <emphasis
+              role="bold">log</emphasis> [ <replaceable>regex</replaceable>
+              ]</term>
+
+              <listitem>
+                <para>Displays the last 20 shorewallng messages from the log
+                (LOGFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>:
+                a file, <option>systemd</option> for the journal, or
+                BusyBox's <command>logread</command> when syslogd keeps a
+                circular buffer); with a <replaceable>regex</replaceable>,
+                all the messages that match it. <option>-m</option> shows
+                the MAC address of each packet source if available.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">macro</emphasis>
+              <replaceable>macro</replaceable></term>
+
+              <listitem>
+                <para>Displays the file that implements the
+                <replaceable>macro</replaceable> (usually
+                <filename>/usr/share/shorewallng/Macros/macro.</filename><replaceable>macro</replaceable>).
+                No root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">macros</emphasis></term>
+
+              <listitem>
+                <para>Lists the available macros. No root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">marks</emphasis></term>
+
+              <listitem>
+                <para>Displays the fields of the packet mark with their
+                minimum and maximum values (in decimal and hex) and
+                masks.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">nfacct</emphasis></term>
+
+              <listitem>
+                <para>Displays the netfilter accounting objects
+                (<command>nfacct</command>).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>[<option>-b</option>] <emphasis
+              role="bold">opens</emphasis></term>
+
+              <listitem>
+                <para>Displays the rules created by the
+                <command>open</command> command.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">policies</emphasis></term>
+
+              <listitem>
+                <para>Displays the policy between each pair of zones.
+                Implicit intrazone ACCEPT policies are not displayed for
+                zones associated with a single network where that network
+                doesn't specify <option>routeback</option>.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">rc</emphasis> [
+              <replaceable>directory</replaceable> ]</term>
+
+              <listitem>
+                <para>Displays the <option>--rc</option> file, or the
+                built-in installation paths in shorewallrc syntax. No
+                root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term>[<option>-c</option>] <emphasis
+              role="bold">routing</emphasis></term>
+
+              <listitem>
+                <para>Displays the routing rules and the routes of each
+                table. <option>-c</option> also shows the route cache. No
+                root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">saves</emphasis></term>
+
+              <listitem>
+                <para>Lists the snapshots created by the
+                <command>save</command> command, with the date and time when
+                each was taken. The snapshot named by RESTOREFILE is marked
+                as the default for <command>restore</command>. No
+                root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">tc</emphasis> [
+              <replaceable>device</replaceable> ]</term>
+
+              <listitem>
+                <para>Displays the queuing disciplines, classes and filters
+                of each device (or of one device).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">tos</emphasis></term>
+
+              <listitem>
+                <para>Displays the mangle table (as <command>show
+                mangle</command>).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">vardir</emphasis></term>
+
+              <listitem>
+                <para>Displays VARDIR. No root.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis role="bold">zones</emphasis></term>
+
+              <listitem>
+                <para>Displays the current composition of the zones.</para>
+              </listitem>
+            </varlistentry>
+          </variablelist>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">start</emphasis> [<option>-f</option>]
+        [<option>-p</option>] [<option>-c</option>] [<option>-C</option>] [
+        <replaceable>directory</replaceable> ]</term>
+
+        <listitem>
+          <para>Starts the firewall. Existing connections through managed
+          interfaces are untouched. New connections are allowed only if
+          they are allowed by the firewall rules or policies. Unless AUTOMAKE
+          finds <filename>$VARDIR/firewall</filename> up to date, the
+          configuration is compiled to <filename>$VARDIR/.start</filename>
+          and that script is run. If a <replaceable>directory</replaceable>
+          is given, shorewallng looks in that directory first for
+          configuration files (and always compiles). If the firewall is
+          already running, nothing is done (exit status 0). STARTUP_ENABLED
+          must be Yes (exit status 6 otherwise).</para>
+
+          <para><option>-f</option>: use <filename>$VARDIR/firewall</filename>
+          if it is up to date, as AUTOMAKE would (in Shorewall-lite,
+          <option>-f</option> restored RESTOREFILE instead; that is not
+          provided). <option>-p</option>, <option>-c</option> and
+          <option>-C</option> are as for <command>reload</command>;
+          <option>-d</option>, <option>-T</option> and <option>-D</option> are
+          accepted and ignored. <command>start</command> has no
+          <option>-n</option> or <option>-i</option> option (Shorewall's
+          usage text listed them, but its <command>start</command> rejected
+          them too); use the global <option>-n</option> to leave the routing
+          alone.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">status</emphasis>
+        [<option>-i</option>]</term>
+
+        <listitem>
+          <para>Produces a short report about the state of the firewall:
+          running, stopped or cleared (exit status 0, 3 or 4), the state
+          line and how <filename>$VARDIR/firewall</filename> was compiled.
+          With <option>-i</option>, the state of each optional or provider
+          interface is also displayed.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">stop</emphasis></term>
+
+        <listitem>
+          <para>Stops the firewall. All existing connections, except those
+          allowed by <citerefentry><refentrytitle>shorewallng-stoppedrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          or by the ADMINISABSENTMINDED option in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+          are taken down. The only new traffic permitted is that allowed by
+          <citerefentry><refentrytitle>shorewallng-stoppedrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          or by ADMINISABSENTMINDED. The exit status is 0.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">try</emphasis> [<option>-n</option>]
+        <replaceable>directory</replaceable> [
+        <replaceable>timeout</replaceable> ]</term>
+
+        <listitem>
+          <para>Compiles the configuration in
+          <replaceable>directory</replaceable>. If the firewall is running,
+          its state is saved in <filename>$VARDIR/.try</filename> and a
+          <command>reload</command> is done with the new configuration;
+          otherwise a <command>start</command>. If the compile fails, the
+          state is unchanged. If the reload or start succeeds and a
+          <replaceable>timeout</replaceable> is given, the old state is
+          restored (or the firewall is cleared) after
+          <replaceable>timeout</replaceable>. The timeout may have an
+          <option>s</option>, <option>m</option> or <option>h</option>
+          suffix. The exit status is 0, except that a failed compile exits
+          with the compiler's status.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">version</emphasis>
+        [<option>-a</option>]</term>
+
+        <listitem>
+          <para>Displays the shorewallng version. With <option>-a</option>,
+          also the Shorewall version it is derived from and, for root, how
+          <filename>$VARDIR/firewall</filename> was compiled.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1 id="notsupported">
+    <title>NOT SUPPORTED</title>
+
+    <para>These parts of Shorewall 5.2.9 are not in shorewallng:</para>
+
+    <itemizedlist>
+      <listitem>
+        <para>Shorewall-lite and compiling for export: the
+        <command>export</command> command and <option>-e</option> (global,
+        or of <command>compile</command> and <command>check</command>) are
+        errors with exit status 2. Install shorewallng on the target system
+        and compile there. The <option>-l</option> global option (lite) does
+        not exist.</para>
+      </listitem>
+
+      <listitem>
+        <para>The remote commands <command>remote-start</command>,
+        <command>remote-restart</command>,
+        <command>remote-reload</command>,
+        <command>remote-getrc</command> and
+        <command>remote-getcaps</command>: error "not supported in
+        shorewallng; run shorewallng on the target system", exit status
+        2.</para>
+      </listitem>
+
+      <listitem>
+        <para>The <command>update</command> command and
+        <option>--update</option>: convert old configurations with
+        Shorewall 5.2 (<command>shorewall update</command>) before using
+        them with shorewallng. The legacy files that it converts (masq,
+        tcrules, tos, blacklist, routestopped, notrack) are errors.</para>
+      </listitem>
+
+      <listitem>
+        <para>Embedded Perl, and the Perl compiler's debugging options (see
+        <command>check</command>).</para>
+      </listitem>
+
+      <listitem>
+        <para>The <option>trace</option> and <option>debug</option> keywords
+        before a command; use <option>-T</option> and
+        <option>-D</option>.</para>
+      </listitem>
+
+      <listitem>
+        <para>Shorewall-init, and a shorewallrc file (the paths are built
+        in; see <option>--rc</option>).</para>
+      </listitem>
+    </itemizedlist>
+
+    <para>See also the README of shorewallng for the full list of dropped
+    features and of intentional differences from Shorewall 5.2.9.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>EXIT STATUS</title>
+
+    <para>In general, when a command succeeds, status 0 is returned; when
+    the command fails, a non-zero status is returned:</para>
+
+    <variablelist>
+      <varlistentry>
+        <term>1</term>
+
+        <listitem>
+          <para>No command was given (the usage is printed); a compile
+          error.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>2</term>
+
+        <listitem>
+          <para>An error (invalid command or option, missing tool, ...); a
+          rejected or timed-out <command>safe-*</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>6</term>
+
+        <listitem>
+          <para>STARTUP_ENABLED=No stopped a start, restart or
+          reload.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+
+    <para>The <command>status</command> command returns 0 if the firewall
+    is started, 3 if it is stopped or cleared, and 4 for an unknown state
+    (usually: the firewall has never been started). The commands that run
+    the generated script return its exit status, except where noted
+    above.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>ENVIRONMENT</title>
+
+    <variablelist>
+      <varlistentry>
+        <term>SHOREWALL_INIT_SCRIPT</term>
+
+        <listitem>
+          <para>When set to 1, the generated script redirects its standard
+          output to the file specified in the STARTUP_LOG option in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>SW_LOGGERTAG</term>
+
+        <listitem>
+          <para>When set to a non-empty value, that value is passed to the
+          logger utility in its -t (--tag) option.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1>
+    <title>FILES</title>
+
+    <para>/etc/shorewallng/*</para>
+
+    <para>/etc/shorewallng6/*</para>
+
+    <para>/usr/share/shorewallng/</para>
+
+    <para>/var/lib/shorewallng/ and /var/lib/shorewallng6/ (VARDIR):
+    <filename>firewall</filename>, <filename>firewall.conf</filename>,
+    <filename>.start</filename>, <filename>.restart</filename>,
+    <filename>.reload</filename>, <filename>restore</filename>,
+    <filename>state</filename>, <filename>lock</filename>, ...</para>
+  </refsect1>
+
+  <refsect1>
+    <title>See ALSO</title>
+
+    <simplelist>
+      <member><ulink url="https://shorewall.org/starting_and_stopping_shorewall.htm">https://shorewall.org/starting_and_stopping_shorewall.htm</ulink>
+      - Describes operational aspects of Shorewall.</member>
+
+      <member><citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+      - The global configuration options.</member>
+
+      <member><citerefentry><refentrytitle>shorewallng-files</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+      - Describes the various configuration files along with features and
+      conventions common to those files.</member>
+
+      <member><citerefentry><refentrytitle>shorewallng-names</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+      - Describes naming of objects within a configuration.</member>
+
+      <member><citerefentry><refentrytitle>shorewallng-addresses</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+      - Describes how to specify addresses within a configuration.</member>
+
+      <member><citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+      - Describes how to exclude certain hosts and/or networks from matching
+      a rule.</member>
+
+      <member><citerefentry><refentrytitle>shorewallng-nesting</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+      - Describes how to nest one zone inside another.</member>
+
+      <member><citerefentry><refentrytitle>shorewallng-vardir</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+      - The state directory.</member>
+    </simplelist>
+  </refsect1>
+</refentry>

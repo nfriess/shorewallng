@@ -1,0 +1,14 @@
+usr/sbin/shorewallng
+usr/share/shorewallng/Actions
+usr/share/shorewallng/Macros
+usr/share/shorewallng/actions.std
+usr/share/shorewallng/helpers
+usr/share/shorewallng/ipv6
+usr/share/shorewallng/runtime
+usr/share/man/man5
+usr/share/man/man8/shorewallng.8
+etc/shorewallng
+etc/default/shorewallng
+etc/init.d/shorewallng
+etc/logrotate.d/shorewallng
+usr/lib/systemd/system/shorewallng.service

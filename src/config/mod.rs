@@ -50,11 +50,24 @@ pub struct Configuration {
     pub params: IndexMap<String, String>,
 }
 
-/// Read shorewallng.conf, params and the capabilities, and validate the options.
-// Perl: Config.pm::get_configuration
-pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configuration> {
+/// The `.conf` file as read, before params, capabilities and validation.
+#[derive(Debug)]
+pub struct ConfFile {
+    pub conf: Conf,
+    pub vars: Variables,
+    pub config_path: ConfigPath,
+    /// The file that was read.
+    pub file: PathBuf,
+}
+
+/// Read the `.conf` file (with CONFIG_PATH applied) but nothing else: no params,
+/// no capabilities and no validation. The compiler continues from here; the
+/// CLI uses it alone ("CLI mode", plan 5.1).
+// Perl: Config.pm::get_configuration (the process_shorewall_conf part)
+pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
     let family = inp.family;
     let skip_sys = !inp.is_root;
+
     let mut config_path = ConfigPath::parse(&inp.paths.default_config_path(), inp.config_dir.as_deref(), skip_sys);
     let mut conf = Conf::new(family);
     let mut vars = Variables::new();
@@ -137,6 +150,15 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
         }
         vars.set("CONFIG_PATH", config_path.to_config_string());
     }
+
+    Ok(ConfFile { conf, vars, config_path, file })
+}
+
+/// Read shorewallng.conf, params and the capabilities, and validate the options.
+// Perl: Config.pm::get_configuration
+pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configuration> {
+    let family = inp.family;
+    let ConfFile { mut conf, mut vars, config_path, .. } = read_conf_file(inp, diag)?;
 
     // params
     let mut params_used_shell = false;

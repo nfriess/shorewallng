@@ -223,7 +223,7 @@ fn delete_duplicates(rules: Vec<Rule>) -> Vec<Rule> {
     let mut keep = vec![true; rules.len()];
     for base in (0..rules.len()).rev() {
         let b = &rules[base];
-        if !(is_cat_mode(b) && !b.target.is_empty()) {
+        if !is_cat_mode(b) || b.target.is_empty() {
             continue;
         }
         let bad_key = b.matches.iter().any(|m| BAD_MATCH.contains(&m.name.as_str()));
@@ -335,11 +335,7 @@ fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
             let multi_sports = get_multi_sports(&base);
             let mut origin = base.origin.clone();
             let mut lastorigin = origin.clone();
-            loop {
-                let rule = match it.next() {
-                    Some(r) => r,
-                    None => break,
-                };
+            for rule in it.by_ref() {
                 if count >= 15 {
                     carry = Some(rule);
                     break;
@@ -463,11 +459,7 @@ fn combine_states(rules: Vec<Rule>) -> Vec<Rule> {
             let origstates = states.len();
             let mut comment = base.comment.clone();
             let mut lastcomment = comment.clone();
-            loop {
-                let rule = match it.next() {
-                    Some(r) => r,
-                    None => break,
-                };
+            for rule in it.by_ref() {
                 let ct2 = get_conntrack(&rule);
                 if ct2.is_empty() {
                     carry = Some(rule);
@@ -924,9 +916,8 @@ impl Chains {
             progress = false;
             passes += 1;
             for c in chains.clone() {
-                if !digests.contains_key(&c) {
-                    let d = self.chain_digest(c);
-                    digests.insert(c, d);
+                if let std::collections::hash_map::Entry::Vacant(e) = digests.entry(c) {
+                    e.insert(self.chain_digest(c));
                 }
             }
             for &c in &chains {
@@ -1203,7 +1194,7 @@ mod tests {
         c.add_ijump(input, Jump::J, a, vec![]).unwrap();
         c.add_ijump(input, Jump::J, "REJECT", vec![Match::p("icmp")]).unwrap();
         c.optimize_ruleset(&[Table::Filter], cfg(4));
-        assert_eq!(texts(&c, "INPUT").len() >= 2, true);
+        assert!(texts(&c, "INPUT").len() >= 2);
         assert!(!c.get(a).referenced);
     }
 }

@@ -204,7 +204,7 @@ impl Ctx {
     /// INLINE rules: the target may be in the free-form part.
     /// Returns (action, basictarget, param, loglevel, raw_matches).
     // Perl: Chains.pm::handle_inline
-    pub fn handle_inline(&self, table: u32, tablename: &str, action: &str, basictarget: &str, param: &str, loglevel: &str) -> Result<(String, String, String, String, String)> {
+    pub fn handle_inline(&self, table: u32, tablename: &str, _action: &str, basictarget: &str, param: &str, loglevel: &str) -> Result<(String, String, String, String, String)> {
         let inline_matches = self.get_inline_matches(true)?;
         let mut raw = String::new();
         let (mut basictarget, mut param, mut loglevel) = (basictarget.to_string(), param.to_string(), loglevel.to_string());
@@ -775,7 +775,6 @@ impl Ctx {
         }
 
         let mut origdstports = String::new();
-        let mut loglevel = loglevel;
         // NAT rule(s)
         if actiontype & NATRULE != 0 {
             self.require_capability("NAT_ENABLED", &format!("{} rules", basictarget), false)?;

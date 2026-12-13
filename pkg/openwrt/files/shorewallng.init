@@ -1,0 +1,36 @@
+#!/bin/sh /etc/rc.common
+# shorewallng IPv4 service (procd). Adapted from the OpenWrt feed's
+# shorewall.init: shorewallng ships no shorewallrc, so load_params sets
+# SBINDIR itself. OPTIONS, STARTOPTIONS, STOPOPTIONS and RESTARTOPTIONS may be
+# set in the environment as with the feed package.
+
+USE_PROCD=1
+START=50
+
+load_params () {
+    SBINDIR=/usr/sbin
+}
+
+start_service() {
+    load_params
+
+    ${SBINDIR}/shorewallng $OPTIONS start $STARTOPTIONS
+}
+
+stop_service() {
+    load_params
+
+    ${SBINDIR}/shorewallng $OPTIONS stop $STOPOPTIONS
+}
+
+restart_service() {
+    load_params
+
+    ${SBINDIR}/shorewallng $OPTIONS restart $RESTARTOPTIONS
+}
+
+reload_service() {
+    load_params
+
+    ${SBINDIR}/shorewallng $OPTIONS reload $RESTARTOPTIONS
+}

@@ -170,6 +170,29 @@ pub fn compare(perl: &str, rust: &str, env: &Env) -> Option<String> {
 /// normalized Rust line that replaces it (case.toml `accepted_command`).
 pub type AcceptedCommand = (String, String);
 
+/// Accepted command differences that apply to every generated script: changes
+/// made on purpose to the shared runtime (share/runtime/CHANGES), which every
+/// Perl reference predates. They are applied like case.toml `accepted_command`
+/// entries; `global_accepted_unused` reports an entry that a full Perl script
+/// does not contain, so the harness can insist that each one is still needed.
+pub const GLOBAL_ACCEPTED_COMMANDS: &[(&str, &str)] = &[
+    // S10: MODULESDIR also searches /lib/modules/$uname (lib.common, twice).
+    (
+        "MODULESDIR=/lib/modules/$uname/kernel/net/ipv${g_family}/netfilter:/lib/modules/$uname/kernel/net/netfilter:/lib/modules/$uname/kernel/net/sched:/lib/modules/$uname/extra:/lib/modules/$uname/extra/ipset",
+        "MODULESDIR=/lib/modules/$uname:/lib/modules/$uname/kernel/net/ipv${g_family}/netfilter:/lib/modules/$uname/kernel/net/netfilter:/lib/modules/$uname/kernel/net/sched:/lib/modules/$uname/extra:/lib/modules/$uname/extra/ipset",
+    ),
+];
+
+/// The Perl sides of `GLOBAL_ACCEPTED_COMMANDS` that do not occur in `perl`.
+pub fn global_accepted_unused(perl: &str, env: &Env) -> Vec<String> {
+    let p = normalize(perl, &env.perl_cfg, None, true);
+    GLOBAL_ACCEPTED_COMMANDS
+        .iter()
+        .map(|(from, _)| normalize_ws(from))
+        .filter(|from| !p.iter().flat_map(|f| f.1.iter()).any(|l| l == from))
+        .collect()
+}
+
 /// `compare`, with accepted command differences: each Perl command line equal
 /// (after normalization) to the Perl side of an entry is replaced by the
 /// entry's Rust side before comparing. An entry that matches no Perl line is
@@ -178,6 +201,14 @@ pub fn compare_accepting(perl: &str, rust: &str, env: &Env, accepted: &[Accepted
     let mut p = normalize(perl, &env.perl_cfg, None, true);
     let r = normalize(rust, &env.rust_cfg, Some(env.rust_share_parent), false);
     let mut report = Vec::new();
+    for (from, to) in GLOBAL_ACCEPTED_COMMANDS {
+        let (from, to) = (normalize_ws(from), normalize_ws(to));
+        for line in p.iter_mut().flat_map(|f| f.1.iter_mut()) {
+            if *line == from {
+                *line = to.clone();
+            }
+        }
+    }
     for (from, to) in accepted {
         let (from, to) = (normalize_ws(from), normalize_ws(to));
         let mut used = false;
@@ -275,6 +306,18 @@ mod tests {
         let stale = vec![("no such line".to_string(), "x".to_string())];
         let d = compare_accepting(a, a, &env(), &stale).unwrap();
         assert!(d.contains("matches no Perl command"), "{}", d);
+    }
+
+    #[test]
+    fn global_accepted_commands_apply_everywhere() {
+        let (from, to) = GLOBAL_ACCEPTED_COMMANDS[0];
+        let a = format!("load_kernel_modules()\n{{\n\t{}\n}}\n", from);
+        let b = format!("load_kernel_modules()\n{{\n\t{}\n}}\n", to);
+        assert_eq!(compare(&a, &b, &env()), None);
+        assert!(global_accepted_unused(&a, &env()).is_empty());
+        assert_eq!(global_accepted_unused("foo()\n{\n    true\n}\n", &env()).len(), 1);
+        // the old line on the Rust side is still a difference
+        assert!(compare(&a, &a, &env()).is_some());
     }
 
     #[test]

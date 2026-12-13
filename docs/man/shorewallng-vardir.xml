@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd">
+<refentry>
+  <refentryinfo>
+    <author>
+      <firstname>Tom</firstname>
+
+      <surname>Eastep</surname>
+
+      <contrib>Shorewall</contrib>
+    </author>
+
+    <date>@DATE@</date>
+
+    <productname>shorewallng</productname>
+
+    <productnumber>@VERSION@</productnumber>
+  </refentryinfo>
+
+  <refmeta>
+    <refentrytitle>shorewallng-vardir</refentrytitle>
+
+    <manvolnum>5</manvolnum>
+
+    <refmiscinfo class="manual">Configuration Files</refmiscinfo>
+  </refmeta>
+
+  <refnamediv>
+    <refname>shorewallng-vardir</refname>
+
+    <refpurpose>shorewallng file</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+    <cmdsynopsis>
+      <command>/etc/shorewallng[6]/vardir</command>
+    </cmdsynopsis>
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para>This file does not exist by default. You may create the file if you
+    want to change the directory used by shorewallng to store state information,
+    including compiled firewall scripts. By default, the directory used is
+    <filename>/var/lib/shorewallng/</filename> for IPv4 and /var/lib/shorewallng6/
+    for IPv6 (<filename>/lib/shorewallng</filename> and
+    <filename>/lib/shorewallng6</filename> in a build for OpenWrt).</para>
+
+    <para>The file contains a single variable assignment:</para>
+
+    <para><option>VARDIR=</option><replaceable>directory</replaceable></para>
+
+    <para>where <replaceable>directory</replaceable> is the name of a
+    directory. If you add this file, you should copy the files from
+    <filename>/var/lib/shorewallng</filename> to the new directory before
+    performing a <command>shorewallng restart</command>.</para>
+
+    <para>The file is read by shorewallng itself, not by a shell. Each
+    line is blank, a comment, or <replaceable>NAME</replaceable>=<replaceable>value</replaceable>
+    (optionally preceded by <option>export</option>, with the value
+    optionally quoted); values may refer to $PRODUCT, $CONFDIR, $SHAREDIR,
+    $VARLIB, $VARDIR and to names set on earlier lines, as
+    <replaceable>$NAME</replaceable> or <replaceable>${NAME}</replaceable>.
+    Anything else is an error that names the file and line. The VARDIR set
+    here takes precedence over VARLIB or VARDIR in a file given with the
+    <option>--rc</option> option of <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>.
+    The commands that need the directory create it if it is
+    missing.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>Example</title>
+
+    <para>VARDIR=/tmp/state/shorewallng</para>
+  </refsect1>
+
+  <refsect1>
+    <title>FILES</title>
+
+    <para>/etc/shorewallng/vardir</para>
+
+    <para>/etc/shorewallng6/vardir</para>
+  </refsect1>
+
+  <refsect1>
+    <title>See ALSO</title>
+
+    <para>shorewallng(8)</para>
+  </refsect1>
+</refentry>

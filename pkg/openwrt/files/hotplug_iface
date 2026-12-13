@@ -1,0 +1,23 @@
+#!/bin/sh
+# shorewallng IPv4 hotplug (installed as /etc/hotplug.d/iface/05-shorewallng).
+# Adapted from the OpenWrt feed's shorewall/files/hotplug_iface: the feed ran
+# /etc/shorewall/state/firewall, a path that does not exist; this runs the CLI.
+# Uses busybox ash substring expansion, as the feed does.
+
+DEVICE=${DEVICE:-$(/sbin/uci -p /var/state get network."$INTERFACE".ifname)}
+
+case "$ACTION" in
+    ifup)
+        if [ "$INTERFACE" = "lan" ]; then
+            /usr/sbin/shorewallng start
+        elif [ "${INTERFACE:0:3}" = "wan" ] &&
+             [ "${INTERFACE:$((${#INTERFACE}-2)):2}" != "_6" ]; then
+            /usr/sbin/shorewallng enable "$DEVICE"
+        fi
+        ;;
+    ifdown)
+        if [ "${INTERFACE:0:3}" = "wan" ]; then
+            /usr/sbin/shorewallng disable "$DEVICE"
+        fi
+        ;;
+esac

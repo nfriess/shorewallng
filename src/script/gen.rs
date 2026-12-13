@@ -177,8 +177,8 @@ fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
     let mut set: Vec<String> = Vec::new();
     let mut reset: Vec<String> = Vec::new();
     let mut first = true;
-    while have_file {
-        let Some(item) = ctx.read(opt::NORMAL_READ)? else { break };
+    // the loop ends when the file (if any) is exhausted
+    while let Some(item) = if have_file { ctx.read(opt::NORMAL_READ)? } else { None } {
         let crate::config::reader::Item::Line(l) = item else { continue };
         let sp = crate::config::columns::split_line(&l.text, &format!("{}file ", file_opt), &["address", "interface", "external", "haveroute", "persistent"], &Default::default()).map_err(|e| e.locate(ctx.location.as_ref()))?;
         let c = sp.columns;
@@ -430,16 +430,15 @@ fn propagateconfig(ctx: &Ctx, w: &mut Writer) {
 fn set_chain_variables(ctx: &Ctx, w: &mut Writer) -> Result<()> {
     if ctx.family == Family::Ipv4 {
         let iptables = ctx.conf.str("IPTABLES").to_string();
-        let checkname;
-        if !iptables.is_empty() {
+        let checkname = if !iptables.is_empty() {
             w.emit(&format!("IPTABLES=\"{}\"", iptables));
             w.emit("[ -x \"$IPTABLES\" ] || startup_error \"IPTABLES=$IPTABLES does not exist or is not executable\"");
-            checkname = !iptables.contains('/');
+            !iptables.contains('/')
         } else {
             w.emit("[ -z \"$IPTABLES\" ] && IPTABLES=$(mywhich iptables) # /sbin/shorewall exports IPTABLES");
             w.emit("[ -n \"$IPTABLES\" -a -x \"$IPTABLES\" ] || startup_error \"Can't find iptables executable\"");
-            checkname = true;
-        }
+            true
+        };
         if checkname {
             w.emit_all(&["", "case $IPTABLES in", "    */*)", "        ;;", "    *)", "        IPTABLES=./$IPTABLES", "        ;;", "esac", "", "IP6TABLES=${IPTABLES%/*}/ip6tables"]);
         } else {

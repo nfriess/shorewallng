@@ -25,7 +25,6 @@ pub struct Params {
 enum Native {
     Ok(IndexMap<String, String>),
     NeedsShell(String),
-    Error(Error),
 }
 
 fn is_name(s: &str) -> bool {
@@ -208,7 +207,6 @@ fn run_shell(file: &str, base: &IndexMap<String, String>, exports: &IndexMap<Str
 pub fn get_params(text: &str, file: &str, base: &IndexMap<String, String>, exports: &IndexMap<String, String>, conf: &Conf, sys: &dyn System) -> Result<Params> {
     let (vars, used_shell) = match parse_native(text, file, base) {
         Native::Ok(v) => (v, false),
-        Native::Error(e) => return Err(e),
         Native::NeedsShell(_why) => (run_shell(file, base, exports, sys)?, true),
     };
     let mut out = IndexMap::new();

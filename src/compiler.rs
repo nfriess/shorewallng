@@ -22,26 +22,7 @@ fn find_capabilities_file(ctx: &Ctx, paths: &shorewallrc::Paths) -> Option<std::
 // Perl: Compiler.pm::compiler (get_configuration)
 pub fn load_configuration(ctx: &mut Ctx) -> Result<()> {
     let family = ctx.family;
-    let mut paths = match &ctx.opts.rc {
-        Some(rc) => {
-            let text = std::fs::read_to_string(rc).map_err(|e| Error::io(rc.display().to_string(), e))?;
-            shorewallrc::Paths::from_rc(family, &text, &rc.display().to_string())?
-        }
-        None => shorewallrc::Paths::defaults(family),
-    };
-    if let Some(p) = &ctx.opts.share_parent {
-        paths.sharedir_parent = p.clone();
-    }
-    if let Some(d) = &ctx.opts.share_dir {
-        paths.share_override = Some(d.clone());
-    } else if ctx.opts.rc.is_none() && ctx.opts.share_parent.is_none() && !paths.sharedir().is_dir() {
-        // Running from a source tree (target/<profile>/shorewallng): use the repository's share/.
-        if let Some(root) = std::env::current_exe().ok().and_then(|e| e.parent()?.parent()?.parent().map(|p| p.to_path_buf())) {
-            if root.join("share/actions.std").is_file() {
-                paths.share_override = Some(root.join("share"));
-            }
-        }
-    }
+    let paths = shorewallrc::resolve_paths(family, ctx.opts.rc.as_deref(), ctx.opts.share_parent.as_deref(), ctx.opts.share_dir.as_deref())?;
     let cap_file = match &ctx.opts.capabilities {
         Some(f) => Some(f.clone()),
         None => find_capabilities_file(ctx, &paths),
@@ -385,6 +366,18 @@ mod tests {
             let expect: Vec<String> = expect.iter().map(|l| l.replace("ipv?", fam).replace(":ALL", &format!(":{}", all))).collect();
             assert_eq!(r, expect, "{}", name);
             assert!(c.diag.warnings.is_empty(), "{}: {:?}", name, c.diag.warnings);
+        }
+    }
+
+    /// The `compile` and `initdone` user exits were Perl run by the compiler:
+    /// a file with entries is an error, one with only comments is not.
+    #[test]
+    fn perl_user_exits_are_dropped() {
+        for f in ["compile", "initdone"] {
+            let e = case_error("v4-one-interface", &[(f, "# comment\nprint \"hi\\n\";\n")]);
+            assert!(e.contains(&format!("the {} user exit", f)) && e.contains("embedded Perl is no longer supported"), "{}", e);
+            let (mut c, _d) = case_ctx_with("v4-one-interface", &[(f, "#\n# only comments\n\n")]);
+            compile_to_preview(&mut c).unwrap();
         }
     }
 }

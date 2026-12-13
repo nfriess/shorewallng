@@ -521,6 +521,7 @@ impl Ctx {
     }
 
     // Perl: Misc.pm::add_output_jumps
+    #[allow(clippy::too_many_arguments, reason = "mirrors the Perl function's argument list")]
     fn add_output_jumps(&mut self, st: &mut MatrixState, zone: &str, interface: &str, h: &HostGroup, net: &str, isport: bool, bridge: &str) -> Result<()> {
         let fw = self.zones.firewall_zone().to_string();
         let chain1 = self.rules_target(&fw, zone)?;
@@ -624,6 +625,7 @@ impl Ctx {
     }
 
     // Perl: Misc.pm::add_input_jumps
+    #[allow(clippy::too_many_arguments, reason = "mirrors the Perl function's argument list")]
     fn add_input_jumps(&mut self, st: &mut MatrixState, zone: &str, interface: &str, h: &HostGroup, net: &str, isport: bool, bridge: &str) -> Result<()> {
         let fw = self.zones.firewall_zone().to_string();
         let chain2 = self.rules_target(zone, &fw)?;

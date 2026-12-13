@@ -33,7 +33,7 @@ impl Ctx {
     /// `all_real_interfaces`
     // Perl: Zones.pm::all_real_interfaces
     pub fn real_interfaces(&self) -> Vec<String> {
-        self.zones.order_if.iter().filter(|n| n.as_str() != "%vserver%" && self.zones.interfaces[*n].opt("unmanaged") == 0).cloned().collect()
+        self.zones.all_real_interfaces()
     }
 
     /// Perl: Zones.pm::find_hosts_by_option
@@ -230,8 +230,7 @@ impl Ctx {
         let tag = self.conf.str("SFILTER_LOG_TAG").to_string();
         let audit = policy_raw.starts_with("A_");
         let policy = policy_raw.trim_start_matches("A_").to_string();
-        let target: String;
-        if !level.is_empty() || audit {
+        let target: String = if !level.is_empty() || audit {
             let c = self.chains.new_standard_chain("sfilter")?;
             self.chains.log_irule_limit(&level, c, "sfilter", &policy, &[], &tag, false, vec![])?;
             if audit {
@@ -239,14 +238,15 @@ impl Ctx {
                 self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
             }
             self.chains.add_ijump(c, Jump::G, if policy == "REJECT" { "reject" } else { policy.as_str() }, vec![])?;
-            target = "sfilter".into();
+            "sfilter".into()
+        } else if policy == "REJECT" {
+            "reject".into()
         } else {
-            target = if policy == "REJECT" { "reject".into() } else { policy.clone() };
-        }
+            policy.clone()
+        };
         let have_ipsec = self.zones.have_ipsec;
         let ipsec_in: Vec<Match> = if have_ipsec { vec![Match::new("policy", "--pol none --dir in")] } else { Vec::new() };
-        let target1: String;
-        if have_ipsec {
+        let target1: String = if have_ipsec {
             // sfilter1 is used in the FORWARD chain where traffic entering the interface may
             // leave it encrypted ('--dir out' cannot be used in the input chain)
             let c = self.chains.new_standard_chain("sfilter1")?;
@@ -257,10 +257,10 @@ impl Ctx {
                 self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
             }
             self.chains.add_ijump(c, Jump::G, if policy == "REJECT" { "reject" } else { policy.as_str() }, vec![])?;
-            target1 = "sfilter1".into();
+            "sfilter1".into()
         } else {
-            target1 = target.clone();
-        }
+            target.clone()
+        };
         let j1 = if have_ipsec { Jump::J } else { Jump::G };
 
         for interface in self.real_interfaces() {
@@ -420,8 +420,7 @@ impl Ctx {
             let tag = self.conf.globals.rpfilter_log_tag.clone();
             let audit = policy_raw.starts_with("A_");
             let policy = policy_raw.trim_start_matches("A_").to_string();
-            let target: String;
-            if !level.is_empty() || audit {
+            let target: String = if !level.is_empty() || audit {
                 let c = self.chains.ensure_mangle_chain("rplog")?;
                 self.chains.log_irule_limit(&level, c, "rplog", &policy, &[], &tag, false, vec![])?;
                 if audit {
@@ -429,10 +428,12 @@ impl Ctx {
                     self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
                 }
                 self.chains.add_ijump(c, Jump::G, if policy == "REJECT" { "reject" } else { policy.as_str() }, vec![])?;
-                target = "rplog".into();
+                "rplog".into()
+            } else if policy == "REJECT" {
+                "reject".into()
             } else {
-                target = if policy == "REJECT" { "reject".into() } else { policy.clone() };
-            }
+                policy.clone()
+            };
             let rp = self.chains.ensure_mangle_chain("rpfilter")?;
             if family == Family::Ipv4 {
                 for i in &list {
@@ -783,6 +784,18 @@ impl Ctx {
                 return Err(Error::config(
                     ErrorKind::Dropped,
                     format!("the {} file ({}) is no longer supported; convert it to a {} file with Shorewall 5.2 ('shorewall update') (see the list of dropped features in README.md)", f, p.display(), new),
+                    None,
+                ));
+            }
+        }
+        // Perl: Compiler.pm::compiler and Misc.pm::add_common_rules (run_user_exit):
+        // these two user exits are Perl code run inside the compiler
+        for f in ["compile", "initdone"] {
+            if self.file_has_entries(f) {
+                let p = self.config_path.find_file(f);
+                return Err(Error::config(
+                    ErrorKind::Dropped,
+                    format!("the {} user exit ({}) is Perl code run by the compiler; embedded Perl is no longer supported (see the list of dropped features in README.md)", f, p.display()),
                     None,
                 ));
             }

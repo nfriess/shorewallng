@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+# On purge, remove the compiled firewall and state (VARDIR) and the
+# start-up log, which the firewall creates at run time.
+if [ "$1" = "purge" ]; then
+    rm -rf /var/lib/shorewallng
+    rm -f /var/log/shorewallng-init.log /var/log/shorewallng-init.log.*
+fi
+
+#DEBHELPER#
+
+exit 0

@@ -347,7 +347,7 @@ impl Ctx {
         let mut loadval = 0f64;
         if options != "-" {
             for option in split_list(&options, "option").map_err(|e| e.locate(self.location.as_ref()))? {
-                let none_err = |ctx: &Ctx, o: &str| ctx.prov_err(format!("'{}' may not be spacified when GATEWAY is 'none'", o));
+                let none_err = |ctx: &Ctx, o: &str| ctx.prov_err(format!("'{}' may not be specified when GATEWAY is 'none'", o));
                 if option == "track" {
                     self.require_mangle_cap("MANGLE_ENABLED", "The 'track' option", true)?;
                     track = true;

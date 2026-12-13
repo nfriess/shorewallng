@@ -113,6 +113,10 @@ fn check_script(case: &str, toml: &std::collections::HashMap<String, String>) ->
     let sp = share_parent();
     let sp = sp.display().to_string();
     let env = script_cmp::Env { perl_cfg: format!("/PERLREF/cfg-{}/", case), rust_cfg: cfg, rust_share_parent: &sp };
+    let unused = script_cmp::global_accepted_unused(&perl, &env);
+    if !unused.is_empty() {
+        return Err(format!("global accepted command differences not found in the Perl script: {:?}", unused));
+    }
     let accepted_cmds = accepted_commands_of(&cases_dir().join(case));
     if let Some(d) = script_cmp::compare_accepting(&perl, &rust, &env, &accepted_cmds) {
         return Err(format!("script commands differ from Perl\n{}", d));

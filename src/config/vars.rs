@@ -104,10 +104,6 @@ pub struct ExpandEnv<'a> {
     pub caps: &'a Capabilities,
 }
 
-fn is_ident_start(c: u8) -> bool {
-    c.is_ascii_alphabetic() || c == b'_'
-}
-
 fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
@@ -310,9 +306,9 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
                 "''".to_string()
             }
         } else if inner == "IPV4" {
-            (env.family == Family::Ipv4).then_some("1").unwrap_or("0").to_string()
+            if env.family == Family::Ipv4 { "1" } else { "0" }.to_string()
         } else if inner == "IPV6" {
-            (env.family == Family::Ipv6).then_some("1").unwrap_or("0").to_string()
+            if env.family == Family::Ipv6 { "1" } else { "0" }.to_string()
         } else {
             return Err(err(ErrorKind::Undefined, format!("unknown capability ({})", inner), loc));
         };
@@ -340,7 +336,7 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
 fn find_cap(text: &str) -> Option<(usize, usize)> {
     let b = text.as_bytes();
     let mut i = 0;
-    while i + 2 < b.len() + 0 {
+    while i + 2 < b.len() {
         if b[i] == b'_' && b[i + 1] == b'_' {
             let mut j = i + 2;
             let brace = j < b.len() && b[j] == b'{';

@@ -1,0 +1,17 @@
+/target
+
+# OpenWrt build state (package built with USE_SOURCE_DIR pointing here)
+/.source_dir
+/.prepared*
+/.configured*
+/.built*
+/.pkgdir/
+/.quilt_*
+/.dep_files
+/.autoremove
+/ipkg-install/
+/ipkg-*/
+/apk-*/
+
+# Private real-world configuration and its Perl references (tests/largetest.rs)
+/largetest/

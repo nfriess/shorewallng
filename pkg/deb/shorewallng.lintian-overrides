@@ -1,0 +1,8 @@
+# The configuration may hold secrets (params, providers) and describes the
+# firewall: root-only, as Shorewall's installer makes it (0700/0600).
+non-standard-dir-perm 0700 != 0755 [etc/shorewallng/]
+non-standard-file-perm 0600 != 0644 [etc/shorewallng/*]
+# action.RST is the RST (TCP reset) action, not documentation.
+package-contains-documentation-outside-usr-share-doc [usr/share/shorewallng/Actions/action.RST]
+# The flagged word is the "ip rule" keyword for the incoming interface.
+typo-in-manual-page iif if [usr/share/man/man5/shorewallng-rtrules.5.gz:*]

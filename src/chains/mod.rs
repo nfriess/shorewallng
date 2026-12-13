@@ -640,7 +640,7 @@ impl Chains {
             let mut m = vec![Match::o(bridge)];
             m.extend(established);
             self.add_ijump(fwd, Jump::J, "ACCEPT", m)?;
-            self.add_ijump(fwd, Jump::J, "ACCEPT", vec![Match::i(bridge), Match::o(&format!("! {}", bridge))])?;
+            self.add_ijump(fwd, Jump::J, "ACCEPT", vec![Match::i(bridge), Match::o(format!("! {}", bridge))])?;
             if bridge_routeback {
                 self.add_ijump(fwd, Jump::J, "ACCEPT", vec![Match::i(bridge), Match::o(bridge)])?;
             }
@@ -1092,7 +1092,7 @@ mod tests {
         c.optimize_level0();
         assert!(!c.get(a).referenced);
         assert!(!c.get(b).referenced);
-        assert!(c.get(c.find(Table::Filter, "reject").unwrap()).referenced == false);
+        assert!(!c.get(c.find(Table::Filter, "reject").unwrap()).referenced);
         assert!(c.get(c.find(Table::Filter, "INPUT").unwrap()).referenced);
     }
 

@@ -536,8 +536,7 @@ impl Conf {
             return Ok(olevel);
         }
         // LOGMARK
-        let sublevel;
-        if !qualifier.is_empty() {
+        let sublevel = if !qualifier.is_empty() {
             if qualifier.starts_with(" --") {
                 return Ok(rawlevel.to_string());
             }
@@ -546,17 +545,17 @@ impl Conf {
                 .and_then(|q| q.strip_suffix(')'))
                 .filter(|q| !q.is_empty())
                 .ok_or_else(|| level_error(rawlevel))?;
-            sublevel = if is_digit_level(inner) {
+            if is_digit_level(inner) {
                 inner.to_string()
             } else {
                 match valid_level(inner) {
                     Some(v) if is_digit_level(v) => v.to_string(),
                     _ => return Err(level_error(rawlevel)),
                 }
-            };
+            }
         } else {
-            sublevel = "6".to_string();
-        }
+            "6".to_string()
+        };
         Ok(format!("LOGMARK --log-level {}", sublevel))
     }
 
@@ -1550,7 +1549,6 @@ fn parse_loglimit(rate: &str, caps: &Capabilities) -> Result<String> {
         caps.require("HASHLIMIT_MATCH", "Per-ip log rate limiting", false, None)?;
         let mut limit = String::from("-m hashlimit ");
         let rest = &rate[2..];
-        let units;
         let (r, burst) = match rest.split_once(':') {
             Some((r, b)) => (r, Some(b)),
             None => (rest, None),
@@ -1560,7 +1558,7 @@ fn parse_loglimit(rate: &str, caps: &Capabilities) -> Result<String> {
         if !nonzero(n) {
             return Err(invalid_rate(&rate_s));
         }
-        units = u;
+        let units = u;
         match burst {
             Some(b) => {
                 if !b.bytes().all(|c| c.is_ascii_digit()) || b.is_empty() {

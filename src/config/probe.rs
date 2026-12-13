@@ -56,6 +56,13 @@ impl Prober<'_> {
         }
     }
 
+    /// Perl: `system( "..." ) == 0`, for the probes that pipe a tool's
+    /// help text into grep (wrapping these in qt's `< /dev/null` would give
+    /// grep the empty input instead of the pipe).
+    fn system(&self, cmd: &str) -> bool {
+        matches!(self.e.sys.run_sh(cmd, &[]), Ok(o) if o.status == 0)
+    }
+
     /// Perl: qt
     fn qt(&self, cmd: &str) -> bool {
         matches!(self.e.sys.run_sh(&format!("{} > /dev/null 2>&1 < /dev/null", cmd), &[]), Ok(o) if o.status == 0)
@@ -274,11 +281,11 @@ impl Prober<'_> {
             "NFLOG_TARGET" => self.a("-j NFLOG"),
             "NFLOG_SIZE" => self.have("NFLOG_TARGET") && self.a("-j NFLOG --nflog-size 64"),
             "LOGMARK_TARGET" => self.a("-j LOGMARK"),
-            "FLOW_FILTER" => !tc.is_empty() && self.qt(&format!("{} filter add flow help 2>&1 | grep -q ^Usage", tc)),
-            "BASIC_FILTER" => !tc.is_empty() && self.qt(&format!("{} filter add basic help 2>&1 | grep -q ^Usage", tc)),
-            "CONNMARK_ACTION" => !tc.is_empty() && self.qt(&format!("{} action add connmark help 2>&1 | grep -q ^Usage", tc)),
-            "BASIC_EMATCH" => !tc.is_empty() && self.have("BASIC_FILTER") && self.qt(&format!("{} filter add basic help 2>&1 | grep -E -q match", tc)),
-            "FWMARK_RT_MASK" => !ip.is_empty() && self.qt(&format!("{} rule add help 2>&1 | grep -q /MASK", ip)),
+            "FLOW_FILTER" => !tc.is_empty() && self.system(&format!("{} filter add flow help 2>&1 | grep -q ^Usage", tc)),
+            "BASIC_FILTER" => !tc.is_empty() && self.system(&format!("{} filter add basic help 2>&1 | grep -q ^Usage", tc)),
+            "CONNMARK_ACTION" => !tc.is_empty() && self.system(&format!("{} action add connmark help 2>&1 | grep -q ^Usage", tc)),
+            "BASIC_EMATCH" => !tc.is_empty() && self.have("BASIC_FILTER") && self.system(&format!("{} filter add basic help 2>&1 | grep -E -q match", tc)),
+            "FWMARK_RT_MASK" => !ip.is_empty() && self.system(&format!("{} rule add help 2>&1 | grep -q /MASK", ip)),
             "MARK_ANYWHERE" => self.a("-j MARK --set-mark 5"),
             "HEADER_MATCH" => self.a("-m ipv6header --header 255 -j ACCEPT"),
             "ACCOUNT_TARGET" => self.a(&format!("-j ACCOUNT --addr {} --tname {}", if v4 { "192.168.1.0/29" } else { "1::/122" }, silly)),
@@ -423,5 +430,26 @@ mod tests {
         assert!(c.have("NAT_ENABLED").unwrap());
         assert!(!c.have("XMULTIPORT").unwrap());
         assert_eq!(c.value("KERNELVERSION"), Some("612112"));
+    }
+
+    #[test]
+    fn tool_help_probes_pipe_into_grep() {
+        // Perl runs these with system(), not qt: a `< /dev/null` after the
+        // pipeline would be grep's input and the probe would always fail
+        let mut sys = FakeSystem::new();
+        let pid = std::process::id();
+        let ok = CmdOutput { status: 0, stdout: String::new(), stderr: String::new() };
+        for cmd in [format!("iptables -N fooX{}", pid), format!("iptables -A fooX{} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", pid)] {
+            sys.shell.insert(format!("{} > /dev/null 2>&1 < /dev/null", cmd), ok.clone());
+        }
+        for cmd in ["/sbin/tc filter add flow help 2>&1 | grep -q ^Usage", "/sbin/tc filter add basic help 2>&1 | grep -q ^Usage", "/sbin/ip rule add help 2>&1 | grep -q /MASK"] {
+            sys.shell.insert(cmd.to_string(), ok.clone());
+        }
+        let e = ProbeEnv { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: "/sbin/tc".into(), ip: "/sbin/ip".into(), arptables: String::new(), sys: &sys };
+        let c = determine_capabilities(&e).unwrap();
+        assert!(c.have("FLOW_FILTER").unwrap());
+        assert!(c.have("BASIC_FILTER").unwrap());
+        assert!(c.have("FWMARK_RT_MASK").unwrap());
+        assert!(!c.have("CONNMARK_ACTION").unwrap());
     }
 }

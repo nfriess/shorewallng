@@ -77,6 +77,22 @@ pub trait System {
     fn exists(&self, path: &Path) -> bool;
     /// Value of an environment variable.
     fn env(&self, name: &str) -> Option<String>;
+    /// Read a file (lossy UTF-8).
+    fn read_file(&self, path: &Path) -> io::Result<String>;
+    /// The names in a directory, sorted bytewise.
+    fn list_dir(&self, path: &Path) -> io::Result<Vec<String>>;
+    /// Write a file (the reporting commands write to /proc/net/xt_recent).
+    fn write_file(&self, path: &Path, data: &str) -> io::Result<()>;
+    /// Run a program with `input` on its standard input (a filter).
+    fn run_input(&self, program: &str, args: &[&str], input: &str) -> io::Result<CmdOutput>;
+    /// Run a program and hand each line of its standard output to `f`
+    /// until `f` returns false (the program is then killed). The standard
+    /// error goes to ours. Returns the exit status.
+    fn run_lines(&self, program: &str, args: &[&str], f: &mut dyn FnMut(&str) -> bool) -> io::Result<i32>;
+    /// Locate an executable in the given PATH string (lib.common mywhich).
+    fn which_in_path(&self, name: &str, path: &str) -> Option<PathBuf>;
+    /// Is standard output a terminal (`[ -t 1 ]`)?
+    fn stdout_is_terminal(&self) -> bool;
 }
 
 /// The real system.
@@ -207,6 +223,78 @@ impl System for RealSystem {
     fn env(&self, name: &str) -> Option<String> {
         std::env::var(name).ok()
     }
+
+    fn read_file(&self, path: &Path) -> io::Result<String> {
+        std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    fn list_dir(&self, path: &Path) -> io::Result<Vec<String>> {
+        let mut v: Vec<String> = std::fs::read_dir(path)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        Ok(v)
+    }
+
+    fn write_file(&self, path: &Path, data: &str) -> io::Result<()> {
+        std::fs::write(path, data)
+    }
+
+    fn run_input(&self, program: &str, args: &[&str], input: &str) -> io::Result<CmdOutput> {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let mut stdin = child.stdin.take();
+        let data = input.as_bytes().to_vec();
+        // write from another thread so a filter that writes before it has
+        // read everything cannot deadlock
+        let writer = std::thread::spawn(move || {
+            if let Some(s) = stdin.as_mut() {
+                let _ = s.write_all(&data);
+            }
+        });
+        let out = child.wait_with_output()?;
+        let _ = writer.join();
+        Ok(CmdOutput {
+            status: out.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    fn run_lines(&self, program: &str, args: &[&str], f: &mut dyn FnMut(&str) -> bool) -> io::Result<i32> {
+        use std::io::BufRead;
+        use std::process::Stdio;
+        let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
+        let mut stopped = false;
+        if let Some(out) = child.stdout.take() {
+            let mut r = std::io::BufReader::new(out);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                if r.read_until(b'\n', &mut buf)? == 0 {
+                    break;
+                }
+                let line = String::from_utf8_lossy(&buf);
+                if !f(line.strip_suffix('\n').unwrap_or(&line)) {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+        if stopped {
+            let _ = child.kill();
+        }
+        let st = child.wait()?;
+        Ok(st.code().unwrap_or(if stopped { 0 } else { -1 }))
+    }
+
+    fn which_in_path(&self, name: &str, path: &str) -> Option<PathBuf> {
+        which_in(name, std::env::split_paths(path))
+    }
+
+    fn stdout_is_terminal(&self) -> bool {
+        // SAFETY: isatty only inspects the descriptor.
+        unsafe { libc::isatty(1) == 1 }
+    }
 }
 
 fn cstr_field(field: &[libc::c_char]) -> String {
@@ -246,6 +334,10 @@ pub struct FakeSystem {
     pub time: i64,
     pub files: Vec<PathBuf>,
     pub environment: HashMap<String, String>,
+    /// File contents for `read_file`/`list_dir` (no real file is read).
+    pub contents: HashMap<PathBuf, String>,
+    /// What `stdout_is_terminal` answers.
+    pub tty: bool,
     /// Every command that was run, in order.
     pub log: std::cell::RefCell<Vec<String>>,
 }
@@ -312,11 +404,53 @@ impl System for FakeSystem {
     }
 
     fn exists(&self, path: &Path) -> bool {
-        self.files.iter().any(|f| f == path)
+        self.files.iter().any(|f| f == path) || self.contents.contains_key(path)
     }
 
     fn env(&self, name: &str) -> Option<String> {
         self.environment.get(name).cloned()
+    }
+
+    fn read_file(&self, path: &Path) -> io::Result<String> {
+        self.contents.get(path).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("fake: no file {}", path.display())))
+    }
+
+    fn list_dir(&self, path: &Path) -> io::Result<Vec<String>> {
+        let mut v: Vec<String> = self.contents.keys().filter(|k| k.parent() == Some(path)).filter_map(|k| k.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+        if v.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("fake: no directory {}", path.display())));
+        }
+        v.sort();
+        Ok(v)
+    }
+
+    fn write_file(&self, path: &Path, data: &str) -> io::Result<()> {
+        self.log.borrow_mut().push(format!("write {} {}", path.display(), data));
+        Ok(())
+    }
+
+    fn run_input(&self, program: &str, args: &[&str], input: &str) -> io::Result<CmdOutput> {
+        let key = std::iter::once(program).chain(args.iter().copied()).collect::<Vec<_>>().join(" ");
+        self.log.borrow_mut().push(format!("{} <<{}", key, input.len()));
+        self.commands.get(&key).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("fake: no command {}", key)))
+    }
+
+    fn run_lines(&self, program: &str, args: &[&str], f: &mut dyn FnMut(&str) -> bool) -> io::Result<i32> {
+        let out = self.run(program, args)?;
+        for l in out.stdout.lines() {
+            if !f(l) {
+                break;
+            }
+        }
+        Ok(out.status)
+    }
+
+    fn which_in_path(&self, name: &str, _path: &str) -> Option<PathBuf> {
+        self.which(name)
+    }
+
+    fn stdout_is_terminal(&self) -> bool {
+        self.tty
     }
 }
 

@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd">
+<refentry>
+  <refentryinfo>
+    <author>
+      <firstname>Tom</firstname>
+
+      <surname>Eastep</surname>
+
+      <contrib>Shorewall</contrib>
+    </author>
+
+    <date>@DATE@</date>
+
+    <productname>shorewallng</productname>
+
+    <productnumber>@VERSION@</productnumber>
+  </refentryinfo>
+
+  <refmeta>
+    <refentrytitle>shorewallng-ecn</refentrytitle>
+
+    <manvolnum>5</manvolnum>
+
+    <refmiscinfo class="manual">Configuration Files</refmiscinfo>
+  </refmeta>
+
+  <refnamediv>
+    <refname>shorewallng-ecn</refname>
+
+    <refpurpose>shorewallng ECN file</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+    <cmdsynopsis>
+      <command>/etc/shorewallng/ecn</command>
+    </cmdsynopsis>
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para>IPv4 only.</para>
+
+    <para>Use this file to list the destinations for which you want to disable
+    ECN (Explicit Congestion Notification). Use of this file is deprecated in
+    favor of ECN rules in <citerefentry><refentrytitle>shorewallng-mangle</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+
+    <para>The columns in the file are as follows.</para>
+
+    <variablelist>
+      <varlistentry>
+        <term><emphasis role="bold">INTERFACE</emphasis> -
+        <emphasis>interface</emphasis></term>
+
+        <listitem>
+          <para>Interface through which host(s) communicate with the
+          firewall</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">HOST(S)</emphasis> (Optional) - [<emphasis
+        role="bold">-</emphasis>|<emphasis>address-or-address-range</emphasis>[<emphasis
+        role="bold">,</emphasis><emphasis>address-or-address-range</emphasis>]...]</term>
+
+        <listitem>
+          <para>Comma-separated list of host and/or network addresses. If left
+          empty or supplied as "-", 0.0.0.0/0 is assumed. If your kernel and
+          iptables include iprange match support then IP address ranges are
+          also permitted.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1>
+    <title>FILES</title>
+
+    <para>/etc/shorewallng/ecn</para>
+  </refsect1>
+
+  <refsect1>
+    <title>See ALSO</title>
+
+    <para>shorewallng(8)</para>
+  </refsect1>
+</refentry>

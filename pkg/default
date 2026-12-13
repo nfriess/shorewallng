@@ -1,0 +1,41 @@
+#
+# Options for the shorewallng firewall service, read by the systemd unit
+# (EnvironmentFile) and by the SysV init script. Installed as
+# /etc/default/shorewallng (IPv4) and /etc/default/shorewallng6 (IPv6).
+#
+# The service does not start the firewall until STARTUP_ENABLED=Yes is set
+# in shorewallng.conf (shorewallng6.conf). See shorewallng(8).
+#
+# Values are split on white space; do not use quotes inside them.
+#
+
+#
+# Global options, placed before the command on every start, restart,
+# reload, stop and status (for example "-v0" or "-t")
+#
+OPTIONS=""
+
+#
+# Start options (for example "-p" to purge the conntrack table)
+#
+STARTOPTIONS=""
+
+#
+# Restart options (SysV init script 'restart' only; systemd restarts by
+# stopping and starting)
+#
+RESTARTOPTIONS=""
+
+#
+# Reload options
+#
+RELOADOPTIONS=""
+
+#
+# Stop options. Kept for compatibility with Shorewall's default file:
+# 'stop' takes no command options (as in Shorewall 5.2), so this is not
+# used. Put global options in OPTIONS.
+#
+STOPOPTIONS=""
+
+# EOF

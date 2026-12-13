@@ -1,0 +1,4 @@
+etc/shorewallng6
+etc/default/shorewallng6
+etc/init.d/shorewallng6
+usr/lib/systemd/system/shorewallng6.service

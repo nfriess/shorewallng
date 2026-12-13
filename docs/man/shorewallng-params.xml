@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd">
+<refentry>
+  <refentryinfo>
+    <author>
+      <firstname>Tom</firstname>
+
+      <surname>Eastep</surname>
+
+      <contrib>Shorewall</contrib>
+    </author>
+
+    <date>@DATE@</date>
+
+    <productname>shorewallng</productname>
+
+    <productnumber>@VERSION@</productnumber>
+  </refentryinfo>
+
+  <refmeta>
+    <refentrytitle>shorewallng-params</refentrytitle>
+
+    <manvolnum>5</manvolnum>
+
+    <refmiscinfo class="manual">Configuration Files</refmiscinfo>
+  </refmeta>
+
+  <refnamediv>
+    <refname>shorewallng-params</refname>
+
+    <refpurpose>shorewallng parameters file</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+    <cmdsynopsis>
+      <command>/etc/shorewallng[6]/params</command>
+    </cmdsynopsis>
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para>Assign any shell variables that you need in this file. A file that contains only simple
+    assignments is read directly by the compiler; any other file is
+    processed by <filename>/bin/sh</filename>, so the full range of shell
+    capabilities may be used.</para>
+
+    <para>It is suggested that variable names begin with an upper case letter
+    to distinguish them from variables used internally within the shorewallng
+    programs</para>
+
+    <para>The following variable names are reserved and may not be set in this file:</para>
+
+    <simplelist>
+      <member><emphasis role="bold">Any option from <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry></emphasis></member>
+
+      <member><emphasis role="bold">COMMAND</emphasis></member>
+
+      <member><emphasis role="bold">CONFDIR</emphasis></member>
+
+      <member><emphasis role="bold">SHAREDIR</emphasis></member>
+
+      <member><emphasis role="bold">Any name beginning with SHOREWALL_ or
+      SW_</emphasis></member>
+
+      <member><emphasis role="bold">VARDIR</emphasis></member>
+
+    </simplelist>
+
+    <para>Example params file:</para>
+
+    <programlisting>NET_IF=eth0
+NET_BCAST=130.252.100.255
+NET_OPTIONS=routefilter</programlisting>
+
+    <para>Example <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+    file.</para>
+
+    <programlisting>ZONE    INTERFACE       BROADCAST       OPTIONS
+net     $NET_IF         $NET_BCAST      $NET_OPTIONS</programlisting>
+
+    <para>This is the same as if the interfaces file had contained:</para>
+
+    <programlisting>ZONE    INTERFACE       BROADCAST       OPTIONS
+net     eth0            130.252.100.255 routefilter</programlisting>
+  </refsect1>
+
+  <refsect1>
+    <title>FILES</title>
+
+    <para>/etc/shorewallng/params</para>
+
+    <para>/etc/shorewallng6/params</para>
+  </refsect1>
+
+  <refsect1>
+    <title>See ALSO</title>
+
+    <para><ulink url="https://shorewall.org/configuration_file_basics.htm#Variables">https://shorewall.org/configuration_file_basics.htm#Variables</ulink></para>
+
+    <para>shorewallng(8)</para>
+  </refsect1>
+</refentry>

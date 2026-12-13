@@ -1,0 +1,53 @@
+#!/usr/bin/make -f
+#
+# shorewallng: built with Ubuntu's versioned Rust toolchain from crates
+# vendored into vendor/ by 'make deb' (see .cargo/config.toml), offline.
+# Everything is built and installed through the upstream Makefile.
+
+CARGO ?= cargo-1.91
+# Keep cargo away from the builder's ~/.cargo.
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+
+MAKE_ARGS = CARGO=$(CARGO) CARGOFLAGS="--locked --offline"
+INSTALL_ARGS = PREFIX=/usr SBINDIR=/usr/sbin CONFDIR=/etc \
+	SHAREDIR=/usr/share/shorewallng MANDIR=/usr/share/man \
+	SERVICEDIR=/usr/lib/systemd/system INITDIR=/etc/init.d \
+	SYSCONFDIR=/etc/default LOGROTATEDIR=/etc/logrotate.d
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	rm -rf target debian/cargo-home
+
+# dh_clean deletes *.orig files, which the vendored crates need
+# (Cargo.toml.orig is in their checksums).
+override_dh_clean:
+	dh_clean -Xvendor/
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	$(MAKE) release man $(MAKE_ARGS)
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	$(MAKE) test $(MAKE_ARGS)
+endif
+
+override_dh_auto_install:
+	$(MAKE) install $(MAKE_ARGS) $(INSTALL_ARGS) DESTDIR=$(CURDIR)/debian/tmp
+
+# The init scripts, defaults files and units come from 'make install'
+# (debian/tmp). Installed but neither enabled nor started (the firewall
+# must be configured first).
+override_dh_installinit:
+	dh_installinit --only-scripts --no-enable --no-start
+
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start
+
+# The configuration may hold secrets (params): keep it root-only, as
+# Shorewall's installer does (directories 0700, files 0600).
+override_dh_fixperms:
+	dh_fixperms -Xetc/shorewallng

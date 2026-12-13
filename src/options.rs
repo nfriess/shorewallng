@@ -70,12 +70,12 @@ impl Options {
 pub enum Parsed {
     Help,
     Version,
-    Run(Options),
+    Run(Box<Options>),
 }
 
 pub const USAGE: &str = "\
-Usage: shorewallng compile [options] [output-file]
-       shorewallng check   [options] [--preview]
+Usage: shorewallng [global-options] compile|co [options] [[directory] output-file]
+       shorewallng [global-options] check|ck   [options] [-r|--preview] [directory]
 
 Options:
   -4, -6, --family=4|6   address family (default: 6 when run as shorewallng6)
@@ -87,14 +87,17 @@ Options:
       --log-verbosity=N  verbosity for the log file
       --config-path=P    override CONFIG_PATH
       --test             deterministic output (no timestamps or versions)
-      --preview          (check) print the ruleset instead of compiling
+  -r, --preview          (check) print the ruleset instead of compiling
       --rc=FILE          read installation paths from FILE
       --share-dir=DIR    use DIR instead of <SHAREDIR>/shorewallng for shared files
       --capabilities=F   read the capabilities from F (default: a 'capabilities' file
                          in the configuration directory)
   -h, --help             this text
   -V, --version          print the version
+
+'shorewallng help' lists the other commands and the global options.
 ";
+
 
 fn usage_error(msg: impl Into<String>) -> Error {
     Error::config(ErrorKind::Usage, msg, None)
@@ -118,6 +121,7 @@ where
     let mut command: Option<Command> = None;
     let mut o = Options::new(Command::Compile, default_family);
     let mut positional: Vec<String> = Vec::new();
+    let mut r_flag = false;
 
     while let Some(arg) = parser.next().map_err(lex_err)? {
         match arg {
@@ -162,6 +166,11 @@ where
             }
             Long("test") => o.test = true,
             Long("preview") => o.preview = true,
+            // Shorewall's `check -r`
+            Short('r') => {
+                o.preview = true;
+                r_flag = true;
+            }
             Long("rc") => o.rc = Some(PathBuf::from(parser.value().map_err(lex_err)?)),
             Long("share-dir") => o.share_dir = Some(PathBuf::from(parser.value().map_err(lex_err)?)),
             Long("capabilities") => o.capabilities = Some(PathBuf::from(parser.value().map_err(lex_err)?)),
@@ -176,8 +185,8 @@ where
                 let v = v.string().map_err(lex_err)?;
                 if command.is_none() {
                     command = Some(match v.as_str() {
-                        "compile" => Command::Compile,
-                        "check" => Command::Check,
+                        "compile" | "co" => Command::Compile,
+                        "check" | "ck" => Command::Check,
                         other => return Err(usage_error(format!("unknown command '{}'", other))),
                     });
                 } else {
@@ -193,21 +202,33 @@ where
     if let Some(f) = family {
         o.family = f;
     }
-    if positional.len() > 1 {
-        return Err(usage_error("too many arguments"));
+    if r_flag && command == Command::Compile {
+        return Err(usage_error("-r is only valid with check"));
     }
-    match command {
-        Command::Compile => o.output = positional.pop().map(PathBuf::from),
-        Command::Check => {
-            if !positional.is_empty() {
-                return Err(usage_error("check takes no output file"));
-            }
+    // Shorewall's forms: `compile [directory] [file]` and `check [directory]`
+    let max = if command == Command::Compile { 2 } else { 1 };
+    if positional.len() > max {
+        return Err(usage_error(format!("too many arguments: {}", positional[max])));
+    }
+    let dir_arg = if positional.len() == max { Some(positional.remove(0)) } else { None };
+    if let Some(d) = dir_arg {
+        if o.directory.is_some() {
+            return Err(usage_error(format!("a directory has already been specified: {}", d)));
         }
+        let p = PathBuf::from(&d);
+        if !p.is_dir() {
+            let msg = if p.exists() { format!("{} is not a directory", d) } else { format!("Directory {} does not exist", d) };
+            return Err(Error::config(ErrorKind::File, msg, None));
+        }
+        o.directory = Some(p);
+    }
+    if command == Command::Compile {
+        o.output = positional.pop().map(PathBuf::from);
     }
     if o.preview && command == Command::Compile && o.output.is_some() {
         return Err(usage_error("--preview does not write an output file"));
     }
-    Ok(Parsed::Run(o))
+    Ok(Parsed::Run(Box::new(o)))
 }
 
 #[cfg(test)]
@@ -220,7 +241,7 @@ mod tests {
 
     fn run(argv0: &str, a: &[&str]) -> Options {
         match p(argv0, a).unwrap() {
-            Parsed::Run(o) => o,
+            Parsed::Run(o) => *o,
             other => panic!("unexpected {:?}", other),
         }
     }
@@ -264,7 +285,31 @@ mod tests {
         let o = run("shorewallng", &["check", "--preview"]);
         assert_eq!(o.command, Command::Check);
         assert!(o.preview);
-        assert!(p("shorewallng", &["check", "x"]).is_err());
+        let o = run("shorewallng", &["ck", "-r"]);
+        assert_eq!(o.command, Command::Check);
+        assert!(o.preview);
+        assert_eq!(p("shorewallng", &["compile", "-r"]).unwrap_err().kind(), Some(ErrorKind::Usage));
+        assert_eq!(p("shorewallng", &["check", "/no/such/dir"]).unwrap_err().kind(), Some(ErrorKind::File));
+    }
+
+    #[test]
+    fn directory_arguments() {
+        let d = tempfile::tempdir().unwrap();
+        let ds = d.path().to_str().unwrap();
+        let o = run("shorewallng", &["check", ds]);
+        assert_eq!(o.directory.as_deref(), Some(d.path()));
+        let o = run("shorewallng", &["co", ds, "out.sh"]);
+        assert_eq!(o.command, Command::Compile);
+        assert_eq!(o.directory.as_deref(), Some(d.path()));
+        assert_eq!(o.output, Some(PathBuf::from("out.sh")));
+        // `-d` and a directory argument together
+        assert_eq!(p("shorewallng", &["check", "-d", ds, ds]).unwrap_err().kind(), Some(ErrorKind::Usage));
+        // a file where the directory belongs
+        let f = d.path().join("f");
+        std::fs::write(&f, "").unwrap();
+        let e = p("shorewallng", &["compile", f.to_str().unwrap(), "out"]).unwrap_err();
+        assert!(e.to_string().contains("is not a directory"), "{}", e);
+        assert!(p("shorewallng", &["compile", ds, "a", "b"]).is_err());
     }
 
     #[test]

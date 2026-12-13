@@ -364,7 +364,7 @@ impl Ctx {
             let (n, e) = handle_network_list(&inets, "SOURCE")?;
             inets = n;
             iexcl = e;
-            if inets.is_empty() && !iexcl.starts_with("+[") && !(!iiface.is_empty() && restriction & POSTROUTE_RESTRICT != 0) {
+            if inets.is_empty() && !iexcl.starts_with("+[") && (iiface.is_empty() || restriction & POSTROUTE_RESTRICT == 0) {
                 let l = split_host_list(&iexcl, true).map_err(|e| e.locate(self.location.as_ref()))?;
                 if l.len() == 1 {
                     sprerule = self.src_match(&format!("!{}", iexcl), restriction, &mut mac)?;
@@ -771,29 +771,6 @@ impl Chains {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn isolate() {
-        assert_eq!(isolate_interface(Family::Ipv4, "eth0"), ("eth0".into(), "".into()));
-        assert_eq!(isolate_interface(Family::Ipv4, "eth0:1.2.3.4"), ("eth0".into(), "1.2.3.4".into()));
-        assert_eq!(isolate_interface(Family::Ipv4, "10.0.0.0/8"), ("".into(), "10.0.0.0/8".into()));
-        assert_eq!(isolate_interface(Family::Ipv4, "0.0.0.0/0"), ("".into(), "0.0.0.0/0".into()));
-        assert_eq!(isolate_interface(Family::Ipv6, "::/0"), ("".into(), "::/0".into()));
-        assert_eq!(isolate_interface(Family::Ipv6, "eth0:[fe80::1]"), ("eth0".into(), "fe80::1".into()));
-        assert_eq!(isolate_interface(Family::Ipv6, "eth0"), ("eth0".into(), "".into()));
-    }
-
-    #[test]
-    fn network_lists() {
-        assert_eq!(handle_network_list("a,b!c,d", "SOURCE").unwrap(), ("a,b".to_string(), "c,d".to_string()));
-        assert_eq!(handle_network_list("!c", "SOURCE").unwrap(), ("".to_string(), "c".to_string()));
-        assert!(handle_network_list("a!b!c", "DEST").is_err());
-    }
-}
-
 /// Split a rule whose port list has more than 15 ports.
 // Perl: Chains.pm::handle_port_list
 fn handle_port_list(rule: &str, dport: bool, first: &str, ports: &str, rest: &str, out: &mut Vec<String>) {
@@ -837,5 +814,28 @@ fn handle_port_list(rule: &str, dport: bool, first: &str, ports: &str, rest: &st
         handle_port_list(rule, false, &c[1], &c[2], &c[3], out);
     } else {
         out.push(rule.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolate() {
+        assert_eq!(isolate_interface(Family::Ipv4, "eth0"), ("eth0".into(), "".into()));
+        assert_eq!(isolate_interface(Family::Ipv4, "eth0:1.2.3.4"), ("eth0".into(), "1.2.3.4".into()));
+        assert_eq!(isolate_interface(Family::Ipv4, "10.0.0.0/8"), ("".into(), "10.0.0.0/8".into()));
+        assert_eq!(isolate_interface(Family::Ipv4, "0.0.0.0/0"), ("".into(), "0.0.0.0/0".into()));
+        assert_eq!(isolate_interface(Family::Ipv6, "::/0"), ("".into(), "::/0".into()));
+        assert_eq!(isolate_interface(Family::Ipv6, "eth0:[fe80::1]"), ("eth0".into(), "fe80::1".into()));
+        assert_eq!(isolate_interface(Family::Ipv6, "eth0"), ("eth0".into(), "".into()));
+    }
+
+    #[test]
+    fn network_lists() {
+        assert_eq!(handle_network_list("a,b!c,d", "SOURCE").unwrap(), ("a,b".to_string(), "c,d".to_string()));
+        assert_eq!(handle_network_list("!c", "SOURCE").unwrap(), ("".to_string(), "c".to_string()));
+        assert!(handle_network_list("a!b!c", "DEST").is_err());
     }
 }

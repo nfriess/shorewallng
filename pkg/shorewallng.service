@@ -1,0 +1,29 @@
+#
+#     shorewallng: systemd unit for the IPv4 firewall
+#
+#     Derived from Shorewall 5.2.9 (Shorewall/shorewall.service and
+#     shorewall.service.debian):
+#     Copyright 2011 Jonathan Underwood <jonathan.underwood@gmail.com>
+#     Copyright 2015 Tom Eastep <teastep@shorewall.net>
+#
+#     Installed but not enabled. Configure /etc/shorewallng first (set
+#     STARTUP_ENABLED=Yes in shorewallng.conf), then
+#     'systemctl enable --now shorewallng'.
+#
+[Unit]
+Description=Shorewallng IPv4 firewall
+Documentation=man:shorewallng(8)
+Wants=network-online.target
+After=network-online.target
+Conflicts=iptables.service firewalld.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/shorewallng
+ExecStart=/usr/sbin/shorewallng $OPTIONS start $STARTOPTIONS
+ExecStop=/usr/sbin/shorewallng $OPTIONS stop
+ExecReload=/usr/sbin/shorewallng $OPTIONS reload $RELOADOPTIONS
+
+[Install]
+WantedBy=multi-user.target

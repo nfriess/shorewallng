@@ -433,7 +433,7 @@ fn curly_pairs(line: &str) -> Option<(String, String)> {
     }
     let open = line.find('{')?;
     let before = &line[..open];
-    if !(before.trim().is_empty() || !matches!(before.chars().last(), Some('&' | '@' | '%'))) {
+    if !before.trim().is_empty() && matches!(before.chars().last(), Some('&' | '@' | '%')) {
         return None;
     }
     // greedy `.*` before `\{` means the LAST `{` that satisfies the pattern

@@ -1,0 +1,73 @@
+shorewallng for Debian and Ubuntu
+=================================
+
+The firewall is installed but not enabled or started
+----------------------------------------------------
+
+Installing shorewallng (and shorewallng6) does not start a firewall and does
+not enable one at boot. A firewall started with a configuration that does
+not match the machine can lock you out, for example over SSH. Configure it
+first, check it, and only then enable it.
+
+The packages install:
+
+  shorewallng   /etc/shorewallng/              IPv4 configuration (empty templates)
+                /etc/default/shorewallng       service options
+                shorewallng.service, /etc/init.d/shorewallng
+  shorewallng6  /etc/shorewallng6/             IPv6 configuration (empty templates)
+                /etc/default/shorewallng6      service options
+                shorewallng6.service, /etc/init.d/shorewallng6
+
+Configuring
+-----------
+
+1. Write the configuration in /etc/shorewallng (zones, interfaces, policy,
+   rules, ...). Sample configurations for one, two and three interfaces
+   are in /usr/share/doc/shorewallng/examples/ipv4 (and, for IPv6, in
+   /usr/share/doc/shorewallng6/examples/ipv6). See shorewallng(8),
+   shorewallng.conf(5) and the shorewallng-*(5) pages.
+
+   Existing Shorewall configurations in /etc/shorewall are not read: copy
+   them and rename shorewall.conf to shorewallng.conf (shorewall6.conf to
+   shorewallng6.conf). Do not run Shorewall and shorewallng at the same
+   time; they would overwrite each other's rules.
+
+2. Set STARTUP_ENABLED=Yes in /etc/shorewallng/shorewallng.conf. Until then
+   'shorewallng start' refuses to start the firewall.
+
+3. Check the configuration:
+
+     shorewallng check
+
+4. Start it once from a console (or with a way back), and make sure you can
+   still reach the machine. 'shorewallng try /etc/shorewallng 60' and
+   'shorewallng safe-start' fall back to the previous state on a timeout.
+
+     shorewallng start
+
+5. Enable the service at boot (systemd), and start it:
+
+     systemctl enable --now shorewallng
+
+   With SysV init:
+
+     update-rc.d shorewallng enable
+     service shorewallng start
+
+For IPv6, do the same in /etc/shorewallng6 with shorewallng6 and
+shorewallng6.service.
+
+Service options
+---------------
+
+/etc/default/shorewallng and /etc/default/shorewallng6 set OPTIONS (global
+options, for example -v0), STARTOPTIONS, RESTARTOPTIONS and RELOADOPTIONS.
+'systemctl stop shorewallng' runs 'shorewallng stop', which leaves the
+firewall in its stopped state (stoppedrules), not open; run
+'shorewallng clear' to remove all rules.
+
+The start-up log is STARTUP_LOG in shorewallng.conf
+(/var/log/shorewallng-init.log by default); logrotate rotates it.
+
+Purging the packages removes /var/lib/shorewallng[6] (the compiled firewall
+script and the saved state) and the start-up logs.

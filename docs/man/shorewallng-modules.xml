@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd">
+<refentry>
+  <refentryinfo>
+    <author>
+      <firstname>Tom</firstname>
+
+      <surname>Eastep</surname>
+
+      <contrib>Shorewall</contrib>
+    </author>
+
+    <date>@DATE@</date>
+
+    <productname>shorewallng</productname>
+
+    <productnumber>@VERSION@</productnumber>
+  </refentryinfo>
+
+  <refmeta>
+    <refentrytitle>shorewallng-modules</refentrytitle>
+
+    <manvolnum>5</manvolnum>
+
+    <refmiscinfo class="manual">Configuration Files</refmiscinfo>
+  </refmeta>
+
+  <refnamediv>
+    <refname>shorewallng-modules</refname>
+
+    <refpurpose>shorewallng kernel module (helpers) file</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+    <cmdsynopsis>
+      <command>/usr/share/shorewallng/helpers</command>
+    </cmdsynopsis>
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para>This file specifies which kernel modules the generated firewall
+    script loads before it starts the firewall. It is found through
+    CONFIG_PATH (see <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    so a copy in <filename>/etc/shorewallng/helpers</filename> (or
+    <filename>/etc/shorewallng6/helpers</filename>) overrides the shipped
+    <filename>/usr/share/shorewallng/helpers</filename>, which is shared by
+    both address families and loads the conntrack and NAT helper
+    modules.</para>
+
+    <note>
+      <para>Shorewall 5.2.3 removed the LOAD_HELPERS_ONLY option and with
+      it the <filename>modules</filename> file; shorewallng behaves as if
+      LOAD_HELPERS_ONLY=Yes and does not ship or read a
+      <filename>modules</filename> file. LOAD_HELPERS_ONLY in
+      <filename>shorewallng.conf</filename> is an error.</para>
+    </note>
+
+    <para>Each record in the file has the following format:</para>
+
+    <cmdsynopsis>
+      <command>loadmodule</command>
+
+      <arg choice="plain"><replaceable
+      class="parameter">modulename</replaceable></arg>
+
+      <arg rep="repeat"><replaceable>moduleoption</replaceable></arg>
+    </cmdsynopsis>
+
+    <para>The <replaceable>modulename</replaceable> names a kernel module
+    (without suffix). The script searches for modules based on your
+    MODULESDIR setting in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+    (by default it also searches
+    <filename>/lib/modules/$(uname -r)</filename> itself). The
+    <replaceable>moduleoption</replaceable>s are passed to modprobe (if
+    installed) or to insmod.</para>
+
+    <note>
+      <para>If you build monolithic kernels and have not installed
+      module-init-tools, then create an empty
+      <filename>/etc/shorewallng/helpers</filename> file; that will
+      prevent the firewall script from trying to load modules at
+      all.</para>
+    </note>
+
+    <para>Modules named in the DONT_LOAD option of <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+    are skipped.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>Example</title>
+
+    <para>loadmodule nf_conntrack_ftp ports=21,221</para>
+  </refsect1>
+
+  <refsect1>
+    <title>FILES</title>
+
+    <para>/usr/share/shorewallng/helpers</para>
+
+    <para>/etc/shorewallng/helpers</para>
+
+    <para>/etc/shorewallng6/helpers</para>
+  </refsect1>
+
+  <refsect1>
+    <title>See ALSO</title>
+
+    <para>shorewallng(8)</para>
+  </refsect1>
+</refentry>

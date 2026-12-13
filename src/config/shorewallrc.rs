@@ -6,7 +6,7 @@
 use crate::diag::{Error, ErrorKind, Location, Result};
 use crate::family::Family;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Parent directory defaults, chosen at build time.
 #[cfg(not(feature = "openwrt"))]
@@ -15,6 +15,8 @@ pub const DEFAULT_VARLIB: &str = "/var/lib";
 pub const DEFAULT_VARLIB: &str = "/lib";
 pub const DEFAULT_SHAREDIR: &str = "/usr/share";
 pub const DEFAULT_CONFDIR: &str = "/etc";
+/// Where `make install` puts the binary (shown by `show config` / `show rc`).
+pub const DEFAULT_SBINDIR: &str = "/usr/sbin";
 /// Name of the shared asset directory under `SHAREDIR`.
 pub const SHARE_NAME: &str = "shorewallng";
 
@@ -123,7 +125,35 @@ impl Paths {
     }
 }
 
-fn expand_rc_vars(val: &str, vars: &BTreeMap<String, String>) -> std::result::Result<String, String> {
+/// The installation paths for a run: the `--rc` file or the built-in defaults,
+/// then the test-only share parent, then `--share-dir`. Without any of these,
+/// a binary run from a source tree (`target/<profile>/shorewallng`) whose
+/// installed share directory is missing uses the repository's `share/`.
+pub fn resolve_paths(family: Family, rc: Option<&Path>, share_parent: Option<&Path>, share_dir: Option<&Path>) -> Result<Paths> {
+    let mut paths = match rc {
+        Some(rc) => {
+            let text = std::fs::read_to_string(rc).map_err(|e| Error::io(rc.display().to_string(), e))?;
+            Paths::from_rc(family, &text, &rc.display().to_string())?
+        }
+        None => Paths::defaults(family),
+    };
+    if let Some(p) = share_parent {
+        paths.sharedir_parent = p.to_path_buf();
+    }
+    if let Some(d) = share_dir {
+        paths.share_override = Some(d.to_path_buf());
+    } else if rc.is_none() && share_parent.is_none() && !paths.sharedir().is_dir() {
+        if let Some(root) = std::env::current_exe().ok().and_then(|e| e.parent()?.parent()?.parent().map(|p| p.to_path_buf())) {
+            if root.join("share/actions.std").is_file() {
+                paths.share_override = Some(root.join("share"));
+            }
+        }
+    }
+    Ok(paths)
+}
+
+/// Expand `$NAME` and `${NAME}` from `vars` (unknown names expand to nothing).
+pub fn expand_rc_vars(val: &str, vars: &BTreeMap<String, String>) -> std::result::Result<String, String> {
     let mut out = val.to_string();
     for _ in 0..100 {
         let Some(pos) = out.find('$') else { return Ok(out) };

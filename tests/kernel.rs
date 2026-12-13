@@ -241,3 +241,57 @@ fn start_stop_v6_rtrules_interface_network() {
     assert_eq!(count("IIF "), 3, "expected 3 iif rules\n{}", stdout);
     assert_eq!(count("STOPIIF "), 0, "stop left the iif rules\n{}", stdout);
 }
+
+/// `show capabilities` and `show -f capabilities` probe the kernel inside the
+/// namespace; the capabilities file they write compiles a sample
+/// configuration. Outside the namespace (not root) the command is refused.
+#[test]
+#[ignore]
+fn show_capabilities_in_namespace() {
+    if !netns_usable() {
+        eprintln!("unshare -rnm with iptables and dummy links is not usable here; skipping");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bin = env!("CARGO_BIN_EXE_shorewallng");
+    for (family, case) in [(4, "v4-two-interfaces"), (6, "v6-two-interfaces")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        for e in std::fs::read_dir(root.join("tests/cases").join(case).join("config")).unwrap() {
+            let e = e.unwrap();
+            if e.file_name() != "capabilities" {
+                std::fs::copy(e.path(), cfg.join(e.file_name())).unwrap();
+            }
+        }
+        let rc = tmp.path().join("rc");
+        std::fs::write(&rc, format!("CONFDIR={0}/etc\nVARLIB={0}/var\n", tmp.path().display())).unwrap();
+        let caps = tmp.path().join("caps");
+        let common = format!("{} -{} --rc={} --share-dir={} -c {}", bin, family, rc.display(), root.join("share").display(), cfg.display());
+        let script = format!("{common} show -f capabilities > {caps} && {common} show capabilities", caps = caps.display());
+        let out = Command::new("unshare").args(["-rn", "sh", "-c", &script]).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{}: show capabilities failed:\n{}\n{}", case, stdout, String::from_utf8_lossy(&out.stderr));
+        let product = if family == 4 { "Shorewallng" } else { "Shorewallng6" };
+        assert!(stdout.starts_with(&format!("{} has detected the following iptables/netfilter capabilities:\n", product)), "{}", stdout);
+        assert!(stdout.contains("   Multi-port Match (MULTIPORT): Available"), "{}", stdout);
+        let file = std::fs::read_to_string(&caps).unwrap();
+        assert!(file.contains("\nMULTIPORT=Yes\n") && file.contains("\nKERNELVERSION="), "{}", file);
+        // the file is a valid capabilities file for the compiler
+        let out = Command::new(bin)
+            .arg(format!("--family={}", family))
+            .args(["--test", "--share-dir"])
+            .arg(root.join("share"))
+            .arg("--capabilities")
+            .arg(&caps)
+            .arg("check")
+            .arg(&cfg)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}: check with the probed capabilities failed:\n{}", case, String::from_utf8_lossy(&out.stderr));
+        // not root: refused
+        let out = Command::new("sh").args(["-c", &format!("{common} show capabilities")]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("may only be run by root"));
+    }
+}

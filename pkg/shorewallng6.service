@@ -1,0 +1,30 @@
+#
+#     shorewallng: systemd unit for the IPv6 firewall
+#
+#     Derived from Shorewall 5.2.9 (Shorewall6/shorewall6.service and
+#     shorewall6.service.debian):
+#     Copyright 2011 Jonathan Underwood <jonathan.underwood@gmail.com>
+#     Copyright 2015 Tom Eastep <teastep@shorewall.net>
+#
+#     Installed but not enabled. Configure /etc/shorewallng6 first (set
+#     STARTUP_ENABLED=Yes in shorewallng6.conf), then
+#     'systemctl enable --now shorewallng6'.
+#
+[Unit]
+Description=Shorewallng IPv6 firewall
+Documentation=man:shorewallng6(8)
+Wants=network-online.target
+After=network-online.target
+After=shorewallng.service
+Conflicts=ip6tables.service firewalld.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/shorewallng6
+ExecStart=/usr/sbin/shorewallng6 $OPTIONS start $STARTOPTIONS
+ExecStop=/usr/sbin/shorewallng6 $OPTIONS stop
+ExecReload=/usr/sbin/shorewallng6 $OPTIONS reload $RELOADOPTIONS
+
+[Install]
+WantedBy=multi-user.target

@@ -223,10 +223,10 @@ impl<'a> Parser<'a> {
             } else if self.op(">=", &[]) {
                 let r = self.parse_additive()?;
                 l = Val::bool(l.to_num() >= r.to_num());
-            } else if self.op("<", &[b'<', b'=']) {
+            } else if self.op("<", b"<=") {
                 let r = self.parse_additive()?;
                 l = Val::bool(l.to_num() < r.to_num());
-            } else if self.op(">", &[b'>', b'=']) {
+            } else if self.op(">", b">=") {
                 let r = self.parse_additive()?;
                 l = Val::bool(l.to_num() > r.to_num());
             } else if self.word("le") {
@@ -268,7 +268,7 @@ impl<'a> Parser<'a> {
     fn parse_mul(&mut self) -> R<Val> {
         let mut l = self.parse_match()?;
         loop {
-            if self.op("*", &[b'*']) {
+            if self.op("*", b"*") {
                 let r = self.parse_match()?;
                 l = Val::Num(l.to_num() * r.to_num());
             } else if self.op("/", &[]) {
@@ -358,7 +358,7 @@ impl<'a> Parser<'a> {
 
     fn parse_unary(&mut self) -> R<Val> {
         self.ws();
-        if self.op("!", &[b'=', b'~']) {
+        if self.op("!", b"=~") {
             let v = self.parse_unary()?;
             return Ok(Val::bool(!v.truthy()));
         }
