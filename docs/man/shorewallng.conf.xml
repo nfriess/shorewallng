@@ -3316,8 +3316,11 @@ INLINE          -       -       -       ;; -j REJECT
           <command>systemctl enable shorewallng</command> (or
           <command>update-rc.d shorewallng enable</command>, or
           <command>/etc/init.d/shorewallng enable</command> on OpenWrt; the
-          same with shorewallng6 for IPv6). The packages install the service
-          without enabling it, and <command>start</command>,
+          same with shorewallng6 for IPv6). The Debian packages install the
+          service without enabling or starting it, and an upgrade leaves it
+          as it was. On OpenWrt, the standard post-install script enables
+          and starts the service of a newly installed package, and starts
+          it on an upgrade. <command>start</command>,
           <command>restart</command> and <command>reload</command> no longer
           check a setting.</para>
         </listitem>

@@ -40,12 +40,15 @@ override_dh_auto_install:
 
 # The init scripts, defaults files and units come from 'make install'
 # (debian/tmp). Installed but neither enabled nor started (the firewall
-# must be configured first).
+# must be configured first). An upgrade neither stops nor restarts a
+# running firewall: --no-stop-on-upgrade keeps dh_installsystemd from
+# stopping the unit in preinst (which --no-start would never undo), and
+# dh_installinit --no-start leaves the init script alone on upgrade.
 override_dh_installinit:
 	dh_installinit --only-scripts --no-enable --no-start
 
 override_dh_installsystemd:
-	dh_installsystemd --no-enable --no-start
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade
 
 # The configuration may hold secrets (params): keep it root-only, as
 # Shorewall's installer does (directories 0700, files 0600).

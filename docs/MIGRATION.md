@@ -386,10 +386,20 @@ service fail with a usage error.
 
 ## 13. Enabling the service
 
-The packages install the service but do not enable or start it. Whether the
-firewall starts at boot is decided by the init system alone (there is no
-STARTUP_ENABLED option). Once the configuration passes `check` and has
-been started successfully:
+The Debian packages install the service but do not enable or start it,
+and an upgrade leaves it as it was (enabled or not, running or not). The
+OpenWrt packages have no install scripts of their own, so OpenWrt's
+standard post-install script applies: a fresh installation enables the
+service and starts it, and an upgrade starts it. With the shipped
+templates that start fails to compile and loads nothing, but the service
+stays enabled and starts at the next boot or `lan` event with whatever
+`/etc/shorewallng[6]` then holds. On OpenWrt, disable the service straight
+after installing (`/etc/init.d/shorewallng disable`) until the copied
+configuration passes `check`; see "OpenWrt packages" in the README.
+
+Whether the firewall starts at boot is decided by the init system alone
+(there is no STARTUP_ENABLED option). Once the configuration passes
+`check` and has been started successfully:
 
     systemctl enable --now shorewallng            # systemd
     update-rc.d shorewallng enable                # SysV init
@@ -403,7 +413,8 @@ not an open firewall.
 
 1. Convert the configuration with Shorewall 5.2's `shorewall update` if it
    still has legacy files or Perl (section 1).
-2. Install shorewallng (and shorewallng6).
+2. Install shorewallng (and shorewallng6). On OpenWrt, then disable the
+   service, which the installation enabled (section 13).
 3. Copy `/etc/shorewall[6]` to `/etc/shorewallng[6]` and rename the option
    file to `shorewallng.conf` / `shorewallng6.conf` (section 3).
 4. Fix CONFIG_PATH, SUBSYSLOCK, LOCKFILE, a `vardir` file and other paths

@@ -89,6 +89,8 @@ network.
 | `make man` | Render `docs/man` to `target/man`. |
 | `make deb` | Build the Debian package into `target/deb`. Never install it. |
 | `make openwrt` | Build the OpenWrt package with the SDK in `../openwrt`. |
+| `make openwrt-install` | Copy the `make openwrt` packages to the OpenWrt test router and install them there. Needs `OPENWRT_IP`. |
+| `make openwrt-test` | Run the test suite in `../../nftestsuite` against the OpenWrt test router. |
 | `make size` | Release build and binary size. |
 | `make perl-ref` | Regenerate `tests/cases/*/perl/` (needs perl and `../old`). |
 
@@ -167,6 +169,20 @@ as part of `make test`, and skips it when the directory is absent.
   interfaces or systemd. No sudo. Anything that affects the kernel runs only
   inside `unshare -rn`/`-rnm`. Don't install packages, the `.deb` or the
   binary on the host.
+- **OpenWrt test router.** `make openwrt-install` and `make openwrt-test`
+  act on a dedicated OpenWrt test router, not on this host, and may be run
+  after `make openwrt` without asking. Its address, `OPENWRT_IP`, comes from
+  the gitignored `local.mk` (template: `local.mk.example`) or the
+  environment. Never write the address into a committed file, a report or
+  an external request; if it is unset, ask the user to set it in `local.mk`.
+- **Packaging never intentionally starts the firewall.** Our packaging
+  scripts never start, restart or enable the service. Debian does neither
+  (`pkg/deb/rules` passes `--no-enable --no-start --no-stop-on-upgrade`).
+  On OpenWrt the packages have no install scripts of their own; OpenWrt's
+  standard `default_postinst` enables and starts the init scripts (on an
+  upgrade it only starts them), and we deliberately leave that alone: don't
+  add scripts or init-script logic that fight it. The hotplug scripts start
+  the firewall only when the service is enabled.
 - **Read-only trees.** In the parent directory, `../old` (the Perl
   Shorewall source), `../openwrt` (the feeds) and the OpenWrt SDK are
   read-only references. In this repository, `pkg/openwrt` is the OpenWrt
@@ -201,8 +217,13 @@ as part of `make test`, and skips it when the directory is absent.
 - Planning documents and the work log are kept **outside** the repository,
   in its parent directory (HTML planning documents and a Markdown log). Don't
   copy their identifiers into the repository (see `tests/doc_refs.rs`).
-- **Pending decisions.** The planning document has a section of open
-  questions that wait on the user. Don't act on any of them until the user
-  has answered.
+- **Remaining tasks and pending decisions** are collected in
+  `docs/remainingtasks.html`: decisions (D-items) and confirmations that
+  wait on the user, missed or incomplete work (W-items), known differences
+  and deferred items. Read it before starting new work. Don't act on a
+  decision or confirmation until the user has answered; when one is decided
+  or a work item is done, record it there with the date instead of
+  deleting it. The planning document outside the repository also has a
+  section of open questions; the same rule applies.
 - Toolchain, host-safety, privacy and largetest rules apply to sub-agents
   too. Repeat them in every sub-agent prompt.

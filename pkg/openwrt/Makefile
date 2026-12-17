@@ -140,23 +140,8 @@ define Package/shorewallng6/install
 	$(INSTALL_BIN) ./files/hotplug_iface6 $(1)/etc/hotplug.d/iface/05-shorewallng6
 endef
 
-# Installed but not enabled, as on the other platforms: OpenWrt's default
-# post-install script enables and starts every new service (the start fails
-# with the templates, which define no zones). On a fresh installation on the
-# router the service is disabled again; enable it with
-# '/etc/init.d/shorewallng[6] enable' once the configuration is checked. An
-# upgrade keeps the service's state; an image build keeps OpenWrt's default.
-define Package/shorewallng/postinst
-#!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || [ "$${PKG_UPGRADE}" = 1 ] || /etc/init.d/shorewallng disable
-exit 0
-endef
-
-define Package/shorewallng6/postinst
-#!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || [ "$${PKG_UPGRADE}" = 1 ] || /etc/init.d/shorewallng6 disable
-exit 0
-endef
+# No preinst or postinst of our own: OpenWrt's default post-install script
+# enables and starts the init scripts, and the package leaves that alone.
 
 $(eval $(call BuildPackage,shorewallng))
 $(eval $(call BuildPackage,shorewallng6))

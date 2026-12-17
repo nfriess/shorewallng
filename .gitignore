@@ -15,3 +15,6 @@
 
 # Private real-world configuration and its Perl references (tests/largetest.rs)
 /largetest/
+
+# Machine-local Makefile settings (see local.mk.example)
+/local.mk

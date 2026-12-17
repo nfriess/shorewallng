@@ -122,8 +122,12 @@ To protect a machine:
 
 A new version can remove options or make values stricter, and an option
 that is no longer accepted is an error that stops the firewall from
-starting (see the previous section). After every package upgrade, and
-before the next reboot or restart:
+starting (see the previous section). Upgrading the Debian packages does
+not stop, start or restart the firewall. On OpenWrt, an upgrade runs
+`start`: a running firewall is left as it is, but one that is not running
+is started with the configuration as it is then (see "OpenWrt packages").
+A running firewall keeps the rules it was started with until you restart
+it. After every package upgrade, and before the next reboot or restart:
 
 1. Run `shorewallng check` (and `shorewallng6 check`).
 2. Fix what it reports. A removed option's message says what replaces it;
@@ -131,6 +135,8 @@ before the next reboot or restart:
    probably meant.
 3. Read the changes in [docs/DIFFERENCES.md](docs/DIFFERENCES.md) that
    concern your configuration.
+4. If the firewall is running, load it with the new version:
+   `shorewallng restart` (and `shorewallng6 restart`).
 
 Commands that do not compile (`stop`, `clear`, `status`, `show`, ...)
 only warn about removed and unknown options, so a removed or misspelled
@@ -213,8 +219,10 @@ skips the compile when no file in the configuration directories is newer than
 `$VARDIR/firewall` and every environment variable that its compile read still
 has the same value (never when the configuration runs shell code at compile
 time). They take the lock unless `-N` is given. Whether the
-firewall starts at boot is decided by the init system alone (the service is
-installed but not enabled); there is no STARTUP_ENABLED option.
+firewall starts at boot is decided by the init system alone (the Debian
+packages install the service without enabling it; OpenWrt enables a new
+package's service, see "OpenWrt packages"); there is no STARTUP_ENABLED
+option.
 `-p` (purge the conntrack table) needs the `conntrack` utility. For the exit
 statuses see "Exit statuses" below.
 
@@ -362,7 +370,7 @@ shorewallng.conf are errors" in [docs/DIFFERENCES.md](docs/DIFFERENCES.md)).
 | Eliminated options `LOGRATE`, `LOGBURST`, `EXPORTPARAMS`, `LEGACY_FASTSTART`, `IPSECFILE`, `WIDE_TC_MARKS`, `HIGH_ROUTE_MARKS`, `BLACKLISTNEWONLY`, `CHAIN_SCRIPTS`, `MODULE_SUFFIX`, `MAPOLDACTIONS`, `INLINE_MATCHES`, `LOAD_HELPERS_ONLY` | Error naming the option and what replaces it | Remove the option (LOGRATE and LOGBURST: LOGLIMIT; WIDE_TC_MARKS and HIGH_ROUTE_MARKS: TC_BITS, MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET; BLACKLISTNEWONLY: BLACKLIST) |
 | Deprecated option `LEGACY_RESTART` | Error | `RESTART=restart` or `RESTART=reload` |
 | Renamed-option aliases `AUTO_COMMENT`, `BLACKLIST_LOGLEVEL` | Error naming the new option | Use the new name (`AUTOCOMMENT`, `BLACKLIST_LOG_LEVEL`) |
-| `STARTUP_ENABLED` | Error | Delete the line. The init system decides whether the firewall starts at boot (`systemctl enable shorewallng`, `update-rc.d shorewallng enable`, `/etc/init.d/shorewallng enable` on OpenWrt); the packages install the service without enabling it |
+| `STARTUP_ENABLED` | Error | Delete the line. The init system decides whether the firewall starts at boot (`systemctl enable shorewallng`, `update-rc.d shorewallng enable`, `/etc/init.d/shorewallng enable` on OpenWrt); the Debian packages install the service without enabling it, OpenWrt enables it at installation (see "OpenWrt packages") |
 | `PAGER` | Error | Delete the line; set PAGER in the environment |
 | `PERL`, `PERL_HASH_SEED`, `SHOREWALL_COMPILER` | Error | Delete the line: shorewallng does not use Perl and has one compiler |
 | `RSH_COMMAND`, `RCP_COMMAND`, `FIREWALL` | Error | Delete the line: the remote commands are not supported |
@@ -511,10 +519,12 @@ DESTDIR=debian/tmp` and the Debian paths above. Check the result with
 | shorewallng6 (all) | the /usr/sbin/shorewallng6 and shorewallng6(8) links, /etc/shorewallng6, /etc/default/shorewallng6, /etc/init.d/shorewallng6, shorewallng6.service and the IPv6 samples. Depends on shorewallng of the same version. |
 
 The services are installed but neither enabled nor started
-(`dh_installsystemd --no-enable --no-start`, `dh_installinit --no-enable
---no-start`), so a sample or empty configuration cannot lock you out;
-README.Debian explains how to configure and enable them. Removing the
-package does not stop the firewall; purging removes /var/lib/shorewallng[6].
+(`dh_installsystemd --no-enable --no-start --no-stop-on-upgrade`,
+`dh_installinit --no-enable --no-start`), so a sample or empty
+configuration cannot lock you out; README.Debian explains how to configure
+and enable them. An upgrade neither stops nor restarts a running firewall
+(see "Upgrading"). Removing the package does not stop the firewall; purging
+removes /var/lib/shorewallng[6].
 shorewallng does not conflict with the shorewall
 packages (different names and paths), but do not run both at once.
 
@@ -552,14 +562,39 @@ Differences from the feed's shorewall/shorewall6 packages:
 * The hotplug scripts run `shorewallng[6] start` when `lan` comes up, if
   the service is enabled, and `shorewallng[6] enable|disable "$DEVICE"` for
   `wan*` interfaces.
-* The packages install the services disabled: OpenWrt enables and starts a
-  new package's service, so the post-install script disables it again on a
-  fresh installation on the router (an upgrade keeps its state).
+* The packages have no install scripts of their own; OpenWrt's standard
+  post-install script applies (see below).
 * The init scripts accept OPTIONS, STARTOPTIONS, STOPOPTIONS and
   RESTARTOPTIONS like the feed's.
 
-Configure the firewall, check it with `shorewallng check`, and then enable
-the service (`/etc/init.d/shorewallng enable`, and the same for
+**Installing and upgrading.** The packages' own scripts never start or
+enable the firewall, but OpenWrt's standard post-install script
+(`default_postinst`) does, and the packages leave it alone:
+
+* A fresh installation enables the service and starts it. With the
+  shipped templates, which define no zone but `fw`, that start fails when
+  it compiles (`ERROR: No IP zones defined`, and `ERROR:shorewallng start
+  failed` in the system log): no rules are loaded and the rules already in
+  place are left as they were. The service stays enabled, so it starts
+  again at every boot and whenever `lan` comes up, and from then on it
+  loads whatever configuration `/etc/shorewallng` holds.
+* An upgrade runs `start` only; it does not enable the service. A running
+  firewall reports that it is already running and keeps its rules
+  (`shorewallng restart` loads the new version). A firewall that is not
+  running is started with the configuration as it is then.
+* An image build enables the service.
+
+So check the configuration (`shorewallng check`) before every upgrade.
+After a fresh installation, the firewall starts at the next boot or `lan`
+event once `/etc/shorewallng` holds a configuration that compiles; if you
+will not be ready by then, disable the service straight after installing
+(with the templates, the start at installation failed, so there is nothing
+to stop):
+
+    /etc/init.d/shorewallng disable    # and /etc/init.d/shorewallng6 disable
+
+Then configure the firewall, check it with `shorewallng check`, and enable
+the service again (`/etc/init.d/shorewallng enable`, and the same for
 `shorewallng6`); it then starts at boot and when `lan` comes up. VARDIR is
 on tmpfs, so the first start after each boot compiles. Without a
 `capabilities` file, that compile also probes the kernel. To make boot

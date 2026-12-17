@@ -1,0 +1,6 @@
+# Copy to local.mk (gitignored) and fill in. The Makefile includes local.mk
+# if it exists; values given on the command line or in the environment
+# still win when set here with ?=.
+#
+# Address of the OpenWrt test router for `make openwrt-install`.
+OPENWRT_IP ?=

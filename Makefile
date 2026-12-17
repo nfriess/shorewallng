@@ -9,7 +9,12 @@ RUST_BIN ?= /usr/lib/rust-1.91/bin
 # --locked --offline).
 CARGOFLAGS ?=
 
-.PHONY: all build release run test golden golden-update clean perl-ref test-kernel test-cli size openwrt clippy install uninstall man deb
+# Machine-local settings that must not be committed, such as OPENWRT_IP for
+# openwrt-install. local.mk is gitignored; copy local.mk.example to start.
+-include local.mk
+export OPENWRT_IP
+
+.PHONY: all build release run test golden golden-update clean perl-ref test-kernel test-cli size openwrt openwrt-install openwrt-test clippy install uninstall man deb
 
 all: build
 
@@ -63,6 +68,20 @@ size:
 # Build check with the OpenWrt SDK.
 openwrt:
 	$(MAKE) -C ../openwrt package/shorewallng/compile
+
+# Copy the packages built by `make openwrt` to the OpenWrt test router at
+# $(OPENWRT_IP) (set in local.mk or the environment) and install them there.
+OPENWRT_PKGDIR := ../openwrt/bin/packages/x86_64/base
+OPENWRT_RELEASE := $(shell sed -n 's/^PKG_RELEASE:=//p' pkg/openwrt/Makefile)
+OPENWRT_APKS = shorewallng-$(VERSION)-r$(OPENWRT_RELEASE).apk shorewallng6-$(VERSION)-r$(OPENWRT_RELEASE).apk
+
+openwrt-install:
+	@test -n "$(OPENWRT_IP)" || { echo "OPENWRT_IP is not set: put OPENWRT_IP ?= <address> in local.mk (see local.mk.example)" >&2; exit 1; }
+	scp -O $(addprefix $(OPENWRT_PKGDIR)/,$(OPENWRT_APKS)) root@$(OPENWRT_IP):/tmp/
+	ssh root@$(OPENWRT_IP) 'apk add --allow-untrusted --force-reinstall $(addprefix /tmp/,$(OPENWRT_APKS))'
+
+openwrt-test:
+	cd ../../nftestsuite && PYTHONPATH=src python3 -m nftestsuite
 
 # Man pages: DocBook XML in docs/man, rendered with the
 # docbook-xsl manpages stylesheet into target/man (not committed). Offline:

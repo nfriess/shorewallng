@@ -9,6 +9,10 @@ not enable one at boot. A firewall started with a configuration that does
 not match the machine can lock you out, for example over SSH. Configure it
 first, check it, and only then enable it.
 
+Upgrading the packages does not stop, start or restart the firewall either,
+and keeps the service enabled or disabled as it was. A running firewall
+keeps the rules it was started with until you restart it.
+
 The packages install:
 
   shorewallng   /etc/shorewallng/              IPv4 configuration (empty templates)
@@ -86,7 +90,10 @@ When a start fails
 shorewallng fails open: if the configuration does not compile at boot,
 nothing is loaded and the host stays unfiltered. Run 'shorewallng check'
 after every change and every upgrade of these packages; see "When a start
-fails" in the README.
+fails" in the README. After an upgrade, once the check passes, load a
+running firewall with the new version:
+
+  shorewallng restart
 
 Purging the packages removes /var/lib/shorewallng[6] (the compiled firewall
 script and the saved state).
