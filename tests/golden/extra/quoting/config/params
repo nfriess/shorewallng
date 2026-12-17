@@ -1,0 +1,17 @@
+#
+# Values that need quoting in the script.
+#
+NET_IF=eth0
+SINGLE="it's here"
+DOUBLE='say "hi"'
+AMP='http://example/?a=1&b=2'
+SEMI='a;b'
+DOLLAR='cost$5'
+SUBST='$(id) `id`'
+BACKSLASH='back\slash'
+SPACES='a   b        c'
+BRACE='x}y'
+TILDE='~root'
+GLOB='*'
+EMPTY=
+PLAIN=192.168.1.0/24,10.0.0.1

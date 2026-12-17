@@ -1,0 +1,3 @@
+DEFAULTS	ACCEPT,DROP
+$1	-	-	tcp	3101
+$2	-	-	tcp	3102

@@ -54,15 +54,65 @@
 
     <para>The .conf files consist of Shell comments (lines beginning with
     '#'), blank lines and assignment statements
-    (<emphasis>variable</emphasis>=<emphasis>value</emphasis>). If the
-    <emphasis>value</emphasis> contains shell meta characters or white-space,
-    then it must be enclosed in quotes. Example:
-    MACLIST_LOG_LEVEL="NFLOG(1,0,1)".</para>
+    (<emphasis>variable</emphasis>=<emphasis>value</emphasis>). A
+    <emphasis>value</emphasis> is written in one of three forms:</para>
+
+    <itemizedlist>
+      <listitem>
+        <para>bare, with no white space and no quotes:
+        LOG_LEVEL=info. Variables ($NAME or ${NAME}) are expanded.</para>
+      </listitem>
+
+      <listitem>
+        <para>in double quotes: LOGFORMAT="%s %s ". Variables are expanded.
+        \" stands for a double quote; it is the only escape, and any other
+        backslash is kept as written. A value in double quotes cannot end
+        with a backslash.</para>
+      </listitem>
+
+      <listitem>
+        <para>in single quotes: RESTOREFILE='say "hi"'. The text is taken as
+        written: variables are not expanded, and it may contain double
+        quotes but not a single quote.</para>
+      </listitem>
+    </itemizedlist>
+
+    <para>The quotes must enclose the whole value. Any other form, such as
+    say"hi", a quote that is not closed, or text after the closing quote, is
+    an error that names the option. A value with white space must be quoted:
+    MACLIST_LOG_LEVEL="NFLOG(1,0,1)" or TC_PRIOMAP="2 3 3 3 2 3 1 1 2 2 2 2 2
+    2 2 2". A '#' starts a comment even inside quotes. Shorewall 5.2.9
+    accepted partly quoted values and kept the quotes of a single-quoted value
+    as part of it.</para>
+
+    <para>A numeric value is decimal (TC_BITS=10), octal when it starts with
+    0 (TC_BITS=010 is 8), or hexadecimal when it starts with 0x
+    (TC_BITS=0x10 is 16), as in Shorewall 5.2.9. A value such as 08 or 09 is
+    not a number, and the error names the option. This applies to TC_BITS,
+    MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET, ZONE_BITS and OPTIMIZE, and
+    to numbers such as marks, masks and port numbers in
+    the other configuration files. MUTEX_TIMEOUT and an AUTOMAKE depth are
+    decimal. Earlier shorewallng versions read a number with a leading 0 as
+    decimal (010 was 10).</para>
 
     <para>shorewallng.conf has the options of Shorewall 5.2.9's
     shorewall.conf, except those listed under <link linkend="dropped">OPTIONS
-    NOT SUPPORTED</link> below. An option
-    name that is not known at all is ignored with a warning.</para>
+    NOT SUPPORTED</link> below. A name that is not an option at all is
+    treated like those: an error for the commands that compile the
+    configuration, and a warning for the others. The message suggests the
+    option you probably meant when one is spelled almost the same
+    ("Unknown configuration option (BLACKLIST_DISPOSITON); did you mean
+    BLACKLIST_DISPOSITION?"); otherwise it says that your own variables
+    belong in
+    <citerefentry><refentrytitle>shorewallng-params</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+    or the environment. Shorewall 5.2.9 ignored such a name with a
+    warning.</para>
+
+    <para>A variable ($NAME) used in a value of this file must be defined
+    (a built-in variable such as CONFDIR, an option set earlier in the
+    file, or an environment variable); otherwise it is an error, whatever
+    IGNOREUNKNOWNVARIABLES says. The params file is read after this
+    file.</para>
   </refsect1>
 
   <refsect1>
@@ -347,23 +397,42 @@
           <para>The value of this variable affects shorewallng's stopped state,
           defined by <citerefentry><refentrytitle>shorewallng-stoppedrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>:</para>
 
-                <para>All existing connections continue to work. To sever all
-                existing connections when the firewall is stopped, install the
-                conntrack utility and place the command <command>conntrack
-                -F</command> in the stopped user exit
+                <para>If ADMINISABSENTMINDED=Yes, everything the firewall
+                system itself sends is allowed when the firewall is stopped,
+                in addition to the connections that match entries in
+                <filename>stoppedrules</filename>. Packets of existing
+                connections, and related connections, are accepted on the
+                way in and through the firewall, so existing connections
+                continue to work.</para>
+
+                <para>If ADMINISABSENTMINDED=No, a stopped firewall accepts
+                only what <filename>stoppedrules</filename> allows (and
+                loopback traffic, DHCP on the interfaces with the
+                <option>dhcp</option> option and, for IPv6, link-local and
+                multicast traffic and the needed ICMPv6 types). Response
+                packets are not accepted automatically: packets of existing connections and related connections are
+                accepted on the way in and through the firewall only when
+                <filename>stoppedrules</filename> has at least one entry,
+                and the firewall system's own packets, including its replies
+                to connections that <filename>stoppedrules</filename> lets
+                in, only when an entry with <emphasis
+                role="bold">$FW</emphasis> in the SOURCE column allows them.
+                For example, to allow SSH from 192.0.2.10 on eth0 and the
+                replies:</para>
+
+                <programlisting>#ACTION   SOURCE              DEST                PROTO   DPORT   SPORT
+ACCEPT    eth0:192.0.2.10     $FW                 tcp     22
+ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlisting>
+
+                <para>Without <filename>stoppedrules</filename> entries,
+                existing connections are cut off too. Shorewall 5.2.9
+                behaves the same way.</para>
+
+                <para>To sever all existing connections when the firewall is
+                stopped, install the conntrack utility and place the command
+                <command>conntrack -F</command> in the stopped user exit
                 (<filename>/etc/shorewallng/stopped</filename>).</para>
 
-                <para>If ADMINISABSENTMINDED=No, only new connections matching
-                entries in <filename>stoppedrules</filename> are accepted when
-                shorewallng is stopped. Response packets and related connections
-                are automatically accepted.</para>
-
-                <para>If ADMINISABSENTMINDED=Yes, in addition to connections
-                matching entries in <filename>stoppedrules</filename>, all new
-                connections from the firewall system itself are allowed when
-                the firewall is stopped. Response packets and related
-                connections are automatically accepted.</para>
-              
 
           <para>If this variable is not set or is given the empty value then
           ADMINISABSENTMINDED=No is assumed.</para>
@@ -487,6 +556,27 @@
           AUTOMAKE=3 will search each directory, each of its immediate
           sub-directories, and each of their immediate sub-directories,
           etc.</para>
+
+          <para>The accepted values are Yes and No (in any case), Recursive
+          or recursive, and a <replaceable>depth</replaceable> from 1 to 99
+          written without a leading zero. Any other value, such as 0, 05 or
+          RECURSIVE, is an error, as in Shorewall 5.2.9; earlier shorewallng
+          versions accepted them.</para>
+
+          <para>The configuration can use environment variables (see
+          "Where variables come from" in
+          <citerefentry><refentrytitle>shorewallng-params</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+          The compiled script records, in a header line, every environment
+          variable the compile looked up, with its value or as not set, and
+          AUTOMAKE compiles again when one of them has another value now
+          (<command>WAN_HAS_IP=1 shorewallng restart</command> after a start
+          without it). When the configuration runs shell code at compile time
+          (a params file that needs the shell, <literal>?BEGIN
+          SHELL</literal>, <literal>SHELL</literal>), AUTOMAKE always compiles
+          again, as the variables that code reads are not known. At
+          VERBOSITY 1 or more the command says why it compiles. This is a
+          difference from Shorewall 5.2.9, which compared only the
+          files.</para>
         </listitem>
       </varlistentry>
 
@@ -708,6 +798,14 @@
           user performing a compilation is not root. This prevents the compiler
           from looking in <filename>/etc/shorewallng[6]</filename>/ when
           compilation is being done by a non-root user.</para>
+
+          <para>For IPv6, <filename>/usr/share/shorewallng/ipv6</filename>
+          holds the IPv6 versions of some shipped macros (Ping, Trcrt, mDNS,
+          mDNSbi) and must come before
+          <filename>/usr/share/shorewallng</filename>. When the IPv6
+          CONFIG_PATH lists the share directory without it (as a CONFIG_PATH
+          copied from an older configuration may), the compiler warns that
+          the IPv4 versions will be used.</para>
         </listitem>
       </varlistentry>
 
@@ -1098,6 +1196,14 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
             </listitem>
           </itemizedlist>
 
+          <para>Some kernels register the FTP, IRC, SANE, SIP and TFTP
+          helpers under the names <emphasis role="bold">ftp-0</emphasis>,
+          <emphasis role="bold">irc-0</emphasis> and so on. Name them here
+          without the <emphasis role="bold">-0</emphasis>: the compiler uses
+          the kernel's name where the kernel needs it. A
+          <emphasis role="bold">-0</emphasis> name is an error ("unknown
+          Helper (ftp-0); use ftp").</para>
+
           <para>When HELPERS is specified on a system running Kernel 3.5.0 or
           later, automatic association of helpers to connections is
           disabled.</para>
@@ -1115,7 +1221,20 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           ?ELSIF directives), the compiler raises a fatal error. If
           IGNOREUNKNOWNVARIABLES is set to <emphasis
           role="bold">Yes</emphasis>, then such variables simply expand to an
-          empty string. Default is <emphasis role="bold">No</emphasis>.</para>
+          empty string. Default is <emphasis role="bold">No</emphasis>.
+          Shorewall 5.2.9 treated a missing setting as <emphasis
+          role="bold">Yes</emphasis>; in shorewallng a missing setting is
+          <emphasis role="bold">No</emphasis>, so an undefined variable, or
+          an action parameter that was neither passed nor given a default,
+          is an error at the line that uses it.</para>
+
+          <para>The option takes effect once this file has been read: it
+          applies to the configuration files read after it (rules,
+          interfaces, the actions and macros, ...), never to this file
+          itself, where an undefined variable is always an error (in
+          Shorewall 5.2.9 the setting applied to the lines after it). The
+          params file follows the shell's rules: an undefined variable there
+          is empty.</para>
         </listitem>
       </varlistentry>
 
@@ -1360,7 +1479,15 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           ${VARDIR}/lock is assumed (VARDIR is normally
           /var/lib/shorewallng[6]; see the output of <command>shorewallng
           show vardir</command>). MUTEX_TIMEOUT sets how long a command waits
-          for the lock.</para>
+          for the lock. The <command>start</command>,
+          <command>restart</command>, <command>reload</command>,
+          <command>try</command> and <command>safe-*</command> commands take
+          the lock before they compile and hold it until the compiled script
+          has run, so a <command>shorewallng</command> command run from the
+          <filename>postcompile</filename> user exit must be given
+          <option>-N</option>. A command killed by SIGINT, SIGTERM or SIGHUP,
+          or stopped by an internal error (exit status 70), removes the lock
+          file it holds.</para>
         </listitem>
       </varlistentry>
 
@@ -1458,31 +1585,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
 
       <varlistentry>
         <term><emphasis
-        role="bold">LOG_VERBOSITY=</emphasis>[<emphasis>number</emphasis>]</term>
-
-        <listitem>
-          <para>This option controls the amount of information logged to the
-          file specified in the STARTUP_LOG option.</para>
-
-          <para>Values are:</para>
-
-          <simplelist>
-            <member>-1 - Logging is disabled</member>
-
-            <member>0 - Silent. Only error messages are logged.</member>
-
-            <member>1 - Major progress messages logged.</member>
-
-            <member>2 - All progress messages logged</member>
-          </simplelist>
-
-          <para>If not specified, then -1 is assumed.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><emphasis
-        role="bold">LOGALLNEW=</emphasis>[<emphasis>log-level</emphasis>]</term>
+        role="bold">LOGALLNEW=</emphasis>[<emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]]</term>
 
         <listitem>
           <para>This option is intended for use as a debugging aid. When set
@@ -1498,6 +1601,12 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
             <listitem>
               <para>The chain name is used as the target in the log
               prefix.</para>
+            </listitem>
+
+            <listitem>
+              <para>A <replaceable>log-tag</replaceable>, if given, is
+              included in the log prefix as for the other log levels
+              (Shorewall 5.2.9 dropped it).</para>
             </listitem>
           </itemizedlist>
 
@@ -1530,23 +1639,6 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
               be sent to another system.</para>
             </caution>
           </blockquote>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><emphasis
-        role="bold">LOGFILE=</emphasis>[<emphasis>pathname</emphasis>|<option>systemd</option>]</term>
-
-        <listitem>
-          <para>This parameter tells the /sbin/shorewall program where to look
-          for shorewallng messages when processing the <emphasis
-          role="bold">dump</emphasis>, <emphasis
-          role="bold">logwatch</emphasis>, <emphasis role="bold">show
-          log</emphasis>, and <emphasis role="bold">hits</emphasis> commands.
-          If not assigned or if assigned an empty value, /var/log/messages is
-          assumed. For further information, see <citerefentry><refentrytitle>shorewallng-logging</refentrytitle><manvolnum>5</manvolnum></citerefentry>. Beginning
-          with Shorewall 5.0.10.1, you may specify <option>systemd</option> to
-          use <command>journelctl -r</command> to read the log.</para>
         </listitem>
       </varlistentry>
 
@@ -1867,9 +1959,21 @@ LOG:info:,bar                        net                    fw</programlisting>
         <listitem>
           <para>The value of this variable determines the number of seconds
           that programs will wait for exclusive access to the shorewallng[6]
-          lock file. After the number of seconds corresponding to the value of
-          this variable, programs will assume that the last program to hold
-          the lock died without releasing the lock.</para>
+          lock file (see LOCKFILE). If the lock is still held after that many
+          seconds, <command>shorewallng</command> fails with "Can't lock
+          <replaceable>file</replaceable>" (exit status 1) and changes
+          nothing. A lock file left behind by a program that is no longer
+          running is removed with a warning while the command waits, so it
+          does not have to time out. The compiled script takes the lock
+          itself for <command>enable</command>, <command>disable</command>,
+          <command>reenable</command>, <command>up</command> and
+          <command>down</command>; when MUTEX_TIMEOUT runs out there, it
+          fails too: it prints "ERROR: Can't lock
+          <replaceable>file</replaceable>", sends the same message to the
+          system log (daemon.err) and exits with status 2, leaving the
+          firewall as it is. Shorewall went on without the lock. With busybox
+          <command>lock</command> (OpenWrt), the script tries <command>lock
+          -n</command> once a second until MUTEX_TIMEOUT runs out.</para>
 
           <para>If not set or set to the empty value, a value of 60 (60
           seconds) is assumed.</para>
@@ -2143,25 +2247,6 @@ LOG:info:,bar                        net                    fw</programlisting>
           changes are subject to optimization (OPTIMIZE=4,5,6 or 7). If not
           specified or set to the empty value, OPTIMIZE_ACCOUNTING=No is
           assumed.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><emphasis
-        role="bold">PAGER=</emphasis><emphasis>pathname</emphasis></term>
-
-        <listitem>
-          <para>Added in Shorewall 5.0.6. Specifies a path name of a pager
-          program like <command>less</command> or <command>more</command>.
-          When PAGER is given, the output of verbose <command>status</command>
-          commands and the <command>dump</command> command are piped through
-          the named program when the output file is a terminal.</para>
-
-          <para>Beginning with Shorewall 5.0.12, the default value of this
-          option is the DEFAULT_PAGER setting of the <option>--rc</option> file
-          given to <command>shorewallng</command>; without one there is no
-          default pager. The global <option>-p</option> option of
-          <command>shorewallng</command> disables the pager.</para>
         </listitem>
       </varlistentry>
 
@@ -2459,8 +2544,7 @@ INLINE          -       -       -       ;; -j REJECT
 
       <varlistentry>
         <term><emphasis role="bold">RPFILTER_DISPOSITION=</emphasis>[<emphasis
-        role="bold">DROP</emphasis>|<emphasis
-        role="bold">REJECT</emphasis>|A_DROP|A_REJECT]</term>
+        role="bold">DROP</emphasis>|A_DROP]</term>
 
         <listitem>
           <para>Added in Shorewall 4.5.7. Determines the disposition of
@@ -2468,7 +2552,10 @@ INLINE          -       -       -       ;; -j REJECT
           option (see <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
           Packets disposed of by this option are those whose response packets
           would not be sent through the same interface receiving the
-          packet.</para>
+          packet. The default is DROP; A_DROP also audits the packet and
+          requires AUDIT_TARGET. REJECT and A_REJECT are errors: the
+          <option>rpfilter</option> checks run in the mangle table, which
+          cannot reject a packet.</para>
         </listitem>
       </varlistentry>
 
@@ -2545,7 +2632,8 @@ INLINE          -       -       -       ;; -j REJECT
               same interface that they arrived on.</para>
             </footnote> The default is <option>info</option>. If you don't
           wish for these packets to be logged, use
-          SFILTER_LOG_LEVEL=none.</para>
+          SFILTER_LOG_LEVEL=none. A <replaceable>log-tag</replaceable> is
+          included in the log prefix (Shorewall 5.2.9 dropped it).</para>
         </listitem>
       </varlistentry>
 
@@ -2557,7 +2645,11 @@ INLINE          -       -       -       ;; -j REJECT
           <para>This option is used to specify the shell program to be used to
           interpret the compiled script. If not specified or specified as a
           null value, /bin/sh is assumed. Using a light-weight shell such as
-          ash or dash can significantly improve performance.</para>
+          ash or dash can significantly improve performance.
+          <command>compile</command> and <command>check</command> check the
+          syntax of the generated script with this shell's
+          <option>-n</option> option (/bin/sh if this one is not
+          executable).</para>
         </listitem>
       </varlistentry>
 
@@ -2583,35 +2675,6 @@ INLINE          -       -       -       ;; -j REJECT
           nosmurfs option in <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>). If
           set to the empty value ( SMURF_LOG_LEVEL="" ) then smurfs are not
           logged.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><emphasis role="bold">STARTUP_ENABLED=</emphasis>{<emphasis
-        role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>}</term>
-
-        <listitem>
-          <para>Determines if shorewallng is allowed to start. As released from
-          shorewall.net, this option is set to <emphasis
-          role="bold">No</emphasis>. When set to <emphasis
-          role="bold">Yes</emphasis> or <emphasis role="bold">yes</emphasis>,
-          shorewallng may be started. Used as a guard against shorewallng being
-          accidentally started before it has been configured.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><emphasis
-        role="bold">STARTUP_LOG=</emphasis>[<emphasis>pathname</emphasis>]</term>
-
-        <listitem>
-          <para>If specified, determines where shorewallng will log the details
-          of each <emphasis role="bold">start</emphasis>, <emphasis
-          role="bold">reload</emphasis>, <emphasis
-          role="bold">restart</emphasis>, <emphasis
-          role="bold">try</emphasis>, and <emphasis
-          role="bold">safe-</emphasis>* command. Logging verbosity is
-          determined by the setting of LOG_VERBOSITY above.</para>
         </listitem>
       </varlistentry>
 
@@ -3123,10 +3186,17 @@ INLINE          -       -       -       ;; -j REJECT
   <refsect1 id="dropped">
     <title>OPTIONS NOT SUPPORTED</title>
 
-    <para>The options below were removed by Shorewall 5.2 or by shorewallng.
-    A setting of one of them, even an empty one, is an error; convert the
-    configuration with Shorewall 5.2's <command>shorewall update</command>
-    command, or remove the line.</para>
+    <para>The options below were removed by Shorewall 5 or by shorewallng.
+    A setting of one of them, even an empty one, is an error for the
+    commands that compile the configuration (<command>check</command>,
+    <command>compile</command>, <command>start</command>,
+    <command>restart</command>, <command>reload</command>,
+    <command>try</command> and the <command>safe-</command> commands); the
+    other commands, such as <command>stop</command> and
+    <command>clear</command>, show the same message as a warning and go on.
+    The message says what replaces the option. Delete the line (or, for the
+    options Shorewall 5 removed, convert the configuration with Shorewall
+    5.2's <command>shorewall update</command> command).</para>
 
     <variablelist role="rejected">
       <varlistentry>
@@ -3236,6 +3306,93 @@ INLINE          -       -       -       ;; -j REJECT
           <para>Old spellings of AUTOCOMMENT and BLACKLIST_LOG_LEVEL.</para>
         </listitem>
       </varlistentry>
+
+      <varlistentry>
+        <term>STARTUP_ENABLED=</term>
+
+        <listitem>
+          <para>Removed by shorewallng. Whether the firewall starts at boot
+          is decided by the init system alone: enable the service with
+          <command>systemctl enable shorewallng</command> (or
+          <command>update-rc.d shorewallng enable</command>, or
+          <command>/etc/init.d/shorewallng enable</command> on OpenWrt; the
+          same with shorewallng6 for IPv6). The packages install the service
+          without enabling it, and <command>start</command>,
+          <command>restart</command> and <command>reload</command> no longer
+          check a setting.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>PAGER=</term>
+
+        <listitem>
+          <para>Removed by shorewallng: set PAGER in the environment instead
+          (see <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>).
+          DEFAULT_PAGER in an <option>--rc</option> file is no longer read
+          either.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>LOGFILE=</term>
+
+        <listitem>
+          <para>Removed by shorewallng. The <command>show log</command>,
+          <command>dump</command>, <command>hits</command> and
+          <command>logwatch</command> commands find the packet log
+          themselves: the systemd journal, then <command>logread</command>,
+          then the first readable file of <filename>/var/log/kern.log</filename>,
+          <filename>/var/log/messages</filename> and
+          <filename>/var/log/syslog</filename>. For a log elsewhere (ulogd
+          with NFLOG, for example), give the file with
+          <option>--log-file=</option><replaceable>path</replaceable> (see
+          <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>
+          and <citerefentry><refentrytitle>shorewallng-logging</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>STARTUP_LOG=, LOG_VERBOSITY=</term>
+
+        <listitem>
+          <para>Removed by shorewallng, with the start-up log they
+          configured. The init system keeps the output of
+          <command>start</command>, <command>restart</command> and
+          <command>reload</command>; under systemd, read it with
+          <command>journalctl -u shorewallng</command> (or shorewallng6).
+          When standard error is neither a terminal nor the journal (the
+          SysV init script, OpenWrt's init and hotplug scripts), the errors
+          of these commands also go to the system log (see
+          <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>PERL=, PERL_HASH_SEED=, SHOREWALL_COMPILER=</term>
+
+        <listitem>
+          <para>The Perl compiler and its interpreter and hash seed, which
+          shorewallng does not have.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>FIREWALL=, RCP_COMMAND=, RSH_COMMAND=</term>
+
+        <listitem>
+          <para>The default system of the remote-* commands, and how they
+          reached it; the remote commands are not supported.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>FAST_STOP=, PKTTYPE=</term>
+
+        <listitem>
+          <para>Obsolete; ignored by Shorewall 5.2.9 as well.</para>
+        </listitem>
+      </varlistentry>
     </variablelist>
 
     <para>The options below are accepted, but only with the setting given;
@@ -3293,44 +3450,6 @@ INLINE          -       -       -       ;; -j REJECT
 
         <listitem>
           <para>No is ignored with a warning.</para>
-        </listitem>
-      </varlistentry>
-    </variablelist>
-
-    <para>The options below are accepted for compatibility and ignored: they
-    configured the Perl compiler or the remote commands, which shorewallng
-    does not have, or were already ignored by Shorewall 5.2.9.</para>
-
-    <variablelist role="ignored">
-      <varlistentry>
-        <term>FIREWALL=</term>
-
-        <listitem>
-          <para>The default system of the remote-* commands.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>PERL=, PERL_HASH_SEED=</term>
-
-        <listitem>
-          <para>The Perl interpreter and its hash seed.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>RCP_COMMAND=, RSH_COMMAND=</term>
-
-        <listitem>
-          <para>How the remote-* commands reached the remote system.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>FAST_STOP=, PKTTYPE=, SHOREWALL_COMPILER=</term>
-
-        <listitem>
-          <para>Obsolete; ignored by Shorewall 5.2.9 as well.</para>
         </listitem>
       </varlistentry>
     </variablelist>

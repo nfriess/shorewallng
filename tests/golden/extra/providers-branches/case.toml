@@ -1,0 +1,7 @@
+# Golden-only case: provider branches the feature cases do not reach: an
+# INTERFACE given by its physical name, DUPLICATE naming an unknown table and
+# an optional provider (warnings), 'persistent' on a provider that is not
+# optional (a warning), and the address variables of the interfaces of an
+# optional provider and of a pseudo-provider (an optional interface).
+family = 4
+capabilities = "full"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Expression language for `?IF`, `?ELSIF` and `?SET` (plan 7.4). It replaces
+//! Expression language for `?IF`, `?ELSIF` and `?SET`. It replaces
 //! the Perl `eval` of Config.pm::evaluate_expression with a small Pratt parser.
 //!
 //! The input is the expression text *after* variable substitution, so strings
@@ -98,6 +98,12 @@ impl<'a> Parser<'a> {
 
     fn peek(&self) -> Option<u8> {
         self.s.get(self.pos).copied()
+    }
+
+    /// The character at byte offset `at` (always a character boundary: the
+    /// lexer steps over whole characters, escaped ones included).
+    fn char_at(&self, at: usize) -> Option<char> {
+        self.src.get(at..).and_then(|s| s.chars().next())
     }
 
     fn starts(&self, t: &str) -> bool {
@@ -319,23 +325,26 @@ impl<'a> Parser<'a> {
             match self.peek() {
                 None => return Err("unterminated regular expression".into()),
                 Some(b'\\') => {
-                    let n = self.s.get(self.pos + 1).copied();
+                    // the escape covers the whole next character
+                    let n = self.char_at(self.pos + 1).ok_or_else(|| "unterminated regular expression".to_string())?;
                     match n {
-                        Some(b'/') => re.push('/'),
-                        Some(c) => {
+                        '/' => re.push('/'),
+                        // no non-ASCII character is special in a regex:
+                        // escaped, it stands for itself
+                        c if !c.is_ascii() => re.push(c),
+                        c => {
                             re.push('\\');
-                            re.push(c as char)
+                            re.push(c)
                         }
-                        None => return Err("unterminated regular expression".into()),
                     }
-                    self.pos += 2;
+                    self.pos += 1 + n.len_utf8();
                 }
                 Some(b'/') => {
                     self.pos += 1;
                     break;
                 }
                 Some(_) => {
-                    let ch = self.src[self.pos..].chars().next().expect("char");
+                    let ch = self.char_at(self.pos).ok_or_else(|| "unterminated regular expression".to_string())?;
                     re.push(ch);
                     self.pos += ch.len_utf8();
                 }
@@ -422,19 +431,18 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Str(out));
                 }
                 Some(b'\\') => {
-                    let n = self.s.get(self.pos + 1).copied();
-                    match n {
-                        Some(c) if c == q || c == b'\\' => out.push(c as char),
-                        Some(c) => {
-                            out.push('\\');
-                            out.push(c as char)
-                        }
-                        None => return Err("unterminated string".into()),
+                    // the escape covers the whole next character
+                    let n = self.char_at(self.pos + 1).ok_or_else(|| "unterminated string".to_string())?;
+                    if n == q as char || n == '\\' {
+                        out.push(n);
+                    } else {
+                        out.push('\\');
+                        out.push(n);
                     }
-                    self.pos += 2;
+                    self.pos += 1 + n.len_utf8();
                 }
                 Some(_) => {
-                    let ch = self.src[self.pos..].chars().next().expect("char");
+                    let ch = self.char_at(self.pos).ok_or_else(|| "unterminated string".to_string())?;
                     out.push(ch);
                     self.pos += ch.len_utf8();
                 }
@@ -527,6 +535,25 @@ mod tests {
         assert!(t("'3' > 2"));
         // non-numeric strings are 0 in numeric context
         assert!(!t("'abc' > 1024"));
+    }
+
+    #[test]
+    fn a_backslash_escapes_a_whole_non_ascii_character() {
+        // two, three and four bytes: the escape keeps the backslash in a
+        // string, as for an ASCII character other than the quote
+        assert_eq!(s("'\\\u{e9}x'"), "\\\u{e9}x");
+        assert_eq!(s("'\\\u{20ac}'"), "\\\u{20ac}");
+        assert_eq!(s("\"\\\u{1f600}\""), "\\\u{1f600}");
+        assert!(t("'\\\u{e9}' eq '\\\u{e9}'"));
+        assert!(!t("'\\\u{e9}' eq '\\\u{c3}'"));
+        // in a regex, an escaped non-ASCII character matches itself
+        assert!(t("'caf\u{e9}' =~ /caf\\\u{e9}$/"));
+        assert!(!t("'caf\u{c3}' =~ /caf\\\u{e9}$/"));
+        assert!(t("'x\u{20ac}y' =~ /x\\\u{20ac}y/"));
+        assert!(t("'a/b' =~ /a\\/b/"));
+        // non-ASCII characters themselves are read whole
+        assert_eq!(s("'\u{20ac}x'"), "\u{20ac}x");
+        assert_eq!(eval("'x\\").unwrap_err(), "unterminated string");
     }
 
     #[test]

@@ -1,0 +1,6 @@
+DEFAULTS	-
+ACCEPT	-	-	tcp	3103
+ACCEPT	-	-	tcp	3108	-	-	-	root,-
+ACCEPT	1.2.3.4	-	tcp	3105
+ACCEPT ; source="" dest="" proto=tcp dport=3106
+ACCEPT	-	-	tcp,-

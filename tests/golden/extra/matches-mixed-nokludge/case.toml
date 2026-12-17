@@ -1,0 +1,5 @@
+# Golden-only case: the configuration of matches-mixed (without the bridge
+# port) on an iptables without repeat-match support (no KLUDGEFREE): repeated
+# match modules are merged into one.
+family = 4
+capabilities = "full-nokludge"

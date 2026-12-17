@@ -9,7 +9,7 @@ RUST_BIN ?= /usr/lib/rust-1.91/bin
 # --locked --offline).
 CARGOFLAGS ?=
 
-.PHONY: all build release run test clean perl-ref test-kernel test-cli size openwrt clippy install uninstall man deb
+.PHONY: all build release run test golden golden-update clean perl-ref test-kernel test-cli size openwrt clippy install uninstall man deb
 
 all: build
 
@@ -24,6 +24,16 @@ run:
 
 test:
 	PATH="$(RUST_BIN):$$PATH" $(CARGO) test $(CARGOFLAGS)
+
+# Only the golden test (tests/golden.rs, also part of `make test`): the exact
+# compiler and CLI output against the snapshot in tests/golden/.
+golden:
+	PATH="$(RUST_BIN):$$PATH" $(CARGO) test $(CARGOFLAGS) --test golden
+
+# Rewrite the snapshot from the current output. Only for an intended change:
+# review every hunk of `git diff tests/golden` afterwards.
+golden-update:
+	SW_GOLDEN_UPDATE=1 PATH="$(RUST_BIN):$$PATH" $(CARGO) test $(CARGOFLAGS) --test golden
 
 clippy:
 	PATH="$(RUST_BIN):$$PATH" $(CARGO) clippy --all-targets
@@ -54,7 +64,7 @@ size:
 openwrt:
 	$(MAKE) -C ../openwrt package/shorewallng/compile
 
-# Man pages (phase 14): DocBook XML in docs/man, rendered with the
+# Man pages: DocBook XML in docs/man, rendered with the
 # docbook-xsl manpages stylesheet into target/man (not committed). Offline:
 # xmllint and xsltproc resolve the DTD and the stylesheet through the local
 # XML catalog (packages xsltproc, docbook-xsl, docbook-xml). Any output from
@@ -97,9 +107,10 @@ man:
 $(MAN_STAMP): $(MAN_SRC) Cargo.toml
 	$(render_man)
 
-# Installation (plan 6.3, 8.1). Use DESTDIR for staging (no root needed);
+# Installation. Use DESTDIR for staging (no root needed);
 # nothing here runs the compiled firewall or touches systemd. Existing
-# configuration directories and defaults files are left alone.
+# configuration directories and defaults files are left alone. share/runtime
+# is not installed: the binary has it built in.
 PREFIX   ?= /usr
 SBINDIR  ?= $(PREFIX)/sbin
 SHAREDIR ?= $(PREFIX)/share/shorewallng
@@ -113,12 +124,10 @@ INSTALL  ?= install
 #   INITDIR       SysV init scripts, e.g. /etc/init.d
 #   SYSCONFDIR    defaults files (OPTIONS, STARTOPTIONS, ...), e.g.
 #                 /etc/default (Debian) or /etc/sysconfig (Red Hat)
-#   LOGROTATEDIR  logrotate configuration, e.g. /etc/logrotate.d
 MANDIR       ?=
 SERVICEDIR   ?=
 INITDIR      ?=
 SYSCONFDIR   ?=
-LOGROTATEDIR ?=
 
 # Paths written into the units and the init script: SBINDIR, and the
 # defaults directory (SYSCONFDIR, or /etc/default when it is not installed).
@@ -135,8 +144,8 @@ install: release $(if $(MANDIR),$(MAN_STAMP))
 	$(INSTALL) -d $(DESTDIR)$(SBINDIR) $(DESTDIR)$(SHAREDIR)
 	$(INSTALL) -m 0755 target/release/shorewallng $(DESTDIR)$(SBINDIR)/shorewallng
 	ln -sf shorewallng $(DESTDIR)$(SBINDIR)/shorewallng6
-	cd share && find . -type d ! -path './configfiles*' -exec $(INSTALL) -d $(DESTDIR)$(SHAREDIR)/{} \;
-	cd share && find . -type f ! -path './configfiles/*' -exec $(INSTALL) -m 0644 {} $(DESTDIR)$(SHAREDIR)/{} \;
+	cd share && find . -type d ! -path './configfiles*' ! -path './runtime*' -exec $(INSTALL) -d $(DESTDIR)$(SHAREDIR)/{} \;
+	cd share && find . -type f ! -path './configfiles/*' ! -path './runtime/*' -exec $(INSTALL) -m 0644 {} $(DESTDIR)$(SHAREDIR)/{} \;
 	chmod 0755 $(DESTDIR)$(SHAREDIR)/wait4ifup
 	for f in 4 6; do \
 	    if [ $$f = 6 ]; then d=$(DESTDIR)$(CONFDIR)/shorewallng6; else d=$(DESTDIR)$(CONFDIR)/shorewallng; fi; \
@@ -169,12 +178,10 @@ install: release $(if $(MANDIR),$(MAN_STAMP))
 	        [ -e $(DESTDIR)$(SYSCONFDIR)/$$p ] || $(INSTALL) -m 0644 pkg/default $(DESTDIR)$(SYSCONFDIR)/$$p; \
 	    done; \
 	fi
-	if [ -n "$(LOGROTATEDIR)" ]; then \
-	    $(INSTALL) -d $(DESTDIR)$(LOGROTATEDIR); \
-	    $(INSTALL) -m 0644 pkg/logrotate $(DESTDIR)$(LOGROTATEDIR)/shorewallng; \
-	fi
 
-# Removes what install installed, with the same variables. Keeps the
+# Removes what install installed, with the same variables (and the
+# SHAREDIR/runtime copy and, given LOGROTATEDIR, the logrotate file of the
+# start-up log that older versions installed). Keeps the
 # configuration (CONFDIR/shorewallng[6], the defaults files) and the state
 # in /var/lib/shorewallng[6]. Stop and disable the services first.
 uninstall:
@@ -199,7 +206,7 @@ uninstall:
 
 comma := ,
 
-# Debian packages (plan 8.2): a clean build tree in target/deb with
+# Debian packages: a clean build tree in target/deb with
 # pkg/deb copied in as debian/ and the crates vendored (offline, from the
 # local cargo registry), built with dpkg-buildpackage as a normal user under
 # fakeroot. The .deb files are left in target/deb. Never installed here.

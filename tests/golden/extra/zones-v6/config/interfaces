@@ -1,0 +1,5 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+net	eth0		proxyndp=1
+loc	brx0		bridge
+bp	brx0:eth5	-

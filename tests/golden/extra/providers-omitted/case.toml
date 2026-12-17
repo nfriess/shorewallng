@@ -1,0 +1,6 @@
+# Golden-only case: omitted (`-`) and empty columns in the providers, rtrules
+# and routes files: a load= provider without a MARK, marks written in octal
+# and hex, an empty GATEWAY, SOURCE and DEST lists with `-` elements, routes
+# without GATEWAY or DEVICE, `persistent=-`; and a tcpri file in format 1.
+family = 4
+capabilities = "full"

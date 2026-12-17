@@ -1,0 +1,8 @@
+# Golden-only case: weighted fallback providers (the first without a
+# gateway), a fallback provider without a weight (metric route), one optional
+# balance provider without a gateway, DUPLICATE with and without COPY (a
+# blackhole entry in COPY), providers sharing one interface (realms),
+# nohostroute, both route_rules and rtrules present, and no FWMARK_RT_MASK
+# capability.
+family = 4
+capabilities = "full-nortmask"

@@ -1,0 +1,3 @@
+ACCEPT	-	-	tcp	21	-	-	-	-	-	-	-	-	-	ftp
+HELPER	-	-	tcp	2121	-	-	-	-	-	-	-	-	-	ftp
+ACCEPT	-	-	tcp	3131

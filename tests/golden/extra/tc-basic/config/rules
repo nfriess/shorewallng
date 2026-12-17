@@ -1,0 +1,3 @@
+?SECTION NEW
+ACCEPT		loc		$FW		tcp	22
+ACCEPT		net		$FW		tcp	22

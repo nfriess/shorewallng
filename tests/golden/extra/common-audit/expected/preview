@@ -1,0 +1,456 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:NET_IF_masq - [0:0]
+-A INPUT -m policy --pol none --dir in -j SNAT --to-source 10.0.0.1
+-A POSTROUTING -o eth0 -j NET_IF_masq
+-A NET_IF_masq -s 10.0.0.0/8 -m policy --pol none --dir out -j MASQUERADE
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:rpfilter - [0:0]
+:rplog - [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A PREROUTING -i eth0 -j rpfilter
+-A INPUT -j tcin
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1400: -m policy --pol none --dir out -j TCPMSS --set-mss 1400
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+-A rpfilter -s 0.0.0.0 -p 17 --dport 67 --sport 68 -j RETURN
+-A rpfilter -m rpfilter --validmark --invert -m conntrack --ctstate NEW,RELATED,INVALID -m policy --pol none --dir in -j rplog
+-A rplog -j LOG --log-level 6 --log-prefix "rplog DROP "
+-A rplog -j AUDIT --type drop
+-A rplog -j DROP
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:+fw-loc - [0:0]
+:+fw-nb - [0:0]
+:+fw-net - [0:0]
+:+fw-vpn - [0:0]
+:+loc-fw - [0:0]
+:+loc-nb - [0:0]
+:+loc-net - [0:0]
+:+loc-vpn - [0:0]
+:+nb-fw - [0:0]
+:+nb-loc - [0:0]
+:+nb-net - [0:0]
+:+nb-vpn - [0:0]
+:+net-fw - [0:0]
+:+net-loc - [0:0]
+:+net-nb - [0:0]
+:+net-vpn - [0:0]
+:+vpn-fw - [0:0]
+:+vpn-loc - [0:0]
+:+vpn-nb - [0:0]
+:+vpn-net - [0:0]
+:LOC_IF_fwd - [0:0]
+:LOC_IF_in - [0:0]
+:LOC_IF_out - [0:0]
+:NET_IF_fwd - [0:0]
+:NET_IF_in - [0:0]
+:NET_IF_ncbl - [0:0]
+:NET_IF_nobl - [0:0]
+:NET_IF_out - [0:0]
+:_fw-loc - [0:0]
+:_fw-nb - [0:0]
+:_fw-net - [0:0]
+:_fw-vpn - [0:0]
+:_loc-fw - [0:0]
+:_loc-nb - [0:0]
+:_loc-net - [0:0]
+:_loc-vpn - [0:0]
+:_nb-fw - [0:0]
+:_nb-loc - [0:0]
+:_nb-net - [0:0]
+:_nb-vpn - [0:0]
+:_net-fw - [0:0]
+:_net-loc - [0:0]
+:_net-nb - [0:0]
+:_net-vpn - [0:0]
+:_vpn-fw - [0:0]
+:_vpn-loc - [0:0]
+:_vpn-nb - [0:0]
+:_vpn-net - [0:0]
+:dbl_log - [0:0]
+:dynamic - [0:0]
+:eth9_fwd - [0:0]
+:fw-loc - [0:0]
+:fw-nb - [0:0]
+:fw-net - [0:0]
+:fw-vpn - [0:0]
+:loc-fw - [0:0]
+:loc-nb - [0:0]
+:loc-net - [0:0]
+:loc-vpn - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logflags - [0:0]
+:logreject - [0:0]
+:nb-fw - [0:0]
+:nb-loc - [0:0]
+:nb-net - [0:0]
+:nb-vpn - [0:0]
+:nb_frwd - [0:0]
+:net-fw - [0:0]
+:net-loc - [0:0]
+:net-nb - [0:0]
+:net-vpn - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter1 - [0:0]
+:smurflog - [0:0]
+:smurfs - [0:0]
+:tcpflags - [0:0]
+:vpn-fw - [0:0]
+:vpn-loc - [0:0]
+:vpn-nb - [0:0]
+:vpn-net - [0:0]
+:vpn_frwd - [0:0]
+-A INPUT -i eth0 -j NET_IF_in
+-A INPUT -i eth1 -j LOC_IF_in
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+-A INPUT -g reject
+-A FORWARD -i eth1 -j LOC_IF_fwd
+-A FORWARD -i eth0 -j NET_IF_fwd
+-A FORWARD -i eth9 -j eth9_fwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j NET_IF_out
+-A OUTPUT -o eth1 -j LOC_IF_out
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+-A +fw-loc -j LOG --log-level 6 --log-prefix "+fw-loc ACCEPT "
+-A +fw-loc -j ACCEPT
+-A +fw-nb -j LOG --log-level 6 --log-prefix "+fw-nb ACCEPT "
+-A +fw-nb -j ACCEPT
+-A +fw-net -j LOG --log-level 6 --log-prefix "+fw-net ACCEPT "
+-A +fw-net -j ACCEPT
+-A +fw-vpn -j LOG --log-level 6 --log-prefix "+fw-vpn ACCEPT "
+-A +fw-vpn -j ACCEPT
+-A +loc-fw -j LOG --log-level 6 --log-prefix "+loc-fw ACCEPT "
+-A +loc-fw -j ACCEPT
+-A +loc-nb -j LOG --log-level 6 --log-prefix "+loc-nb ACCEPT "
+-A +loc-nb -j ACCEPT
+-A +loc-net -j LOG --log-level 6 --log-prefix "+loc-net ACCEPT "
+-A +loc-net -j ACCEPT
+-A +loc-vpn -j LOG --log-level 6 --log-prefix "+loc-vpn ACCEPT "
+-A +loc-vpn -j ACCEPT
+-A +nb-fw -j LOG --log-level 6 --log-prefix "+nb-fw ACCEPT "
+-A +nb-fw -j ACCEPT
+-A +nb-loc -j LOG --log-level 6 --log-prefix "+nb-loc ACCEPT "
+-A +nb-loc -j ACCEPT
+-A +nb-net -j LOG --log-level 6 --log-prefix "+nb-net ACCEPT "
+-A +nb-net -j ACCEPT
+-A +nb-vpn -j LOG --log-level 6 --log-prefix "+nb-vpn ACCEPT "
+-A +nb-vpn -j ACCEPT
+-A +net-fw -j LOG --log-level 6 --log-prefix "+net-fw ACCEPT "
+-A +net-fw -j ACCEPT
+-A +net-loc -j LOG --log-level 6 --log-prefix "+net-loc ACCEPT "
+-A +net-loc -j ACCEPT
+-A +net-nb -j LOG --log-level 6 --log-prefix "+net-nb ACCEPT "
+-A +net-nb -j ACCEPT
+-A +net-vpn -j LOG --log-level 6 --log-prefix "+net-vpn ACCEPT "
+-A +net-vpn -j ACCEPT
+-A +vpn-fw -j LOG --log-level 6 --log-prefix "+vpn-fw ACCEPT "
+-A +vpn-fw -j ACCEPT
+-A +vpn-loc -j LOG --log-level 6 --log-prefix "+vpn-loc ACCEPT "
+-A +vpn-loc -j ACCEPT
+-A +vpn-nb -j LOG --log-level 6 --log-prefix "+vpn-nb ACCEPT "
+-A +vpn-nb -j ACCEPT
+-A +vpn-net -j LOG --log-level 6 --log-prefix "+vpn-net ACCEPT "
+-A +vpn-net -j ACCEPT
+-A LOC_IF_fwd -o eth1 -m policy --pol none --dir in -j sfilter1
+-A LOC_IF_fwd -m policy --pol none --dir in -m set --match-set SW_DBLA src -j dbl_log
+-A LOC_IF_fwd -m policy --pol none --dir out -m set --match-set SW_DBLA dst -j dbl_log
+-A LOC_IF_fwd -m policy --pol none --dir in -j dynamic
+-A LOC_IF_fwd -p tcp -m policy --pol none --dir in -j tcpflags
+-A LOC_IF_fwd -s 10.8.0.0/16 -m policy --dir in --pol ipsec -g vpn_frwd
+-A LOC_IF_fwd -m policy --dir in --pol none -j loc_frwd
+-A LOC_IF_in -m policy --pol none --dir in -m set --match-set SW_DBLA src -j dbl_log
+-A LOC_IF_in -m policy --pol none --dir in -j dynamic
+-A LOC_IF_in -p tcp -m policy --pol none --dir in -j tcpflags
+-A LOC_IF_in -m policy --dir in --pol none -j loc-fw
+-A LOC_IF_in -s 10.8.0.0/16 -m policy --dir in --pol ipsec -j vpn-fw
+-A LOC_IF_out -m policy --pol none --dir out -m set --match-set SW_DBLA dst -j dbl_log
+-A LOC_IF_out -m policy --dir out --pol none -j fw-loc
+-A LOC_IF_out -d 10.8.0.0/16 -m policy --dir out --pol ipsec -j fw-vpn
+-A NET_IF_fwd -m policy --pol none --dir in -j NET_IF_nobl
+-A NET_IF_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -m policy --pol none --dir in -j smurfs
+-A NET_IF_fwd -p tcp -m policy --pol none --dir in -j tcpflags
+-A NET_IF_fwd -m policy --dir in --pol none -j net_frwd
+-A NET_IF_fwd -s 10.0.0.1 -m policy --dir in --pol none -j nb_frwd
+-A NET_IF_fwd -s 10.0.0.2 -m policy --dir in --pol none -j nb_frwd
+-A NET_IF_in -m policy --pol none --dir in -j NET_IF_nobl
+-A NET_IF_in -m conntrack --ctstate NEW,INVALID,UNTRACKED -m policy --pol none --dir in -j smurfs
+-A NET_IF_in -p udp --dport 67:68 -j ACCEPT
+-A NET_IF_in -p tcp -m policy --pol none --dir in -j tcpflags
+-A NET_IF_in -m policy --dir in --pol none -j net-fw
+-A NET_IF_in -s 10.0.0.1 -m policy --dir in --pol none -j nb-fw
+-A NET_IF_in -s 10.0.0.2 -m policy --dir in --pol none -j nb-fw
+-A NET_IF_ncbl -s 10.0.0.1 -j RETURN
+-A NET_IF_ncbl -s 10.0.0.2 -j RETURN
+-A NET_IF_ncbl -j dynamic
+-A NET_IF_nobl -s 10.0.0.1 -j RETURN
+-A NET_IF_nobl -s 10.0.0.2 -j RETURN
+-A NET_IF_nobl -m set --match-set SW_DBLA src -j dbl_log
+-A NET_IF_nobl -m set --match-set SW_DBLA src -j dbl_log
+-A NET_IF_nobl -m set --match-set SW_DBLA dst -j dbl_log
+-A NET_IF_nobl -j NET_IF_ncbl
+-A NET_IF_nobl -j NET_IF_ncbl
+-A NET_IF_out -m set --match-set SW_DBLA dst -j dbl_log
+-A NET_IF_out -p udp --dport 67:68 -j ACCEPT
+-A NET_IF_out -m policy --dir out --pol none -j fw-net
+-A NET_IF_out -d 10.0.0.1 -m policy --dir out --pol none -j fw-nb
+-A NET_IF_out -d 10.0.0.2 -m policy --dir out --pol none -j fw-nb
+-A _fw-loc -j LOG --log-level 6 --log-prefix "_fw-loc  "
+-A _fw-nb -j LOG --log-level 6 --log-prefix "_fw-nb  "
+-A _fw-net -j LOG --log-level 6 --log-prefix "_fw-net  "
+-A _fw-vpn -j LOG --log-level 6 --log-prefix "_fw-vpn  "
+-A _loc-fw -j LOG --log-level 6 --log-prefix "_loc-fw  "
+-A _loc-nb -j LOG --log-level 6 --log-prefix "_loc-nb  "
+-A _loc-net -j LOG --log-level 6 --log-prefix "_loc-net  "
+-A _loc-vpn -j LOG --log-level 6 --log-prefix "_loc-vpn  "
+-A _nb-fw -j LOG --log-level 6 --log-prefix "_nb-fw  "
+-A _nb-loc -j LOG --log-level 6 --log-prefix "_nb-loc  "
+-A _nb-net -j LOG --log-level 6 --log-prefix "_nb-net  "
+-A _nb-vpn -j LOG --log-level 6 --log-prefix "_nb-vpn  "
+-A _net-fw -j LOG --log-level 6 --log-prefix "_net-fw  "
+-A _net-loc -j LOG --log-level 6 --log-prefix "_net-loc  "
+-A _net-nb -j LOG --log-level 6 --log-prefix "_net-nb  "
+-A _net-vpn -j LOG --log-level 6 --log-prefix "_net-vpn  "
+-A _vpn-fw -j LOG --log-level 6 --log-prefix "_vpn-fw  "
+-A _vpn-loc -j LOG --log-level 6 --log-prefix "_vpn-loc  "
+-A _vpn-nb -j LOG --log-level 6 --log-prefix "_vpn-nb  "
+-A _vpn-net -j LOG --log-level 6 --log-prefix "_vpn-net  "
+-A dbl_log -j LOG --log-level 6 --log-prefix "dbl_log DROP "
+-A dbl_log -j DROP
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A eth9_fwd -o eth9 -m policy --pol none --dir in -j sfilter1
+-A eth9_fwd -m policy --pol none --dir in -m set --match-set SW_DBLA src -j dbl_log
+-A eth9_fwd -m policy --pol none --dir out -m set --match-set SW_DBLA dst -j dbl_log
+-A eth9_fwd -m policy --pol none --dir in -j dynamic
+-A eth9_fwd -p tcp -j tcpflags
+-A fw-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-loc -m conntrack --ctstate RELATED -j +fw-loc
+-A fw-loc -m conntrack --ctstate INVALID -j _fw-loc
+-A fw-loc -j ACCEPT
+-A fw-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-nb -m conntrack --ctstate RELATED -j +fw-nb
+-A fw-nb -m conntrack --ctstate INVALID -j _fw-nb
+-A fw-nb -j ACCEPT
+-A fw-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-net -m conntrack --ctstate RELATED -j +fw-net
+-A fw-net -m conntrack --ctstate INVALID -j _fw-net
+-A fw-net -j ACCEPT
+-A fw-vpn -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-vpn -m conntrack --ctstate RELATED -j +fw-vpn
+-A fw-vpn -m conntrack --ctstate INVALID -j _fw-vpn
+-A fw-vpn -j ACCEPT
+-A loc-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-fw -m conntrack --ctstate RELATED -j +loc-fw
+-A loc-fw -m conntrack --ctstate INVALID -j _loc-fw
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+-A loc-fw -g reject
+-A loc-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-nb -m conntrack --ctstate RELATED -j +loc-nb
+-A loc-nb -m conntrack --ctstate INVALID -j _loc-nb
+-A loc-nb -m addrtype --dst-type BROADCAST -j DROP
+-A loc-nb -m addrtype --dst-type ANYCAST -j DROP
+-A loc-nb -m addrtype --dst-type MULTICAST -j DROP
+-A loc-nb -j LOG --log-level 6 --log-prefix "loc-nb REJECT "
+-A loc-nb -g reject
+-A loc-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-net -m conntrack --ctstate RELATED -j +loc-net
+-A loc-net -m conntrack --ctstate INVALID -j _loc-net
+-A loc-net -j ACCEPT
+-A loc-vpn -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-vpn -m conntrack --ctstate RELATED -j +loc-vpn
+-A loc-vpn -m conntrack --ctstate INVALID -j _loc-vpn
+-A loc-vpn -m addrtype --dst-type BROADCAST -j DROP
+-A loc-vpn -m addrtype --dst-type ANYCAST -j DROP
+-A loc-vpn -m addrtype --dst-type MULTICAST -j DROP
+-A loc-vpn -j LOG --log-level 6 --log-prefix "loc-vpn REJECT "
+-A loc-vpn -g reject
+-A loc_frwd -o eth0 -m policy --dir out --pol none -j loc-net
+-A loc_frwd -o eth0 -d 10.0.0.1 -m policy --dir out --pol none -j loc-nb
+-A loc_frwd -o eth0 -d 10.0.0.2 -m policy --dir out --pol none -j loc-nb
+-A loc_frwd -o eth1 -d 10.8.0.0/16 -m policy --dir out --pol ipsec -j loc-vpn
+-A logdrop -j DROP
+-A logflags -j LOG --log-ip-options --log-level 6 --log-prefix "logflags A_REJECT "
+-A logflags -j AUDIT --type reject
+-A logflags -p 6 -j REJECT --reject-with tcp-reset
+-A logreject -j reject
+-A nb-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-fw -m conntrack --ctstate RELATED -j +nb-fw
+-A nb-fw -m conntrack --ctstate INVALID -j _nb-fw
+-A nb-fw -m addrtype --dst-type BROADCAST -j DROP
+-A nb-fw -m addrtype --dst-type ANYCAST -j DROP
+-A nb-fw -m addrtype --dst-type MULTICAST -j DROP
+-A nb-fw -j LOG --log-level 6 --log-prefix "nb-fw REJECT "
+-A nb-fw -g reject
+-A nb-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-loc -m conntrack --ctstate RELATED -j +nb-loc
+-A nb-loc -m conntrack --ctstate INVALID -j _nb-loc
+-A nb-loc -m addrtype --dst-type BROADCAST -j DROP
+-A nb-loc -m addrtype --dst-type ANYCAST -j DROP
+-A nb-loc -m addrtype --dst-type MULTICAST -j DROP
+-A nb-loc -j LOG --log-level 6 --log-prefix "nb-loc REJECT "
+-A nb-loc -g reject
+-A nb-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-net -m conntrack --ctstate RELATED -j +nb-net
+-A nb-net -m conntrack --ctstate INVALID -j _nb-net
+-A nb-net -m addrtype --dst-type BROADCAST -j DROP
+-A nb-net -m addrtype --dst-type ANYCAST -j DROP
+-A nb-net -m addrtype --dst-type MULTICAST -j DROP
+-A nb-net -j LOG --log-level 6 --log-prefix "nb-net REJECT "
+-A nb-net -g reject
+-A nb-vpn -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-vpn -m conntrack --ctstate RELATED -j +nb-vpn
+-A nb-vpn -m conntrack --ctstate INVALID -j _nb-vpn
+-A nb-vpn -m addrtype --dst-type BROADCAST -j DROP
+-A nb-vpn -m addrtype --dst-type ANYCAST -j DROP
+-A nb-vpn -m addrtype --dst-type MULTICAST -j DROP
+-A nb-vpn -j LOG --log-level 6 --log-prefix "nb-vpn REJECT "
+-A nb-vpn -g reject
+-A nb_frwd -o eth0 -m policy --dir out --pol none -j nb-net
+-A nb_frwd -o eth1 -m policy --dir out --pol none -j nb-loc
+-A nb_frwd -o eth1 -d 10.8.0.0/16 -m policy --dir out --pol ipsec -j nb-vpn
+-A net-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-fw -m conntrack --ctstate RELATED -j +net-fw
+-A net-fw -m conntrack --ctstate INVALID -j _net-fw
+-A net-fw -p 6 --dport 22 -j ACCEPT
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -j LOG --log-level 6 --log-prefix "net-fw DROP "
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-loc -m conntrack --ctstate RELATED -j +net-loc
+-A net-loc -m conntrack --ctstate INVALID -j _net-loc
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -j LOG --log-level 6 --log-prefix "net-loc DROP "
+-A net-loc -j DROP
+-A net-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-nb -m conntrack --ctstate RELATED -j +net-nb
+-A net-nb -m conntrack --ctstate INVALID -j _net-nb
+-A net-nb -m addrtype --dst-type BROADCAST -j DROP
+-A net-nb -m addrtype --dst-type ANYCAST -j DROP
+-A net-nb -m addrtype --dst-type MULTICAST -j DROP
+-A net-nb -j LOG --log-level 6 --log-prefix "net-nb DROP "
+-A net-nb -j DROP
+-A net-vpn -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-vpn -m conntrack --ctstate RELATED -j +net-vpn
+-A net-vpn -m conntrack --ctstate INVALID -j _net-vpn
+-A net-vpn -m addrtype --dst-type BROADCAST -j DROP
+-A net-vpn -m addrtype --dst-type ANYCAST -j DROP
+-A net-vpn -m addrtype --dst-type MULTICAST -j DROP
+-A net-vpn -j LOG --log-level 6 --log-prefix "net-vpn DROP "
+-A net-vpn -j DROP
+-A net_frwd -o eth1 -m policy --dir out --pol none -j net-loc
+-A net_frwd -o eth0 -d 10.0.0.1 -m policy --dir out --pol none -j net-nb
+-A net_frwd -o eth0 -d 10.0.0.2 -m policy --dir out --pol none -j net-nb
+-A net_frwd -o eth1 -d 10.8.0.0/16 -m policy --dir out --pol ipsec -j net-vpn
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter1 -m policy --pol ipsec --dir out -j RETURN
+-A sfilter1 -j LOG --log-level 6 --log-prefix "sfilter1 DROP "
+-A sfilter1 -j AUDIT --type drop
+-A sfilter1 -j DROP
+-A smurflog -j LOG --log-level 6 --log-prefix "smurfs DROP "
+-A smurflog -j AUDIT --type drop
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+-A vpn-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A vpn-fw -m conntrack --ctstate RELATED -j +vpn-fw
+-A vpn-fw -m conntrack --ctstate INVALID -j _vpn-fw
+-A vpn-fw -m addrtype --dst-type BROADCAST -j DROP
+-A vpn-fw -m addrtype --dst-type ANYCAST -j DROP
+-A vpn-fw -m addrtype --dst-type MULTICAST -j DROP
+-A vpn-fw -j LOG --log-level 6 --log-prefix "vpn-fw REJECT "
+-A vpn-fw -g reject
+-A vpn-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A vpn-loc -m conntrack --ctstate RELATED -j +vpn-loc
+-A vpn-loc -m conntrack --ctstate INVALID -j _vpn-loc
+-A vpn-loc -m addrtype --dst-type BROADCAST -j DROP
+-A vpn-loc -m addrtype --dst-type ANYCAST -j DROP
+-A vpn-loc -m addrtype --dst-type MULTICAST -j DROP
+-A vpn-loc -j LOG --log-level 6 --log-prefix "vpn-loc REJECT "
+-A vpn-loc -g reject
+-A vpn-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A vpn-nb -m conntrack --ctstate RELATED -j +vpn-nb
+-A vpn-nb -m conntrack --ctstate INVALID -j _vpn-nb
+-A vpn-nb -m addrtype --dst-type BROADCAST -j DROP
+-A vpn-nb -m addrtype --dst-type ANYCAST -j DROP
+-A vpn-nb -m addrtype --dst-type MULTICAST -j DROP
+-A vpn-nb -j LOG --log-level 6 --log-prefix "vpn-nb REJECT "
+-A vpn-nb -g reject
+-A vpn-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A vpn-net -m conntrack --ctstate RELATED -j +vpn-net
+-A vpn-net -m conntrack --ctstate INVALID -j _vpn-net
+-A vpn-net -m addrtype --dst-type BROADCAST -j DROP
+-A vpn-net -m addrtype --dst-type ANYCAST -j DROP
+-A vpn-net -m addrtype --dst-type MULTICAST -j DROP
+-A vpn-net -j LOG --log-level 6 --log-prefix "vpn-net REJECT "
+-A vpn-net -g reject
+-A vpn_frwd -o eth0 -m policy --dir out --pol none -j vpn-net
+-A vpn_frwd -o eth1 -m policy --dir out --pol none -j vpn-loc
+-A vpn_frwd -o eth0 -d 10.0.0.1 -m policy --dir out --pol none -j vpn-nb
+-A vpn_frwd -o eth0 -d 10.0.0.2 -m policy --dir out --pol none -j vpn-nb
+COMMIT
+__EOF__
+
+

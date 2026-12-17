@@ -107,7 +107,7 @@ pub fn ip_range(range: &str) -> Result<Vec<String>, CliError> {
     let mut first = decodeaddr(a);
     let last = decodeaddr(b);
     if first > last {
-        return Err(CliError::fatal(format!("Invalid IP address range: {}", range)));
+        return Err(CliError::usage(format!("Invalid IP address range: {}", range)));
     }
     let l = last + 1;
     let mut out = Vec::new();
@@ -127,11 +127,11 @@ pub fn ip_range(range: &str) -> Result<Vec<String>, CliError> {
 }
 
 fn missing_argument() -> CliError {
-    CliError::fatal("Missing argument")
+    CliError::usage("Missing argument")
 }
 
 fn too_many(arg: &str) -> CliError {
-    CliError::fatal(format!("Too many arguments: {}", arg))
+    CliError::usage(format!("Too many arguments: {}", arg))
 }
 
 /// `ipcalc { <address>/<vlsm> | <address> <netmask> }`; `args` excludes the command.
@@ -150,23 +150,23 @@ pub fn ipcalc(args: &[String]) -> Result<Vec<String>, CliError> {
         _ => return Err(too_many(&args[2])),
     };
     if !valid_address(&address) {
-        return Err(CliError::fatal(format!("Invalid IP address: {}", address)));
+        return Err(CliError::usage(format!("Invalid IP address: {}", address)));
     }
     let vlsm = match vlsm {
         Some(v) if !v.is_empty() => v,
-        Some(_) => return Err(CliError::fatal("Missing VLSM")),
+        Some(_) => return Err(CliError::usage("Missing VLSM")),
         None => {
             // the shell's ip_vlsm prints this before ipcalc gives up
-            return Err(CliError::fatal(format!("Invalid net mask: {}", args[1])));
+            return Err(CliError::usage(format!("Invalid net mask: {}", args[1])));
         }
     };
     if address == vlsm {
-        return Err(CliError::fatal("Invalid VLSM"));
+        return Err(CliError::usage("Invalid VLSM"));
     }
     let n: i64 = match vlsm.parse::<i64>() {
         Ok(n) if vlsm.bytes().all(|c| c.is_ascii_digit()) && n <= 32 => n,
-        Ok(n) if vlsm.bytes().all(|c| c.is_ascii_digit()) && n > 32 => return Err(CliError::fatal(format!("Invalid VLSM: /{}", vlsm))),
-        _ => return Err(CliError::fatal(format!("Invalid VLSM: {}", vlsm))),
+        Ok(n) if vlsm.bytes().all(|c| c.is_ascii_digit()) && n > 32 => return Err(CliError::usage(format!("Invalid VLSM: /{}", vlsm))),
+        _ => return Err(CliError::usage(format!("Invalid VLSM: {}", vlsm))),
     };
     let decoded = decodeaddr(&address);
     let netmask = ip_netmask(n);
@@ -187,12 +187,12 @@ pub fn iprange(args: &[String]) -> Result<Vec<String>, CliError> {
     // case $range in *.*.*.*-*.*.*.*)
     let shape = range.match_indices('-').any(|(i, _)| range[..i].matches('.').count() >= 3 && range[i + 1..].matches('.').count() >= 3);
     if !shape {
-        return Err(CliError::fatal(format!("Invalid ip range: {}", range)));
+        return Err(CliError::usage(format!("Invalid ip range: {}", range)));
     }
     let (Some(l), Some(f)) = (range.rfind('-'), range.find('-')) else { unreachable!() };
     for a in [&range[..l], &range[f + 1..]] {
         if !valid_address(a) {
-            return Err(CliError::fatal(format!("Invalid IP address: {}", a)));
+            return Err(CliError::usage(format!("Invalid IP address: {}", a)));
         }
     }
     // ip_range's own pattern: [0-9]*.*.*.*-*.*.*.*
@@ -213,11 +213,11 @@ pub fn ipdecimal(args: &[String]) -> Result<Vec<String>, CliError> {
     let a = &args[0];
     if a.matches('.').count() >= 3 {
         if !valid_address(a) {
-            return Err(CliError::fatal(format!("Invalid IP address: {}", a)));
+            return Err(CliError::usage(format!("Invalid IP address: {}", a)));
         }
         Ok(vec![format!("   {}", decodeaddr(a))])
     } else {
-        let n = shell_integer(a).ok_or_else(|| CliError::fatal(format!("Invalid integer: {}", a)))?;
+        let n = shell_integer(a).ok_or_else(|| CliError::usage(format!("Invalid integer: {}", a)))?;
         Ok(vec![format!("   {}", encodeaddr(n))])
     }
 }
@@ -311,7 +311,7 @@ mod tests {
             (s(&["1.2.3.4", "255.0.255.0"]), "Invalid net mask"),
         ] {
             let e = ipcalc(&a).unwrap_err();
-            assert_eq!(e.status, 2);
+            assert_eq!(e.status(), 2);
             assert!(e.msg.contains(msg), "{:?}: {}", a, e.msg);
         }
     }

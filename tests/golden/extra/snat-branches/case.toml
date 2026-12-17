@@ -1,0 +1,8 @@
+# Golden-only case: the snat branches no feature case reaches: early inline
+# matches, an action with '+', a LOG-type target with parameters, DEST forms
+# `iface:alias:net` and `iface:`, the IPSEC column, entries that generate no
+# rule, an inline action with a DEST network and inside an action, actions
+# with a protocol and port, reused and with logjump, and ADD_SNAT_ALIASES
+# with `detect`.
+family = 4
+capabilities = "full"

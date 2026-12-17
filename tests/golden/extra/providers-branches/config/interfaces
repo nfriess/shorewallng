@@ -1,0 +1,6 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+net	eth0		physical=wan0
+net	eth1		optional
+net	eth3		optional
+loc	eth2		-

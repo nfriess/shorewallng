@@ -1,0 +1,4 @@
+#NAME	NUMBER	MARK	DUPLICATE	INTERFACE	GATEWAY		OPTIONS			COPY
+ISP1	1	1	main		eth0		206.124.146.254	track,balance=2		eth2
+ISP2	2	2	main		eth1		detect		track,balance,loose	eth2,eth3
+ISP3	3	3	-		eth4		172.20.1.254	fallback=2,persistent

@@ -12,7 +12,7 @@ MAKE_ARGS = CARGO=$(CARGO) CARGOFLAGS="--locked --offline"
 INSTALL_ARGS = PREFIX=/usr SBINDIR=/usr/sbin CONFDIR=/etc \
 	SHAREDIR=/usr/share/shorewallng MANDIR=/usr/share/man \
 	SERVICEDIR=/usr/lib/systemd/system INITDIR=/etc/init.d \
-	SYSCONFDIR=/etc/default LOGROTATEDIR=/etc/logrotate.d
+	SYSCONFDIR=/etc/default
 
 %:
 	dh $@

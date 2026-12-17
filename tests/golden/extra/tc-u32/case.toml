@@ -1,0 +1,8 @@
+# Golden-only case: traffic shaping (TC_ENABLED=Internal) next to providers.
+# u32 tcfilters (BASIC_FILTERS=No): two filters with the same match and
+# priority that share one hash table, ICMP with a code, SCTP destination and
+# source ports, a degenerate filter and a filter on a non-leaf class (both
+# warnings); tcdevices with mpu, an IFB device with connmark; a pfifo class
+# that inherits the device's flow.
+family = 4
+capabilities = "full"

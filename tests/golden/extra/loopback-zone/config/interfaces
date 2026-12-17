@@ -1,0 +1,5 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+lb	lo	-
+net	eth0	dhcp,tcpflags,nosmurfs
+loc	eth1	tcpflags

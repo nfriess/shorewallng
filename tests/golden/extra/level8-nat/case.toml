@@ -1,0 +1,7 @@
+# Golden-only case: OPTIMIZE=8 with the same DNAT rule from three zones, so
+# that three identical chains are combined in the nat table and three
+# identical zone-pair chains in the filter table. Each table numbers its
+# combined chains on its own. The expected rule set is also written out by
+# hand in tests/golden.rs.
+family = 4
+capabilities = "full"

@@ -429,6 +429,16 @@ DIVERTHA        -               -               tcp</programlisting>
                 known to shorewallng, then it must be defined as a builtin
                 action in <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
+                <para>The text is copied into the ruleset as written, and the shell
+                reads it before iptables-restore does, so it may not contain
+                '$(' or a back-quote, every '"' or "'" that opens a quoted part
+                must be closed (inside double quotes a backslash escapes the
+                next character), and it may not end with a backslash. Such
+                text is an error at its line (Shorewall 5.2.9 accepted it, and
+                the shell ran the command or the ruleset failed to load).
+                $NAME and ${NAME} are replaced when the file is read, before
+                this check.</para>
+
                 <para>The following rules are equivalent:</para>
 
                 <programlisting>2:P                   eth0              -         tcp 22
@@ -569,6 +579,9 @@ INLINE                eth0              -                 ;; -p tcp -j MARK --se
                 <para>This error message may be eliminated by adding the
                 <replaceable>target</replaceable> as a builtin action in
                 <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+
+                <para>The target and its options are raw iptables text, as
+                after ';;' (see INLINE above).</para>
               </listitem>
             </varlistentry>
 
@@ -593,6 +606,9 @@ INLINE                eth0              -                 ;; -p tcp -j MARK --se
                 <para>This error message may be eliminated by adding the
                 <replaceable>target</replaceable> as a builtin action in
                 <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+
+                <para>The target and its options are raw iptables text, as
+                after ';;' (see INLINE above).</para>
               </listitem>
             </varlistentry>
 

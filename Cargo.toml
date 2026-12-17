@@ -8,17 +8,16 @@ repository = "https://github.com/nfriess/shorewallng"
 description = "Shorewall firewall configuration compiler (Rust port of the Shorewall 5.2.9 compiler)"
 
 [features]
-# OpenWrt default paths (plan 6.3)
+# OpenWrt default paths (see src/config/shorewallrc.rs)
 openwrt = []
 
 [dependencies]
 lexopt = "0.3"
+bitflags = "2"
 thiserror = "2"
 indexmap = "2"
 regex-lite = "0.1"
-ipnet = "2"
 sha1_smol = "1"
-glob = "0.3"
 libc = "0.2"
 
 [dev-dependencies]

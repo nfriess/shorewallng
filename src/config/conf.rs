@@ -3,211 +3,116 @@
 //! The main configuration file (`shorewallng.conf` / `shorewallng6.conf`):
 //! option table, dropped-option checks, defaults and validation.
 //!
-//! Deviation from the plan: options are held in a string-keyed table with typed
-//! accessors, plus a typed [`Globals`] struct for the computed values, instead of
-//! a ~140-field struct.
+//! The options are named by [`Opt`], generated from the table in
+//! `config/optdesc.rs`. The file as read is a [`RawConf`], the text of each
+//! option; both front ends read it. [`Conf::validate`] turns it into a
+//! [`Conf`]: one typed field per option ([`Values`], which `Conf`
+//! dereferences to), plus a [`Globals`] struct for the computed values.
 
-use super::capabilities::Capabilities;
+use super::capabilities::{Cap, Capabilities};
 use super::columns::split_list;
+pub use super::optdesc::{Kind, Opt, Values};
+use super::values::{self, perl_true, Automake, Clampmss, DynamicBlacklist, LogZone, Optimize, RouteFilter, SaveIpsets, Spelled, TableOption, TcEnabled, TrackRules, TriValue};
 use crate::diag::{Diag, Error, ErrorKind, Result};
 use crate::family::Family;
 use indexmap::IndexMap;
+use std::borrow::Cow;
 use std::path::PathBuf;
 
-/// Every option of the configuration file (IPTABLES / IP6TABLES / ARPTABLES are added per family).
-// Perl: Config.pm::initialize (%config)
-const OPTION_NAMES: &[&str] = &[
-    "STARTUP_ENABLED",
-    "VERBOSITY",
-    "LOGFILE",
-    "LOGFORMAT",
-    "LOGTAGONLY",
-    "LOGLIMIT",
-    "LOGRATE",
-    "LOGBURST",
-    "LOGALLNEW",
-    "BLACKLIST_LOG_LEVEL",
-    "RELATED_LOG_LEVEL",
-    "RFC1918_LOG_LEVEL",
-    "MACLIST_LOG_LEVEL",
-    "TCP_FLAGS_LOG_LEVEL",
-    "SMURF_LOG_LEVEL",
-    "LOG_MARTIANS",
-    "LOG_VERBOSITY",
-    "STARTUP_LOG",
-    "SFILTER_LOG_LEVEL",
-    "RPFILTER_LOG_LEVEL",
-    "INVALID_LOG_LEVEL",
-    "UNTRACKED_LOG_LEVEL",
-    "LOG_BACKEND",
-    "LOG_LEVEL",
-    "LOG_ZONE",
-    "IP",
-    "TC",
-    "IPSET",
-    "PERL",
-    "PATH",
-    "SHOREWALL_SHELL",
-    "SUBSYSLOCK",
-    "MODULESDIR",
-    "CONFIG_PATH",
-    "RESTOREFILE",
-    "LOCKFILE",
-    "GEOIPDIR",
-    "NFACCT",
-    "DROP_DEFAULT",
-    "REJECT_DEFAULT",
-    "ACCEPT_DEFAULT",
-    "QUEUE_DEFAULT",
-    "NFQUEUE_DEFAULT",
-    "BLACKLIST_DEFAULT",
-    "RSH_COMMAND",
-    "RCP_COMMAND",
-    "BRIDGING",
-    "IP_FORWARDING",
-    "ADD_IP_ALIASES",
-    "ADD_SNAT_ALIASES",
-    "RETAIN_ALIASES",
-    "TC_ENABLED",
-    "TC_EXPERT",
-    "TC_PRIOMAP",
-    "CLEAR_TC",
-    "MARK_IN_FORWARD_CHAIN",
-    "CLAMPMSS",
-    "ROUTE_FILTER",
-    "DETECT_DNAT_IPADDRS",
-    "MUTEX_TIMEOUT",
-    "ADMINISABSENTMINDED",
-    "BLACKLIST",
-    "BLACKLISTNEWONLY",
-    "DELAYBLACKLISTLOAD",
-    "DISABLE_IPV6",
-    "DYNAMIC_ZONES",
-    "PKTTYPE",
-    "MACLIST_TABLE",
-    "MACLIST_TTL",
-    "SAVE_IPSETS",
-    "SAVE_ARPTABLES",
-    "FASTACCEPT",
-    "IMPLICIT_CONTINUE",
-    "IPSET_WARNINGS",
-    "HIGH_ROUTE_MARKS",
-    "USE_ACTIONS",
-    "OPTIMIZE",
-    "SHOREWALL_COMPILER",
-    "EXPAND_POLICIES",
-    "KEEP_RT_TABLES",
-    "DELETE_THEN_ADD",
-    "MULTICAST",
-    "DONT_LOAD",
-    "AUTOCOMMENT",
-    "MANGLE_ENABLED",
-    "RFC1918_STRICT",
-    "NULL_ROUTE_RFC1918",
-    "USE_DEFAULT_RT",
-    "RESTORE_DEFAULT_ROUTE",
-    "FAST_STOP",
-    "AUTOMAKE",
-    "WIDE_TC_MARKS",
-    "TRACK_PROVIDERS",
-    "ZONE2ZONE",
-    "ACCOUNTING",
-    "OPTIMIZE_ACCOUNTING",
-    "ACCOUNTING_TABLE",
-    "DYNAMIC_BLACKLIST",
-    "REQUIRE_INTERFACE",
-    "FORWARD_CLEAR_MARK",
-    "COMPLETE",
-    "EXPORTMODULES",
-    "USE_PHYSICAL_NAMES",
-    "HELPERS",
-    "AUTOHELPERS",
-    "RESTORE_ROUTEMARKS",
-    "IGNOREUNKNOWNVARIABLES",
-    "WARNOLDCAPVERSION",
-    "DEFER_DNS_RESOLUTION",
-    "USE_RT_NAMES",
-    "TRACK_RULES",
-    "REJECT_ACTION",
-    "BASIC_FILTERS",
-    "WORKAROUNDS",
-    "LEGACY_RESTART",
-    "RESTART",
-    "DOCKER",
-    "PAGER",
-    "MINIUPNPD",
-    "VERBOSE_MESSAGES",
-    "ZERO_MARKS",
-    "FIREWALL",
-    "BALANCE_PROVIDERS",
-    "PERL_HASH_SEED",
-    "USE_NFLOG_SIZE",
-    "RENAME_COMBINED",
-    "DOCKER_BRIDGE",
-    "MACLIST_DISPOSITION",
-    "TCP_FLAGS_DISPOSITION",
-    "BLACKLIST_DISPOSITION",
-    "SMURF_DISPOSITION",
-    "SFILTER_DISPOSITION",
-    "RPFILTER_DISPOSITION",
-    "RELATED_DISPOSITION",
-    "INVALID_DISPOSITION",
-    "UNTRACKED_DISPOSITION",
-    "TC_BITS",
-    "PROVIDER_BITS",
-    "PROVIDER_OFFSET",
-    "MASK_BITS",
-    "ZONE_BITS",
+/// An option that `shorewallng.conf` may no longer set: Shorewall 5 removed
+/// or renamed it, or shorewallng does not use it. A setting, even an empty
+/// one, is an error for the commands that compile and a warning for the
+/// others ([`crate::config::read_conf_file`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovedOption {
+    pub name: &'static str,
+    /// What to do instead. `{product}` stands for `shorewallng` or
+    /// `shorewallng6`.
+    pub instead: &'static str,
+}
+
+const DELETE: &str = "delete the line";
+
+/// Every removed option.
+// Perl: Config.pm::%eliminated, %renamed and LEGACY_RESTART
+pub const REMOVED_OPTIONS: &[RemovedOption] = &[
+    // removed by Shorewall 5
+    RemovedOption { name: "LOGRATE", instead: "use LOGLIMIT" },
+    RemovedOption { name: "LOGBURST", instead: "use LOGLIMIT" },
+    RemovedOption { name: "EXPORTPARAMS", instead: DELETE },
+    RemovedOption { name: "LEGACY_FASTSTART", instead: DELETE },
+    RemovedOption { name: "IPSECFILE", instead: "IPsec zones are defined in the zones file; delete the line" },
+    RemovedOption { name: "WIDE_TC_MARKS", instead: "use TC_BITS, MASK_BITS, PROVIDER_BITS and PROVIDER_OFFSET" },
+    RemovedOption { name: "HIGH_ROUTE_MARKS", instead: "use TC_BITS, MASK_BITS, PROVIDER_BITS and PROVIDER_OFFSET" },
+    RemovedOption { name: "BLACKLISTNEWONLY", instead: "use BLACKLIST" },
+    RemovedOption { name: "CHAIN_SCRIPTS", instead: "embedded Perl is not supported; delete the line" },
+    RemovedOption { name: "MODULE_SUFFIX", instead: DELETE },
+    RemovedOption { name: "MAPOLDACTIONS", instead: DELETE },
+    RemovedOption { name: "INLINE_MATCHES", instead: "use ;; to add matches to a rule, and delete the line" },
+    RemovedOption { name: "LOAD_HELPERS_ONLY", instead: "only the modules in the helpers file are loaded; delete the line" },
+    RemovedOption { name: "LEGACY_RESTART", instead: "use RESTART=restart or RESTART=reload" },
+    // renamed by Shorewall
+    RemovedOption { name: "AUTO_COMMENT", instead: "use AUTOCOMMENT" },
+    RemovedOption { name: "BLACKLIST_LOGLEVEL", instead: "use BLACKLIST_LOG_LEVEL" },
+    // removed by shorewallng
+    RemovedOption {
+        name: "STARTUP_ENABLED",
+        instead: "the init system decides whether the firewall starts at boot (systemctl enable {product}, update-rc.d {product} enable, or /etc/init.d/{product} enable on OpenWrt); delete the line",
+    },
+    RemovedOption { name: "PAGER", instead: "set PAGER in the environment; delete the line" },
+    RemovedOption { name: "PERL", instead: "shorewallng does not use Perl; delete the line" },
+    RemovedOption { name: "PERL_HASH_SEED", instead: "shorewallng does not use Perl; delete the line" },
+    RemovedOption { name: "SHOREWALL_COMPILER", instead: "shorewallng has one compiler; delete the line" },
+    RemovedOption { name: "RSH_COMMAND", instead: "the remote commands are not supported; delete the line" },
+    RemovedOption { name: "RCP_COMMAND", instead: "the remote commands are not supported; delete the line" },
+    RemovedOption { name: "FIREWALL", instead: "the remote commands are not supported; delete the line" },
+    RemovedOption { name: "PKTTYPE", instead: "Shorewall 5.2.9 ignored it too; delete the line" },
+    RemovedOption { name: "FAST_STOP", instead: "Shorewall 5.2.9 ignored it too; delete the line" },
+    RemovedOption {
+        name: "LOGFILE",
+        instead: "the log commands find the packet log themselves (the systemd journal, logread, or /var/log/kern.log, messages or syslog); give --log-file=PATH to show log, dump, hits or logwatch for another file; delete the line",
+    },
+    RemovedOption {
+        name: "STARTUP_LOG",
+        instead: "the init system keeps the start-up output (journalctl -u {product} under systemd), and errors of start, restart and reload go to the system log when standard error is neither a terminal nor the journal; delete the line",
+    },
+    RemovedOption { name: "LOG_VERBOSITY", instead: "the start-up log is gone with STARTUP_LOG; delete the line" },
 ];
 
-/// Options removed in shorewallng (plan section 8): eliminated by Shorewall 5.2.
-// Perl: Config.pm::%eliminated
-const ELIMINATED: &[&str] = &[
-    "LOGRATE",
-    "LOGBURST",
-    "EXPORTPARAMS",
-    "LEGACY_FASTSTART",
-    "IPSECFILE",
-    "WIDE_TC_MARKS",
-    "HIGH_ROUTE_MARKS",
-    "BLACKLISTNEWONLY",
-    "CHAIN_SCRIPTS",
-    "MODULE_SUFFIX",
-    "MAPOLDACTIONS",
-    "INLINE_MATCHES",
-    "LOAD_HELPERS_ONLY",
-];
+impl RemovedOption {
+    /// The removed option of this name.
+    pub fn find(name: &str) -> Option<&'static RemovedOption> {
+        REMOVED_OPTIONS.iter().find(|r| r.name == name)
+    }
 
-/// Renamed-option aliases, now errors.
-// Perl: Config.pm::%renamed
-const RENAMED: &[(&str, &str)] = &[("AUTO_COMMENT", "AUTOCOMMENT"), ("BLACKLIST_LOGLEVEL", "BLACKLIST_LOG_LEVEL")];
+    /// The message: the option is gone, and what to do instead.
+    pub fn message(&self, family: Family) -> String {
+        format!("the {} option has been removed: {}", self.name, self.instead.replace("{product}", family.product()))
+    }
+}
 
-/// Options that exist in the Perl conf but are only reported here (never valid).
-const SEE_README: &str = "see the list of dropped features in README.md";
-
-pub const OPTIMIZE_POLICY_MASK: u32 = 0x02;
-pub const OPTIMIZE_RULESET_MASK: u32 = 0x1C;
-pub const OPTIMIZE_MASK: u32 = 0x1E;
-pub const OPTIMIZE_ALL: u32 = 0x1F;
-
-/// Dynamic blacklisting flags.
-pub mod dbl {
-    pub const NONE: u32 = 0;
-    pub const SRC: u32 = 1;
-    pub const DST: u32 = 2;
-    pub const SRC_DST: u32 = 3;
-    pub const CLASSIC: u32 = 4;
-    pub const IPSET: u32 = 8;
-    pub const DISCONNECT: u32 = 16;
-    pub const LOG: u32 = 32;
-    pub const NOUPDATE: u32 = 64;
+bitflags::bitflags! {
+    /// Dynamic blacklisting (Perl: Config.pm `DBL_*`): the global
+    /// DYNAMIC_BLACKLIST setting, and an interface's `dbl` option (`SRC`,
+    /// `DST` or both). No blacklisting is `empty()`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct DblFlags: u32 {
+        const SRC = 1;
+        const DST = 2;
+        const SRC_DST = Self::SRC.bits() | Self::DST.bits();
+        const CLASSIC = 4;
+        const IPSET = 8;
+        const DISCONNECT = 16;
+        const LOG = 32;
+        const NOUPDATE = 64;
+    }
 }
 
 /// Values computed from the options (`%globals` in the Perl code).
 #[derive(Debug, Clone, Default)]
 pub struct Globals {
     pub blacklist_states: String,
-    pub dbl: u32,
+    pub dbl: DblFlags,
     pub dbl_ipset_name: String,
     pub dbl_timeout: u32,
     pub dbl_tag: String,
@@ -244,15 +149,185 @@ pub struct Globals {
     pub rpfilter_log_tag: String,
     pub invalid_log_tag: String,
     pub untracked_log_tag: String,
+    pub sfilter_log_tag: String,
+    pub logallnew_tag: String,
 }
 
-/// The option table.
+/// `shorewallng.conf` as read: the text of each option, before validation.
+/// The compiler validates it ([`Conf::validate`]); the CLI reads the options
+/// it uses from it with the parsers in [`values`].
+#[derive(Debug, Clone)]
+pub struct RawConf {
+    family: Family,
+    /// One entry per [`Opt`]: `None` = not set.
+    values: Vec<Option<String>>,
+    /// Where each option was set (file:line), in the order of the file.
+    pub origin: IndexMap<Opt, String>,
+}
+
+impl RawConf {
+    pub fn new(family: Family) -> RawConf {
+        let mut values = vec![None; Opt::COUNT];
+        values[Opt::DontLoad.index()] = Some(String::new());
+        RawConf { family, values, origin: IndexMap::new() }
+    }
+
+    pub fn family(&self) -> Family {
+        self.family
+    }
+
+    /// The option of this family with this name (IPTABLES and ARPTABLES
+    /// are IPv4 options, IP6TABLES an IPv6 one).
+    pub fn lookup(&self, name: &str) -> Option<Opt> {
+        Opt::from_name(name).filter(|o| o.in_family(self.family))
+    }
+
+    /// The text as written, `None` if the option is not set.
+    pub fn get(&self, opt: Opt) -> Option<&str> {
+        self.values[opt.index()].as_deref()
+    }
+
+    /// The text as written, empty if the option is not set.
+    pub fn text(&self, opt: Opt) -> &str {
+        self.get(opt).unwrap_or("")
+    }
+
+    pub fn set(&mut self, opt: Opt, value: &str) {
+        self.values[opt.index()] = Some(value.to_string());
+    }
+
+    /// Check an option name read from the file: the option, or what is
+    /// wrong with the name, as an error without a location. A removed
+    /// option is [`ErrorKind::Dropped`], with what replaces it; any other
+    /// name that is not an option of this family is
+    /// [`ErrorKind::Undefined`], with a "did you mean" hint when an option
+    /// is spelled almost the same ([`unknown_option_message`]). The caller
+    /// decides whether that is an error or a warning.
+    // Perl: Config.pm::process_shorewall_conf
+    pub fn check_option_name(&self, var: &str) -> Result<Opt> {
+        if let Some(r) = RemovedOption::find(var) {
+            return Err(conf_err(ErrorKind::Dropped, r.message(self.family)));
+        }
+        self.lookup(var).ok_or_else(|| conf_err(ErrorKind::Undefined, unknown_option_message(var, self.family)))
+    }
+}
+
+/// The message for a name in the `.conf` file that is not an option: the
+/// closest option name, if one is close enough to be a likely typo, else
+/// where user variables go.
+pub fn unknown_option_message(name: &str, family: Family) -> String {
+    match closest_option(name, family) {
+        Some(opt) => format!("Unknown configuration option ({name}); did you mean {opt}?"),
+        None => format!("Unknown configuration option ({name}); to define your own variable, put it in params or the environment"),
+    }
+}
+
+/// The option of this family whose name is closest to `name` (ignoring
+/// case), if the edit distance is at most 1 for a name of up to five
+/// characters, else at most a third of its length (at least 2). Ties go to
+/// the alphabetically first name, so the hint is always the same.
+fn closest_option(name: &str, family: Family) -> Option<Opt> {
+    let upper = name.to_ascii_uppercase();
+    let len = upper.chars().count();
+    let limit = if len <= 5 { 1 } else { (len / 3).max(2) };
+    Opt::ALL
+        .iter()
+        .filter(|o| o.in_family(family))
+        .map(|&o| (edit_distance(&upper, o.name()), o.name(), o))
+        .filter(|(d, _, _)| *d <= limit)
+        .min_by_key(|(d, n, _)| (*d, *n))
+        .map(|(_, _, o)| o)
+}
+
+/// The Levenshtein distance: the fewest single-character insertions,
+/// deletions and substitutions that turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (diagonal + usize::from(ca != cb)).min(above + 1).min(row[j] + 1);
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+/// What variable expansion and `?IF` expressions see of the options: the
+/// file as read while it is being read ([`RawConf`]), the validated values
+/// afterwards ([`Conf`]).
+pub trait OptionSource {
+    fn family(&self) -> Family;
+
+    /// The value of an option as text (empty if not set).
+    fn text(&self, opt: Opt) -> Cow<'_, str>;
+
+    /// IGNOREUNKNOWNVARIABLES.
+    fn ignore_unknown_variables(&self) -> bool;
+
+    /// VERBOSE_MESSAGES.
+    fn verbose_messages(&self) -> bool;
+
+    /// The option of this family with this name.
+    fn lookup(&self, name: &str) -> Option<Opt> {
+        Opt::from_name(name).filter(|o| o.in_family(self.family()))
+    }
+}
+
+/// While the file is read the yes/no options are still text, tested with
+/// Perl's truth (so a `No` read earlier in the file counts as true).
+/// IGNOREUNKNOWNVARIABLES does not apply to the file itself: it takes
+/// effect once the file has been read, so an undefined variable in the
+/// file is always an error, wherever the option's line is.
+impl OptionSource for RawConf {
+    fn family(&self) -> Family {
+        self.family
+    }
+
+    fn text(&self, opt: Opt) -> Cow<'_, str> {
+        Cow::Borrowed(RawConf::text(self, opt))
+    }
+
+    fn ignore_unknown_variables(&self) -> bool {
+        false
+    }
+
+    fn verbose_messages(&self) -> bool {
+        perl_true(RawConf::text(self, Opt::VerboseMessages))
+    }
+}
+
+impl OptionSource for Conf {
+    fn family(&self) -> Family {
+        self.family
+    }
+
+    fn text(&self, opt: Opt) -> Cow<'_, str> {
+        self.values.text(opt)
+    }
+
+    fn ignore_unknown_variables(&self) -> bool {
+        self.ignoreunknownvariables
+    }
+
+    fn verbose_messages(&self) -> bool {
+        self.verbose_messages
+    }
+}
+
+/// The validated options: their typed values (through `Deref`, as
+/// `conf.fastaccept`, `conf.tc_enabled.value`, ...) and the computed
+/// [`Globals`].
 #[derive(Debug, Clone)]
 pub struct Conf {
     family: Family,
-    values: IndexMap<String, Option<String>>,
-    /// Where each option was set (file:line).
-    pub origin: IndexMap<String, String>,
+    values: Values,
+    /// Where each option was set (file:line), in the order of the file;
+    /// kept only with TRACK_RULES=File.
+    pub origin: IndexMap<Opt, String>,
     pub globals: Globals,
     /// Whether NFLOG options use `size` instead of `range` (USE_NFLOG_SIZE).
     nflog_size: bool,
@@ -260,11 +335,18 @@ pub struct Conf {
     pub sw_dbl: (String, String),
 }
 
+impl std::ops::Deref for Conf {
+    type Target = Values;
+
+    fn deref(&self) -> &Values {
+        &self.values
+    }
+}
+
 /// Services needed while validating.
 pub struct ValidateEnv<'a> {
     pub caps: &'a mut Capabilities,
     pub diag: &'a mut Diag,
-    pub export: bool,
     /// `find_file` over the CONFIG_PATH.
     pub find_file: &'a dyn Fn(&str) -> Option<PathBuf>,
     pub version: &'a str,
@@ -274,39 +356,31 @@ fn conf_err(kind: ErrorKind, msg: impl Into<String>) -> Error {
     Error::config(kind, msg, None)
 }
 
-fn supplied(v: &Option<String>) -> bool {
-    v.as_deref().is_some_and(|s| !s.is_empty())
-}
-
-fn perl_true(s: &str) -> bool {
-    !s.is_empty() && s != "0"
+/// The text of an option as written, `None` if it is not set or empty.
+fn supplied(raw: &RawConf, opt: Opt) -> Option<String> {
+    raw.get(opt).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
 impl Conf {
+    /// Options that have not been validated: every value is its type's
+    /// default (`false`, empty, ...).
     pub fn new(family: Family) -> Conf {
-        let mut values = IndexMap::new();
-        for n in OPTION_NAMES {
-            values.insert((*n).to_string(), None);
-        }
-        values.insert("DONT_LOAD".into(), Some(String::new()));
-        match family {
-            Family::Ipv4 => {
-                values.insert("IPTABLES".into(), None);
-                values.insert("ARPTABLES".into(), None);
-            }
-            Family::Ipv6 => {
-                values.insert("IP6TABLES".into(), None);
-            }
-        }
-        Conf { family, values, origin: IndexMap::new(), globals: Globals::default(), nflog_size: false, sw_dbl: (String::new(), "0".into()) }
+        Conf { family, values: Values::default(), origin: IndexMap::new(), globals: Globals::default(), nflog_size: false, sw_dbl: (String::new(), "0".into()) }
     }
 
-    /// A minimal table for unit tests in other modules.
+    /// A minimal set of options for unit tests in other modules.
     pub fn for_tests(family: Family) -> Conf {
         let mut c = Conf::new(family);
-        c.set("IGNOREUNKNOWNVARIABLES", "Yes");
-        c.set("VERBOSE_MESSAGES", "Yes");
-        c.set("AUTOCOMMENT", "Yes");
+        c.values.verbose_messages = true;
+        c.values.autocomment = true;
+        c
+    }
+
+    /// The same with IGNOREUNKNOWNVARIABLES set to `on`.
+    #[cfg(test)]
+    pub fn for_tests_ignoring_unknown(family: Family, on: bool) -> Conf {
+        let mut c = Conf::for_tests(family);
+        c.values.ignoreunknownvariables = on;
         c
     }
 
@@ -314,133 +388,95 @@ impl Conf {
         self.family
     }
 
-    pub fn exists(&self, name: &str) -> bool {
-        self.values.contains_key(name)
+    /// The value of an option as text (see [`Values::text`]).
+    pub fn text(&self, opt: Opt) -> Cow<'_, str> {
+        self.values.text(opt)
     }
 
-    /// Value, `None` if the option is unset.
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.values.get(name).and_then(|v| v.as_deref())
-    }
-
-    /// Value or the empty string.
-    pub fn str(&self, name: &str) -> &str {
-        self.get(name).unwrap_or("")
-    }
-
-    /// Perl truthiness of the value.
-    pub fn flag(&self, name: &str) -> bool {
-        self.get(name).is_some_and(perl_true)
-    }
-
-    /// Numeric value, 0 if unset or not a number.
-    pub fn num(&self, name: &str) -> u64 {
-        self.get(name).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
-    }
-
-    pub fn set(&mut self, name: &str, value: &str) {
-        self.values.insert(name.to_string(), Some(value.to_string()));
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.values.iter().map(|(k, v)| (k.as_str(), v.as_deref().unwrap_or("")))
-    }
-
-    /// Check an option name read from the file. Returns the canonical name, or `None` if
-    /// the option is unknown (the caller warns and skips it).
-    // Perl: Config.pm::process_shorewall_conf
-    pub fn check_option_name(&self, var: &str) -> Result<Option<String>> {
-        if var == "LEGACY_RESTART" {
-            return Err(conf_err(
-                ErrorKind::Dropped,
-                format!("the LEGACY_RESTART option is no longer supported; use RESTART=restart|reload ({})", SEE_README),
-            ));
-        }
-        if ELIMINATED.contains(&var) {
-            return Err(conf_err(
-                ErrorKind::Dropped,
-                format!("the {} configuration option is no longer supported ({})", var, SEE_README),
-            ));
-        }
-        if let Some((_, new)) = RENAMED.iter().find(|(old, _)| *old == var) {
-            return Err(conf_err(ErrorKind::Dropped, format!("the {} option has been renamed; use {}", var, new)));
-        }
-        if self.exists(var) {
-            Ok(Some(var.to_string()))
-        } else {
-            Ok(None)
+    /// Set the typed field of `opt`.
+    fn set<T: 'static>(&mut self, opt: Opt, value: T) {
+        match self.values.slot_mut(opt).downcast_mut::<T>() {
+            Some(slot) => *slot = value,
+            None => unreachable!("{} does not hold a {}", opt, std::any::type_name::<T>()),
         }
     }
 
-    fn default(&mut self, var: &str, val: &str) {
-        if !supplied(self.values.get(var).unwrap_or(&None)) {
-            self.set(var, val);
-        }
+    /// The table's default for a yes/no, tri-valued, log level or
+    /// disposition option, as text.
+    fn table_default(&self, opt: Opt) -> &'static str {
+        let d = opt.kind().default_text(self.family);
+        debug_assert!(d.is_some(), "{} has no fixed default", opt);
+        d.unwrap_or("")
     }
 
+    /// A yes/no value: `default` if the option is empty, an error if it is
+    /// not yes or no (any case).
     // Perl: Config.pm::default_yes_no
-    fn default_yes_no(&mut self, var: &str, val: &str, other: Option<&str>) -> Result<bool> {
-        let mut result = true;
-        let cur = self.values.get(var).cloned().unwrap_or(None);
-        if supplied(&cur) {
-            let cur = cur.unwrap().to_lowercase();
-            if cur == "no" {
-                self.set(var, "");
-            } else if let Some(other) = other {
-                if other == "*" {
-                    if cur == "yes" {
-                        self.set(var, "Yes");
-                    } else {
-                        result = false;
-                    }
-                } else if cur == other {
-                    self.set(var, &cur);
-                }
-            } else {
-                if cur != "yes" {
-                    return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value for {} ({})", var, cur)));
-                }
-                self.set(var, "Yes");
-            }
-        } else {
-            self.set(var, val);
+    fn yes_no_value(raw: &RawConf, var: Opt, default: bool) -> Result<bool> {
+        match supplied(raw, var) {
+            Some(v) => values::yes_no(&v).ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid value for {} ({})", var, v.to_lowercase()))),
+            None => Ok(default),
         }
-        Ok(result)
+    }
+
+    /// A yes/no option with the table's default, or with `default` if the
+    /// table's is derived.
+    fn yes_no_or(&mut self, raw: &RawConf, var: Opt, default: bool) -> Result<bool> {
+        let v = Conf::yes_no_value(raw, var, default)?;
+        self.set(var, v);
+        Ok(v)
+    }
+
+    /// A yes/no option with the table's default.
+    fn yes_no(&mut self, raw: &RawConf, var: Opt) -> Result<bool> {
+        let default = match var.kind() {
+            Kind::YesNo(d) => d.value(self.family),
+            _ => None,
+        };
+        debug_assert!(default.is_some(), "{} has no fixed yes/no default", var);
+        self.yes_no_or(raw, var, default.unwrap_or(false))
     }
 
     // Perl: Config.pm::numeric_option
-    fn numeric_option(&mut self, option: &str, default: u64, min: u64) -> Result<()> {
-        let value = self.get(option).map(str::to_string);
+    fn numeric_option(&mut self, raw: &RawConf, option: Opt) -> Result<u32> {
+        let Kind::Bits { default, min } = option.kind() else {
+            unreachable!("{} is not a number of bits", option);
+        };
         let mut val = default;
-        if let Some(v) = value.filter(|v| !v.is_empty()) {
-            val = parse_numeric(&v)
+        if let Some(v) = supplied(raw, option) {
+            val = values::parse_numeric(&v)
                 .filter(|n| *n <= 32)
-                .ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for '{}'", v, option)))?;
+                .ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for '{}'{}", v, option, values::octal_note(&v))))?;
         }
         if val < min {
             val = min;
         }
-        self.set(option, &val.to_string());
-        Ok(())
+        // at most 32
+        let val = val as u32;
+        self.set(option, val);
+        Ok(val)
     }
 
+    /// A tri-value; the table's default if the option is empty.
     // Perl: Config.pm::check_trivalue
-    fn check_trivalue(&mut self, var: &str, default: &str) -> Result<()> {
-        match self.get(var).map(str::to_lowercase) {
-            Some(v) => match v.as_str() {
-                "yes" | "on" => self.set(var, "on"),
-                "no" | "off" => self.set(var, "off"),
-                "keep" => self.set(var, ""),
-                "" => self.set(var, default),
-                _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for {}", v, var))),
+    fn trivalue(&self, raw: &RawConf, var: Opt) -> Result<TriValue> {
+        match supplied(raw, var) {
+            Some(v) => values::trivalue(&v).ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for {}", v.to_lowercase(), var))),
+            None => match var.kind() {
+                Kind::Tri(d) => Ok(d.value(self.family)),
+                _ => Ok(TriValue::Keep),
             },
-            None => self.set(var, default),
         }
-        Ok(())
+    }
+
+    fn check_trivalue(&mut self, raw: &RawConf, var: Opt) -> Result<TriValue> {
+        let v = self.trivalue(raw, var)?;
+        self.set(var, v);
+        Ok(v)
     }
 
     // Perl: Config.pm::validate_level
-    pub fn validate_level(&self, caps: &Capabilities, rawlevel: &str, option: Option<&str>) -> Result<String> {
+    pub fn validate_level(&self, caps: &Capabilities, rawlevel: &str, option: Option<Opt>) -> Result<String> {
         let level_error = |lvl: &str| match option {
             Some(o) => conf_err(ErrorKind::InvalidValue, format!("invalid log level ({}) for option {}", lvl, o)),
             None => conf_err(ErrorKind::InvalidValue, format!("invalid log level ({})", lvl)),
@@ -498,7 +534,7 @@ impl Conf {
                     value = format!("{}({})", value, options);
                 }
             }
-            caps.require("LOG_TARGET", &describe(&level), true, None)?;
+            caps.require(Cap::LogTarget, &describe(&level), true, None)?;
             return Ok(value);
         }
         if value.is_empty() {
@@ -507,7 +543,9 @@ impl Conf {
         if value == "ULOG" {
             return Err(conf_err(ErrorKind::Dropped, "ULOG logging is no longer supported; use NFLOG"));
         }
-        caps.require(&format!("{}_TARGET", value), &describe(&level), true, None)?;
+        // valid_level leaves NFLOG or LOGMARK here
+        let target = if value == "NFLOG" { Cap::NflogTarget } else { Cap::LogmarkTarget };
+        caps.require(target, &describe(&level), true, None)?;
         if value == "NFLOG" {
             let suffixes = if self.nflog_size {
                 ["group", "size", "threshold", "nlgroup", "cprange", "qthreshold"]
@@ -560,32 +598,35 @@ impl Conf {
     }
 
     // Perl: Config.pm::default_log_level
-    fn default_log_level(&mut self, name: &str, default: &str, caps: &Capabilities) -> Result<()> {
-        let mut value = self.str(name).to_string();
+    fn default_log_level(&mut self, raw: &RawConf, name: Opt, caps: &Capabilities) -> Result<()> {
+        let default = self.table_default(name);
+        let mut value = raw.text(name).to_string();
         if value == "$LOG_LEVEL" {
-            value = self.str("LOG_LEVEL").to_string();
+            value = self.log_level.clone();
         }
         if value.is_empty() {
             let v = self.validate_level(caps, default, Some(name))?;
-            self.set(name, &v);
+            self.set(name, v);
         } else {
             let (lv, tag) = match value.split_once(':') {
                 Some((a, b)) => (a.to_string(), Some(b.to_string())),
                 None => (value.clone(), None),
             };
             let v = self.validate_level(caps, &lv, Some(name))?;
-            self.set(name, &v);
+            self.set(name, v);
             if let Some(tag) = tag.filter(|t| !t.is_empty()) {
                 let g = &mut self.globals;
                 match name {
-                    "BLACKLIST_LOG_LEVEL" => g.blacklist_log_tag = tag,
-                    "RELATED_LOG_LEVEL" => g.related_log_tag = tag,
-                    "MACLIST_LOG_LEVEL" => g.maclist_log_tag = tag,
-                    "TCP_FLAGS_LOG_LEVEL" => g.tcp_flags_log_tag = tag,
-                    "SMURF_LOG_LEVEL" => g.smurf_log_tag = tag,
-                    "RPFILTER_LOG_LEVEL" => g.rpfilter_log_tag = tag,
-                    "INVALID_LOG_LEVEL" => g.invalid_log_tag = tag,
-                    "UNTRACKED_LOG_LEVEL" => g.untracked_log_tag = tag,
+                    Opt::BlacklistLogLevel => g.blacklist_log_tag = tag,
+                    Opt::RelatedLogLevel => g.related_log_tag = tag,
+                    Opt::MaclistLogLevel => g.maclist_log_tag = tag,
+                    Opt::TcpFlagsLogLevel => g.tcp_flags_log_tag = tag,
+                    Opt::SmurfLogLevel => g.smurf_log_tag = tag,
+                    Opt::RpfilterLogLevel => g.rpfilter_log_tag = tag,
+                    Opt::InvalidLogLevel => g.invalid_log_tag = tag,
+                    Opt::UntrackedLogLevel => g.untracked_log_tag = tag,
+                    Opt::SfilterLogLevel => g.sfilter_log_tag = tag,
+                    Opt::Logallnew => g.logallnew_tag = tag,
                     _ => {}
                 }
             }
@@ -593,19 +634,67 @@ impl Conf {
         Ok(())
     }
 
-    /// Validate the options, supply defaults and compute the globals.
+    /// Validate the options as read, supply defaults and compute the
+    /// globals.
     // Perl: Config.pm::get_configuration (from the helpers section to the end)
-    pub fn validate(&mut self, env: &mut ValidateEnv) -> Result<()> {
-        let family = self.family;
-        let v6 = family == Family::Ipv6;
-        let version = env.version.to_string();
+    pub fn validate(raw: &RawConf, env: &mut ValidateEnv) -> Result<Conf> {
+        let mut c = Conf::new(raw.family);
+        c.origin = raw.origin.clone();
+        // the options that are text start as written
+        for &o in Opt::ALL {
+            if let Some(slot) = c.values.slot_mut(o).downcast_mut::<String>() {
+                *slot = raw.text(o).to_string();
+            }
+        }
+        c.validate_options(raw, env)?;
+        Ok(c)
+    }
 
-        self.select_helpers(env.caps)?;
+    /// The options in the order Shorewall 5.2.9 checks them, one group per
+    /// step. The order is significant: the first invalid value is the one
+    /// reported, warnings come in this order, and later groups read values
+    /// set by earlier ones (FASTACCEPT, MANGLE_ENABLED, MACLIST_DISPOSITION,
+    /// ...).
+    fn validate_options(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        self.select_helpers(raw, env.caps)?;
+        self.validate_loglimit(raw, env.caps)?;
+        self.validate_forwarding(raw, env.caps)?;
+        self.validate_shell();
+        self.validate_aliases(raw, env)?;
+        self.validate_save_and_start(raw, env)?;
+        self.validate_blacklist_states(raw, env.caps)?;
+        self.validate_rule_options(raw, env)?;
+        self.validate_docker(raw, env)?;
+        self.validate_restart_and_actions(raw, env.caps)?;
+        self.validate_routing(raw, env.caps)?;
+        self.validate_accounting(raw)?;
+        self.validate_dynamic_blacklist(raw, env)?;
+        self.validate_marks_and_misc(raw, env.caps)?;
+        self.validate_mark_geometry(raw, env)?;
+        self.validate_blacklist_dispositions(raw, env.caps)?;
+        self.validate_log_levels(raw, env.caps)?;
+        self.validate_filter_dispositions(raw, env.caps)?;
+        self.validate_maclist_disposition(raw, env.caps)?;
+        self.target_disposition(raw, Opt::RelatedDisposition, true, env.caps)?;
+        self.target_disposition(raw, Opt::InvalidDisposition, false, env.caps)?;
+        self.target_disposition(raw, Opt::UntrackedDisposition, true, env.caps)?;
+        self.validate_maclist_table(raw)?;
+        self.validate_tcp_flags_disposition(raw, env.caps)?;
+        self.validate_tc(raw, env)?;
+        self.validate_defaults(raw);
+        self.validate_optimize(raw, env.caps)?;
+        self.globals.marking_chain = if self.mark_in_forward_chain { "tcfor" } else { "tcpre" }.into();
+        self.validate_logformat()?;
+        self.validate_lockfile()?;
+        self.require_option_capabilities(env)?;
+        self.validate_mutex_timeout(raw)
+    }
 
-        // LOGLIMIT
-        let rate = self.str("LOGLIMIT").to_string();
+    /// LOGLIMIT.
+    fn validate_loglimit(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        let rate = raw.text(Opt::Loglimit).to_string();
         if !rate.is_empty() {
-            self.globals.loglimit = parse_loglimit(&rate, env.caps)?;
+            self.globals.loglimit = parse_loglimit(&rate, caps)?;
         } else {
             self.globals.loglimit = String::new();
         }
@@ -617,120 +706,128 @@ impl Conf {
         } else {
             self.globals.logilimit = Vec::new();
         }
+        Ok(())
+    }
 
-        self.check_trivalue("IP_FORWARDING", "on")?;
+    /// IP_FORWARDING, ROUTE_FILTER and LOG_MARTIANS.
+    fn validate_forwarding(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        let v6 = self.family == Family::Ipv6;
+        self.check_trivalue(raw, Opt::IpForwarding)?;
 
-        if env.caps.number("KERNELVERSION") < 20631 {
-            self.check_trivalue("ROUTE_FILTER", "")?;
+        if caps.number(Cap::Kernelversion) < 20631 {
+            self.values.route_filter = RouteFilter::Tri(self.trivalue(raw, Opt::RouteFilter)?);
         } else {
-            let val = self.str("ROUTE_FILTER").to_string();
+            let val = raw.text(Opt::RouteFilter).to_string();
             if !val.is_empty() && val.bytes().any(|c| c.is_ascii_digit()) {
-                let n = parse_numeric(&val).unwrap_or(99);
+                let n = values::parse_numeric(&val).unwrap_or(99);
                 if n >= 3 {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for ROUTE_FILTER", val)));
                 }
+                self.values.route_filter = RouteFilter::Mode(val);
             } else {
-                self.check_trivalue("ROUTE_FILTER", "")?;
+                self.values.route_filter = RouteFilter::Tri(self.trivalue(raw, Opt::RouteFilter)?);
             }
         }
 
         if v6 {
-            let val = self.str("ROUTE_FILTER");
+            let val = self.route_filter.as_str();
             if !val.is_empty() && val != "off" {
                 return Err(conf_err(ErrorKind::InvalidValue, format!("ROUTE_FILTER={} is not supported in IPv6", val)));
             }
-            self.check_trivalue("LOG_MARTIANS", "off")?;
-            if self.str("LOG_MARTIANS") == "on" {
+            if self.check_trivalue(raw, Opt::LogMartians)? == TriValue::On {
                 return Err(conf_err(ErrorKind::InvalidValue, "LOG_MARTIANS=On is not supported in IPv6"));
             }
         } else {
-            self.check_trivalue("LOG_MARTIANS", "on")?;
+            self.check_trivalue(raw, Opt::LogMartians)?;
         }
+        Ok(())
+    }
 
-        self.default("SHOREWALL_SHELL", "/bin/sh");
-        self.default("STARTUP_LOG", "");
-
-        if !self.str("STARTUP_LOG").is_empty() {
-            if self.get("LOG_VERBOSITY").is_some_and(|v| v.is_empty()) {
-                self.set("LOG_VERBOSITY", "2");
-            } else if let Some(v) = self.get("LOG_VERBOSITY").map(str::to_string) {
-                let n = parse_signed(&v).filter(|n| (-1..=2).contains(n)).ok_or_else(|| {
-                    conf_err(ErrorKind::InvalidValue, format!("invalid LOG_VERBOSITY ({})", v))
-                })?;
-                if n < 0 {
-                    self.set("STARTUP_LOG", "");
-                }
-                self.set("LOG_VERBOSITY", &n.to_string());
-            } else {
-                self.set("LOG_VERBOSITY", "2");
-            }
-        } else {
-            self.set("LOG_VERBOSITY", "-1");
+    /// SHOREWALL_SHELL (default `/bin/sh`).
+    fn validate_shell(&mut self) {
+        if self.shorewall_shell.is_empty() {
+            self.values.shorewall_shell = "/bin/sh".into();
         }
+    }
 
-        self.default_yes_no("ADD_IP_ALIASES", if v6 { "" } else { "Yes" }, None)?;
-        self.default_yes_no("ADD_SNAT_ALIASES", "", None)?;
-        self.default_yes_no("DETECT_DNAT_IPADDRS", "", None)?;
-        self.default_yes_no("CLEAR_TC", if v6 { "" } else { "Yes" }, None)?;
+    /// ADD_IP_ALIASES, ADD_SNAT_ALIASES, DETECT_DNAT_IPADDRS, CLEAR_TC,
+    /// CLAMPMSS and RETAIN_ALIASES.
+    fn validate_aliases(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        let v6 = self.family == Family::Ipv6;
+        self.yes_no(raw, Opt::AddIpAliases)?;
+        self.yes_no(raw, Opt::AddSnatAliases)?;
+        self.yes_no(raw, Opt::DetectDnatIpaddrs)?;
+        self.yes_no(raw, Opt::ClearTc)?;
 
-        let clampmss = self.get("CLAMPMSS").map(str::to_string);
-        match clampmss.filter(|v| !v.is_empty()) {
+        match supplied(raw, Opt::Clampmss) {
             Some(v) => {
-                if !v.bytes().all(|c| c.is_ascii_digit()) {
-                    self.default_yes_no("CLAMPMSS", "", None)?;
-                }
-                if self.flag("CLAMPMSS") {
-                    env.caps.require("TCPMSS_TARGET", &format!("CLAMPMSS={}", v), true, None)?;
+                self.values.clampmss = if v.bytes().all(|c| c.is_ascii_digit()) {
+                    Clampmss::Mss(v.clone())
+                } else if Conf::yes_no_value(raw, Opt::Clampmss, false)? {
+                    Clampmss::Pmtu
+                } else {
+                    Clampmss::No
+                };
+                // Perl's truth: an MSS of 0 counts as not set here
+                if perl_true(&self.text(Opt::Clampmss)) {
+                    env.caps.require(Cap::TcpmssTarget, &format!("CLAMPMSS={}", v), true, None)?;
                 }
             }
-            None => self.set("CLAMPMSS", ""),
+            None => self.values.clampmss = Clampmss::No,
         }
 
-        if !(self.flag("ADD_IP_ALIASES") || self.flag("ADD_SNAT_ALIASES")) {
-            self.set("RETAIN_ALIASES", "");
-        } else {
-            self.default_yes_no("RETAIN_ALIASES", "", None)?;
-            if v6 && self.flag("RETAIN_ALIASES") {
-                env.diag.warning(None, "RETAIN_ALIASES=Yes is ignored for IPv6");
-            }
+        if !(self.add_ip_aliases || self.add_snat_aliases) {
+            self.values.retain_aliases = false;
+        } else if self.yes_no(raw, Opt::RetainAliases)? && v6 {
+            env.diag.warning(None, "RETAIN_ALIASES=Yes is ignored for IPv6");
         }
+        Ok(())
+    }
 
-        self.default_yes_no("ADMINISABSENTMINDED", "", None)?;
-        self.default_yes_no("DISABLE_IPV6", "", None)?;
+    /// ADMINISABSENTMINDED, DISABLE_IPV6, the unsupported DYNAMIC_ZONES,
+    /// BRIDGING and RFC1918_STRICT, SAVE_IPSETS, SAVE_ARPTABLES,
+    /// DELAYBLACKLISTLOAD, LOGTAGONLY and FASTACCEPT.
+    fn validate_save_and_start(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        let v6 = self.family == Family::Ipv6;
+        let version = env.version;
+        self.yes_no(raw, Opt::Adminisabsentminded)?;
+        self.yes_no(raw, Opt::DisableIpv6)?;
 
-        self.unsupported_yes_no_warning("DYNAMIC_ZONES", &version, env.diag)?;
-        self.unsupported_yes_no("BRIDGING", &version)?;
-        self.unsupported_yes_no_warning("RFC1918_STRICT", &version, env.diag)?;
+        self.unsupported_yes_no_warning(raw, Opt::DynamicZones, version, env.diag)?;
+        self.unsupported_yes_no(raw, Opt::Bridging, version)?;
+        self.unsupported_yes_no_warning(raw, Opt::Rfc1918Strict, version, env.diag)?;
 
-        let val = self.str("SAVE_IPSETS").to_string();
-        if !self.default_yes_no("SAVE_IPSETS", "", Some("*"))? {
-            if val == "ipv4" {
-                if v6 {
-                    return Err(conf_err(ErrorKind::InvalidValue, "SAVE_IPSETS=ipv4 is invalid in shorewallng6.conf"));
+        // a yes/no value, `ipv4`, or a list of sets
+        let val = raw.text(Opt::SaveIpsets).to_string();
+        self.values.save_ipsets = match (val.is_empty(), values::yes_no(&val)) {
+            (true, _) | (_, Some(false)) => SaveIpsets::No,
+            (_, Some(true)) => SaveIpsets::Yes,
+            (_, None) => {
+                if val == "ipv4" {
+                    if v6 {
+                        return Err(conf_err(ErrorKind::InvalidValue, "SAVE_IPSETS=ipv4 is invalid in shorewallng6.conf"));
+                    }
+                    env.caps.require(Cap::IpsetV5, &format!("SAVE_IPSETS={}", val), true, None)?;
+                    SaveIpsets::Ipv4
+                } else {
+                    self.globals.saved_ipsets = split_list(&val, "ipset")?;
+                    SaveIpsets::No
                 }
-            } else {
-                let sets = split_list(&val, "ipset")?;
-                self.globals.saved_ipsets = sets;
-                self.set("SAVE_IPSETS", "");
             }
-            if self.flag("SAVE_IPSETS") {
-                env.caps.require("IPSET_V5", &format!("SAVE_IPSETS={}", val), true, None)?;
-            }
-        }
+        };
 
-        self.default_yes_no("SAVE_ARPTABLES", "", None)?;
-        self.default_yes_no("STARTUP_ENABLED", "Yes", None)?;
-        self.default_yes_no("DELAYBLACKLISTLOAD", "", None)?;
-        if self.flag("DELAYBLACKLISTLOAD") {
+        self.yes_no(raw, Opt::SaveArptables)?;
+        if self.yes_no(raw, Opt::Delayblacklistload)? {
             env.diag.warning(None, &format!("DELAYBLACKLISTLOAD=Yes is not supported by Shorewallng {}", version));
         }
-        self.default_yes_no("LOGTAGONLY", "", None)?;
-        self.globals.logtagonly = self.flag("LOGTAGONLY");
-        self.default_yes_no("FASTACCEPT", "", None)?;
+        self.globals.logtagonly = self.yes_no(raw, Opt::Logtagonly)?;
+        self.yes_no(raw, Opt::Fastaccept)?;
+        Ok(())
+    }
 
-        // BLACKLIST states
-        let val = self.get("BLACKLIST").map(str::to_string).filter(|v| !v.is_empty());
-        if let Some(val) = val {
+    /// BLACKLIST: the states blacklisted (needs FASTACCEPT).
+    fn validate_blacklist_states(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        if let Some(val) = supplied(raw, Opt::Blacklist) {
             if val == "ALL" {
                 self.globals.blacklist_states = "ALL".into();
             } else {
@@ -745,114 +842,135 @@ impl Conf {
                     }
                     states.push(s.as_str());
                 }
-                if self.flag("FASTACCEPT") && states.contains(&"ESTABLISHED") {
+                if self.fastaccept && states.contains(&"ESTABLISHED") {
                     return Err(conf_err(ErrorKind::InvalidValue, "ESTABLISHED state may not be specified when FASTACCEPT=Yes"));
                 }
                 if states.contains(&"UNTRACKED") {
-                    env.caps.require("RAW_TABLE", "UNTRACKED state", true, None)?;
+                    caps.require(Cap::RawTable, "UNTRACKED state", true, None)?;
                 }
                 let ordered: Vec<&str> = ["NEW", "ESTABLISHED", "RELATED", "INVALID", "UNTRACKED"].into_iter().filter(|s| states.contains(s)).collect();
                 self.globals.blacklist_states = ordered.join(",");
             }
-        } else if env.caps.have("RAW_TABLE")? {
-            self.globals.blacklist_states = if self.flag("FASTACCEPT") { "NEW,INVALID,UNTRACKED" } else { "NEW,ESTABLISHED,INVALID,UNTRACKED" }.into();
+        } else if caps.have(Cap::RawTable) {
+            self.globals.blacklist_states = if self.fastaccept { "NEW,INVALID,UNTRACKED" } else { "NEW,ESTABLISHED,INVALID,UNTRACKED" }.into();
         } else {
-            self.globals.blacklist_states = if self.flag("FASTACCEPT") { "NEW,INVALID" } else { "NEW,INVALID,ESTABLISHED" }.into();
+            self.globals.blacklist_states = if self.fastaccept { "NEW,INVALID" } else { "NEW,INVALID,ESTABLISHED" }.into();
         }
+        Ok(())
+    }
 
-        self.default_yes_no("IMPLICIT_CONTINUE", "", None)?;
-        self.default_yes_no("TC_EXPERT", "", None)?;
-        self.default_yes_no("USE_ACTIONS", "Yes", None)?;
-        if !self.flag("USE_ACTIONS") {
-            env.diag.warning(None, &format!("USE_ACTIONS=No is not supported by Shorewallng {}", version));
+    /// IMPLICIT_CONTINUE to RENAME_COMBINED, TRACK_RULES, BASIC_FILTERS and
+    /// WORKAROUNDS.
+    fn validate_rule_options(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        self.yes_no(raw, Opt::ImplicitContinue)?;
+        self.yes_no(raw, Opt::TcExpert)?;
+        if !self.yes_no(raw, Opt::UseActions)? {
+            env.diag.warning(None, &format!("USE_ACTIONS=No is not supported by Shorewallng {}", env.version));
         }
-        self.default_yes_no("EXPAND_POLICIES", "", None)?;
-        self.default_yes_no("KEEP_RT_TABLES", "", None)?;
-        self.default_yes_no("USE_RT_NAMES", "", None)?;
-        self.default_yes_no("DELETE_THEN_ADD", "Yes", None)?;
-        self.default_yes_no("AUTOCOMMENT", "Yes", None)?;
-        self.default_yes_no("MULTICAST", "", None)?;
-        self.default_yes_no("MARK_IN_FORWARD_CHAIN", "", None)?;
-        self.default_yes_no("RENAME_COMBINED", "Yes", None)?;
+        self.yes_no(raw, Opt::ExpandPolicies)?;
+        self.yes_no(raw, Opt::KeepRtTables)?;
+        self.yes_no(raw, Opt::UseRtNames)?;
+        self.yes_no(raw, Opt::DeleteThenAdd)?;
+        self.yes_no(raw, Opt::Autocomment)?;
+        self.yes_no(raw, Opt::Multicast)?;
+        self.yes_no(raw, Opt::MarkInForwardChain)?;
+        self.yes_no(raw, Opt::RenameCombined)?;
 
-        match self.get("TRACK_RULES").map(str::to_string).filter(|v| !v.is_empty()) {
-            Some(v) => {
-                if v.eq_ignore_ascii_case("file") {
-                    self.set("TRACK_RULES", "File");
+        self.values.track_rules = match supplied(raw, Opt::TrackRules) {
+            Some(v) if v.eq_ignore_ascii_case("file") => TrackRules::File,
+            Some(_) => {
+                if Conf::yes_no_value(raw, Opt::TrackRules, false)? {
+                    TrackRules::Yes
                 } else {
-                    self.default_yes_no("TRACK_RULES", "", None)?;
+                    TrackRules::No
                 }
             }
-            None => self.set("TRACK_RULES", ""),
-        }
-        if self.str("TRACK_RULES") != "File" {
+            None => TrackRules::No,
+        };
+        if self.track_rules != TrackRules::File {
             self.origin.clear();
         }
 
-        self.default_yes_no("BASIC_FILTERS", "", None)?;
-        self.default_yes_no("WORKAROUNDS", "Yes", None)?;
-        self.default_yes_no("DOCKER", "", None)?;
+        self.yes_no(raw, Opt::BasicFilters)?;
+        self.yes_no(raw, Opt::Workarounds)?;
+        Ok(())
+    }
 
-        if self.flag("DOCKER") {
+    /// DOCKER and DOCKER_BRIDGE.
+    fn validate_docker(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        let v6 = self.family == Family::Ipv6;
+        if self.yes_no(raw, Opt::Docker)? {
             if v6 {
                 return Err(conf_err(ErrorKind::InvalidValue, "DOCKER=Yes is not allowed in shorewallng6"));
             }
-            env.caps.require("IPTABLES_S", "DOCKER=Yes", true, None)?;
-            env.caps.require("ADDRTYPE", "  DOCKER=Yes", true, None)?;
-            self.default("DOCKER_BRIDGE", "docker0");
-        } else if v6 {
-            if let Some(v) = self.get("DOCKER_BRIDGE").filter(|v| !v.is_empty()) {
-                env.diag.warning(None, &format!("DOCKER_BRIDGE={} ignored by shorewallng6", v));
+            env.caps.require(Cap::IptablesS, "DOCKER=Yes", true, None)?;
+            env.caps.require(Cap::Addrtype, "  DOCKER=Yes", true, None)?;
+            if self.docker_bridge.is_empty() {
+                self.values.docker_bridge = "docker0".into();
             }
+        } else if v6 && !self.docker_bridge.is_empty() {
+            env.diag.warning(None, &format!("DOCKER_BRIDGE={} ignored by shorewallng6", self.docker_bridge));
         }
+        Ok(())
+    }
 
-        match self.get("RESTART").map(str::to_string).filter(|v| !v.is_empty()) {
+    /// RESTART, the capabilities of BASIC_FILTERS and TRACK_RULES, and
+    /// REJECT_ACTION.
+    fn validate_restart_and_actions(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        match supplied(raw, Opt::Restart) {
             Some(v) => {
                 if v != "restart" && v != "reload" {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value for RESTART ({})", v)));
                 }
             }
-            None => self.set("RESTART", "reload"),
+            None => self.values.restart = "reload".into(),
         }
 
-        if self.flag("BASIC_FILTERS") {
-            env.caps.require("BASIC_EMATCH", "BASIC_FILTERS=Yes", true, None)?;
+        if self.basic_filters {
+            caps.require(Cap::BasicEmatch, "BASIC_FILTERS=Yes", true, None)?;
         }
 
-        let val = self.str("REJECT_ACTION").to_string();
+        let val = self.reject_action.clone();
         if !val.is_empty() {
             let ok = val.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
                 && val.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
             if !ok {
                 return Err(conf_err(ErrorKind::InvalidValue, format!("invalid Reject Action Name ({})", val)));
             }
-        } else {
-            self.set("REJECT_ACTION", "");
         }
 
-        if self.flag("TRACK_RULES") {
-            env.caps.require("COMMENTS", "TRACK_RULES=Yes", true, None)?;
+        if self.track_rules != TrackRules::No {
+            caps.require(Cap::Comments, "TRACK_RULES=Yes", true, None)?;
         }
+        Ok(())
+    }
 
-        let mangle_default = if env.caps.have("MANGLE_ENABLED")? { "Yes" } else { "" };
-        self.default_yes_no("MANGLE_ENABLED", mangle_default, None)?;
-        self.default_yes_no("USE_DEFAULT_RT", "", None)?;
-        self.default_yes_no("RESTORE_DEFAULT_ROUTE", "Yes", None)?;
-        self.default_yes_no("TRACK_PROVIDERS", "Yes", None)?;
-        let bp = if self.flag("USE_DEFAULT_RT") { "Yes" } else { "" };
-        self.default_yes_no("BALANCE_PROVIDERS", bp, None)?;
-        self.default_yes_no("USE_NFLOG_SIZE", "", None)?;
+    /// MANGLE_ENABLED, the provider options, USE_NFLOG_SIZE, AUTOMAKE and
+    /// NULL_ROUTE_RFC1918.
+    fn validate_routing(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        let mangle_default = caps.have(Cap::MangleEnabled);
+        self.yes_no_or(raw, Opt::MangleEnabled, mangle_default)?;
+        let use_default_rt = self.yes_no(raw, Opt::UseDefaultRt)?;
+        self.yes_no(raw, Opt::RestoreDefaultRoute)?;
+        self.yes_no(raw, Opt::TrackProviders)?;
+        self.yes_no_or(raw, Opt::BalanceProviders, use_default_rt)?;
+        self.yes_no(raw, Opt::UseNflogSize)?;
 
-        let val = self.str("AUTOMAKE").to_string();
-        if !(val.eq_ignore_ascii_case("recursive")) {
-            let numeric = !val.is_empty() && val.len() <= 2 && val.bytes().all(|c| c.is_ascii_digit());
-            if !numeric {
-                self.default_yes_no("AUTOMAKE", "", None)?;
+        // `recursive` and a depth are kept as written; a yes/no value is
+        // normalized, and anything else is rejected
+        let val = raw.text(Opt::Automake).to_string();
+        self.values.automake = match values::automake(&val) {
+            Some(a @ Automake::Recursive) => Spelled::new(a, val),
+            Some(a @ Automake::Depth(_)) if values::is_automake_depth(&val) => Spelled::new(a, val),
+            Some(a @ Automake::Depth(_)) => Spelled::new(a, "Yes"),
+            Some(Automake::No) => Spelled::new(Automake::No, ""),
+            None => {
+                return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value for AUTOMAKE ({}): write Yes, No, Recursive, recursive or a depth from 1 to 99", val)));
             }
-        }
+        };
 
-        if self.flag("USE_NFLOG_SIZE") {
-            if env.caps.have("NFLOG_SIZE")? {
+        if self.use_nflog_size {
+            if caps.have(Cap::NflogSize) {
                 self.nflog_size = true;
             } else {
                 return Err(conf_err(ErrorKind::Capability, "USE_NFLOG_SIZE=Yes, but the --nflog-size capability is not present"));
@@ -861,160 +979,193 @@ impl Conf {
             self.nflog_size = false;
         }
 
-        let v = self.str("NULL_ROUTE_RFC1918").to_string();
+        let v = raw.text(Opt::NullRouteRfc1918).to_string();
         if !["blackhole", "unreachable", "prohibit"].contains(&v.as_str()) {
-            self.default_yes_no("NULL_ROUTE_RFC1918", "", None)?;
-            if self.flag("NULL_ROUTE_RFC1918") {
-                self.set("NULL_ROUTE_RFC1918", "blackhole");
-            }
+            let yes = Conf::yes_no_value(raw, Opt::NullRouteRfc1918, false)?;
+            self.values.null_route_rfc1918 = if yes { "blackhole" } else { "" }.into();
         }
+        Ok(())
+    }
 
-        self.default_yes_no("ACCOUNTING", "Yes", None)?;
-        self.default_yes_no("OPTIMIZE_ACCOUNTING", "", None)?;
+    /// ACCOUNTING, OPTIMIZE_ACCOUNTING and ACCOUNTING_TABLE (needs
+    /// MANGLE_ENABLED).
+    fn validate_accounting(&mut self, raw: &RawConf) -> Result<()> {
+        self.yes_no(raw, Opt::Accounting)?;
+        self.yes_no(raw, Opt::OptimizeAccounting)?;
 
-        match self.get("ACCOUNTING_TABLE").map(str::to_string).filter(|v| !v.is_empty()) {
+        self.values.accounting_table = match supplied(raw, Opt::AccountingTable) {
             Some(value) => {
                 if value != "filter" && value != "mangle" {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid ACCOUNTING_TABLE setting ({})", value)));
                 }
-                if value == "mangle" && !self.flag("MANGLE_ENABLED") {
+                if value == "mangle" && !self.mangle_enabled {
                     return Err(conf_err(ErrorKind::InvalidValue, "ACCOUNTING_TABLE=mangle not allowed with MANGLE_ENABLED=No"));
                 }
+                if value == "mangle" {
+                    TableOption::Mangle
+                } else {
+                    TableOption::Filter
+                }
             }
-            None => self.set("ACCOUNTING_TABLE", "filter"),
+            None => TableOption::Filter,
+        };
+        Ok(())
+    }
+
+    /// REQUIRE_INTERFACE to ZERO_MARKS (FORWARD_CLEAR_MARK defaults to the
+    /// MARK capability), and IPSET.
+    fn validate_marks_and_misc(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        self.yes_no(raw, Opt::RequireInterface)?;
+        let fcm = caps.have(Cap::Mark);
+        self.yes_no_or(raw, Opt::ForwardClearMark, fcm)?;
+        self.yes_no(raw, Opt::Complete)?;
+        self.yes_no(raw, Opt::Exportmodules)?;
+        self.yes_no(raw, Opt::UsePhysicalNames)?;
+        self.yes_no(raw, Opt::IpsetWarnings)?;
+        self.yes_no(raw, Opt::Autohelpers)?;
+        self.yes_no(raw, Opt::RestoreRoutemarks)?;
+        self.yes_no(raw, Opt::Ignoreunknownvariables)?;
+        self.yes_no(raw, Opt::Warnoldcapversion)?;
+        self.yes_no(raw, Opt::DeferDnsResolution)?;
+        self.yes_no(raw, Opt::Miniupnpd)?;
+        self.yes_no(raw, Opt::VerboseMessages)?;
+        self.yes_no(raw, Opt::ZeroMarks)?;
+
+        if self.ipset == "ipset" {
+            self.values.ipset.clear();
         }
 
-        self.validate_dynamic_blacklist(env)?;
-
-        self.default_yes_no("REQUIRE_INTERFACE", "", None)?;
-        let fcm = if env.caps.have("MARK")? { "Yes" } else { "" };
-        self.default_yes_no("FORWARD_CLEAR_MARK", fcm, None)?;
-        self.default_yes_no("COMPLETE", "", None)?;
-        self.default_yes_no("EXPORTMODULES", "", None)?;
-        self.default_yes_no("USE_PHYSICAL_NAMES", "", None)?;
-        self.default_yes_no("IPSET_WARNINGS", "Yes", None)?;
-        self.default_yes_no("AUTOHELPERS", "Yes", None)?;
-        self.default_yes_no("RESTORE_ROUTEMARKS", "Yes", None)?;
-        self.default_yes_no("IGNOREUNKNOWNVARIABLES", "Yes", None)?;
-        self.default_yes_no("WARNOLDCAPVERSION", "Yes", None)?;
-        self.default_yes_no("DEFER_DNS_RESOLUTION", "Yes", None)?;
-        self.default_yes_no("MINIUPNPD", "", None)?;
-        self.default_yes_no("VERBOSE_MESSAGES", "Yes", None)?;
-        self.default_yes_no("ZERO_MARKS", "", None)?;
-
-        if self.get("IPSET") == Some("ipset") {
-            self.set("IPSET", "");
+        if self.forward_clear_mark {
+            self.require_mangle_capability(caps, Cap::Mark, "FORWARD_CLEAR_MARK=Yes", true)?;
         }
+        Ok(())
+    }
 
-        if self.flag("FORWARD_CLEAR_MARK") {
-            self.require_mangle_capability(env.caps, "MARK", "FORWARD_CLEAR_MARK=Yes", true)?;
-        }
-
-        self.validate_mark_geometry(env)?;
-
-        match self.get("ZONE2ZONE").map(str::to_string).filter(|v| !v.is_empty()) {
+    /// ZONE2ZONE, BLACKLIST_DISPOSITION and SMURF_DISPOSITION.
+    fn validate_blacklist_dispositions(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        match supplied(raw, Opt::Zone2zone) {
             Some(v) => {
                 if v != "2" && v != "-" {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid ZONE2ZONE value ( {} )", v)));
                 }
             }
-            None => self.set("ZONE2ZONE", "-"),
+            None => self.values.zone2zone = "-".into(),
         }
 
-        self.default("BLACKLIST_DISPOSITION", "DROP");
-        let val = self.str("BLACKLIST_DISPOSITION").to_string();
+        if self.blacklist_disposition.is_empty() {
+            self.values.blacklist_disposition = "DROP".into();
+        }
+        let val = self.blacklist_disposition.clone();
         if !(val == "DROP" || val == "A_DROP" || val.starts_with("REJECT") || val.starts_with("A_REJECT")) {
             return Err(conf_err(ErrorKind::InvalidValue, "BLACKLIST_DISPOSITION must be 'DROP', 'A_DROP', 'REJECT' or 'A_REJECT'"));
         }
         if val.starts_with("A_") {
-            env.caps.require("AUDIT_TARGET", &format!("BLACKLIST_DISPOSITION={}", val), true, None)?;
+            caps.require(Cap::AuditTarget, &format!("BLACKLIST_DISPOSITION={}", val), true, None)?;
         }
 
-        self.default("SMURF_DISPOSITION", "DROP");
-        let val = self.str("SMURF_DISPOSITION").to_string();
+        if self.smurf_disposition.is_empty() {
+            self.values.smurf_disposition = "DROP".into();
+        }
+        let val = self.smurf_disposition.clone();
         if val != "DROP" && val != "A_DROP" {
             return Err(conf_err(ErrorKind::InvalidValue, "SMURF_DISPOSITION must be 'DROP' or 'A_DROP'"));
         }
         if val.starts_with("A_") {
-            env.caps.require("AUDIT_TARGET", &format!("SMURF_DISPOSITION={}", val), true, None)?;
+            caps.require(Cap::AuditTarget, &format!("SMURF_DISPOSITION={}", val), true, None)?;
         }
+        Ok(())
+    }
 
-        match self.get("LOG_LEVEL").map(str::to_string).filter(|v| !v.is_empty()) {
+    /// LOG_LEVEL, the other log levels up to SFILTER_LOG_LEVEL, LOG_BACKEND
+    /// and LOG_ZONE.
+    fn validate_log_levels(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        let v6 = self.family == Family::Ipv6;
+        match supplied(raw, Opt::LogLevel) {
             Some(v) => {
-                let _ = self.validate_level(env.caps, &v, None)?;
+                let _ = self.validate_level(caps, &v, None)?;
             }
-            None => self.set("LOG_LEVEL", "info"),
+            None => self.values.log_level = "info".into(),
         }
 
-        let caps_ro: &Capabilities = env.caps;
-        // clone to satisfy the borrow checker while mutating self
-        self.default_log_level("BLACKLIST_LOG_LEVEL", "", caps_ro)?;
-        self.default_log_level("MACLIST_LOG_LEVEL", "", caps_ro)?;
-        self.default_log_level("TCP_FLAGS_LOG_LEVEL", "", caps_ro)?;
-        if self.flag("RFC1918_LOG_LEVEL") {
+        self.default_log_level(raw, Opt::BlacklistLogLevel, caps)?;
+        self.default_log_level(raw, Opt::MaclistLogLevel, caps)?;
+        self.default_log_level(raw, Opt::TcpFlagsLogLevel, caps)?;
+        if perl_true(raw.text(Opt::Rfc1918LogLevel)) {
             return Err(conf_err(
                 ErrorKind::Dropped,
-                format!("RFC1918_LOG_LEVEL={} is no longer supported; the 'norfc1918' interface/host option was removed", self.str("RFC1918_LOG_LEVEL")),
+                format!("RFC1918_LOG_LEVEL={} is no longer supported; the 'norfc1918' interface/host option was removed", raw.text(Opt::Rfc1918LogLevel)),
             ));
         }
-        self.set("RFC1918_LOG_LEVEL", "");
-        self.default_log_level("RELATED_LOG_LEVEL", "", caps_ro)?;
-        self.default_log_level("INVALID_LOG_LEVEL", "", caps_ro)?;
-        self.default_log_level("UNTRACKED_LOG_LEVEL", "", caps_ro)?;
+        self.default_log_level(raw, Opt::RelatedLogLevel, caps)?;
+        self.default_log_level(raw, Opt::InvalidLogLevel, caps)?;
+        self.default_log_level(raw, Opt::UntrackedLogLevel, caps)?;
 
-        if let Some(val) = self.get("LOG_BACKEND").map(str::to_string).filter(|v| !v.is_empty()) {
+        if let Some(val) = supplied(raw, Opt::LogBackend) {
             let v = match val.as_str() {
                 "ULOG" => return Err(conf_err(ErrorKind::Dropped, "LOG_BACKEND=ULOG is no longer supported; use netlink (NFLOG)")),
                 "netlink" => "nfnetlink_log".to_string(),
                 "LOG" => if v6 { "ip6t_LOG" } else { "ipt_LOG" }.to_string(),
                 _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid LOG Backend ({})", val))),
             };
-            self.set("LOG_BACKEND", &v);
+            self.values.log_backend = v;
         }
 
-        match self.get("LOG_ZONE").map(str::to_string).filter(|v| !v.is_empty()) {
-            Some(v) => {
-                let l = v.to_lowercase();
-                if !["src", "dst", "both"].contains(&l.as_str()) {
-                    return Err(conf_err(ErrorKind::InvalidValue, format!("invalid LOG_ZONE setting ({})", v)));
-                }
-                self.set("LOG_ZONE", &l);
-            }
-            None => self.set("LOG_ZONE", "both"),
-        }
+        self.values.log_zone = match supplied(raw, Opt::LogZone) {
+            Some(v) => match v.to_lowercase().as_str() {
+                "src" => LogZone::Src,
+                "dst" => LogZone::Dst,
+                "both" => LogZone::Both,
+                _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid LOG_ZONE setting ({})", v))),
+            },
+            None => LogZone::Both,
+        };
 
-        self.default_log_level("SMURF_LOG_LEVEL", "", caps_ro)?;
-        self.default_log_level("LOGALLNEW", "", caps_ro)?;
-        self.default_log_level("SFILTER_LOG_LEVEL", "info", caps_ro)?;
+        self.default_log_level(raw, Opt::SmurfLogLevel, caps)?;
+        self.default_log_level(raw, Opt::Logallnew, caps)?;
+        self.default_log_level(raw, Opt::SfilterLogLevel, caps)
+    }
 
-        match self.get("SFILTER_DISPOSITION").map(str::to_string).filter(|v| !v.is_empty()) {
+    /// SFILTER_DISPOSITION, RPFILTER_LOG_LEVEL and RPFILTER_DISPOSITION.
+    fn validate_filter_dispositions(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        match supplied(raw, Opt::SfilterDisposition) {
             Some(v) => {
                 if !is_a_drop_reject(&v) {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid SFILTER_DISPOSITION setting ({})", v)));
                 }
                 if v.starts_with("A_") {
-                    env.caps.require("AUDIT_TARGET", &format!("SFILTER_DISPOSITION={}", v), true, None)?;
+                    caps.require(Cap::AuditTarget, &format!("SFILTER_DISPOSITION={}", v), true, None)?;
                 }
             }
-            None => self.set("SFILTER_DISPOSITION", "DROP"),
+            None => self.values.sfilter_disposition = "DROP".into(),
         }
 
-        self.default_log_level("RPFILTER_LOG_LEVEL", "info", caps_ro)?;
+        self.default_log_level(raw, Opt::RpfilterLogLevel, caps)?;
 
-        match self.get("RPFILTER_DISPOSITION").map(str::to_string).filter(|v| !v.is_empty()) {
+        match supplied(raw, Opt::RpfilterDisposition) {
             Some(v) => {
+                // The rpfilter checks run in the mangle table, which cannot
+                // reject a packet.
+                if let Some(audit) = v.strip_suffix("REJECT").filter(|p| p.is_empty() || *p == "A_") {
+                    return Err(conf_err(
+                        ErrorKind::InvalidValue,
+                        format!("RPFILTER_DISPOSITION={} is not possible: the rpfilter checks run in the mangle table, which cannot reject a packet; use {}DROP", v, audit),
+                    ));
+                }
                 if !is_a_drop_reject(&v) {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid RPFILTER_DISPOSITION setting ({})", v)));
                 }
                 if v.starts_with("A_") {
-                    env.caps.require("AUDIT_TARGET", &format!("RPFILTER_DISPOSITION={}", v), true, None)?;
+                    caps.require(Cap::AuditTarget, &format!("RPFILTER_DISPOSITION={}", v), true, None)?;
                 }
             }
-            None => self.set("RPFILTER_DISPOSITION", "DROP"),
+            None => self.values.rpfilter_disposition = "DROP".into(),
         }
+        Ok(())
+    }
 
-        // MACLIST / RELATED / INVALID / UNTRACKED dispositions
-        match self.get("MACLIST_DISPOSITION").map(str::to_string).filter(|v| !v.is_empty()) {
+    /// MACLIST_DISPOSITION and its target.
+    fn validate_maclist_disposition(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        match supplied(raw, Opt::MaclistDisposition) {
             Some(v) => {
                 self.globals.maclist_target = match v.as_str() {
                     "DROP" | "A_DROP" => v.clone(),
@@ -1024,71 +1175,83 @@ impl Conf {
                     _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for MACLIST_DISPOSITION", v))),
                 };
                 if v.starts_with("A_") {
-                    env.caps.require("AUDIT_TARGET", &format!("MACLIST_DISPOSITION={}", v), true, None)?;
+                    caps.require(Cap::AuditTarget, &format!("MACLIST_DISPOSITION={}", v), true, None)?;
                 }
             }
             None => {
-                self.set("MACLIST_DISPOSITION", "REJECT");
+                self.values.maclist_disposition = "REJECT".into();
                 self.globals.maclist_target = "reject".into();
             }
         }
+        Ok(())
+    }
 
-        self.target_disposition("RELATED_DISPOSITION", true, "ACCEPT", env.caps)?;
-        self.target_disposition("INVALID_DISPOSITION", false, "CONTINUE", env.caps)?;
-        self.target_disposition("UNTRACKED_DISPOSITION", true, "CONTINUE", env.caps)?;
-
-        match self.get("MACLIST_TABLE").map(str::to_string).filter(|v| !v.is_empty()) {
+    /// MACLIST_TABLE (needs MACLIST_DISPOSITION).
+    fn validate_maclist_table(&mut self, raw: &RawConf) -> Result<()> {
+        self.values.maclist_table = match supplied(raw, Opt::MaclistTable) {
             Some(v) => {
                 if v == "mangle" {
-                    if matches!(self.str("MACLIST_DISPOSITION"), "REJECT" | "A_REJECT") {
-                        return Err(conf_err(ErrorKind::InvalidValue, format!("MACLIST_DISPOSITION={} is not allowed with MACLIST_TABLE=mangle", self.str("MACLIST_DISPOSITION"))));
+                    if matches!(self.maclist_disposition.as_str(), "REJECT" | "A_REJECT") {
+                        return Err(conf_err(ErrorKind::InvalidValue, format!("MACLIST_DISPOSITION={} is not allowed with MACLIST_TABLE=mangle", self.maclist_disposition)));
                     }
+                    TableOption::Mangle
                 } else if v != "filter" {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for MACLIST_TABLE option", v)));
+                } else {
+                    TableOption::Filter
                 }
             }
-            None => self.default("MACLIST_TABLE", "filter"),
-        }
+            None => TableOption::Filter,
+        };
+        Ok(())
+    }
 
-        match self.get("TCP_FLAGS_DISPOSITION").map(str::to_string).filter(|v| !v.is_empty()) {
+    /// TCP_FLAGS_DISPOSITION.
+    fn validate_tcp_flags_disposition(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        match supplied(raw, Opt::TcpFlagsDisposition) {
             Some(v) => {
                 let ok = v == "ACCEPT" || is_a_drop_reject(&v) || v.starts_with("REJECT") || v.starts_with("A_REJECT") || v.starts_with("DROP") || v.starts_with("A_DROP");
                 if !ok {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for TCP_FLAGS_DISPOSITION", v)));
                 }
                 if v.starts_with("A_") {
-                    env.caps.require("AUDIT_TARGET", &format!("TCP_FLAGS_DISPOSITION={}", v), true, None)?;
+                    caps.require(Cap::AuditTarget, &format!("TCP_FLAGS_DISPOSITION={}", v), true, None)?;
                 }
             }
-            None => self.set("TCP_FLAGS_DISPOSITION", "DROP"),
+            None => self.values.tcp_flags_disposition = "DROP".into(),
         }
+        Ok(())
+    }
 
-        self.default("TC_ENABLED", if v6 { "no" } else { "Internal" });
-        let val = self.str("TC_ENABLED").to_lowercase();
-        match val.as_str() {
+    /// TC_ENABLED (needs MANGLE_ENABLED) and TC_PRIOMAP.
+    fn validate_tc(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        let v6 = self.family == Family::Ipv6;
+        let written = supplied(raw, Opt::TcEnabled).unwrap_or_else(|| if v6 { "no" } else { "Internal" }.to_string());
+        self.values.tc_enabled = match written.to_lowercase().as_str() {
             "yes" => {
                 let file = (env.find_file)("tcstart");
                 match file {
                     Some(f) if f.is_file() => self.globals.tc_script = Some(f),
                     _ => return Err(conf_err(ErrorKind::File, "unable to find tcstart file")),
                 }
+                Spelled::new(TcEnabled::Yes, written)
             }
-            "internal" => self.set("TC_ENABLED", "Internal"),
-            "shared" => self.set("TC_ENABLED", "Shared"),
-            "simple" => self.set("TC_ENABLED", "Simple"),
-            "no" => self.set("TC_ENABLED", ""),
-            _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for TC_ENABLED", self.str("TC_ENABLED")))),
+            "internal" => Spelled::new(TcEnabled::Internal, "Internal"),
+            "shared" => Spelled::new(TcEnabled::Shared, "Shared"),
+            "simple" => Spelled::new(TcEnabled::Simple, "Simple"),
+            "no" => Spelled::new(TcEnabled::No, ""),
+            _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for TC_ENABLED", written))),
+        };
+
+        if self.tc_enabled.value != TcEnabled::No {
+            if !self.mangle_enabled {
+                return Err(conf_err(ErrorKind::InvalidValue, format!("TC_ENABLED={} is not allowed with MANGLE_ENABLED=No", self.tc_enabled.text)));
+            }
+            let d = format!("TC_ENABLED={}", self.tc_enabled.text);
+            self.require_mangle_capability(env.caps, Cap::MangleEnabled, &d, true)?;
         }
 
-        if self.flag("TC_ENABLED") {
-            if !self.flag("MANGLE_ENABLED") {
-                return Err(conf_err(ErrorKind::InvalidValue, format!("TC_ENABLED={} is not allowed with MANGLE_ENABLED=No", self.str("TC_ENABLED"))));
-            }
-            let d = format!("TC_ENABLED={}", self.str("TC_ENABLED"));
-            self.require_mangle_capability(env.caps, "MANGLE_ENABLED", &d, true)?;
-        }
-
-        match self.get("TC_PRIOMAP").map(str::to_string).filter(|v| !v.is_empty()) {
+        self.values.tc_priomap = match supplied(raw, Opt::TcPriomap) {
             Some(val) => {
                 let words: Vec<&str> = val.split_whitespace().collect();
                 if words.len() != 16 {
@@ -1101,65 +1264,78 @@ impl Conf {
                         _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid TC_PRIOMAP entry ({})", w))),
                     }
                 }
-                self.set("TC_PRIOMAP", &out.join(" "));
+                out.join(" ")
             }
-            None => self.set("TC_PRIOMAP", "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1"),
-        }
-
-        self.default("RESTOREFILE", "restore");
-        for d in ["DROP_DEFAULT", "REJECT_DEFAULT", "BLACKLIST_DEFAULT", "QUEUE_DEFAULT", "NFQUEUE_DEFAULT", "ACCEPT_DEFAULT"] {
-            self.default(d, "none");
-            if self.str(d).eq_ignore_ascii_case("none") {
-                self.set(d, "none");
-            }
-        }
-
-        self.default("OPTIMIZE", "0");
-        let val = self.str("OPTIMIZE").to_string();
-        let optimize = if val.eq_ignore_ascii_case("all") {
-            OPTIMIZE_ALL
-        } else if val.eq_ignore_ascii_case("none") {
-            0
-        } else {
-            parse_numeric(&val)
-                .filter(|n| *n <= OPTIMIZE_ALL as u64)
-                .ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid OPTIMIZE value ({})", val)))? as u32
+            None => "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1".into(),
         };
-        self.set("OPTIMIZE", &optimize.to_string());
-        if optimize & 16 != 0 {
-            env.caps.require("XMULTIPORT", "OPTIMIZE level 16", true, None)?;
+        Ok(())
+    }
+
+    /// RESTOREFILE and the default actions (DROP_DEFAULT, ...).
+    fn validate_defaults(&mut self, raw: &RawConf) {
+        if self.restorefile.is_empty() {
+            self.values.restorefile = "restore".into();
         }
+        for d in [Opt::DropDefault, Opt::RejectDefault, Opt::BlacklistDefault, Opt::QueueDefault, Opt::NfqueueDefault, Opt::AcceptDefault] {
+            let v = raw.text(d);
+            let v = if v.is_empty() || v.eq_ignore_ascii_case("none") { "none".to_string() } else { v.to_string() };
+            self.set(d, v);
+        }
+    }
 
-        self.globals.marking_chain = if self.flag("MARK_IN_FORWARD_CHAIN") { "tcfor" } else { "tcpre" }.into();
+    /// OPTIMIZE.
+    fn validate_optimize(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
+        let val = supplied(raw, Opt::Optimize).unwrap_or_else(|| "0".into());
+        let optimize = if val.eq_ignore_ascii_case("all") {
+            Optimize::all()
+        } else if val.eq_ignore_ascii_case("none") {
+            Optimize::empty()
+        } else {
+            values::parse_numeric(&val)
+                .and_then(|n| u32::try_from(n).ok())
+                .and_then(Optimize::from_bits)
+                .ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid OPTIMIZE value ({}){}", val, values::octal_note(&val))))?
+        };
+        self.values.optimize = optimize;
+        if optimize.contains(Optimize::MULTIPORT) {
+            caps.require(Cap::Xmultiport, "OPTIMIZE level 16", true, None)?;
+        }
+        Ok(())
+    }
 
-        self.validate_logformat()?;
-
-        if self.flag("LOCKFILE") {
-            let lf = PathBuf::from(self.str("LOCKFILE"));
+    /// LOCKFILE: its directory must exist.
+    fn validate_lockfile(&mut self) -> Result<()> {
+        if perl_true(&self.lockfile) {
+            let lf = PathBuf::from(&self.lockfile);
             let dir = lf.parent().map(PathBuf::from).unwrap_or_default();
-            if !env.export && !dir.as_os_str().is_empty() && !dir.is_dir() {
+            if !dir.as_os_str().is_empty() && !dir.is_dir() {
                 return Err(conf_err(
                     ErrorKind::File,
                     format!("LOCKFILE={}: Directory {} does not exist", lf.display(), dir.display()),
                 ));
             }
         } else {
-            self.set("LOCKFILE", "");
+            self.values.lockfile.clear();
+        }
+        Ok(())
+    }
+
+    /// The capabilities that the options need, and WARNOLDCAPVERSION.
+    fn require_option_capabilities(&mut self, env: &mut ValidateEnv) -> Result<()> {
+        let version = env.version;
+        env.caps.require(Cap::Multiport, &format!("Shorewallng {}", version), true, None)?;
+        if perl_true(&self.maclist_ttl) {
+            env.caps.require(Cap::RecentMatch, "MACLIST_TTL", true, None)?;
+        }
+        if self.provider_offset > 0 {
+            env.caps.require(Cap::Xconnmark, "PROVIDER_OFFSET > 0", true, None)?;
+        }
+        if self.tc_enabled.value != TcEnabled::No {
+            env.caps.require(Cap::MangleEnabled, "Traffic Shaping", true, None)?;
         }
 
-        env.caps.require("MULTIPORT", &format!("Shorewallng {}", version), true, None)?;
-        if self.flag("MACLIST_TTL") {
-            env.caps.require("RECENT_MATCH", "MACLIST_TTL", true, None)?;
-        }
-        if self.num("PROVIDER_OFFSET") > 0 {
-            env.caps.require("XCONNMARK", "PROVIDER_OFFSET > 0", true, None)?;
-        }
-        if self.flag("TC_ENABLED") {
-            env.caps.require("MANGLE_ENABLED", "Traffic Shaping", true, None)?;
-        }
-
-        if self.flag("WARNOLDCAPVERSION") {
-            let cv = env.caps.number("CAPVERSION");
+        if self.warnoldcapversion {
+            let cv = env.caps.number(Cap::Capversion);
             if cv != 0 {
                 if cv < 50207 {
                     env.diag.warning(None, &format!("your capabilities file is out of date -- it does not contain all of the capabilities defined by Shorewallng version {}", version));
@@ -1168,25 +1344,29 @@ impl Conf {
                 env.diag.warning(None, &format!("your capabilities file may not contain all of the capabilities defined by Shorewallng version {}", version));
             }
         }
-
-        match self.get("MUTEX_TIMEOUT").map(str::to_string).filter(|v| !v.is_empty()) {
-            Some(v) => {
-                if !(v.bytes().all(|c| c.is_ascii_digit()) && v != "0") {
-                    return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for MUTEX_TIMEOUT", v)));
-                }
-            }
-            None => self.set("MUTEX_TIMEOUT", "60"),
-        }
         Ok(())
     }
 
-    fn target_disposition(&mut self, opt: &str, accept_ok: bool, default: &str, caps: &Capabilities) -> Result<()> {
+    /// MUTEX_TIMEOUT.
+    fn validate_mutex_timeout(&mut self, raw: &RawConf) -> Result<()> {
+        self.values.mutex_timeout = match supplied(raw, Opt::MutexTimeout) {
+            Some(v) => match values::mutex_timeout(&v) {
+                Some(n) => Spelled::new(n, v),
+                None => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for MUTEX_TIMEOUT", v))),
+            },
+            None => Spelled::new(values::DEFAULT_MUTEX_TIMEOUT, values::DEFAULT_MUTEX_TIMEOUT.to_string()),
+        };
+        Ok(())
+    }
+
+    fn target_disposition(&mut self, raw: &RawConf, opt: Opt, accept_ok: bool, caps: &Capabilities) -> Result<()> {
+        let default = self.table_default(opt);
         let target_slot = |g: &mut Globals, v: String| match opt {
-            "RELATED_DISPOSITION" => g.related_target = v,
-            "INVALID_DISPOSITION" => g.invalid_target = v,
+            Opt::RelatedDisposition => g.related_target = v,
+            Opt::InvalidDisposition => g.invalid_target = v,
             _ => g.untracked_target = v,
         };
-        match self.get(opt).map(str::to_string).filter(|v| !v.is_empty()) {
+        match supplied(raw, opt) {
             Some(v) => {
                 let t = if v == "DROP" || v == "A_DROP" || (accept_ok && (v == "ACCEPT" || v == "A_ACCEPT")) {
                     v.clone()
@@ -1201,36 +1381,34 @@ impl Conf {
                 };
                 target_slot(&mut self.globals, t);
                 if v.starts_with("A_") {
-                    caps.require("AUDIT_TARGET", &format!("{}={}", opt, v), true, None)?;
+                    caps.require(Cap::AuditTarget, &format!("{}={}", opt, v), true, None)?;
                 }
             }
             None => {
-                self.set(opt, default);
+                self.set(opt, default.to_string());
                 target_slot(&mut self.globals, if default == "CONTINUE" { String::new() } else { default.to_string() });
             }
         }
         Ok(())
     }
 
-    fn unsupported_yes_no(&mut self, option: &str, version: &str) -> Result<()> {
-        self.default_yes_no(option, "", None)?;
-        if self.flag(option) {
-            return Err(conf_err(ErrorKind::Unsupported, format!("{}=Yes is not supported by Shorewallng {}", option, version)));
+    fn unsupported_yes_no(&mut self, raw: &RawConf, option: Opt, version: &str) -> Result<()> {
+        if self.yes_no(raw, option)? {
+            return Err(conf_err(ErrorKind::Rejected, format!("{}=Yes is not supported by Shorewallng {}", option, version)));
         }
         Ok(())
     }
 
-    fn unsupported_yes_no_warning(&mut self, option: &str, version: &str, diag: &mut Diag) -> Result<()> {
-        self.default_yes_no(option, "", None)?;
-        if self.flag(option) {
+    fn unsupported_yes_no_warning(&mut self, raw: &RawConf, option: Opt, version: &str, diag: &mut Diag) -> Result<()> {
+        if self.yes_no(raw, option)? {
             diag.warning(None, &format!("{}=Yes is not supported by Shorewallng {}", option, version));
         }
         Ok(())
     }
 
     // Perl: Config.pm::require_mangle_capability
-    pub fn require_mangle_capability(&self, caps: &Capabilities, cap: &str, description: &str, singular: bool) -> Result<()> {
-        if self.flag("MANGLE_ENABLED") {
+    pub fn require_mangle_capability(&self, caps: &Capabilities, cap: Cap, description: &str, singular: bool) -> Result<()> {
+        if self.mangle_enabled {
             caps.require(cap, description, singular, None)
         } else {
             Err(conf_err(
@@ -1241,12 +1419,26 @@ impl Conf {
     }
 
     // Perl: Config.pm::get_configuration (HELPERS handling)
-    fn select_helpers(&mut self, caps: &mut Capabilities) -> Result<()> {
-        const ALL: [&str; 15] = [
-            "amanda", "ftp", "ftp-0", "h323", "irc", "irc-0", "netbios-ns", "pptp", "sane", "sane-0", "sip", "sip-0", "snmp", "tftp", "tftp-0",
+    fn select_helpers(&mut self, raw: &RawConf, caps: &mut Capabilities) -> Result<()> {
+        // the names HELPERS accepts (those of the documentation)
+        const ALL: [(&str, Cap); 10] = [
+            ("amanda", Cap::AmandaHelper),
+            ("ftp", Cap::FtpHelper),
+            ("h323", Cap::H323Helper),
+            ("irc", Cap::IrcHelper),
+            ("netbios-ns", Cap::NetbiosNsHelper),
+            ("pptp", Cap::PptpHelper),
+            ("sane", Cap::SaneHelper),
+            ("sip", Cap::SipHelper),
+            ("snmp", Cap::SnmpHelper),
+            ("tftp", Cap::TftpHelper),
         ];
+        // the kernel's `-0` registrations of some helpers: not accepted in
+        // HELPERS (the probe and the capabilities file alias the plain name
+        // to them), cleared whenever HELPERS selects the helpers
+        const ZERO: [Cap; 5] = [Cap::Ftp0Helper, Cap::Irc0Helper, Cap::Sane0Helper, Cap::Sip0Helper, Cap::Tftp0Helper];
         let mut all = false;
-        let val: String = match self.get("HELPERS").map(str::to_string).filter(|v| !v.is_empty()) {
+        let val: String = match supplied(raw, Opt::Helpers) {
             Some(v) => {
                 if v == "none" {
                     String::new()
@@ -1256,101 +1448,77 @@ impl Conf {
             }
             None => {
                 all = true;
-                ALL.iter().filter(|h| !h.ends_with("-0")).copied().collect::<Vec<_>>().join(",")
+                ALL.iter().map(|h| h.0).collect::<Vec<_>>().join(",")
             }
         };
         if !val.is_empty() {
             let mut enabled: Vec<&str> = Vec::new();
             for name in split_list(&val, "helper")? {
-                if !ALL.contains(&name.as_str()) {
-                    return Err(conf_err(ErrorKind::InvalidValue, format!("unknown Helper ({})", name)));
-                }
-                let cap = format!("{}_HELPER", name.replace('-', "_").to_uppercase());
+                let Some(&(h, cap)) = ALL.iter().find(|h| h.0 == name) else {
+                    let msg = match name.strip_suffix("-0").filter(|base| ALL.iter().any(|h| h.0 == *base)) {
+                        Some(base) => format!("unknown Helper ({}); use {}", name, base),
+                        None => format!("unknown Helper ({})", name),
+                    };
+                    return Err(conf_err(ErrorKind::InvalidValue, msg));
+                };
                 if all {
-                    if caps.have(&cap)? {
-                        enabled.push(ALL.iter().find(|h| **h == name).copied().unwrap());
+                    if caps.have(cap) {
+                        enabled.push(h);
                     }
                 } else {
-                    caps.require(&cap, &format!("The {} helper", name), true, None)?;
-                    enabled.push(ALL.iter().find(|h| **h == name).copied().unwrap());
+                    caps.require(cap, &format!("The {} helper", name), true, None)?;
+                    enabled.push(h);
                 }
             }
-            for h in ALL {
+            for (h, cap) in ALL {
                 if !enabled.contains(&h) {
-                    let cap = format!("{}_HELPER", h.replace("-0", "0").replace('-', "_").to_uppercase());
-                    caps.set(&cap, "");
+                    caps.set(cap, "");
                 }
             }
-        } else if caps.have("CT_TARGET")? {
+            for cap in ZERO {
+                caps.set(cap, "");
+            }
+        } else if caps.have(Cap::CtTarget) {
             caps.clear_helpers();
         }
         Ok(())
     }
 
     // Perl: Config.pm::get_configuration (DYNAMIC_BLACKLIST)
-    fn validate_dynamic_blacklist(&mut self, env: &mut ValidateEnv) -> Result<()> {
-        let family = self.family;
-        let val = self.get("DYNAMIC_BLACKLIST").map(str::to_string).filter(|v| !v.is_empty());
+    fn validate_dynamic_blacklist(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
         self.set_sw_dbl("", "0");
-        if let Some(val) = val.filter(|v| v.starts_with("ipset")) {
-            let mut setting = dbl::IPSET | dbl::SRC;
-            if !val.starts_with("ipset-only") {
-                setting |= dbl::CLASSIC;
-            }
-            // `/,(src-)?dst[,:]/`
-            if has_dst_option(&val) {
-                setting |= dbl::DST;
-            }
-            let mut parts = val.splitn(5, ':');
-            let key_opts = parts.next().unwrap_or("");
-            let set = parts.next().map(str::to_string);
-            let level = parts.next().map(str::to_string);
-            let tag = parts.next().map(str::to_string);
-            let rest = parts.next();
-            let mut kopts = split_list(key_opts, "option")?;
-            let key = kopts.remove(0);
-            for o in kopts {
-                if let Some(t) = o.strip_prefix("timeout=") {
-                    if t.bytes().all(|c| c.is_ascii_digit()) && !t.is_empty() {
-                        self.globals.dbl_timeout = t.parse().unwrap_or(0);
-                        continue;
+        match values::dynamic_blacklist(raw.text(Opt::DynamicBlacklist), self.family)? {
+            Some(DynamicBlacklist::Ipset(mut d)) => {
+                let mut setting = DblFlags::IPSET | DblFlags::SRC;
+                if !d.only {
+                    setting |= DblFlags::CLASSIC;
+                }
+                if d.dst {
+                    setting |= DblFlags::DST;
+                }
+                for (on, flag) in [(d.src_dst, DblFlags::SRC_DST), (d.disconnect, DblFlags::DISCONNECT), (d.log, DblFlags::LOG), (d.noupdate, DblFlags::NOUPDATE)] {
+                    if on {
+                        setting |= flag;
                     }
-                    return Err(conf_err(ErrorKind::InvalidValue, format!("invalid Timeout ({})", t)));
                 }
-                match o.as_str() {
-                    "src-dst" => setting |= dbl::SRC_DST,
-                    "disconnect" => setting |= dbl::DISCONNECT,
-                    "log" => setting |= dbl::LOG,
-                    "noupdate" => setting |= dbl::NOUPDATE,
-                    _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid ipset option ({})", o))),
-                }
+                // a timeout too large for a u32 is 0, as before
+                self.globals.dbl_timeout = d.timeout.as_deref().map(|t| t.parse().unwrap_or(0)).unwrap_or(0);
+                self.globals.dbl_ipset_name = d.set.clone();
+                d.level = self.validate_level(env.caps, &d.level, None)?;
+                self.values.dynamic_blacklist = DynamicBlacklist::Ipset(d.clone());
+                env.caps.require(Cap::IpsetV5, "DYNAMIC_BLACKLIST=ipset...", true, None)?;
+                let timeout = self.globals.dbl_timeout.to_string();
+                self.set_sw_dbl(&d.set, &timeout);
+                self.globals.dbl = setting;
+                self.globals.dbl_level = d.level;
+                self.globals.dbl_tag = d.tag;
             }
-            if !(key == "ipset" || key == "ipset-only") || rest.is_some() {
-                return Err(conf_err(ErrorKind::InvalidValue, format!("invalid DYNAMIC_BLACKLIST setting ( {} )", val)));
+            setting => {
+                // empty: Yes
+                let chain = !matches!(setting, Some(DynamicBlacklist::No));
+                self.values.dynamic_blacklist = if chain { DynamicBlacklist::Chain } else { DynamicBlacklist::No };
+                self.globals.dbl = if chain { DblFlags::CLASSIC } else { DblFlags::empty() };
             }
-            let set = match set.filter(|s| !s.is_empty()) {
-                Some(s) => {
-                    let ok = s.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
-                    if !ok {
-                        return Err(conf_err(ErrorKind::InvalidValue, "invalid DYNAMIC_BLACKLIST ipset name"));
-                    }
-                    s
-                }
-                None => format!("SW_DBL{}", family.number()),
-            };
-            self.globals.dbl_ipset_name = set.clone();
-            let level = self.validate_level(env.caps, level.as_deref().unwrap_or(""), None)?;
-            let tag = tag.unwrap_or_default();
-            self.set("DYNAMIC_BLACKLIST", &format!("{}:{}:{}:{}", key, set, level, tag));
-            env.caps.require("IPSET_V5", "DYNAMIC_BLACKLIST=ipset...", true, None)?;
-            let timeout = self.globals.dbl_timeout.to_string();
-            self.set_sw_dbl(&set, &timeout);
-            self.globals.dbl = setting;
-            self.globals.dbl_level = level;
-            self.globals.dbl_tag = tag;
-        } else {
-            self.default_yes_no("DYNAMIC_BLACKLIST", "Yes", None)?;
-            self.globals.dbl = if self.flag("DYNAMIC_BLACKLIST") { dbl::CLASSIC } else { dbl::NONE };
         }
         Ok(())
     }
@@ -1361,25 +1529,22 @@ impl Conf {
     }
 
     // Perl: Config.pm::get_configuration (mark geometry)
-    fn validate_mark_geometry(&mut self, env: &mut ValidateEnv) -> Result<()> {
-        self.numeric_option("TC_BITS", 8, 0)?;
-        self.numeric_option("MASK_BITS", 8, 0)?;
-        self.numeric_option("PROVIDER_OFFSET", 0, 0)?;
-        self.numeric_option("PROVIDER_BITS", 8, 0)?;
-        self.numeric_option("ZONE_BITS", 0, 0)?;
+    fn validate_mark_geometry(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        let tc_bits = u64::from(self.numeric_option(raw, Opt::TcBits)?);
+        let mask_bits = u64::from(self.numeric_option(raw, Opt::MaskBits)?);
+        let mut provider_offset = u64::from(self.numeric_option(raw, Opt::ProviderOffset)?);
+        let provider_bits = u64::from(self.numeric_option(raw, Opt::ProviderBits)?);
+        let zone_bits = u64::from(self.numeric_option(raw, Opt::ZoneBits)?);
 
-        if self.flag("ZONE_BITS") {
-            env.caps.require("MARK_ANYWHERE", "A non-zero ZONE_BITS setting", true, None)?;
+        if zone_bits != 0 {
+            env.caps.require(Cap::MarkAnywhere, "A non-zero ZONE_BITS setting", true, None)?;
         }
-
-        let (tc_bits, mask_bits, mut provider_offset, provider_bits, zone_bits) =
-            (self.num("TC_BITS"), self.num("MASK_BITS"), self.num("PROVIDER_OFFSET"), self.num("PROVIDER_BITS"), self.num("ZONE_BITS"));
 
         let zone_offset;
         if provider_offset != 0 {
             if provider_offset < mask_bits {
                 provider_offset = mask_bits;
-                self.set("PROVIDER_OFFSET", &provider_offset.to_string());
+                self.values.provider_offset = self.mask_bits;
             }
             zone_offset = provider_offset + provider_bits;
         } else if mask_bits >= provider_bits {
@@ -1417,7 +1582,7 @@ impl Conf {
 
     // Perl: Config.pm::get_configuration (LOGFORMAT)
     fn validate_logformat(&mut self) -> Result<()> {
-        let val = self.str("LOGFORMAT").to_string();
+        let val = self.logformat.clone();
         if !val.is_empty() {
             let has_d = val.contains("%d");
             self.globals.log_rule_numbers = has_d;
@@ -1432,27 +1597,11 @@ impl Conf {
             }
             self.globals.max_zone_name_length = (5 + (29 - result.len() as i64) / 2) as u32;
         } else {
-            self.set("LOGFORMAT", "Shorewall:%s:%s:");
+            self.values.logformat = "Shorewall:%s:%s:".into();
             self.globals.max_zone_name_length = 5;
         }
         Ok(())
     }
-}
-
-fn has_dst_option(val: &str) -> bool {
-    // Perl: /,(src-)?dst[,:]/
-    let b = val.as_bytes();
-    for (i, _) in val.match_indices(',') {
-        let rest = &val[i + 1..];
-        let rest = rest.strip_prefix("src-").unwrap_or(rest);
-        if let Some(after) = rest.strip_prefix("dst") {
-            if after.as_bytes().first().is_some_and(|c| *c == b',' || *c == b':') {
-                return true;
-            }
-        }
-    }
-    let _ = b;
-    false
 }
 
 fn is_a_drop_reject(v: &str) -> bool {
@@ -1488,26 +1637,6 @@ fn log_option(name: &str) -> Option<&'static str> {
         "macdecode" | "--log-macdecode" => "--log-macdecode",
         _ => return None,
     })
-}
-
-/// Perl's `numeric_value`: decimal, or hex with a `0x` prefix.
-// Perl: Config.pm::numeric_value
-pub fn parse_numeric(s: &str) -> Option<u64> {
-    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        u64::from_str_radix(h, 16).ok()
-    } else if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) {
-        s.parse().ok()
-    } else {
-        None
-    }
-}
-
-fn parse_signed(s: &str) -> Option<i64> {
-    if let Some(n) = s.strip_prefix('-') {
-        parse_numeric(n).map(|v| -(v as i64))
-    } else {
-        parse_numeric(s).map(|v| v as i64)
-    }
 }
 
 /// A mask with the low `n` bits set (`n` is at most 32).
@@ -1546,7 +1675,7 @@ fn parse_loglimit(rate: &str, caps: &Capabilities) -> Result<String> {
     let nonzero = |s: &str| s.parse::<u64>().map(|n| n != 0).unwrap_or(false);
 
     if rate.starts_with("s:") || rate.starts_with("d:") {
-        caps.require("HASHLIMIT_MATCH", "Per-ip log rate limiting", false, None)?;
+        caps.require(Cap::HashlimitMatch, "Per-ip log rate limiting", false, None)?;
         let mut limit = String::from("-m hashlimit ");
         let rest = &rate[2..];
         let (r, burst) = match rest.split_once(':') {
@@ -1657,62 +1786,215 @@ mod tests {
         Capabilities::parse(V4, "caps", &mut Vec::new()).unwrap()
     }
 
-    fn validated(f: Family, opts: &[(&str, &str)]) -> Result<(Conf, Diag)> {
-        let mut c = Conf::new(f);
+    fn validated(f: Family, opts: &[(Opt, &str)]) -> Result<(Conf, Diag)> {
+        let mut raw = RawConf::new(f);
         for (k, v) in opts {
-            c.set(k, v);
+            raw.set(*k, v);
         }
         let mut caps = caps();
         let mut diag = Diag::buffered(1);
         let ff = |_: &str| None;
-        let mut env = ValidateEnv { caps: &mut caps, diag: &mut diag, export: false, find_file: &ff, version: "5.2.9-Beta1" };
-        c.validate(&mut env)?;
+        let mut env = ValidateEnv { caps: &mut caps, diag: &mut diag, find_file: &ff, version: "5.2.9-Beta1" };
+        let c = Conf::validate(&raw, &mut env)?;
         Ok((c, diag))
     }
 
     #[test]
     fn defaults() {
         let (c, d) = validated(Family::Ipv4, &[]).unwrap();
-        assert_eq!(c.str("IP_FORWARDING"), "on");
-        assert_eq!(c.str("LOG_LEVEL"), "info");
-        assert_eq!(c.str("OPTIMIZE"), "0");
-        assert_eq!(c.str("TC_ENABLED"), "Internal");
-        assert_eq!(c.str("RESTART"), "reload");
-        assert_eq!(c.str("LOG_ZONE"), "both");
-        assert_eq!(c.str("ZONE2ZONE"), "-");
-        assert_eq!(c.str("MUTEX_TIMEOUT"), "60");
-        assert_eq!(c.str("LOGFORMAT"), "Shorewall:%s:%s:");
-        assert_eq!(c.str("TC_PRIOMAP"), "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1");
+        assert_eq!(c.text(Opt::IpForwarding), "on");
+        assert_eq!(c.text(Opt::LogLevel), "info");
+        assert_eq!(c.text(Opt::Optimize), "0");
+        assert_eq!(c.text(Opt::TcEnabled), "Internal");
+        assert_eq!(c.text(Opt::Restart), "reload");
+        assert_eq!(c.text(Opt::LogZone), "both");
+        assert_eq!(c.text(Opt::Zone2zone), "-");
+        assert_eq!(c.text(Opt::MutexTimeout), "60");
+        assert_eq!(c.text(Opt::Logformat), "Shorewall:%s:%s:");
+        assert_eq!(c.text(Opt::TcPriomap), "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1");
         assert_eq!(c.globals.blacklist_states, "NEW,ESTABLISHED,INVALID,UNTRACKED");
-        assert!(c.flag("ACCOUNTING"));
-        assert!(!c.flag("IMPLICIT_CONTINUE"));
-        assert_eq!(c.globals.dbl, dbl::CLASSIC);
+        assert!(c.accounting);
+        assert!(!c.implicit_continue);
+        assert_eq!(c.globals.dbl, DblFlags::CLASSIC);
+        assert!(!c.ignoreunknownvariables);
+        assert!(!c.ignore_unknown_variables());
         assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    }
+
+    /// A `:tag` on a log level is kept for the rules that log at it,
+    /// SFILTER_LOG_LEVEL and LOGALLNEW included.
+    #[test]
+    fn log_level_tags_are_kept() {
+        let (c, _) = validated(Family::Ipv4, &[(Opt::SfilterLogLevel, "warn:spoof"), (Opt::Logallnew, "debug:new"), (Opt::SmurfLogLevel, "info:smurf")]).unwrap();
+        assert_eq!(c.text(Opt::SfilterLogLevel), "4");
+        assert_eq!(c.globals.sfilter_log_tag, "spoof");
+        assert_eq!(c.text(Opt::Logallnew), "7");
+        assert_eq!(c.globals.logallnew_tag, "new");
+        assert_eq!(c.globals.smurf_log_tag, "smurf");
+        let (c, _) = validated(Family::Ipv4, &[(Opt::SfilterLogLevel, "warn"), (Opt::Logallnew, "debug")]).unwrap();
+        assert_eq!(c.globals.sfilter_log_tag, "");
+        assert_eq!(c.globals.logallnew_tag, "");
+    }
+
+    /// Every option whose default is in the table gets it.
+    #[test]
+    fn table_defaults_are_applied() {
+        for f in [Family::Ipv4, Family::Ipv6] {
+            let (c, _) = validated(f, &[]).unwrap();
+            for &o in Opt::ALL.iter().filter(|o| o.in_family(f)) {
+                let got = c.text(o);
+                match o.kind() {
+                    Kind::Bits { default, .. } => assert_eq!(got, default.to_string(), "{}", o),
+                    Kind::Level(d) if !d.is_empty() => {
+                        // stored as validated, except LOG_LEVEL
+                        let v = c.validate_level(&caps(), d, None).unwrap();
+                        assert!(got == d || got == v.as_str(), "{}: {:?}", o, got);
+                    }
+                    k => {
+                        if let Some(d) = k.default_text(f) {
+                            assert_eq!(got, d, "{}", o);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The text of each option after validation (what `$NAME` and the
+    /// script see) is the value as Shorewall 5.2.9 normalizes it.
+    #[test]
+    fn option_text_is_todays_text() {
+        // the options set, the option, its text
+        type Case<'a> = (&'a [(Opt, &'a str)], Opt, &'a str);
+        #[rustfmt::skip]
+        let cases: &[Case] = &[
+            (&[(Opt::Fastaccept, "yes")], Opt::Fastaccept, "Yes"),
+            (&[(Opt::Fastaccept, "NO")], Opt::Fastaccept, ""),
+            (&[], Opt::Autocomment, "Yes"),
+            (&[(Opt::IpForwarding, "Yes")], Opt::IpForwarding, "on"),
+            (&[(Opt::IpForwarding, "KEEP")], Opt::IpForwarding, ""),
+            (&[(Opt::RouteFilter, "0x1")], Opt::RouteFilter, "0x1"),
+            (&[(Opt::RouteFilter, "No")], Opt::RouteFilter, "off"),
+            (&[(Opt::Clampmss, "01400")], Opt::Clampmss, "01400"),
+            (&[(Opt::Clampmss, "yes")], Opt::Clampmss, "Yes"),
+            (&[(Opt::TcEnabled, "SIMPLE")], Opt::TcEnabled, "Simple"),
+            (&[(Opt::TcEnabled, "no"), (Opt::MangleEnabled, "No"), (Opt::ForwardClearMark, "No")], Opt::TcEnabled, ""),
+            (&[(Opt::Automake, "recursive")], Opt::Automake, "recursive"),
+            (&[(Opt::Automake, "12")], Opt::Automake, "12"),
+            (&[(Opt::Automake, "yes")], Opt::Automake, "Yes"),
+            (&[(Opt::MutexTimeout, "007")], Opt::MutexTimeout, "007"),
+            (&[(Opt::SaveIpsets, "a,b")], Opt::SaveIpsets, ""),
+            (&[(Opt::SaveIpsets, "YES")], Opt::SaveIpsets, "Yes"),
+            (&[(Opt::NullRouteRfc1918, "yes")], Opt::NullRouteRfc1918, "blackhole"),
+            (&[(Opt::NullRouteRfc1918, "prohibit")], Opt::NullRouteRfc1918, "prohibit"),
+            (&[(Opt::TrackRules, "file")], Opt::TrackRules, "File"),
+            (&[(Opt::DynamicBlacklist, "")], Opt::DynamicBlacklist, "Yes"),
+            (&[(Opt::Optimize, "all")], Opt::Optimize, "31"),
+            (&[(Opt::LogZone, "SRC")], Opt::LogZone, "src"),
+            (&[(Opt::LogBackend, "LOG")], Opt::LogBackend, "ipt_LOG"),
+            (&[(Opt::Lockfile, "0")], Opt::Lockfile, ""),
+            (&[(Opt::MaclistTable, "mangle"), (Opt::MaclistDisposition, "DROP")], Opt::MaclistTable, "mangle"),
+            (&[(Opt::Ipset, "ipset")], Opt::Ipset, ""),
+            (&[(Opt::TcBits, "0x10")], Opt::TcBits, "16"),
+            (&[(Opt::DropDefault, "NONE")], Opt::DropDefault, "none"),
+            (&[(Opt::Rfc1918LogLevel, "0")], Opt::Rfc1918LogLevel, ""),
+            (&[(Opt::BlacklistLogLevel, "info:tag")], Opt::BlacklistLogLevel, "6"),
+            (&[(Opt::LogLevel, "debug")], Opt::LogLevel, "debug"),
+        ];
+        for (opts, opt, text) in cases {
+            let (c, _) = validated(Family::Ipv4, opts).unwrap_or_else(|e| panic!("{:?}: {}", opts, e));
+            assert_eq!(c.text(*opt), *text, "{:?}", opts);
+        }
     }
 
     #[test]
     fn ipv6_defaults() {
         let (c, _) = validated(Family::Ipv6, &[]).unwrap();
-        assert_eq!(c.str("TC_ENABLED"), "");
-        assert_eq!(c.str("LOG_MARTIANS"), "off");
-        assert!(!c.flag("CLEAR_TC"));
-        let e = validated(Family::Ipv6, &[("LOG_MARTIANS", "Yes")]).unwrap_err();
+        assert_eq!(c.text(Opt::TcEnabled), "");
+        assert_eq!(c.text(Opt::LogMartians), "off");
+        assert!(!c.clear_tc);
+        let e = validated(Family::Ipv6, &[(Opt::LogMartians, "Yes")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::InvalidValue));
     }
 
     #[test]
     fn optimize_values() {
         for (v, n) in [("All", "31"), ("all", "31"), ("None", "0"), ("0", "0"), ("8", "8"), ("0x10", "16")] {
-            let r = validated(Family::Ipv4, &[("OPTIMIZE", v)]);
+            let r = validated(Family::Ipv4, &[(Opt::Optimize, v)]);
             if v == "0x10" || v == "8" {
                 // level 16 needs XMULTIPORT, which the fixture has
-                assert_eq!(r.unwrap().0.str("OPTIMIZE"), n);
+                assert_eq!(r.unwrap().0.text(Opt::Optimize), n);
             } else {
-                assert_eq!(r.unwrap().0.str("OPTIMIZE"), n);
+                assert_eq!(r.unwrap().0.text(Opt::Optimize), n);
             }
         }
-        assert!(validated(Family::Ipv4, &[("OPTIMIZE", "32")]).is_err());
-        assert!(validated(Family::Ipv4, &[("OPTIMIZE", "bogus")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::Optimize, "32")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::Optimize, "bogus")]).is_err());
+    }
+
+    /// Every kind of numeric option reads a leading 0 as octal and `0x` as
+    /// hexadecimal, as Shorewall 5.2.9 does; `08` is an error that names the
+    /// option. MUTEX_TIMEOUT and CLAMPMSS are digits, kept as written.
+    #[test]
+    fn numeric_options_read_octal_and_hex() {
+        // the options set, the option, its text
+        type Case<'a> = (&'a [(Opt, &'a str)], Opt, &'a str);
+        #[rustfmt::skip]
+        let ok: &[Case] = &[
+            // the numbers of bits (TC_BITS, MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET, ZONE_BITS)
+            (&[(Opt::TcBits, "010")], Opt::TcBits, "8"),
+            (&[(Opt::TcBits, "0x8")], Opt::TcBits, "8"),
+            (&[(Opt::TcBits, "00")], Opt::TcBits, "0"),
+            (&[(Opt::MaskBits, "010"), (Opt::TcBits, "06")], Opt::MaskBits, "8"),
+            (&[(Opt::ProviderBits, "04")], Opt::ProviderBits, "4"),
+            (&[(Opt::ProviderOffset, "00")], Opt::ProviderOffset, "0"),
+            (&[(Opt::ZoneBits, "02")], Opt::ZoneBits, "2"),
+            (&[(Opt::Optimize, "010")], Opt::Optimize, "8"),
+            (&[(Opt::Optimize, "037")], Opt::Optimize, "31"),
+            (&[(Opt::RouteFilter, "02")], Opt::RouteFilter, "02"),
+            (&[(Opt::MutexTimeout, "010")], Opt::MutexTimeout, "010"),
+            (&[(Opt::Clampmss, "01400")], Opt::Clampmss, "01400"),
+        ];
+        for (opts, opt, text) in ok {
+            let (c, _) = validated(Family::Ipv4, opts).unwrap_or_else(|e| panic!("{:?}: {}", opts, e));
+            assert_eq!(c.text(*opt), *text, "{:?}", opts);
+        }
+        let octal = "; a number that starts with 0 is octal";
+        #[rustfmt::skip]
+        let bad: &[(&[(Opt, &str)], &str)] = &[
+            (&[(Opt::TcBits, "08")], "invalid value (08) for 'TC_BITS'"),
+            (&[(Opt::MaskBits, "09")], "invalid value (09) for 'MASK_BITS'"),
+            (&[(Opt::ProviderBits, "018")], "invalid value (018) for 'PROVIDER_BITS'"),
+            (&[(Opt::ProviderOffset, "08")], "invalid value (08) for 'PROVIDER_OFFSET'"),
+            (&[(Opt::ZoneBits, "08")], "invalid value (08) for 'ZONE_BITS'"),
+            (&[(Opt::Optimize, "08")], "invalid OPTIMIZE value (08)"),
+        ];
+        for (opts, msg) in bad {
+            let e = validated(Family::Ipv4, opts).unwrap_err();
+            assert_eq!(e.kind(), Some(ErrorKind::InvalidValue), "{:?}", opts);
+            assert!(e.to_string().contains(&format!("{}{}", msg, octal)), "{:?}: {}", opts, e);
+        }
+        // 041 is 33, more than 32 bits
+        let e = validated(Family::Ipv4, &[(Opt::TcBits, "041")]).unwrap_err().to_string();
+        assert!(e.contains("invalid value (041) for 'TC_BITS'") && !e.contains(octal), "{}", e);
+        // ROUTE_FILTER: 03 is out of range, like 3; MUTEX_TIMEOUT stays decimal
+        assert!(validated(Family::Ipv4, &[(Opt::RouteFilter, "03")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::RouteFilter, "08")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::MutexTimeout, "08")]).is_ok());
+    }
+
+    /// AUTOMAKE takes what Shorewall 5.2.9 takes; the rest are errors.
+    #[test]
+    fn automake_values() {
+        for (v, text) in [("", ""), ("No", ""), ("no", ""), ("Yes", "Yes"), ("YES", "Yes"), ("Recursive", "Recursive"), ("recursive", "recursive"), ("1", "1"), ("99", "99")] {
+            let (c, _) = validated(Family::Ipv4, &[(Opt::Automake, v)]).unwrap_or_else(|e| panic!("{}: {}", v, e));
+            assert_eq!(c.text(Opt::Automake), text, "{}", v);
+        }
+        for v in ["0", "00", "05", "100", "RECURSIVE", "-1", "maybe"] {
+            let e = validated(Family::Ipv4, &[(Opt::Automake, v)]).unwrap_err();
+            assert_eq!(e.kind(), Some(ErrorKind::InvalidValue), "{}", v);
+            assert!(e.to_string().contains(&format!("invalid value for AUTOMAKE ({}): write Yes, No, Recursive, recursive or a depth from 1 to 99", v)), "{}: {}", v, e);
+        }
     }
 
     #[test]
@@ -1729,41 +2011,91 @@ mod tests {
         assert_eq!(g.zone_mask, 0);
         assert_eq!(g.provider_min, 1);
         // limits: layout beyond 30 bits is rejected, 33 bits is rejected
-        assert!(validated(Family::Ipv4, &[("PROVIDER_OFFSET", "20"), ("PROVIDER_BITS", "8"), ("ZONE_BITS", "8")]).is_err());
-        assert!(validated(Family::Ipv4, &[("TC_BITS", "33")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::ProviderOffset, "20"), (Opt::ProviderBits, "8"), (Opt::ZoneBits, "8")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::TcBits, "33")]).is_err());
         assert_eq!(make_mask(0), 0);
         assert_eq!(make_mask(8), 0xff);
         assert_eq!(make_mask(32), 0xffff_ffff);
     }
 
     #[test]
-    fn dropped_options_report_their_name() {
-        let c = Conf::new(Family::Ipv4);
-        for name in ELIMINATED {
-            let e = c.check_option_name(name).unwrap_err();
-            assert_eq!(e.kind(), Some(ErrorKind::Dropped));
-            assert!(e.to_string().contains(name), "{}", e);
+    fn removed_options_report_their_name_and_replacement() {
+        for family in [Family::Ipv4, Family::Ipv6] {
+            let c = RawConf::new(family);
+            for r in REMOVED_OPTIONS {
+                let e = c.check_option_name(r.name).unwrap_err();
+                assert_eq!(e.kind(), Some(ErrorKind::Dropped));
+                let msg = e.to_string();
+                assert!(msg.contains(&format!("the {} option has been removed: ", r.name)), "{}", msg);
+                assert!(!msg.contains("{product}"), "{}", msg);
+                // no removed option is still in the option table
+                assert_eq!(Opt::from_name(r.name), None, "{}", r.name);
+            }
         }
-        let e = c.check_option_name("LEGACY_RESTART").unwrap_err();
-        assert_eq!(e.kind(), Some(ErrorKind::Dropped));
+        let c = RawConf::new(Family::Ipv4);
         let e = c.check_option_name("AUTO_COMMENT").unwrap_err();
-        assert!(e.to_string().contains("AUTOCOMMENT"));
+        assert!(e.to_string().contains("use AUTOCOMMENT"));
         let e = c.check_option_name("BLACKLIST_LOGLEVEL").unwrap_err();
-        assert!(e.to_string().contains("BLACKLIST_LOG_LEVEL"));
-        assert_eq!(c.check_option_name("NO_SUCH_OPTION").unwrap(), None);
-        assert_eq!(c.check_option_name("LOG_LEVEL").unwrap(), Some("LOG_LEVEL".into()));
+        assert!(e.to_string().contains("use BLACKLIST_LOG_LEVEL"));
+        let e = c.check_option_name("LOGRATE").unwrap_err();
+        assert!(e.to_string().contains("use LOGLIMIT"));
+        let e = c.check_option_name("STARTUP_ENABLED").unwrap_err();
+        assert!(e.to_string().contains("systemctl enable shorewallng,"), "{}", e);
+        let e = RawConf::new(Family::Ipv6).check_option_name("STARTUP_ENABLED").unwrap_err();
+        assert!(e.to_string().contains("systemctl enable shorewallng6,"), "{}", e);
+        let e = c.check_option_name("PAGER").unwrap_err();
+        assert!(e.to_string().contains("set PAGER in the environment"), "{}", e);
+        for name in ["PERL", "PERL_HASH_SEED", "RSH_COMMAND", "RCP_COMMAND", "SHOREWALL_COMPILER", "PKTTYPE", "FAST_STOP", "FIREWALL"] {
+            let e = c.check_option_name(name).unwrap_err();
+            assert!(e.to_string().ends_with("delete the line"), "{}", e);
+        }
+        assert_eq!(c.check_option_name("LOG_LEVEL").unwrap(), Opt::LogLevel);
+    }
+
+    /// A name that is not an option gets the closest option name when one
+    /// is close enough, else the advice where user variables go.
+    #[test]
+    fn unknown_option_names_get_a_hint() {
+        let c = RawConf::new(Family::Ipv4);
+        let hint = |name: &str| {
+            let e = c.check_option_name(name).unwrap_err();
+            assert_eq!(e.kind(), Some(ErrorKind::Undefined), "{name}");
+            e.to_string()
+        };
+        assert_eq!(hint("BLACKLIST_DISPOSITON"), "Unknown configuration option (BLACKLIST_DISPOSITON); did you mean BLACKLIST_DISPOSITION?");
+        assert_eq!(hint("AUTOHELPRES"), "Unknown configuration option (AUTOHELPRES); did you mean AUTOHELPERS?");
+        assert_eq!(hint("ip_forwarding"), "Unknown configuration option (ip_forwarding); did you mean IP_FORWARDING?");
+        assert_eq!(hint("LOG_LEVL"), "Unknown configuration option (LOG_LEVL); did you mean LOG_LEVEL?");
+        assert_eq!(hint("MYFEATURE"), "Unknown configuration option (MYFEATURE); to define your own variable, put it in params or the environment");
+        assert_eq!(hint("WAN_HAS_IP"), "Unknown configuration option (WAN_HAS_IP); to define your own variable, put it in params or the environment");
+        // short names allow one edit only
+        assert!(hint("IPX").ends_with("did you mean IP?"), "{}", hint("IPX"));
+        assert!(hint("XY").ends_with("put it in params or the environment"));
+        // the other family's options are not options here
+        assert!(hint("IP6TABLES").ends_with("did you mean IPTABLES?"), "{}", hint("IP6TABLES"));
+        assert!(RawConf::new(Family::Ipv6).check_option_name("IPTABLES").unwrap_err().to_string().ends_with("did you mean IP6TABLES?"));
+    }
+
+    #[test]
+    fn edit_distances() {
+        assert_eq!(edit_distance("", ""), 0);
+        assert_eq!(edit_distance("ABC", ""), 3);
+        assert_eq!(edit_distance("", "ABC"), 3);
+        assert_eq!(edit_distance("KITTEN", "SITTING"), 3);
+        assert_eq!(edit_distance("AUTOHELPRES", "AUTOHELPERS"), 2);
+        assert_eq!(edit_distance("SAME", "SAME"), 0);
     }
 
     #[test]
     fn ulog_and_rfc1918_are_dropped() {
-        let e = validated(Family::Ipv4, &[("LOG_BACKEND", "ULOG")]).unwrap_err();
+        let e = validated(Family::Ipv4, &[(Opt::LogBackend, "ULOG")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Dropped));
-        let e = validated(Family::Ipv4, &[("RFC1918_LOG_LEVEL", "info")]).unwrap_err();
+        let e = validated(Family::Ipv4, &[(Opt::Rfc1918LogLevel, "info")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Dropped));
-        let e = validated(Family::Ipv4, &[("LOG_LEVEL", "ULOG")]).unwrap_err();
+        let e = validated(Family::Ipv4, &[(Opt::LogLevel, "ULOG")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Dropped));
         // empty RFC1918_LOG_LEVEL is fine
-        assert!(validated(Family::Ipv4, &[("RFC1918_LOG_LEVEL", "")]).is_ok());
+        assert!(validated(Family::Ipv4, &[(Opt::Rfc1918LogLevel, "")]).is_ok());
     }
 
     #[test]
@@ -1782,6 +2114,56 @@ mod tests {
         // NFLOG capability is absent in the fixture
         let e = c.validate_level(&caps, "NFLOG", None).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Capability));
+        assert!(e.to_string().contains("requires NFLOG Target"), "{}", e);
+        let e = c.validate_level(&caps, "LOGMARK", None).unwrap_err();
+        assert!(e.to_string().contains("requires LOGMARK Target"), "{}", e);
+        let mut on = Capabilities::parse(V4, "caps", &mut Vec::new()).unwrap();
+        on.set(Cap::NflogTarget, "1");
+        on.set(Cap::LogmarkTarget, "1");
+        assert_eq!(c.validate_level(&on, "NFLOG", None).unwrap(), "NFLOG");
+        assert_eq!(c.validate_level(&on, "LOGMARK", None).unwrap(), "LOGMARK --log-level 6");
+    }
+
+    fn select_helpers(helpers: Option<&str>, enabled: &[&str]) -> Result<Capabilities> {
+        let mut text = V4.to_string();
+        for h in enabled {
+            text = text.replace(&format!("\n{}=\n", h), &format!("\n{}=Yes\n", h));
+        }
+        let mut caps = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
+        let mut raw = RawConf::new(Family::Ipv4);
+        if let Some(h) = helpers {
+            raw.set(Opt::Helpers, h);
+        }
+        Conf::new(Family::Ipv4).select_helpers(&raw, &mut caps)?;
+        Ok(caps)
+    }
+
+    #[test]
+    fn helpers_select_the_helper_capabilities() {
+        let caps = select_helpers(Some("ftp"), &["FTP_HELPER", "SNMP_HELPER"]).unwrap();
+        assert!(caps.have(Cap::FtpHelper));
+        assert!(!caps.have(Cap::SnmpHelper));
+        // all helpers: the available ones stay
+        let caps = select_helpers(None, &["FTP_HELPER", "SNMP_HELPER"]).unwrap();
+        assert!(caps.have(Cap::FtpHelper) && caps.have(Cap::SnmpHelper));
+        assert!(!caps.have(Cap::SipHelper));
+        // none: CT_TARGET is in the fixture, so every helper is cleared
+        let caps = select_helpers(Some("none"), &["FTP_HELPER"]).unwrap();
+        assert!(Cap::ALL.iter().filter(|c| c.is_helper()).all(|&c| !caps.have(c)));
+        let e = select_helpers(Some("snmp"), &[]).unwrap_err();
+        assert!(e.to_string().contains("The snmp helper requires SNMP Helper"), "{}", e);
+        assert!(select_helpers(Some("bogus"), &[]).unwrap_err().to_string().contains("unknown Helper (bogus)"));
+        // the kernel's -0 names are not HELPERS names (Shorewall 5.2.9
+        // listed them and then failed on an unknown capability)
+        for (list, msg) in [("ftp,ftp-0", "unknown Helper (ftp-0); use ftp"), ("tftp-0", "unknown Helper (tftp-0); use tftp"), ("snmp-0", "unknown Helper (snmp-0)")] {
+            let e = select_helpers(Some(list), &["FTP_HELPER", "FTP0_HELPER", "TFTP0_HELPER"]).unwrap_err();
+            assert_eq!(e.kind(), Some(ErrorKind::InvalidValue), "{}", e);
+            assert!(e.to_string().contains(msg), "{}", e);
+        }
+        // the alias of a -0 registration stays: ftp is accepted
+        let caps = select_helpers(Some("ftp"), &["FTP0_HELPER"]).unwrap();
+        assert!(caps.have(Cap::FtpHelper) && !caps.have(Cap::Ftp0Helper));
+        assert_eq!(caps.helper_alias("ftp").as_deref(), Some("ftp-0"));
     }
 
     #[test]
@@ -1802,48 +2184,67 @@ mod tests {
 
     #[test]
     fn dispositions() {
-        let (c, _) = validated(Family::Ipv4, &[("MACLIST_DISPOSITION", "ACCEPT"), ("RELATED_DISPOSITION", "REJECT")]).unwrap();
+        let (c, _) = validated(Family::Ipv4, &[(Opt::MaclistDisposition, "ACCEPT"), (Opt::RelatedDisposition, "REJECT")]).unwrap();
         assert_eq!(c.globals.maclist_target, "RETURN");
         assert_eq!(c.globals.related_target, "reject");
         assert_eq!(c.globals.invalid_target, "");
-        assert!(validated(Family::Ipv4, &[("SMURF_DISPOSITION", "REJECT")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::SmurfDisposition, "REJECT")]).is_err());
         // audit targets need AUDIT_TARGET, absent in the fixture
-        let e = validated(Family::Ipv4, &[("BLACKLIST_DISPOSITION", "A_DROP")]).unwrap_err();
+        let e = validated(Family::Ipv4, &[(Opt::BlacklistDisposition, "A_DROP")]).unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Capability));
+    }
+
+    /// The rpfilter checks run in the mangle table, so RPFILTER_DISPOSITION
+    /// cannot be REJECT or A_REJECT.
+    #[test]
+    fn rpfilter_disposition_cannot_reject() {
+        for (v, instead) in [("REJECT", "use DROP"), ("A_REJECT", "use A_DROP")] {
+            let e = validated(Family::Ipv4, &[(Opt::RpfilterDisposition, v)]).unwrap_err();
+            assert_eq!(e.kind(), Some(ErrorKind::InvalidValue), "{}", v);
+            let m = e.to_string();
+            assert!(m.contains(&format!("RPFILTER_DISPOSITION={} is not possible", v)) && m.ends_with(instead), "{}", m);
+        }
+        let (c, _) = validated(Family::Ipv4, &[(Opt::RpfilterDisposition, "DROP")]).unwrap();
+        assert_eq!(c.rpfilter_disposition, "DROP");
+        let e = validated(Family::Ipv4, &[(Opt::RpfilterDisposition, "ACCEPT")]).unwrap_err();
+        assert!(e.to_string().contains("invalid RPFILTER_DISPOSITION setting (ACCEPT)"), "{}", e);
+        // the audited form still needs AUDIT_TARGET, absent in the fixture
+        let e = validated(Family::Ipv4, &[(Opt::RpfilterDisposition, "A_DROP")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Capability));
     }
 
     #[test]
     fn yes_no_values() {
-        assert!(validated(Family::Ipv4, &[("FASTACCEPT", "maybe")]).is_err());
-        let (c, _) = validated(Family::Ipv4, &[("FASTACCEPT", "yes"), ("IMPLICIT_CONTINUE", "No")]).unwrap();
-        assert_eq!(c.str("FASTACCEPT"), "Yes");
-        assert_eq!(c.str("IMPLICIT_CONTINUE"), "");
+        assert!(validated(Family::Ipv4, &[(Opt::Fastaccept, "maybe")]).is_err());
+        let (c, _) = validated(Family::Ipv4, &[(Opt::Fastaccept, "yes"), (Opt::ImplicitContinue, "No")]).unwrap();
+        assert_eq!(c.text(Opt::Fastaccept), "Yes");
+        assert_eq!(c.text(Opt::ImplicitContinue), "");
     }
 
     #[test]
     fn unsupported_options() {
-        let e = validated(Family::Ipv4, &[("BRIDGING", "Yes")]).unwrap_err();
-        assert_eq!(e.kind(), Some(ErrorKind::Unsupported));
-        let (_, d) = validated(Family::Ipv4, &[("DYNAMIC_ZONES", "Yes")]).unwrap();
+        let e = validated(Family::Ipv4, &[(Opt::Bridging, "Yes")]).unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Rejected));
+        let (_, d) = validated(Family::Ipv4, &[(Opt::DynamicZones, "Yes")]).unwrap();
         assert_eq!(d.warnings.len(), 1);
     }
 
     #[test]
     fn logformat() {
-        let (c, _) = validated(Family::Ipv4, &[("LOGFORMAT", "%s %s ")]).unwrap();
+        let (c, _) = validated(Family::Ipv4, &[(Opt::Logformat, "%s %s ")]).unwrap();
         assert_eq!(c.globals.max_zone_name_length, 5 + (29 - "fooxx2barxx ACCEPT ".len() as u32) / 2);
-        assert!(validated(Family::Ipv4, &[("LOGFORMAT", "%q")]).is_err());
-        let (c, _) = validated(Family::Ipv4, &[("LOGFORMAT", "FW%d:%s:%s:")]).unwrap();
+        assert!(validated(Family::Ipv4, &[(Opt::Logformat, "%q")]).is_err());
+        let (c, _) = validated(Family::Ipv4, &[(Opt::Logformat, "FW%d:%s:%s:")]).unwrap();
         assert!(c.globals.log_rule_numbers);
     }
 
     #[test]
     fn blacklist_states() {
-        let (c, _) = validated(Family::Ipv4, &[("BLACKLIST", "INVALID,NEW")]).unwrap();
+        let (c, _) = validated(Family::Ipv4, &[(Opt::Blacklist, "INVALID,NEW")]).unwrap();
         assert_eq!(c.globals.blacklist_states, "NEW,INVALID");
-        assert!(validated(Family::Ipv4, &[("BLACKLIST", "BOGUS")]).is_err());
-        assert!(validated(Family::Ipv4, &[("BLACKLIST", "NEW,NEW")]).is_err());
-        assert!(validated(Family::Ipv4, &[("BLACKLIST", "ESTABLISHED"), ("FASTACCEPT", "Yes")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::Blacklist, "BOGUS")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::Blacklist, "NEW,NEW")]).is_err());
+        assert!(validated(Family::Ipv4, &[(Opt::Blacklist, "ESTABLISHED"), (Opt::Fastaccept, "Yes")]).is_err());
     }
 
     #[test]

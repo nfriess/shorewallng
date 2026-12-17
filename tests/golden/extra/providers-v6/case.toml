@@ -1,0 +1,5 @@
+# Golden-only case: IPv6, one weighted fallback provider without a gateway,
+# USE_DEFAULT_RT with no balance provider, no tracked provider, an rtrules
+# SOURCE that is an interface, and accept_ra on a provider interface.
+family = 6
+capabilities = "full6"

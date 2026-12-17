@@ -1,0 +1,187 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:net_dnat - [0:0]
+-A PREROUTING -i wan0 -j net_dnat
+-A PREROUTING -i eth1 -j net_dnat
+-A PREROUTING -i eth3 -j net_dnat
+__EOF__
+
+    if [ $SW_ETH1_ADDRESS != 0.0.0.0 ]; then
+	echo "-A net_dnat -d $SW_ETH1_ADDRESS -p 6 --dport 80 -j DNAT --to-destination 192.168.1.5" >&3
+    fi
+
+    if [ $SW_ETH3_ADDRESS != 0.0.0.0 ]; then
+	echo "-A net_dnat -d $SW_ETH3_ADDRESS -p 6 --dport 80 -j DNAT --to-destination 192.168.1.6" >&3
+    fi
+
+
+    cat << __EOF__ >&3
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:routemark - [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j CONNMARK --restore-mark --mask 0xff
+-A PREROUTING -i wan0 -m mark --mark 0/0xff -j routemark
+-A PREROUTING -i eth1 -m mark --mark 0/0xff -j routemark
+-A PREROUTING -i eth2 -m mark --mark 0/0xff -j routemark
+-A PREROUTING -m mark --mark 0/0xff -j tcpre
+-A INPUT -j tcin
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j CONNMARK --restore-mark --mask 0xff
+-A OUTPUT -m mark --mark 0/0xff -j tcout
+-A POSTROUTING -j tcpost
+-A routemark -i wan0 -j MARK --set-mark 0x1/0xff
+-A routemark -i eth1 -j MARK --set-mark 0x2/0xff
+-A routemark -i eth2 -j MARK --set-mark 0x3/0xff
+-A routemark -m mark ! --mark 0/0xff -j CONNMARK --save-mark --mask 0xff
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:all-all - [0:0]
+:dynamic - [0:0]
+:eth0_fwd - [0:0]
+:eth0_in - [0:0]
+:eth0_out - [0:0]
+:eth1_fwd - [0:0]
+:eth1_in - [0:0]
+:eth1_out - [0:0]
+:eth3_fwd - [0:0]
+:eth3_in - [0:0]
+:eth3_out - [0:0]
+:fw-all - [0:0]
+:loc-net - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logreject - [0:0]
+:net-all - [0:0]
+:net-loc - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:tcpflags - [0:0]
+-A INPUT -i wan0 -j eth0_in
+-A INPUT -i eth1 -j eth1_in
+-A INPUT -i eth3 -j eth3_in
+-A INPUT -i eth2 -j all-all
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -g reject
+-A FORWARD -i wan0 -j eth0_fwd
+-A FORWARD -i eth1 -j eth1_fwd
+-A FORWARD -i eth3 -j eth3_fwd
+-A FORWARD -i eth2 -j loc_frwd
+-A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -g reject
+-A OUTPUT -o wan0 -j eth0_out
+-A OUTPUT -o eth1 -j eth1_out
+-A OUTPUT -o eth3 -j eth3_out
+-A OUTPUT -o eth2 -j fw-all
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+-A all-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A all-all -p tcp -j tcpflags
+-A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -g reject
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A eth0_fwd -o wan0 -g sfilter
+-A eth0_fwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A eth0_fwd -p tcp -j tcpflags
+-A eth0_fwd -j net_frwd
+-A eth0_in -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A eth0_in -p tcp -j tcpflags
+-A eth0_in -j net-all
+-A eth0_out -j fw-all
+-A eth1_fwd -o eth1 -g sfilter
+-A eth1_fwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A eth1_fwd -p tcp -j tcpflags
+-A eth1_fwd -j net_frwd
+-A eth1_in -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A eth1_in -p tcp -j tcpflags
+-A eth1_in -j net-all
+-A eth1_out -j fw-all
+-A eth3_fwd -o eth3 -g sfilter
+-A eth3_fwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A eth3_fwd -p tcp -j tcpflags
+-A eth3_fwd -j net_frwd
+-A eth3_in -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A eth3_in -p tcp -j tcpflags
+-A eth3_in -j net-all
+-A eth3_out -j fw-all
+-A fw-all -j ACCEPT
+-A loc-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-net -j ACCEPT
+-A loc_frwd -o eth2 -g sfilter
+-A loc_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o wan0 -j loc-net
+-A loc_frwd -o eth1 -j loc-net
+-A loc_frwd -o eth3 -j loc-net
+-A logdrop -j DROP
+-A logreject -j reject
+-A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+__EOF__
+
+    if [ $SW_ETH1_ADDRESS != 0.0.0.0 ]; then
+	echo "-A net-loc -d 192.168.1.5 -m conntrack --ctorigdst $SW_ETH1_ADDRESS -p 6 --dport 80 -j ACCEPT" >&3
+    fi
+
+    if [ $SW_ETH3_ADDRESS != 0.0.0.0 ]; then
+	echo "-A net-loc -d 192.168.1.6 -m conntrack --ctorigdst $SW_ETH3_ADDRESS -p 6 --dport 80 -j ACCEPT" >&3
+    fi
+
+
+    cat << __EOF__ >&3
+-A net-loc -g net-all
+-A net_frwd -o wan0 -j ACCEPT
+-A net_frwd -o eth1 -j ACCEPT
+-A net_frwd -o eth3 -j ACCEPT
+-A net_frwd -o eth2 -j net-loc
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
+-A tcpflags -p tcp --tcp-flags ALL NONE -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -j DROP
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -j DROP
+-A tcpflags -p tcp --syn --sport 0 -j DROP
+COMMIT
+__EOF__
+
+

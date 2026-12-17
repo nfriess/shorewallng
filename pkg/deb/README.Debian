@@ -27,25 +27,25 @@ Configuring
    /usr/share/doc/shorewallng6/examples/ipv6). See shorewallng(8),
    shorewallng.conf(5) and the shorewallng-*(5) pages.
 
-   Existing Shorewall configurations in /etc/shorewall are not read: copy
-   them and rename shorewall.conf to shorewallng.conf (shorewall6.conf to
-   shorewallng6.conf). Do not run Shorewall and shorewallng at the same
-   time; they would overwrite each other's rules.
+   Existing Shorewall configurations in /etc/shorewall are not read; to
+   move one, follow MIGRATION.md.gz in this directory. Do not run Shorewall
+   and shorewallng at the same time; they would overwrite each other's
+   rules.
 
-2. Set STARTUP_ENABLED=Yes in /etc/shorewallng/shorewallng.conf. Until then
-   'shorewallng start' refuses to start the firewall.
-
-3. Check the configuration:
+2. Check the configuration:
 
      shorewallng check
 
-4. Start it once from a console (or with a way back), and make sure you can
+3. Start it once from a console (or with a way back), and make sure you can
    still reach the machine. 'shorewallng try /etc/shorewallng 60' and
    'shorewallng safe-start' fall back to the previous state on a timeout.
 
      shorewallng start
 
-5. Enable the service at boot (systemd), and start it:
+4. Enable the service at boot (systemd), and start it. Whether the firewall
+   starts at boot is decided by the init system alone; shorewallng.conf has
+   no STARTUP_ENABLED option any more (a line that still sets it is an
+   error for check and start: delete it).
 
      systemctl enable --now shorewallng
 
@@ -61,13 +61,32 @@ Service options
 ---------------
 
 /etc/default/shorewallng and /etc/default/shorewallng6 set OPTIONS (global
-options, for example -v0), STARTOPTIONS, RESTARTOPTIONS and RELOADOPTIONS.
+options, for example --verbosity=0), STARTOPTIONS, RESTARTOPTIONS and
+RELOADOPTIONS.
+
+Some command-line forms of Shorewall are usage errors in shorewallng, and a
+service whose options use one fails to start. Check these files (and a
+modified /etc/init.d/shorewallng or /etc/init.d/shorewallng6) for: -v0, -v1,
+-v2 or -v-1 (use --verbosity=0 and so on), nolock (use --nolock), -V inside a
+group of letters (use -v), and a lone - (use --). The error message names the
+new form. DIFFERENCES.md lists all the changes.
 'systemctl stop shorewallng' runs 'shorewallng stop', which leaves the
 firewall in its stopped state (stoppedrules), not open; run
 'shorewallng clear' to remove all rules.
 
-The start-up log is STARTUP_LOG in shorewallng.conf
-(/var/log/shorewallng-init.log by default); logrotate rotates it.
+The output of start, restart and reload is in the journal: run
+'journalctl -u shorewallng' (or shorewallng6). Through the SysV init script,
+their errors go to the system log (daemon.err, tag shorewallng). The log
+commands (show log, dump, hits, logwatch) find the packet log themselves;
+give --log-file=PATH for another file, such as ulogd's.
+
+When a start fails
+------------------
+
+shorewallng fails open: if the configuration does not compile at boot,
+nothing is loaded and the host stays unfiltered. Run 'shorewallng check'
+after every change and every upgrade of these packages; see "When a start
+fails" in the README.
 
 Purging the packages removes /var/lib/shorewallng[6] (the compiled firewall
-script and the saved state) and the start-up logs.
+script and the saved state).

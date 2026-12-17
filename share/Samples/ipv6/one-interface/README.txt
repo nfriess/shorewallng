@@ -2,6 +2,16 @@ For instructions on using this sample configuration, please see
 
 https://shorewall.org/standalone.htm
 
+When the firewall is stopped ('shorewallng6 stop', which 'systemctl stop
+shorewallng6' also runs), it does not let everything through. This sample
+sets ADMINISABSENTMINDED=Yes and has no stoppedrules entries, so a stopped
+firewall accepts only the firewall host's own traffic, existing connections,
+loopback traffic, link-local and multicast traffic and the ICMPv6 messages
+that IPv6 needs; new SSH connections are dropped. The comment above
+ADMINISABSENTMINDED in shorewallng6.conf has the details. To allow more
+while the firewall is stopped, add entries to stoppedrules (see "man
+shorewallng-stoppedrules").
+
     Shorewall Samples
     Copyright (C) 2006-2015 by the following authors:
 	Thomas M. Eastep

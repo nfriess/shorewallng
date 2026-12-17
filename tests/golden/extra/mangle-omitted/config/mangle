@@ -1,0 +1,36 @@
+CONNMARK(1):NI		eth1		-
+CONNMARK(2):NO		-		eth0
+CONNMARK(3):NT		-		eth0
+MARK(4):O		$FW		eth0		tcp
+MARK(5)			$FW:10.1.1.1	eth0		tcp
+MARK(6)			eth1		$FW:10.1.1.2	tcp
+MARK(7)			eth1		-		tcp	22 ;;+-m length --length 100
+pmark			eth1		-
+pmark			eth1		-		tcp	25
+outer			$FW		eth0
+CLASSIFY(1:10)		-		10.0.0.1
+DIVERT			eth0		-		tcp	81
+DIVERT			eth0		-		tcp	82
+ECN			-		eth0		tcp
+IPMARK(src,0xff,0x1,2)	eth1		-
+RESTORE(0x1)		eth0		-
+SAVE(0x1):T		-		eth0
+TCPMSS(pmtu,all)	-		eth0
+TCPMSS(1400,ipsec)	-		eth0
+TCPMSS			-		eth0
+MARK(8):O		$FW:10.1.1.3	eth0		tcp
+DIVERTHA		eth0		-		tcp	83
+myinline2		eth1
+myinline2		eth1		-		tcp	-	-	-	0x1	0:100	16	1000:	ftp	0.5	AF11	NEW	utc
+myinline2		eth1 ; proto="" dport="" test=""
+myinline2		$FW		eth0		-	-	-	root
+myinline2:T		-		eth0
+MARK(36)		eth1		-		tcp,-,udp
+MARK(37)		$FW:-		eth0
+MARK(38)		eth1		$FW:-
+MARK(39):T		- ; user=""
+CLASSIFY(1:10)		-		-
+ECN			-		eth0		-
+TCPMSS			-		eth0		6
+TCPMSS(1400,-)		-		eth0
+IPMARK(src,-,-,1)	eth1

@@ -3,15 +3,16 @@
 # (EnvironmentFile) and by the SysV init script. Installed as
 # /etc/default/shorewallng (IPv4) and /etc/default/shorewallng6 (IPv6).
 #
-# The service does not start the firewall until STARTUP_ENABLED=Yes is set
-# in shorewallng.conf (shorewallng6.conf). See shorewallng(8).
+# The service is installed but not enabled: enable it with the init system
+# (systemctl enable shorewallng, or update-rc.d shorewallng enable) once the
+# configuration is checked. See shorewallng(8).
 #
 # Values are split on white space; do not use quotes inside them.
 #
 
 #
 # Global options, placed before the command on every start, restart,
-# reload, stop and status (for example "-v0" or "-t")
+# reload, stop and status (for example "--verbosity=0" or "-t")
 #
 OPTIONS=""
 
@@ -37,5 +38,12 @@ RELOADOPTIONS=""
 # used. Put global options in OPTIONS.
 #
 STOPOPTIONS=""
+
+#
+# Any other variable set here is exported to shorewallng (by the systemd
+# unit and by the SysV init script), and the configuration files can use
+# it, for example WAN_HAS_IP=1 with ?if $WAN_HAS_IP in the rules file. See
+# "Where variables come from" in shorewallng-params(5).
+#
 
 # EOF

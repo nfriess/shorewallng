@@ -1,0 +1,7 @@
+#SOURCE	DEST	POLICY	LEVEL
+$FW	net	ACCEPT
+$FW	lb	ACCEPT
+lb	$FW	DROP	info
+loc	net	ACCEPT
+net	all	DROP	info
+all	all	REJECT	info

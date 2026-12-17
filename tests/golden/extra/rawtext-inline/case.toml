@@ -1,0 +1,7 @@
+# Golden-only case: raw iptables text after ';;' goes into the ruleset as
+# written, inside an unquoted here-document of the script. '$(', back-quotes,
+# unbalanced quotes and a backslash at the end are errors at the line; here
+# '$(id)' on the second added rules line (the first, with balanced quotes and
+# a ${NAME:-default} form, is accepted).
+family = 4
+capabilities = "ipv4"

@@ -1,0 +1,5 @@
+# Golden-only case: IPsec tunnel-src and tunnel-dst values, an address or a
+# network, in the zones file (IN and OUT OPTIONS of an ipsec zone), the snat
+# IPSEC column (also negated) and the accounting IPSEC column.
+family = 4
+capabilities = "full"

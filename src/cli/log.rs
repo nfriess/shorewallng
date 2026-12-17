@@ -1,39 +1,48 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Reading the firewall log (plan 5.3, phase 12): LOGFILE, busybox
-//! `logread` (a `syslogd -C` or `logd -S` circular buffer, as on OpenWrt)
-//! and the systemd journal (`LOGFILE=systemd`); `show log`, the log part of
-//! `dump`, `hits` and `logwatch`.
+//! Reading the packet log: the source is found automatically (the systemd
+//! journal, busybox `logread`, or a log file; [`setup_logread`]) unless
+//! `--log-file=PATH` names a file; `show log`, the log part of `dump`,
+//! `hits` and `logwatch`.
 //!
 //! Perl/shell: lib.cli setup_logread, syslog_circular_buffer, packet_log,
 //! search_log, hits_command, logwatch, logwatch_command.
 
-use super::report::{bre, read_fields, user_regex, Rep};
+use super::args::CmdOpts;
+use super::report::{bre, read_fields, user_regex, valid_regex, Rep};
 use super::{CliError, Output};
 use crate::family::Family;
 use crate::system::System;
 use regex_lite::Regex;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Where the log lines come from (`g_logread`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogSource {
-    /// A readable LOGFILE.
+    /// A readable log file.
     File(PathBuf),
-    /// `journalctl` (LOGFILE=systemd).
+    /// The kernel messages of the systemd journal (`journalctl -k`).
     Journal,
     /// busybox `logread`.
     Logread,
 }
 
-/// The log as setup_logread finds it.
+/// The packet log, as [`setup_logread`] finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogReader {
-    /// LOGFILE as the headings show it.
-    pub logfile: String,
+    /// The source as the headings name it: the file, `journalctl -k` or
+    /// `logread`.
+    pub name: String,
     pub source: LogSource,
 }
+
+/// The directory that exists while the systemd journal runs.
+pub const JOURNAL_DIR: &str = "/run/systemd/journal";
+
+/// The log files tried in order when there is neither a journal nor a
+/// `logread` buffer.
+pub const LOG_FILES: [&str; 3] = ["/var/log/kern.log", "/var/log/messages", "/var/log/syslog"];
 
 /// lib.cli syslog_circular_buffer: is a `syslogd -C` or `logd -S` running?
 pub fn syslog_circular_buffer(rep: &Rep) -> bool {
@@ -53,23 +62,48 @@ pub fn syslog_circular_buffer(rep: &Rep) -> bool {
     })
 }
 
-/// lib.cli setup_logread.
-pub fn setup_logread(rep: &Rep) -> Result<LogReader, CliError> {
-    let mut logfile = rep.cc.conf.get("LOGFILE").unwrap_or("").to_string();
-    if logfile.is_empty() {
-        logfile = "/var/log/messages".into();
+fn file_source(path: &str) -> LogReader {
+    LogReader { name: path.to_string(), source: LogSource::File(PathBuf::from(path)) }
+}
+
+/// Find the packet log (lib.cli setup_logread, without LOGFILE). With
+/// `log_file` (`--log-file`), that file, which must be readable.
+/// Otherwise the first of:
+/// 1. the systemd journal (`journalctl -k`), when it runs ([`JOURNAL_DIR`]
+///    exists) and `journalctl` is found;
+/// 2. `logread`, when it is found and a `syslogd -C` or `logd -S` circular
+///    buffer runs (OpenWrt, busybox);
+/// 3. the first readable file of [`LOG_FILES`];
+/// 4. `logread`, when it is found.
+///
+/// Without any, the error names `--log-file`.
+// Perl/shell: lib.cli setup_logread
+pub fn setup_logread(rep: &Rep, log_file: Option<&str>) -> Result<LogReader, CliError> {
+    let readable = |p: &str| rep.sys.read_file(Path::new(p)).is_ok();
+    if let Some(f) = log_file {
+        if readable(f) {
+            return Ok(file_source(f));
+        }
+        return Err(CliError::fatal(format!("The log file {} (--log-file) does not exist or is not readable", f)));
     }
-    if syslog_circular_buffer(rep) {
-        return Ok(LogReader { logfile: "logread".into(), source: LogSource::Logread });
+    if rep.sys.exists(Path::new(JOURNAL_DIR)) && rep.which("journalctl").is_some() {
+        return Ok(LogReader { name: "journalctl -k".into(), source: LogSource::Journal });
     }
-    if logfile == "systemd" {
-        return Ok(LogReader { logfile, source: LogSource::Journal });
+    let logread = || LogReader { name: "logread".into(), source: LogSource::Logread };
+    let have_logread = rep.which("logread").is_some();
+    if have_logread && syslog_circular_buffer(rep) {
+        return Ok(logread());
     }
-    let p = PathBuf::from(&logfile);
-    if rep.sys.read_file(&p).is_ok() {
-        return Ok(LogReader { logfile, source: LogSource::File(p) });
+    if let Some(f) = LOG_FILES.iter().find(|f| readable(f)) {
+        return Ok(file_source(f));
     }
-    Err(CliError::fatal(format!("LOGFILE ({}) does not exist or is not readable!", logfile)))
+    if have_logread {
+        return Ok(logread());
+    }
+    Err(CliError::fatal(format!(
+        "No packet log found: no systemd journal, no logread and none of {} is readable; name the log file with --log-file=PATH",
+        LOG_FILES.join(", ")
+    )))
 }
 
 impl LogReader {
@@ -92,7 +126,7 @@ impl LogReader {
                     return found;
                 };
                 let mut rev = Vec::new();
-                let _ = rep.sys.run_lines(&j, &["-r"], &mut |l| {
+                let _ = rep.sys.run_lines(&j, &["-k", "-r"], &mut |l| {
                     if keep(l) {
                         rev.push(l.to_string());
                     }
@@ -113,7 +147,7 @@ impl LogReader {
 
 /// The packet lines of the family (packet_log's and search_log's grep).
 fn packet_pattern(family: Family) -> Regex {
-    Regex::new(if family == Family::Ipv4 { r"IN=.* OUT=.*SRC=.*\..*DST=" } else { r"IN=.* OUT=.*SRC=.*:.*DST=" }).unwrap()
+    valid_regex(if family == Family::Ipv4 { r"IN=.* OUT=.*SRC=.*\..*DST=" } else { r"IN=.* OUT=.*SRC=.*:.*DST=" })
 }
 
 /// The `sed` edits of packet_log and search_log: drop ` kernel:`, the MAC
@@ -133,16 +167,16 @@ pub struct LogEdit {
 impl LogEdit {
     /// `host` is the short host name; `logformat` LOGFORMAT up to its first `%`.
     pub fn new(family: Family, macs: bool, host: &str, logformat: &str) -> LogEdit {
-        let host_re = Regex::new(&bre(&format!(" {} {}", host, logformat))).unwrap_or_else(|_| Regex::new(&regex_lite::escape(&format!(" {} {}", host, logformat))).unwrap());
+        let host_re = Regex::new(&bre(&format!(" {} {}", host, logformat))).unwrap_or_else(|_| valid_regex(&regex_lite::escape(&format!(" {} {}", host, logformat))));
         LogEdit {
             family,
             macs,
-            mac: Regex::new("MAC=.* SRC=").unwrap(),
-            stamp: Regex::new(r"\[.*\] ").unwrap(),
+            mac: valid_regex("MAC=.* SRC="),
+            stamp: valid_regex(r"\[.*\] "),
             host: host_re,
-            z1: Regex::new("0000:").unwrap(),
-            z2: Regex::new(":::+").unwrap(),
-            z3: Regex::new(":0+").unwrap(),
+            z1: valid_regex("0000:"),
+            z2: valid_regex(":::+"),
+            z3: valid_regex(":0+"),
         }
     }
 
@@ -175,7 +209,7 @@ pub fn short_host(h: &str) -> &str {
 
 /// The edits for this command (MACs with `-m` or VERBOSITY > 2).
 pub fn log_edit(rep: &Rep) -> LogEdit {
-    LogEdit::new(rep.family(), rep.showmacs || rep.verbosity > 2, short_host(&rep.env.hostname), &logformat_prefix(rep.cc.conf.get("LOGFORMAT").unwrap_or("")))
+    LogEdit::new(rep.family(), rep.showmacs || rep.verbosity > 2, short_host(&rep.env.hostname), &logformat_prefix(&rep.cc.logformat))
 }
 
 /// lib.cli packet_log: the last `n` packets logged.
@@ -232,18 +266,18 @@ pub fn services_for(services: &str, port: &str) -> String {
 /// the `-t` date prefix (`Dec 12`, `Dec  2`).
 pub fn hits_report(lines: &[String], today: Option<&str>, services: &str) -> String {
     let today = today.map(|t| format!("^{}.*", regex_lite::escape(t))).unwrap_or_default();
-    let base = Regex::new(&format!("{}IN=.* OUT=", today)).unwrap();
-    let dpt = Regex::new(&format!("{}IN=.* OUT=.*DPT", today)).unwrap();
+    let base = valid_regex(&format!("{}IN=.* OUT=", today));
+    let dpt = valid_regex(&format!("{}IN=.* OUT=.*DPT", today));
     let hits: Vec<&String> = lines.iter().filter(|l| base.is_match(l)).collect();
     let mut out = String::new();
     if hits.is_empty() {
         return out;
     }
-    let s1 = Regex::new(r"^(.{6})(.*SRC=)(.*)( DST=.*)$").unwrap();
-    let s2 = Regex::new(r"^(.*SRC=)(.*)( DST=.*DPT=)([0-9]{1,5})(.*)$").unwrap();
-    let s3 = Regex::new(r"^(.*SRC=)(.*)( DST=.*)$").unwrap();
-    let s4 = Regex::new(r"^(.{6})(.*)$").unwrap();
-    let s5 = Regex::new(r"^(.*DPT=)([0-9]{1,5})(.*)$").unwrap();
+    let s1 = valid_regex(r"^(.{6})(.*SRC=)(.*)( DST=.*)$");
+    let s2 = valid_regex(r"^(.*SRC=)(.*)( DST=.*DPT=)([0-9]{1,5})(.*)$");
+    let s3 = valid_regex(r"^(.*SRC=)(.*)( DST=.*)$");
+    let s4 = valid_regex(r"^(.{6})(.*)$");
+    let s5 = valid_regex(r"^(.*DPT=)([0-9]{1,5})(.*)$");
     let sub = |re: &Regex, l: &str, rep: &str| -> Option<String> { re.captures(l).map(|c| { let mut d = String::new(); c.expand(rep, &mut d); d }) };
 
     out.push_str("   HITS IP\t        DATE\n   ---- --------------- ------\n");
@@ -298,20 +332,9 @@ pub fn clear_term(rep: &Rep, out: &mut Output) {
     }
 }
 
-/// `hits [-t]`; `args` exclude the command word.
+/// `hits [-t]` (`today`: -t).
 // Perl/shell: lib.cli hits_command
-pub fn hits(rep: &Rep, log: &LogReader, args: &[String], out: &mut Output) -> Result<(), CliError> {
-    let mut today = false;
-    let rest = super::show::parse_letters(args, "hits", |c| match c {
-        't' => {
-            today = true;
-            true
-        }
-        _ => false,
-    })?;
-    if let Some(a) = rest.first() {
-        return Err(CliError::fatal(format!("Too many arguments: {}", a)));
-    }
+pub fn hits(rep: &Rep, log: &LogReader, today: bool, out: &mut Output) -> Result<(), CliError> {
     clear_term(rep, out);
     out.line(&rep.header("Hits"));
     out.line("");
@@ -359,46 +382,23 @@ fn timed_read(rep: &Rep, secs: u64) {
     }
 }
 
+/// logwatch's operand: the refresh interval (default 30). A negative one
+/// follows `--` (`logwatch -- -30`).
+pub fn logwatch_interval(rest: &[String]) -> Result<i64, CliError> {
+    match rest {
+        [] => Ok(30),
+        [v] => v.parse().map_err(|_| CliError::usage(format!("Invalid refresh interval ({})", v))),
+        [_, b, ..] => Err(CliError::usage(format!("Too many arguments: {}", b))),
+    }
+}
+
 /// `logwatch [interval]`: the packet log, refreshed every `interval`
 /// seconds (default 30); with a negative interval, wait for a key press
 /// after each change. Runs until interrupted.
 // Perl/shell: lib.cli logwatch_command, logwatch
-pub fn logwatch(rep: &mut Rep, log: &LogReader, args: &[String]) -> Result<(), CliError> {
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        let Some(cluster) = a.strip_prefix('-') else { break };
-        if cluster.is_empty() || cluster.parse::<i64>().is_ok() {
-            // a negative interval
-            if cluster.is_empty() {
-                i += 1;
-            }
-            break;
-        }
-        let mut done = false;
-        for c in cluster.chars() {
-            match c {
-                'v' => rep.verbosity += 1,
-                'q' => rep.verbosity -= 1,
-                'm' => rep.showmacs = true,
-                '-' => {
-                    done = true;
-                    break;
-                }
-                other => return Err(CliError::fatal(format!("The logwatch command does not accept this option: -{}", other))),
-            }
-        }
-        i += 1;
-        if done {
-            break;
-        }
-    }
-    let rest = &args[i..];
-    let interval: i64 = match rest {
-        [] => 30,
-        [v] => v.parse().map_err(|_| CliError::fatal(format!("Invalid refresh interval ({})", v)))?,
-        [_, b, ..] => return Err(CliError::fatal(format!("Too many arguments: {}", b))),
-    };
+pub fn logwatch(rep: &mut Rep, log: &LogReader, o: &CmdOpts, interval: i64) -> Result<(), CliError> {
+    rep.verbosity += o.count('v') as i32 - o.count('q') as i32;
+    rep.showmacs |= o.has('m');
     let (timeout, pause) = if interval < 0 { (interval.unsigned_abs(), true) } else { (interval as u64, false) };
     let banner = format!("{} {} Logwatch at {} -", rep.env.display_product(), crate::VERSION, rep.env.hostname);
     let rejects = |rep: &Rep| -> String {
@@ -421,7 +421,7 @@ pub fn logwatch(rep: &mut Rep, log: &LogReader, args: &[String]) -> Result<(), C
         };
         out.line(&format!("{} {}", banner, date));
         out.line("");
-        out.line(&format!("Dropped/Rejected Packet Log ({})", log.logfile));
+        out.line(&format!("Dropped/Rejected Packet Log ({})", log.name));
         out.line("");
         rep.show_reset(&mut out);
         let r = rejects(rep);

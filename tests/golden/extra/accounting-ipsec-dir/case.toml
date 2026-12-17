@@ -1,0 +1,5 @@
+# Golden-only case: IPSEC columns of a sectioned accounting file that give
+# only a direction (`in`, `out` in the FORWARD section) or only the policy
+# (`yes`, `no`, `ipsec`, `none`): each gets its policy match.
+family = 4
+capabilities = "full"

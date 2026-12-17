@@ -1,0 +1,9 @@
+#ACTION	CHAIN	SOURCE	DEST	PROTO	DPORT	SPORT	USER	MARK	IPSEC
+?SECTION INPUT
+COUNT	-	NET_IF	-	-	-	-	-	-	yes
+COUNT	-	NET_IF	-	tcp	-	-	-	-	none
+?SECTION OUTPUT
+COUNT	-	-	NET_IF	-	-	-	-	-	no
+?SECTION FORWARD
+COUNT	-	NET_IF	-	-	-	-	-	-	in
+COUNT	-	-	NET_IF	-	-	-	-	-	out

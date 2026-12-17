@@ -1,0 +1,22 @@
+CONNMARK(1):NI		eth1		-
+CONNMARK(2):NO		-		eth0
+CONNMARK(3):NT		-		eth0
+MARK(4):O		$FW		eth0		tcp
+MARK(5)			$FW:10.1.1.1	eth0		tcp
+MARK(6)			eth1		$FW:10.1.1.2	tcp
+MARK(7)			eth1		-		tcp	22 ;;+-m length --length 100
+pmark			eth1		-
+pmark			eth1		-		tcp	25
+outer			$FW		eth0
+CLASSIFY(1:10)		-		10.0.0.1
+DIVERT			eth0		-		tcp	81
+DIVERT			eth0		-		tcp	82
+ECN			-		eth0		tcp
+IPMARK(src,0xff,0x1,2)	eth1		-
+RESTORE(0x1)		eth0		-
+SAVE(0x1):T		-		eth0
+TCPMSS(pmtu,all)	-		eth0
+TCPMSS(1400,ipsec)	-		eth0
+TCPMSS			-		eth0
+MARK(8):O		$FW:10.1.1.3	eth0		tcp
+DIVERTHA		eth0		-		tcp	83

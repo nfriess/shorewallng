@@ -306,6 +306,12 @@
 
               <para>This error message may be eliminated by adding
               <replaceable>target</replaceable> as a builtin action in <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+
+              <para>The target and its options are copied into the ruleset
+              as written, and the shell reads them before iptables-restore
+              does, so they may not contain '$(' or a back-quote, quotes must
+              be balanced and the text may not end with a backslash; such
+              text is an error at its line.</para>
             </listitem>
 
             <listitem>
@@ -326,6 +332,12 @@
 
               <para>This error message may be eliminated by adding
               <replaceable>target</replaceable> as a builtin action in <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+
+              <para>The target and its options are copied into the ruleset
+              as written, and the shell reads them before iptables-restore
+              does, so they may not contain '$(' or a back-quote, quotes must
+              be balanced and the text may not end with a backslash; such
+              text is an error at its line.</para>
             </listitem>
 
             <listitem>

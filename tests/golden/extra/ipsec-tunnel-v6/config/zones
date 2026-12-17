@@ -1,0 +1,6 @@
+#ZONE	TYPE	OPTIONS			IN OPTIONS				OUT OPTIONS
+fw	firewall
+net	ipv6
+loc	ipv6
+vpn	ipsec	mode=tunnel		tunnel-src=2001:db8::1			tunnel-dst=2001:DB8:1::/48
+nat	ipsec	mode=tunnel		tunnel-src=64:ff9b::192.0.2.1		tunnel-dst=::ffff:192.0.2.0/120

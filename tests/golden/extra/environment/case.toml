@@ -1,0 +1,15 @@
+# Golden-only case: variables from the environment. The harness compiles
+# it with exactly these variables (and PATH). WAN_HAS_IP switches a rule
+# on with ?if, WEB_PORT reaches a rule through params (native parser),
+# LAN_NET is used directly in a column; NOT_SET is tested but set nowhere.
+# OPTIMIZE (an option) and CONFDIR (a built-in variable) are not taken
+# from the environment, so the rule they guard is not generated. The
+# script's header records what the compile read, for AUTOMAKE.
+family = 4
+capabilities = "ipv4"
+environment = "WAN_HAS_IP=1"
+environment = "WEB_PORT=8080"
+environment = "LAN_NET=192.168.1.0/24"
+environment = "OPTIMIZE=8"
+environment = "CONFDIR=/nowhere"
+environment = "UNUSED=never read"

@@ -1,0 +1,4 @@
+# Golden-only case: TC_ENABLED=Shared with tcfilters next to providers: the
+# filters are checked but no setup_<dev>_tc function is written.
+family = 4
+capabilities = "full"

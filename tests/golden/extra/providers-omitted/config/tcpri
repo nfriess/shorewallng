@@ -1,0 +1,9 @@
+?FORMAT 1
+1	tcp	22
+2	udp	53	-
+3	-	-	192.168.1.5
+1	-	-	-	eth3
+2	-	-	-	-	ftp
+1	tcp,-
+?FORMAT 2
+1	tcp	-	22

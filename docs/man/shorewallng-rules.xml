@@ -495,6 +495,18 @@
                     DEST columns, their generated matches will appear after
                     those specified using ';;' or ';'.</para>
                   </listitem>
+
+                  <listitem>
+                    <para>The text is copied into the ruleset as written, and the shell
+                reads it before iptables-restore does, so it may not contain
+                '$(' or a back-quote, every '"' or "'" that opens a quoted part
+                must be closed (inside double quotes a backslash escapes the
+                next character), and it may not end with a backslash. Such
+                text is an error at its line (Shorewall 5.2.9 accepted it, and
+                the shell ran the command or the ruleset failed to load).
+                $NAME and ${NAME} are replaced when the file is read, before
+                this check.</para>
+                  </listitem>
                 </itemizedlist>
               </listitem>
             </varlistentry>
@@ -516,6 +528,9 @@
                 <para>This error message may be eliminated by adding the
                 <replaceable>iptables-</replaceable><replaceable>target</replaceable>
                 as a builtin action in <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+
+                <para>The target and its options are raw iptables text, as
+                after ';;' (see INLINE above).</para>
 
                 <important>
                   <para>If you specify REJECT as the
@@ -548,6 +563,9 @@
                 the<replaceable>
                 ip6tables-</replaceable><replaceable>target</replaceable> as a
                 builtin action in <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+
+                <para>The target and its options are raw iptables text, as
+                after ';;' (see INLINE above).</para>
 
                 <important>
                   <para>If you specify REJECT as the
@@ -1725,6 +1743,14 @@
           slash (e.g., 3/4), or a typename. See <ulink url="https://shorewall.org/configuration_file_basics.htm#ICMP">https://shorewall.org/configuration_file_basics.htm#ICMP</ulink>.
           Note that prior to Shorewall 4.4.19, only a single ICMP type may be
           listed.</para>
+
+          <para>In an IPv6 configuration, <emphasis role="bold">icmp</emphasis>
+          means <emphasis role="bold">ipv6-icmp</emphasis>, so a numeric type
+          is an ICMPv6 type: <emphasis role="bold">icmp 8</emphasis> matches
+          ICMPv6 type 8, not an echo request. Such a rule is compiled as
+          written, with a warning; use <emphasis
+          role="bold">ipv6-icmp</emphasis> with an ICMPv6 number, or a type
+          name.</para>
 
           <para>If the protocol is <emphasis role="bold">ipp2p</emphasis>,
           this column is interpreted as an ipp2p option without the leading

@@ -1,0 +1,5 @@
+# Golden-only case: RPFILTER_DISPOSITION=REJECT is refused when the
+# configuration is read: the rpfilter checks run in the mangle table, which
+# cannot reject a packet.
+family = 4
+capabilities = "full"

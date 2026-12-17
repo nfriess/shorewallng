@@ -3,80 +3,158 @@
 //! One rule of the rules/blrules files, or of a macro or action body
 //! (Perl: Rules.pm::process_rule and its helpers).
 //!
-//! Matches are built as iptables text, like Perl, and turned into typed matches
-//! only when the rule is expanded. This keeps Perl's option merging semantics.
+//! The matches of the columns are built as typed matches and collected with
+//! the iptables text of the configuration (after `;;`) in a [`MatchSeq`],
+//! which is merged when the rule is expanded. This keeps Perl's option
+//! merging semantics.
 
-use super::targets::*;
+use crate::config::capabilities::Cap;
+use super::targets::TargetType;
+use super::raw::ConntrackCols;
+use crate::config::values::Optimize;
 use super::*;
+use super::actions::Invocation;
 use crate::chains::expand::ExpandArgs;
-use crate::chains::{names, ChainId, Jump, Match, Table, To};
-use crate::context::Ctx;
-use crate::domatch::{numeric_value, re};
-use crate::zones::{BPORT, FIREWALL, VSERVER};
-
-/// Matches rendered back to iptables text (with a trailing space, like Perl's
-/// match strings).
-pub fn matches_text(v: &[Match]) -> String {
-    let mut s = String::new();
-    for m in v {
-        crate::chains::emit::format_match(m, &mut s);
-    }
-    if s.is_empty() {
-        s
-    } else {
-        format!("{} ", s.trim_start())
-    }
-}
+use crate::chains::{names, ChainId, Jump, Match, MatchSeq, Restriction, Table, To};
+use crate::ruleset::RuleBuilder;
+use crate::config::columns::given;
+use crate::domatch::numeric_value;
+use crate::zones::ZoneType;
 
 /// A zone's name and type (Perl: the zone table reference).
 #[derive(Debug, Clone)]
 pub struct ZoneRef {
     pub name: String,
-    pub ztype: u32,
+    pub ztype: ZoneType,
     pub bridge: String,
     pub destonly: bool,
 }
 
-/// Mark target type for `handle_mark`.
-const SMALLMARK: u32 = 1;
-const HIGHMARK: u32 = 2;
+/// One rule while [`RuleBuilder::process_rule`] builds it: the columns, the
+/// decoded ACTION and what each step adds (Perl: the locals of
+/// Rules.pm::process_rule).
+struct RuleWork {
+    /// The columns. SOURCE, DEST, PROTO, DPORT, ORIGDEST and HELPER change
+    /// as the rule is built.
+    c: Cols,
+    /// The ACTION column as written.
+    target: String,
+    /// What the rule jumps to; changes as the ACTION is decoded.
+    action: String,
+    loglevel: String,
+    basictarget: String,
+    param: String,
+    /// The parameter a macro hands to its body.
+    current_param: String,
+    actiontype: TargetType,
+    /// The rule came from IPTABLES or IP6TABLES.
+    usergenerated: bool,
+    /// The disposition named in log messages.
+    log_action: String,
+    optimize: Optimize,
+    section: Option<Section>,
+    blacklist: bool,
+    /// The rule is in an action or inline body.
+    inchain: bool,
+    /// The action whose body holds the rule, or "".
+    inaction: String,
+    chainref: Option<ChainId>,
+    chain: String,
+    /// The matches built so far.
+    rule_s: MatchSeq,
+    /// The caller's matches.
+    matches_s: MatchSeq,
+    matches1: Vec<Match>,
+    /// The inline matches (iptables text), without the early ones.
+    raw_matches: String,
+    /// The early matches (inline matches that start with `+`).
+    prerule: String,
+    exceptionrule: Vec<Match>,
+    /// The zones of a rule outside an action (`None`: none given).
+    sourcezone: Option<String>,
+    destzone: Option<String>,
+    sourceref: Option<ZoneRef>,
+    destref: Option<ZoneRef>,
+    restriction: Restriction,
+    /// The chain of the action the rule jumps to.
+    actionchain: String,
+    /// The original destination port of a NAT rule.
+    origdstports: Option<crate::proto::PortSpec>,
+    allip: String,
+}
 
-impl Ctx {
+/// The columns of a rule that sets a conntrack helper (Perl: the arguments
+/// of Raw.pm::handle_helper_rule); `None` when not given.
+struct HelperRule<'a> {
+    helper: Option<&'a str>,
+    source: Option<&'a str>,
+    dest: Option<&'a str>,
+    proto: Option<&'a str>,
+    ports: Option<&'a str>,
+    sports: Option<&'a str>,
+    sourceref: Option<&'a ZoneRef>,
+    /// The chain of the action the rule invokes, or "".
+    action_target: &'a str,
+    /// The action chain the rule is in, or "".
+    actionchain: &'a str,
+    user: Option<&'a str>,
+    /// The rule's matches.
+    rule: &'a MatchSeq,
+}
+
+/// The columns of a NONAT or ACCEPT+ rule (Perl: the arguments of
+/// Nat.pm::handle_nonat_rule).
+struct NonatRule<'a> {
+    action: &'a str,
+    source: Option<&'a str>,
+    dest: Option<&'a str>,
+    origdest: Option<&'a str>,
+    sourceref: &'a ZoneRef,
+    /// The action whose body holds the rule, or "".
+    inaction: &'a str,
+    chain: &'a str,
+    loglevel: &'a str,
+    log_action: &'a str,
+    rule: Vec<Match>,
+    wildcard: bool,
+}
+
+impl RuleBuilder<'_> {
     pub fn zone_ref(&self, name: &str) -> Option<ZoneRef> {
-        self.zones.find_zone(name).map(|z| ZoneRef { name: z.name.clone(), ztype: z.ztype, bridge: z.bridge.clone(), destonly: z.destonly })
+        self.cx.zones.find_zone(name).map(|z| ZoneRef { name: z.name.clone(), ztype: z.ztype, bridge: z.bridge.clone(), destonly: z.destonly })
     }
 
-    /// The type flags of a target: `$targets{$t} || find_macro($t)`.
-    pub fn actiontype(&mut self, basictarget: &str) -> u32 {
-        if let Some(t) = self.rules.targets.get(basictarget).copied().filter(|t| *t != 0) {
+    /// The type of a target: `$targets{$t} || find_macro($t)`.
+    pub fn actiontype(&mut self, basictarget: &str) -> TargetType {
+        if let Some(t) = self.rules.targets.get(basictarget).copied().filter(|t| !t.is_empty()) {
             return t;
         }
         if self.find_macro(basictarget).is_some() {
-            self.rules.targets.insert(basictarget.to_string(), MACRO);
-            return MACRO;
+            self.rules.targets.insert(basictarget.to_string(), TargetType::MACRO);
+            return TargetType::MACRO;
         }
-        0
+        TargetType::empty()
     }
 
     // Perl: Rules.pm::process_rule::handle_mark
-    fn handle_mark(&self, target: &str, param: &str, marktype: u32) -> Result<String> {
+    fn handle_mark(&self, target: &str, param: &str, marktype: MarkType) -> Result<String> {
         let (and_or, param) = match param.chars().next() {
             Some(c @ ('|' | '&')) => (c.to_string(), &param[1..]),
             _ => (String::new(), param),
         };
-        self.require_capability("MARK_ANYWHERE", &format!("The {} action", target), true)?;
+        self.require_capability(Cap::MarkAnywhere, &format!("The {} action", target), true)?;
         if param.contains('-') {
             return Err(self.err(ErrorKind::InvalidValue, "Mark Ranges are not supported in the rules file"));
         }
         let mut mark = param.to_string();
         if !mark.is_empty() {
-            if marktype == SMALLMARK {
+            if marktype == MarkType::Small {
                 self.verify_small_mark(&mark)?;
             } else {
                 self.validate_mark(&mark)?;
             }
         } else {
-            mark = self.conf.globals.tc_mask.to_string();
+            mark = self.cx.cfg.conf.globals.tc_mask.to_string();
         }
         let op = match and_or.as_str() {
             "|" => "--or-mark",
@@ -95,7 +173,7 @@ impl Ctx {
 
     // Perl: Rules.pm::handle_nfqueue
     pub fn handle_nfqueue(&self, params: &str) -> Result<String> {
-        self.require_capability("NFQUEUE_TARGET", "NFQUEUE Rules and Policies", false)?;
+        self.require_capability(Cap::NfqueueTarget, "NFQUEUE Rules and Policies", false)?;
         let inv = |m: String| self.err(ErrorKind::InvalidValue, m);
         let (mut queuenum1, mut queuenum2) = (0u64, None::<u64>);
         let mut fanout = "";
@@ -145,7 +223,7 @@ impl Ctx {
         };
         if let Some(n2) = queuenum2 {
             if !fanout.is_empty() {
-                self.require_capability("CPU_FANOUT", "\"c\"", true)?;
+                self.require_capability(Cap::CpuFanout, "\"c\"", true)?;
             }
             Ok(format!("NFQUEUE --queue-balance {}:{}{}{}", queuenum1, n2, bypass, fanout))
         } else {
@@ -175,7 +253,7 @@ impl Ctx {
 
     // Perl: Rules.pm::verify_audit
     pub fn verify_audit(&mut self, target: &str, audit: Option<&str>, tgt: Option<&str>) -> Result<String> {
-        self.require_capability("AUDIT_TARGET", &format!("{} rules", target), false)?;
+        self.require_capability(Cap::AuditTarget, &format!("{} rules", target), false)?;
         self.ensure_audit_chain(target, audit, tgt, Table::Filter)
     }
 
@@ -187,7 +265,7 @@ impl Ctx {
         if audit != "audit" {
             return Err(self.err(ErrorKind::InvalidValue, format!("Invalid parameter ({})", audit)));
         }
-        self.require_capability("AUDIT_TARGET", "audit", true)?;
+        self.require_capability(Cap::AuditTarget, "audit", true)?;
         self.ensure_audit_chain(&format!("A_{}", action), Some(action), tgt, Table::Filter)
     }
 
@@ -195,7 +273,7 @@ impl Ctx {
     // Perl: Chains.pm::get_inline_matches
     pub fn get_inline_matches(&self, allow_j: bool) -> Result<String> {
         let m = format!("{} ", self.rules.inline_matches);
-        if !allow_j && re(r"\s-j\s").is_match(&m) {
+        if !allow_j && static_re!(r"\s-j\s").is_match(&m) {
             return Err(self.err(ErrorKind::InvalidValue, "-j is only allowed when the ACTION is INLINE with no parameter"));
         }
         Ok(m)
@@ -204,22 +282,22 @@ impl Ctx {
     /// INLINE rules: the target may be in the free-form part.
     /// Returns (action, basictarget, param, loglevel, raw_matches).
     // Perl: Chains.pm::handle_inline
-    pub fn handle_inline(&self, table: u32, tablename: &str, _action: &str, basictarget: &str, param: &str, loglevel: &str) -> Result<(String, String, String, String, String)> {
+    pub fn handle_inline(&self, table: TargetType, tablename: &str, _action: &str, basictarget: &str, param: &str, loglevel: &str) -> Result<(String, String, String, String, String)> {
         let inline_matches = self.get_inline_matches(true)?;
         let mut raw = String::new();
         let (mut basictarget, mut param, mut loglevel) = (basictarget.to_string(), param.to_string(), loglevel.to_string());
         let action;
-        if let Some(c) = re(r"^(.*\s+)?-j\s+(.+) $").captures(&inline_matches) {
+        if let Some(c) = static_re!(r"^(.*\s+)?-j\s+(.+) $").captures(&inline_matches) {
             if let Some(m) = c.get(1) {
                 raw.push_str(m.as_str());
             }
             action = c[2].to_string();
             let target = action.split_whitespace().next().unwrap_or("").to_string();
-            let tt = self.rules.builtin_target.get(&target).copied().unwrap_or(0);
-            if tt == 0 {
+            let tt = self.rules.builtin_target.get(&target).copied().unwrap_or_default();
+            if tt.is_empty() {
                 return Err(self.err(ErrorKind::Undefined, format!("Unknown jump target ({})", action)));
             }
-            if tt & table == 0 {
+            if !tt.intersects(table) {
                 return Err(self.err(ErrorKind::InvalidValue, format!("The {} TARGET is not allowed in the {} table", target, tablename)));
             }
             if !param.is_empty() {
@@ -230,7 +308,7 @@ impl Ctx {
             if param.is_empty() {
                 action = if loglevel.is_empty() { String::new() } else { "LOG".into() };
             } else {
-                let (a, l) = split_action(&param).map_err(|e| e.locate(self.location.as_ref()))?;
+                let (a, l) = split_action(&param)?;
                 action = a;
                 loglevel = l;
                 let (b, p) = get_target_param(&action);
@@ -249,43 +327,64 @@ impl Ctx {
         r
     }
 
-    #[allow(clippy::cognitive_complexity)]
-    fn process_rule0(&mut self, mut chainref: Option<ChainId>, rule: Vec<Match>, matches1: Vec<Match>, target: &str, current_param: &str, c: Cols) -> Result<bool> {
-        let Cols { mut source, mut dest, mut proto, mut ports, sports, mut origdest, rate: ratelimit, user, mark, connlimit, time, headers, condition, mut helper, wildcard } = c.clone();
-        let loc = self.location.clone();
-        let lerr = |e: Error| e.locate(loc.as_ref());
-        let (mut action, mut loglevel) = split_action(target).map_err(lerr)?;
+    /// The steps of one rule: decode the ACTION column, expand a macro;
+    /// check the target; find the zones and the chain; expand an action or
+    /// inline body; build the matches; the helper and NAT parts; the filter
+    /// rule. Returns false when the rule generates nothing.
+    fn process_rule0(&mut self, chainref: Option<ChainId>, rule: Vec<Match>, matches1: Vec<Match>, target: &str, current_param: &str, c: Cols) -> Result<bool> {
+        let mut w = self.decode_rule_action(chainref, &rule, matches1, target, current_param, c)?;
+        if w.actiontype == TargetType::MACRO {
+            return self.expand_rule_macro(w);
+        }
+        self.check_rule_action(&mut w)?;
+        self.rule_target(&mut w)?;
+        self.rule_zones(&mut w)?;
+        if !self.rule_chain(&mut w)? {
+            return Ok(false);
+        }
+        if w.actiontype.contains(TargetType::ACTION) {
+            self.expand_rule_action(&mut w)?;
+        } else if w.actiontype.contains(TargetType::INLINE) {
+            return self.expand_rule_inline(w);
+        }
+        self.build_rule_matches(&mut w)?;
+        self.rule_helper(&w)?;
+        self.rule_nat(&mut w)?;
+        if !w.actiontype.contains(TargetType::NATONLY) {
+            self.emit_filter_rule(w)?;
+        }
+        Ok(true)
+    }
+
+    /// Split the ACTION column, take the inline matches (and the target of
+    /// an INLINE rule) and look the target up.
+    fn decode_rule_action(&mut self, chainref: Option<ChainId>, rule: &[Match], matches1: Vec<Match>, target: &str, current_param: &str, c: Cols) -> Result<RuleWork> {
+        let (mut action, mut loglevel) = split_action(target)?;
         let (mut basictarget, param) = get_target_param(&action);
         let mut param = param.unwrap_or_default();
-        let optimize = if wildcard {
+        let optimize = if c.wildcard {
             if basictarget.ends_with('!') {
-                0
+                Optimize::empty()
             } else {
-                self.conf.num("OPTIMIZE") & 5
+                self.cx.cfg.conf.optimize & (Optimize::MATRIX | Optimize::SHORT_CHAINS)
             }
         } else {
-            0
+            Optimize::empty()
         };
         let section = self.rules.section;
-        let blacklist = section == BLACKLIST_SECTION;
-        let mut rule_s = matches_text(&rule);
-        let matches_s = rule_s.clone();
-        let matches1_s = matches_text(&matches1);
-        let mut exceptionrule = String::new();
+        let rule_s = MatchSeq::from(rule.to_vec());
         let mut prerule = String::new();
-        let mut current_param = current_param.to_string();
 
-        let inchain = chainref.is_some();
         let mut inaction = String::new();
         if let Some(cr) = chainref {
-            if let Some(a) = self.chains.get(cr).action.clone() {
-                inaction = a.split(':').next().unwrap_or("").to_string();
+            if let Some(a) = self.chains.get(cr).as_action() {
+                inaction = a.action.split(':').next().unwrap_or("").to_string();
             }
         }
 
         let mut raw_matches;
         if basictarget == "INLINE" {
-            let (a, b, p, l, r) = self.handle_inline(FILTER_TABLE, "filter", &action, &basictarget, &param, &loglevel)?;
+            let (a, b, p, l, r) = self.handle_inline(TargetType::FILTER_TABLE, "filter", &action, &basictarget, &param, &loglevel)?;
             action = a;
             basictarget = b;
             param = p;
@@ -295,587 +394,743 @@ impl Ctx {
             raw_matches = self.get_inline_matches(false)?;
         }
         // early matches (Perl: `s/^s*\+//`)
-        if let Some(m) = re(r"^s*\+").find(&raw_matches) {
+        if let Some(m) = static_re!(r"^s*\+").find(&raw_matches) {
             prerule = raw_matches[m.end()..].to_string();
             raw_matches.clear();
         }
 
-        let mut actiontype = self.actiontype(&basictarget);
-        if actiontype == 0 {
+        let actiontype = self.actiontype(&basictarget);
+        if actiontype.is_empty() {
             return Err(self.err(ErrorKind::Undefined, format!("Unknown ACTION ({})", action)));
         }
-        let usergenerated = actiontype & IPTABLES != 0;
+        Ok(RuleWork {
+            c,
+            target: target.to_string(),
+            action,
+            loglevel,
+            basictarget,
+            param,
+            current_param: current_param.to_string(),
+            actiontype,
+            usergenerated: actiontype.contains(TargetType::IPTABLES),
+            log_action: String::new(),
+            optimize,
+            section,
+            blacklist: section == Some(Section::Blacklist),
+            inchain: chainref.is_some(),
+            inaction,
+            chainref,
+            chain: String::new(),
+            matches_s: rule_s.clone(),
+            rule_s,
+            matches1,
+            raw_matches,
+            prerule,
+            exceptionrule: Vec::new(),
+            sourcezone: None,
+            destzone: None,
+            sourceref: None,
+            destref: None,
+            restriction: Restriction::empty(),
+            actionchain: String::new(),
+            origdstports: None,
+            allip: self.cx.family.allip().to_string(),
+        })
+    }
 
-        if actiontype == MACRO {
-            self.rules.macro_nest += 1;
-            if self.rules.macro_nest > MAX_MACRO_NEST_LEVEL {
-                return Err(self.err(ErrorKind::InvalidValue, "Macro/Inline invocations nested too deeply"));
+    /// A macro: process its body with the rule's columns.
+    fn expand_rule_macro(&mut self, mut w: RuleWork) -> Result<bool> {
+        self.rules.macro_nest += 1;
+        if self.rules.macro_nest > MAX_MACRO_NEST_LEVEL {
+            return Err(self.err(ErrorKind::InvalidValue, "Macro/Inline invocations nested too deeply"));
+        }
+        if !(w.param.is_empty() || w.param == "PARAM") {
+            w.current_param = w.param.clone();
+        }
+        let m = self.merge_matches(&w.rule_s.then(&MatchSeq::text(&w.raw_matches)))?;
+        let g = self.process_macro(&w.basictarget, w.chainref, &w.target, Invocation { matches: m, matches1: w.matches1, param: &w.current_param, c: w.c });
+        self.rules.macro_nest -= 1;
+        g
+    }
+
+    /// The checks that depend on the type of the target: parameters, the
+    /// postfix character, and the sections NAT and HELPER rules may be in.
+    fn check_rule_action(&mut self, w: &mut RuleWork) -> Result<()> {
+        if w.actiontype.contains(TargetType::NFQ) {
+            w.action = self.handle_nfqueue(&w.param)?;
+        } else if w.actiontype.contains(TargetType::SET) {
+            self.require_capability(Cap::IpsetMatch, "SET and UNSET rules", false)?;
+            if w.param.is_empty() {
+                return Err(self.err(ErrorKind::Missing, format!("{} rules require a set name parameter", w.action)));
             }
-            if !(param.is_empty() || param == "PARAM") {
-                current_param = param.clone();
+        } else if w.actiontype.contains(TargetType::AUDIT) && w.basictarget == "AUDIT" {
+            self.require_capability(Cap::AuditTarget, "The AUDIT action", true)?;
+            if w.param.is_empty() {
+                w.param = "drop".into();
             }
-            let m = self.parse_matches(&format!("{}{}", rule_s, raw_matches))?;
-            let g = self.process_macro(&basictarget, chainref, m, matches1, target, &current_param, c);
-            self.rules.macro_nest -= 1;
-            return g;
-        } else if actiontype & NFQ != 0 {
-            action = self.handle_nfqueue(&param)?;
-        } else if actiontype & SET != 0 {
-            self.require_capability("IPSET_MATCH", "SET and UNSET rules", false)?;
-            if param.is_empty() {
-                return Err(self.err(ErrorKind::Missing, format!("{} rules require a set name parameter", action)));
+            if !matches!(w.param.as_str(), "accept" | "drop" | "reject") {
+                return Err(self.err(ErrorKind::InvalidValue, format!("Invalid AUDIT type ({}) -- must be 'accept', 'drop' or 'reject'", w.param)));
             }
-        } else if actiontype & AUDIT != 0 && basictarget == "AUDIT" {
-            self.require_capability("AUDIT_TARGET", "The AUDIT action", true)?;
-            if param.is_empty() {
-                param = "drop".into();
-            }
-            if !matches!(param.as_str(), "accept" | "drop" | "reject") {
-                return Err(self.err(ErrorKind::InvalidValue, format!("Invalid AUDIT type ({}) -- must be 'accept', 'drop' or 'reject'", param)));
-            }
-            actiontype = STANDARD;
-        } else if !usergenerated {
-            if actiontype & NFLOG != 0 {
-                self.conf.validate_level(&self.caps, &action, None).map_err(lerr)?;
-                loglevel = if loglevel.is_empty() { action.clone() } else { format!("{}:{}", action, loglevel) };
-                action = "LOG".into();
-            } else if actiontype & (ACTION | INLINE | IPTABLES | TARPIT) == 0 {
-                if actiontype == USERBUILTIN {
+            w.actiontype = TargetType::STANDARD;
+        } else if !w.usergenerated {
+            if w.actiontype.contains(TargetType::NFLOG) {
+                self.cx.cfg.conf.validate_level(&self.cx.cfg.caps, &w.action, None)?;
+                w.loglevel = if w.loglevel.is_empty() { w.action.clone() } else { format!("{}:{}", w.action, w.loglevel) };
+                w.action = "LOG".into();
+            } else if !w.actiontype.intersects(TargetType::ACTION | TargetType::INLINE | TargetType::IPTABLES | TargetType::TARPIT) {
+                if w.actiontype == TargetType::USERBUILTIN {
                     return Err(self.err(ErrorKind::InvalidValue, "'builtin' actions may only be used in INLINE or IP[6]TABLES rules"));
                 }
-                if !(param.is_empty() || actiontype & OPTIONS != 0) {
-                    return Err(self.err(ErrorKind::InvalidValue, format!("The {} TARGET does not accept a parameter", basictarget)));
+                if !(w.param.is_empty() || w.actiontype.contains(TargetType::OPTIONS)) {
+                    return Err(self.err(ErrorKind::InvalidValue, format!("The {} TARGET does not accept a parameter", w.basictarget)));
                 }
             }
         }
         // the postfix character
-        if action.ends_with(['-', '+', '!']) {
-            action.pop();
-            if blacklist {
+        if w.action.ends_with(['-', '+', '!']) {
+            w.action.pop();
+            if w.blacklist {
                 return Err(self.err(ErrorKind::InvalidValue, "The +, - and ! modifiers are not allowed in the blrules file"));
             }
         }
-        if actiontype & (ACTION | INLINE | IPTABLES | TARPIT) == 0 {
-            if let Some(a) = action.strip_suffix("()") {
-                let _ = a;
-                return Err(self.err(ErrorKind::InvalidValue, format!("The {} TARGET does not accept parameters", basictarget)));
-            }
+        if !w.actiontype.intersects(TargetType::ACTION | TargetType::INLINE | TargetType::IPTABLES | TargetType::TARPIT) && w.action.ends_with("()") {
+            return Err(self.err(ErrorKind::InvalidValue, format!("The {} TARGET does not accept parameters", w.basictarget)));
         }
-        if actiontype & (NATRULE | NONAT | NATONLY) != 0 {
-            if !inaction.is_empty() {
-                *self.rules.targets.entry(inaction.clone()).or_insert(0) |= NATRULE;
+        if w.actiontype.intersects(TargetType::NATRULE | TargetType::NONAT | TargetType::NATONLY) {
+            if !w.inaction.is_empty() {
+                *self.rules.targets.entry(w.inaction.clone()).or_default() |= TargetType::NATRULE;
             }
-            if section != NEW_SECTION {
+            if w.section != Some(Section::New) {
                 return Err(self.err(ErrorKind::InvalidValue, "NAT rules are only allowed in the NEW section"));
             }
         }
-        if actiontype & HELPER != 0 && section != NEW_SECTION {
+        if w.actiontype.contains(TargetType::HELPER) && w.section != Some(Section::New) {
             return Err(self.err(ErrorKind::InvalidValue, "HELPER rules are only allowed in the NEW section"));
         }
+        Ok(())
+    }
 
-        // irregular syntax and targets
-        let mut log_action = action.clone();
-        if actiontype & (ACTION | MACRO | NFLOG | NFQ | CHAIN | INLINE) == 0 {
-            let bt = basictarget.trim_end_matches(['-', '+', '!']).to_string();
-            let family = self.family;
-            match bt.as_str() {
-                "ACCEPT" => {
-                    if blacklist {
-                        action = "RETURN".into();
-                    } else if helper != "-" && section == NEW_SECTION {
-                        actiontype |= HELPER;
-                    }
+    /// The targets with an irregular syntax: what each jumps to.
+    fn rule_target(&mut self, w: &mut RuleWork) -> Result<()> {
+        w.log_action = w.action.clone();
+        if w.actiontype.intersects(TargetType::ACTION | TargetType::MACRO | TargetType::NFLOG | TargetType::NFQ | TargetType::CHAIN | TargetType::INLINE) {
+            return Ok(());
+        }
+        let bt = w.basictarget.trim_end_matches(['-', '+', '!']).to_string();
+        match bt.as_str() {
+            "ACCEPT" => {
+                if w.blacklist {
+                    w.action = "RETURN".into();
+                } else if w.c.helper.is_some() && w.section == Some(Section::New) {
+                    w.actiontype |= TargetType::HELPER;
                 }
-                "AUDIT" => action = format!("AUDIT --type {}", param),
-                "CONNMARK" => action = self.handle_mark("CONNMARK", &param, HIGHMARK)?,
-                "REDIRECT" => {
-                    let z = if actiontype & NATONLY != 0 { String::new() } else { self.zones.firewall_zone().to_string() };
-                    let sep = if family == Family::Ipv4 { "::" } else { ":[]:" };
-                    if dest == "-" {
-                        dest = if inchain { String::new() } else { format!("{}{}{}", z, sep, if ports.contains([':', ',']) { "" } else { ports.as_str() }) };
-                    } else if inchain {
-                        dest = if family == Family::Ipv4 { format!(":{}", dest) } else { format!("[]:{}", dest) };
-                    } else if !re(r"^[^\d].*:").is_match(&dest) {
-                        dest = format!("{}{}{}", z, sep, dest);
-                    }
+            }
+            "AUDIT" => w.action = format!("AUDIT --type {}", w.param),
+            "CONNMARK" => w.action = self.handle_mark("CONNMARK", &w.param, MarkType::High)?,
+            "REDIRECT" => self.redirect_dest(w),
+            "REJECT" => self.reject_target(w)?,
+            "CONTINUE" => w.action = "RETURN".into(),
+            "WHITELIST" => {
+                if !w.blacklist {
+                    return Err(self.err(ErrorKind::InvalidValue, "'WHITELIST' may only be used in the blrules file"));
                 }
-                "REJECT" => {
-                    if !param.is_empty() {
-                        let option = self.rules.reject_options.get(&param).copied().unwrap_or(0);
-                        if option == 0 {
-                            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid REJECT option ({})", param)));
-                        }
-                        if option == 2 {
-                            if crate::ipaddrs::resolve_proto(family, &proto).ok().flatten().unwrap_or(0) != crate::ipaddrs::TCP {
-                                return Err(self.err(ErrorKind::InvalidValue, "tcp-reset may only be used with PROTO tcp"));
-                            }
-                            exceptionrule = "-p 6 ".into();
-                            param = "tcp-reset".into();
-                        }
-                        action = format!("REJECT --reject-with {}", param);
-                    } else {
-                        action = "reject".into();
-                    }
+                w.action = "RETURN".into();
+            }
+            "COUNT" => w.action = String::new(),
+            "LOG" => {
+                if w.loglevel.is_empty() {
+                    return Err(self.err(ErrorKind::Missing, "LOG requires a log level"));
                 }
-                "CONTINUE" => action = "RETURN".into(),
-                "WHITELIST" => {
-                    if !blacklist {
-                        return Err(self.err(ErrorKind::InvalidValue, "'WHITELIST' may only be used in the blrules file"));
-                    }
-                    action = "RETURN".into();
+            }
+            "HELPER" => {
+                if w.c.helper.is_none() {
+                    return Err(self.err(ErrorKind::Missing, "HELPER requires that a helper be specified in the HELPER column"));
                 }
-                "COUNT" => action = String::new(),
-                "LOG" => {
-                    if loglevel.is_empty() {
-                        return Err(self.err(ErrorKind::Missing, "LOG requires a log level"));
-                    }
+                if w.section != Some(Section::New) {
+                    return Err(self.err(ErrorKind::InvalidValue, "HELPER rules may only appear in the NEW section"));
                 }
-                "HELPER" => {
-                    if helper == "-" {
-                        return Err(self.err(ErrorKind::Missing, "HELPER requires that a helper be specified in the HELPER column"));
-                    }
-                    if section != NEW_SECTION {
-                        return Err(self.err(ErrorKind::InvalidValue, "HELPER rules may only appear in the NEW section"));
-                    }
-                    action = String::new();
-                }
-                "IPTABLES" | "IP6TABLES" => {
-                    if !param.is_empty() {
-                        if (bt == "IPTABLES") != (family == Family::Ipv4) {
-                            return Err(self.err(ErrorKind::Undefined, format!("Unknown ACTION ({})", bt)));
-                        }
-                        let tgt = param.split(' ').next().unwrap_or("").to_string();
-                        let tt = self.rules.builtin_target.get(&tgt).copied().unwrap_or(0);
-                        if tt == 0 {
-                            return Err(self.err(ErrorKind::Undefined, format!("Unknown target ({})", tgt)));
-                        }
-                        if tt & FILTER_TABLE == 0 {
-                            return Err(self.err(ErrorKind::InvalidValue, format!("The {} TARGET is not allowed in the filter table", tgt)));
-                        }
-                        action = param.clone();
-                    } else {
-                        action = String::new();
-                    }
-                }
-                "MARK" => action = self.handle_mark("MARK", &param, HIGHMARK)?,
-                "TARPIT" => {
-                    self.require_capability("TARPIT_TARGET", "TARPIT", true)?;
-                    if crate::ipaddrs::resolve_proto(family, &proto).ok().flatten().unwrap_or(0) != crate::ipaddrs::TCP {
-                        return Err(self.err(ErrorKind::InvalidValue, "TARPIT is only valid with PROTO tcp (6)"));
-                    }
-                    if !param.is_empty() {
-                        if !matches!(param.as_str(), "tarpit" | "honeypot" | "reset") {
-                            return Err(self.err(ErrorKind::InvalidValue, "TARPIT Parameter must be 'tarpit', 'honeypot' or 'reset'"));
-                        }
-                        action = format!("TARPIT --{}", param);
-                        log_action = "TARPIT".into();
-                    } else {
-                        action = "TARPIT".into();
-                        log_action = "TARPIT".into();
-                    }
-                    exceptionrule = "-p 6 ".into();
-                }
-                _ => {
-                    if actiontype & NATRULE != 0 && helper != "-" {
-                        actiontype |= HELPER;
-                    } else if actiontype & SET != 0 {
-                        let parts: Vec<&str> = param.splitn(4, ':').collect();
-                        if parts.len() > 3 && !parts[3].is_empty() {
-                            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid ADD/DEL parameter ({})", param)));
-                        }
-                        let setname = parts[0].strip_prefix('+').unwrap_or(parts[0]).to_string();
-                        if !re(r"^(6_)?[a-zA-Z][-\w]*$").is_match(&setname) {
-                            return Err(self.err(ErrorKind::InvalidValue, format!("Expected ipset name ({})", setname)));
-                        }
-                        let flags = parts.get(1).copied();
-                        let Some(flags) = flags.filter(|f| re(r"^(dst|src)(,(dst|src)){0,5}$").is_match(f)) else {
-                            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid flags ({})", flags.unwrap_or(""))));
-                        };
-                        let x = if basictarget == "ADD" { "add-set" } else { "del-set" };
-                        action = format!("SET --{} {} {}", x, setname, flags);
-                        log_action = format!("{}({})", basictarget, setname);
-                        if let Some(timeout) = parts.get(2).filter(|t| !t.is_empty()) {
-                            if basictarget != "ADD" {
-                                return Err(self.err(ErrorKind::InvalidValue, "A timeout may only be supplied in an ADD rule"));
-                            }
-                            if !re(r"^\d+$").is_match(timeout) || *timeout == "0" {
-                                return Err(self.err(ErrorKind::InvalidValue, format!("Invalid Timeout ({})", timeout)));
-                            }
-                            action.push_str(&format!(" --timeout {} --exist", timeout));
-                        }
-                    }
+                w.action = String::new();
+            }
+            "IPTABLES" | "IP6TABLES" => self.iptables_target(w, &bt)?,
+            "MARK" => w.action = self.handle_mark("MARK", &w.param, MarkType::High)?,
+            "TARPIT" => self.tarpit_target(w)?,
+            _ => {
+                if w.actiontype.contains(TargetType::NATRULE) && w.c.helper.is_some() {
+                    w.actiontype |= TargetType::HELPER;
+                } else if w.actiontype.contains(TargetType::SET) {
+                    self.set_target(w)?;
                 }
             }
         }
+        Ok(())
+    }
 
-        // source and destination zones
-        let mut sourcezone = "-".to_string();
-        let mut destzone = "-".to_string();
-        let mut sourceref: Option<ZoneRef> = None;
-        let mut destref: Option<ZoneRef> = None;
-        let allip = self.family.allip().to_string();
-        let fwname = self.zones.firewall_zone().to_string();
-        if !inchain {
-            if let Some(cap) = re(r"^(.+?):(.*)").captures(&source) {
-                if cap[2].is_empty() {
-                    return Err(self.err(ErrorKind::Missing, format!("Missing SOURCE Qualifier ({})", source)));
-                }
-                sourcezone = cap[1].to_string();
-                source = cap[2].to_string();
-            } else {
-                sourcezone = source.clone();
-                source = if actiontype == INLINE { "-".into() } else { allip.clone() };
+    /// REDIRECT: the DEST column names the local port.
+    fn redirect_dest(&self, w: &mut RuleWork) {
+        let family = self.cx.family;
+        let z = if w.actiontype.contains(TargetType::NATONLY) { String::new() } else { self.cx.zones.firewall_zone().to_string() };
+        let sep = if family == Family::Ipv4 { "::" } else { ":[]:" };
+        let dest = match w.c.dest.as_deref() {
+            None if w.inchain => String::new(),
+            None => {
+                // the DEST PORT(S) as the port; one that is not given is
+                // written into the value as `-`
+                let ports = w.c.ports.as_deref().unwrap_or("-");
+                format!("{}{}{}", z, sep, if ports.contains([':', ',']) { "" } else { ports })
             }
-            if let Some(cap) = re(r"^(.*?):(.*)").captures(&dest) {
-                if cap[2].is_empty() {
-                    return Err(self.err(ErrorKind::Missing, format!("Missing DEST Qualifier ({})", dest)));
+            Some(d) if w.inchain => {
+                if family == Family::Ipv4 {
+                    format!(":{}", d)
+                } else {
+                    format!("[]:{}", d)
                 }
-                destzone = cap[1].to_string();
-                dest = cap[2].to_string();
-            } else if re(r".*\..*\.").is_match(&dest) {
-                destzone = "-".into();
-            } else {
-                destzone = dest.clone();
-                dest = if actiontype == INLINE { "-".into() } else { allip.clone() };
             }
-            if sourcezone == "-" || sourcezone.starts_with(':') {
+            Some(d) if !static_re!(r"^[^\d].*:").is_match(d) => format!("{}{}{}", z, sep, d),
+            Some(d) => d.to_string(),
+        };
+        w.c.dest = Some(dest);
+    }
+
+    /// REJECT, with an optional `--reject-with` type.
+    fn reject_target(&self, w: &mut RuleWork) -> Result<()> {
+        if w.param.is_empty() {
+            w.action = "reject".into();
+            return Ok(());
+        }
+        let option = self.rules.reject_options.get(&w.param).copied().unwrap_or_default();
+        if option == 0 {
+            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid REJECT option ({})", w.param)));
+        }
+        if option == 2 {
+            if self.rule_protocol(&w.c) != crate::ipaddrs::TCP {
+                return Err(self.err(ErrorKind::InvalidValue, "tcp-reset may only be used with PROTO tcp"));
+            }
+            w.exceptionrule = vec![Match::p("6")];
+            w.param = "tcp-reset".into();
+        }
+        w.action = format!("REJECT --reject-with {}", w.param);
+        Ok(())
+    }
+
+    /// IPTABLES/IP6TABLES: the parameter is the builtin target to jump to.
+    fn iptables_target(&self, w: &mut RuleWork, bt: &str) -> Result<()> {
+        if w.param.is_empty() {
+            w.action = String::new();
+            return Ok(());
+        }
+        if (bt == "IPTABLES") != (self.cx.family == Family::Ipv4) {
+            return Err(self.err(ErrorKind::Undefined, format!("Unknown ACTION ({})", bt)));
+        }
+        crate::config::columns::check_raw_iptables(&w.param).map_err(|e| e.locate(self.cx.location.as_ref()))?;
+        let tgt = w.param.split(' ').next().unwrap_or("").to_string();
+        let tt = self.rules.builtin_target.get(&tgt).copied().unwrap_or_default();
+        if tt.is_empty() {
+            return Err(self.err(ErrorKind::Undefined, format!("Unknown target ({})", tgt)));
+        }
+        if !tt.contains(TargetType::FILTER_TABLE) {
+            return Err(self.err(ErrorKind::InvalidValue, format!("The {} TARGET is not allowed in the filter table", tgt)));
+        }
+        w.action = w.param.clone();
+        Ok(())
+    }
+
+    /// The protocol number of the PROTO column; 0 when it is not given or
+    /// unknown.
+    fn rule_protocol(&self, c: &Cols) -> u32 {
+        c.proto.as_deref().and_then(|p| crate::ipaddrs::resolve_proto(self.cx.family, p).ok().flatten()).unwrap_or(0)
+    }
+
+    /// TARPIT, with an optional mode; TCP only.
+    fn tarpit_target(&self, w: &mut RuleWork) -> Result<()> {
+        self.require_capability(Cap::TarpitTarget, "TARPIT", true)?;
+        if self.rule_protocol(&w.c) != crate::ipaddrs::TCP {
+            return Err(self.err(ErrorKind::InvalidValue, "TARPIT is only valid with PROTO tcp (6)"));
+        }
+        if !w.param.is_empty() {
+            if !matches!(w.param.as_str(), "tarpit" | "honeypot" | "reset") {
+                return Err(self.err(ErrorKind::InvalidValue, "TARPIT Parameter must be 'tarpit', 'honeypot' or 'reset'"));
+            }
+            w.action = format!("TARPIT --{}", w.param);
+        } else {
+            w.action = "TARPIT".into();
+        }
+        w.log_action = "TARPIT".into();
+        w.exceptionrule = vec![Match::p("6")];
+        Ok(())
+    }
+
+    /// ADD/DEL: `set:flags[:timeout]`.
+    fn set_target(&self, w: &mut RuleWork) -> Result<()> {
+        let parts: Vec<&str> = w.param.splitn(4, ':').collect();
+        if parts.len() > 3 && !parts[3].is_empty() {
+            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid ADD/DEL parameter ({})", w.param)));
+        }
+        let setname = parts[0].strip_prefix('+').unwrap_or(parts[0]).to_string();
+        if !static_re!(r"^(6_)?[a-zA-Z][-\w]*$").is_match(&setname) {
+            return Err(self.err(ErrorKind::InvalidValue, format!("Expected ipset name ({})", setname)));
+        }
+        let flags = parts.get(1).copied();
+        let Some(flags) = flags.filter(|f| static_re!(r"^(dst|src)(,(dst|src)){0,5}$").is_match(f)) else {
+            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid flags ({})", flags.unwrap_or(""))));
+        };
+        let x = if w.basictarget == "ADD" { "add-set" } else { "del-set" };
+        let mut action = format!("SET --{} {} {}", x, setname, flags);
+        w.log_action = format!("{}({})", w.basictarget, setname);
+        if let Some(timeout) = parts.get(2).filter(|t| !t.is_empty()) {
+            if w.basictarget != "ADD" {
+                return Err(self.err(ErrorKind::InvalidValue, "A timeout may only be supplied in an ADD rule"));
+            }
+            if !static_re!(r"^\d+$").is_match(timeout) || *timeout == "0" {
+                return Err(self.err(ErrorKind::InvalidValue, format!("Invalid Timeout ({})", timeout)));
+            }
+            action.push_str(&format!(" --timeout {} --exist", timeout));
+        }
+        w.action = action;
+        Ok(())
+    }
+
+    /// The source and destination zones of a rule outside an action, and
+    /// the restriction they put on the rule.
+    fn rule_zones(&mut self, w: &mut RuleWork) -> Result<()> {
+        let fwname = self.cx.zones.firewall_zone().to_string();
+        if !w.inchain {
+            // `zone:address`; a `-` on either side is not given
+            let source = w.c.source.take();
+            match source.as_deref().and_then(|s| static_re!(r"^(.+?):(.*)").captures(s)) {
+                Some(cap) => {
+                    if cap[2].is_empty() {
+                        return Err(self.err(ErrorKind::Missing, format!("Missing SOURCE Qualifier ({})", &cap[0])));
+                    }
+                    w.sourcezone = given(&cap[1]).map(str::to_string);
+                    w.c.source = given(&cap[2]).map(str::to_string);
+                }
+                None => {
+                    w.sourcezone = source;
+                    w.c.source = if w.actiontype == TargetType::INLINE { None } else { Some(w.allip.clone()) };
+                }
+            }
+            let dest = w.c.dest.take();
+            match dest.as_deref().and_then(|d| static_re!(r"^(.*?):(.*)").captures(d)) {
+                Some(cap) => {
+                    if cap[2].is_empty() {
+                        return Err(self.err(ErrorKind::Missing, format!("Missing DEST Qualifier ({})", &cap[0])));
+                    }
+                    w.destzone = given(&cap[1]).map(str::to_string);
+                    w.c.dest = given(&cap[2]).map(str::to_string);
+                }
+                // an address without a zone
+                None if dest.as_deref().is_some_and(|d| static_re!(r".*\..*\.").is_match(d)) => {
+                    w.destzone = None;
+                    w.c.dest = dest;
+                }
+                None => {
+                    w.destzone = dest;
+                    w.c.dest = if w.actiontype == TargetType::INLINE { None } else { Some(w.allip.clone()) };
+                }
+            }
+            let Some(sourcezone) = w.sourcezone.clone().filter(|z| !z.starts_with(':')) else {
                 return Err(self.err(ErrorKind::Missing, "Missing source zone"));
-            }
-            sourceref = Some(self.zone_ref(&sourcezone).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown source zone ({})", sourcezone)))?);
-            if user != "-" && sourcezone != fwname {
+            };
+            w.sourceref = Some(self.zone_ref(&sourcezone).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown source zone ({})", sourcezone)))?);
+            if w.c.user.is_some() && sourcezone != fwname {
                 return Err(self.err(ErrorKind::InvalidValue, "USER/GROUP may only be specified when the SOURCE zone is $FW"));
             }
         }
-        if actiontype & NATONLY != 0 {
-            if !(destzone == "-" || destzone.is_empty()) {
-                destref = self.zone_ref(&destzone);
-                if destref.is_some() {
-                    self.warn(&format!("The destination zone ({}) is ignored in {} rules", destzone, log_action));
+        let destzone = w.destzone.clone().filter(|z| !z.is_empty());
+        if w.actiontype.contains(TargetType::NATONLY) {
+            if let Some(dz) = destzone {
+                w.destref = self.zone_ref(&dz);
+                if w.destref.is_some() {
+                    self.warn(&format!("The destination zone ({}) is ignored in {} rules", dz, w.log_action));
                 } else {
-                    dest = format!("{}:{}", destzone, dest);
-                    destzone = String::new();
+                    // not a zone: part of the DEST, where an address that is
+                    // not given is written as `-`
+                    w.c.dest = Some(format!("{}:{}", dz, w.c.dest.as_deref().unwrap_or("-")));
+                    w.destzone = Some(String::new());
                 }
             }
-        } else if !inchain {
-            if destzone == "-" || destzone.is_empty() {
+        } else if !w.inchain {
+            let Some(dz) = destzone else {
                 return Err(self.err(ErrorKind::Missing, "Missing destination zone"));
+            };
+            w.destref = Some(self.zone_ref(&dz).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown destination zone ({})", dz)))?);
+        }
+        if !w.inchain {
+            let fwv = |z: &Option<ZoneRef>| z.as_ref().is_some_and(|z| z.ztype.is_firewall_or_vserver());
+            if fwv(&w.sourceref) {
+                w.restriction = if fwv(&w.destref) { Restriction::ALL } else { Restriction::OUTPUT };
+            } else if fwv(&w.destref) {
+                w.restriction = Restriction::INPUT;
             }
-            destref = Some(self.zone_ref(&destzone).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown destination zone ({})", destzone)))?);
         }
-        let mut restriction = crate::chains::NO_RESTRICT;
-        if !inchain {
-            let fwv = |z: &Option<ZoneRef>| z.as_ref().map(|z| z.ztype & (FIREWALL | VSERVER) != 0).unwrap_or(false);
-            if fwv(&sourceref) {
-                restriction = if fwv(&destref) { crate::chains::ALL_RESTRICT } else { crate::chains::OUTPUT_RESTRICT };
-            } else if fwv(&destref) {
-                restriction = crate::chains::INPUT_RESTRICT;
-            }
+        if w.c.origdest.as_deref() == Some("all") {
+            w.c.origdest = Some(w.allip.clone());
         }
-        if origdest == "all" {
-            origdest = allip.clone();
-        }
+        Ok(())
+    }
 
-        // the chain
-        let mut chain = String::new();
-        if let Some(cr) = chainref {
-            chain = self.chains.get(cr).name.clone();
-            let sz = self.chains.get(cr).sourcezone.clone();
-            let dz = self.chains.get(cr).destzone.clone();
+    /// The chain the rule goes in: the action's chain, or the rules chain
+    /// of the two zones (or its chain for the current section). Returns
+    /// false when a wildcard rule is skipped for this pair of zones.
+    fn rule_chain(&mut self, w: &mut RuleWork) -> Result<bool> {
+        if let Some(cr) = w.chainref {
+            w.chain = self.chains.get(cr).name.clone();
+            let (sz, dz) = self.chains.get(cr).as_rules().map(|r| (r.sourcezone.clone(), r.destzone.clone())).unwrap_or_default();
             if !sz.is_empty() {
-                sourceref = self.zone_ref(&sz);
+                w.sourceref = self.zone_ref(&sz);
             }
             if !dz.is_empty() {
-                destref = self.zone_ref(&dz);
+                w.destref = self.zone_ref(&dz);
             }
-            let _ = &destref;
-        } else if actiontype & NATONLY == 0 {
-            let (sr, dr) = (sourceref.clone().unwrap(), destref.clone().unwrap());
-            if dr.ztype & BPORT != 0 && !(sr.bridge == dr.bridge || self.single_interface(&sourcezone) == dr.bridge) {
-                if wildcard {
+        } else if !w.actiontype.contains(TargetType::NATONLY) {
+            // not in a chain (chainref is None), so both zones were looked up
+            // by rule_zones or the rule was rejected; NATONLY is excluded
+            let (Some(sr), Some(dr)) = (w.sourceref.clone(), w.destref.clone()) else {
+                return Err(self.err(ErrorKind::Undefined, "internal error: rule zones not looked up"));
+            };
+            let (sourcezone, destzone) = (w.sourcezone.clone().unwrap_or_default(), w.destzone.clone().unwrap_or_default());
+            if dr.ztype == ZoneType::Bport && !(sr.bridge == dr.bridge || self.single_interface(&sourcezone) == dr.bridge) {
+                if w.c.wildcard {
                     return Ok(false);
                 }
                 return Err(self.err(ErrorKind::InvalidValue, "Rules with a DESTINATION Bridge Port zone must have a SOURCE zone on the same bridge"));
             }
-            chain = self.chains.rules_chain(&sourcezone, &destzone);
-            let c0 = self.chains.ensure_chain(Table::Filter, &chain)?;
-            self.chains.get_mut(c0).sourcezone = sourcezone.clone();
-            self.chains.get_mut(c0).destzone = destzone.clone();
-            let policy = self.chains.get(c0).policy.clone();
+            w.chain = self.chains.rules_chain(&sourcezone, &destzone);
+            let c0 = self.chains.ensure_chain(Table::Filter, &w.chain)?;
+            let r = self.chains.rules_mut(c0)?;
+            r.sourcezone = sourcezone.clone();
+            r.destzone = destzone.clone();
+            let policy = r.policy.clone();
             if policy == "NONE" {
-                if wildcard {
+                if w.c.wildcard {
                     return Ok(false);
                 }
                 return Err(self.err(ErrorKind::InvalidValue, "Rules may not override a NONE policy"));
             }
-            if optimize == 1 && section == NEW_SECTION {
-                let pc = self.chains.get(c0).policychain.clone();
-                let ll = self.chains.find(Table::Filter, &pc).map(|p| self.chains.get(p).loglevel.clone()).unwrap_or_default();
+            if w.optimize == Optimize::MATRIX && w.section == Some(Section::New) {
+                let ll = self.chains.get(c0).policychain().and_then(|p| self.chains.get(p).as_policy()).map(|p| p.loglevel.clone()).unwrap_or_default();
                 if !ll.is_empty() {
-                    if target == format!("{}:{}", policy, ll) {
+                    if w.target == format!("{}:{}", policy, ll) {
                         return Ok(false);
                     }
-                } else if basictarget == policy {
+                } else if w.basictarget == policy {
                     return Ok(false);
                 }
             }
             let mut cr = self.ensure_rules_chain(&sourcezone, &destzone)?;
-            if section & (BLACKLIST_SECTION | ESTABLISHED_SECTION | RELATED_SECTION | INVALID_SECTION | UNTRACKED_SECTION) != 0 {
-                let (auxchain, auxlog) = match section {
-                    BLACKLIST_SECTION => (format!("{}~", chain), format!("{}~", self.chains.rules_log(&sourcezone, &destzone))),
-                    ESTABLISHED_SECTION => (self.chains.established_chain(&sourcezone, &destzone), self.chains.established_log(&sourcezone, &destzone)),
-                    RELATED_SECTION => (self.chains.related_chain(&sourcezone, &destzone), self.chains.related_log(&sourcezone, &destzone)),
-                    INVALID_SECTION => (self.chains.invalid_chain(&sourcezone, &destzone), self.chains.invalid_log(&sourcezone, &destzone)),
-                    _ => (self.chains.untracked_chain(&sourcezone, &destzone), self.chains.untracked_log(&sourcezone, &destzone)),
-                };
-                let auxref = match self.chains.find(Table::Filter, &auxchain) {
-                    Some(a) => a,
-                    None => {
-                        let save = std::mem::take(&mut self.chains.comment);
-                        let a = self.chains.new_chain(Table::Filter, &auxchain)?;
-                        self.chains.get_mut(a).logname = auxlog;
-                        if blacklist {
-                            self.chains.get_mut(a).blacklistsection = true;
-                        }
-                        let st = self.rules.section_states.get(&section).cloned().unwrap_or_default();
-                        let m = self.state_imatch(&st);
-                        self.chains.add_ijump(cr, Jump::J, To::Chain(a), m)?;
-                        self.chains.comment = save;
-                        a
-                    }
-                };
-                chain = auxchain;
+            if let Some(aux @ (Section::Blacklist | Section::Established | Section::Related | Section::Invalid | Section::Untracked)) = w.section {
+                let (auxchain, auxref) = self.section_chain(w, (&sourcezone, &destzone), aux, cr)?;
+                w.chain = auxchain;
                 cr = auxref;
             }
-            chainref = Some(cr);
+            w.chainref = Some(cr);
         }
         // local/loopback warnings
-        if !wildcard {
-            if let Some(sr) = &sourceref {
+        if !w.c.wildcard {
+            if let Some(sr) = &w.sourceref {
                 if sr.destonly {
                     self.warn("The SOURCE zone in this rule is 'destonly'");
                 }
-            }
-        }
-
-        // actions
-        let mut actionchain = String::new();
-        if actiontype & ACTION != 0 {
-            proto = self.determine_action_protocol(&basictarget, &proto)?;
-            if proto != "-" {
-                ports = self.determine_action_dport(&basictarget, &ports)?;
-            }
-            let nc = self.rules.nat_columns.clone();
-            self.rules.nat_columns = NatColumns { dest: dest.clone(), proto: if proto == "-" { nc.proto } else { proto.clone() }, ports: if ports == "-" { nc.ports } else { ports.clone() } };
-            let savecolumns = self.rules.columns.clone();
-            self.rules.columns = Cols { dest: dest.clone(), proto: proto.clone(), ports: ports.clone(), ..Cols::dashes() };
-            let aopts = self.rules.actions.get(&basictarget).map(|a| a.options).unwrap_or(0);
-            if aopts & SECTION_OPT != 0 {
-                let sn = section_rmap(section);
-                param = if param.is_empty() { sn.to_string() } else { format!("{},{}", sn, param) };
-            }
-            let normalized = self.normalize_action(&basictarget, &loglevel, &param);
-            if self.rules.active.get(&basictarget).copied().unwrap_or(0) > 0 {
-                let mut stack = self.rules.actionstack.clone();
-                stack.push(normalized.clone());
-                return Err(self.err(ErrorKind::InvalidValue, format!("Action {} invoked Recursively ({})", basictarget, stack.join("->"))));
-            }
-            if let Some(mut r) = self.use_action(Table::Filter, &normalized)? {
-                let mut whole = normalized.clone();
-                let savestate = std::mem::take(&mut self.rules.statematch);
-                self.process_action(&mut whole, &mut r, &chain)?;
-                actionchain = self.chains.get(r).name.clone();
-                actiontype = self.rules.targets.get(&basictarget).copied().unwrap_or(0);
-                if actiontype & NATRULE != 0 {
-                    self.chains.ensure_chain(Table::Nat, &actionchain)?;
+                // $FW to $FW traffic is the loopback zone's then (the
+                // loopback chains skip the firewall's own rules chain)
+                if !self.cx.zones.loopback_zones.is_empty() && sr.ztype == ZoneType::Firewall && w.destref.as_ref().is_some_and(|d| d.ztype == ZoneType::Firewall) {
+                    self.warn("$FW to $FW rules are ignored when there is a defined 'loopback' zone");
                 }
-                if actiontype & HELPER != 0 {
-                    self.chains.ensure_chain(Table::Raw, &actionchain)?;
-                }
-                self.rules.statematch = savestate;
-            } else {
-                let id = self.rules.usedactions[&normalized];
-                actionchain = self.chains.get(id).name.clone();
-            }
-            action = basictarget.clone();
-            self.rules.columns = savecolumns;
-        } else if actiontype & INLINE != 0 {
-            self.rules.macro_nest += 1;
-            if self.rules.macro_nest > MAX_MACRO_NEST_LEVEL {
-                return Err(self.err(ErrorKind::InvalidValue, "Macro/Inline invocations nested too deeply"));
-            }
-            let saved_cols = self.rules.columns.clone();
-            let saved_result = self.rules.actionresult;
-            let cols = Cols { source: source.clone(), dest: dest.clone(), proto: proto.clone(), ports: ports.clone(), sports: sports.clone(), origdest: origdest.clone(), ..c.clone() };
-            self.rules.columns = cols.clone();
-            self.rules.actionresult = false;
-            let m = self.parse_matches(&format!("{}{}", prerule, rule_s))?;
-            let m1 = self.parse_matches(&format!("{}{}", matches1_s, raw_matches))?;
-            let cr = chainref.ok_or_else(|| self.err(ErrorKind::InvalidValue, format!("{} may not be used here", basictarget)))?;
-            let g = self.process_inline(&basictarget, cr, m, m1, &loglevel, &param, cols);
-            let res = self.rules.actionresult;
-            self.rules.columns = saved_cols;
-            self.rules.actionresult = saved_result;
-            self.rules.macro_nest -= 1;
-            return Ok(g? || res);
-        }
-
-        // the fixed part of the rule
-        let tc_mask = self.conf.globals.tc_mask;
-        if actiontype & (NATRULE | NONAT) != 0 && actiontype & NATONLY == 0 {
-            rule_s.push_str(&self.do_proto(&proto, &ports, &sports, true)?);
-            rule_s.push_str(&self.do_ratelimit(&ratelimit, "ACCEPT")?);
-            rule_s.push_str(&self.do_user(&user)?);
-            rule_s.push_str(&self.do_test(&mark, tc_mask)?);
-            rule_s.push_str(&self.do_connlimit(&connlimit)?);
-            rule_s.push_str(&self.do_ratelimit(&ratelimit, "ACCEPT")?);
-            rule_s.push_str(&self.do_time(&time)?);
-            rule_s.push_str(&self.do_headers(&headers)?);
-            rule_s.push_str(&self.do_condition(&condition, &chain)?);
-            rule_s.push_str(&raw_matches);
-        } else {
-            rule_s.push_str(&self.do_proto(&proto, &ports, &sports, true)?);
-            rule_s.push_str(&self.do_ratelimit(&ratelimit, &basictarget)?);
-            rule_s.push_str(&self.do_user(&user)?);
-            rule_s.push_str(&self.do_test(&mark, tc_mask)?);
-            rule_s.push_str(&self.do_connlimit(&connlimit)?);
-            rule_s.push_str(&self.do_time(&time)?);
-            rule_s.push_str(&self.do_headers(&headers)?);
-            rule_s.push_str(&self.do_condition(&condition, &chain)?);
-            if section & (ESTABLISHED_SECTION | INVALID_SECTION | RELATED_SECTION | UNTRACKED_SECTION) != 0 {
-                rule_s.push_str(&self.do_helper(&helper)?);
-            }
-            rule_s.push_str(&matches1_s);
-            rule_s.push_str(&raw_matches);
-        }
-
-        if !(section & (NEW_SECTION | POLICYACTION_SECTION) != 0 || !inaction.is_empty() || blacklist || basictarget == "dropInvalid") {
-            if self.conf.flag("FASTACCEPT") {
-                let ok = section & (UNTRACKED_SECTION | INVALID_SECTION | ALL_SECTION) != 0 || (section & RELATED_SECTION != 0 && (self.conf.str("RELATED_DISPOSITION") != "ACCEPT" || !self.conf.str("RELATED_LOG_LEVEL").is_empty()));
-                if !ok {
-                    return Err(self.err(ErrorKind::InvalidValue, format!("Entries in the {} SECTION of the rules file not permitted with FASTACCEPT=Yes", section_rmap(section))));
-                }
-            }
-            if actiontype & (NATRULE | NONAT) != 0 {
-                return Err(self.err(ErrorKind::InvalidValue, format!("{} rules are not allowed in the {} SECTION", basictarget, section_rmap(section))));
-            }
-            if section == ESTABLISHED_SECTION {
-                rule_s.push_str(&self.state_match("ESTABLISHED"));
-            }
-        }
-
-        // CT rule(s)
-        if actiontype & HELPER != 0 {
-            let d = if origdest.is_empty() { dest.clone() } else { origdest.clone() };
-            let at = if actiontype & ACTION != 0 { actionchain.clone() } else { String::new() };
-            let ic = if inchain { chain.clone() } else { String::new() };
-            self.handle_helper_rule(&helper, &source, &d, &proto, &ports, &sports, sourceref.as_ref(), &at, &ic, &user, &rule_s)?;
-            if !inaction.is_empty() {
-                *self.rules.targets.entry(inaction.clone()).or_insert(0) |= HELPER;
-            }
-        }
-
-        let mut origdstports = String::new();
-        // NAT rule(s)
-        if actiontype & NATRULE != 0 {
-            self.require_capability("NAT_ENABLED", &format!("{} rules", basictarget), false)?;
-            let natrule = self.parse_matches(&rule_s)?;
-            let r = self.handle_nat_rule(nat::NatArgs {
-                dest: &dest,
-                proto: &proto,
-                ports: &ports,
-                origdest: &origdest,
-                action_target: if actiontype & ACTION != 0 { &actionchain } else { "" },
-                action: &action,
-                sourceref: sourceref.as_ref(),
-                action_chain: if !inaction.is_empty() { &chain } else { "" },
-                rule: natrule,
-                source: &source,
-                loglevel: if actiontype & ACTION != 0 { "" } else { &loglevel },
-                log_action: &log_action,
-                wildcard,
-            })?;
-            ports = r.ports;
-            origdstports = r.origdstports;
-            dest = r.server;
-            if actiontype & NATONLY == 0 {
-                rule_s = matches_s.clone();
-                rule_s.push_str(&self.do_proto(&proto, &ports, &sports, true)?);
-                rule_s.push_str(&self.do_user(&user)?);
-                rule_s.push_str(&self.do_test(&mark, tc_mask)?);
-                rule_s.push_str(&self.do_condition(&condition, &chain)?);
-                rule_s.push_str(&raw_matches);
-                loglevel = String::new();
-                action = "ACCEPT".into();
-                if origdest.contains('+') {
-                    origdest = allip.clone();
-                }
-                helper = "-".into();
-            }
-        } else if actiontype & NONAT != 0 {
-            let r = self.parse_matches(&rule_s)?;
-            let sr = sourceref.clone().ok_or_else(|| self.err(ErrorKind::InvalidValue, format!("{} rules are not allowed here", action)))?;
-            self.handle_nonat_rule(&action, &source, &dest, &origdest, &sr, &inaction, &chain, &loglevel, &log_action, r, wildcard)?;
-        }
-        let _ = &helper;
-
-        // the filter table rule
-        if actiontype & NATONLY == 0 {
-            if actiontype & ACTION != 0 {
-                action = actionchain.clone();
-                let logjump = self.rules.actions.get(&basictarget).map(|a| a.options & LOGJUMP_OPT != 0).unwrap_or(false);
-                if logjump {
-                    log_action = basictarget.clone();
-                } else {
-                    loglevel = String::new();
-                }
-            }
-            if !origdest.is_empty() {
-                if origdest != "-" {
-                    if actiontype & NATRULE == 0 {
-                        self.require_capability("CONNTRACK_MATCH", "ORIGINAL DEST in a non-NAT rule", true)?;
-                    }
-                } else {
-                    origdest = String::new();
-                }
-            }
-            if self.caps.have("NEW_CONNTRACK_MATCH")? && !origdstports.is_empty() {
-                rule_s.push_str(&format!("-m conntrack --ctorigdstport {} ", origdstports));
-            }
-            if actiontype & AUDIT != 0 {
-                self.verify_audit(&action, None, None)?;
-            }
-            let cr = chainref.ok_or_else(|| self.err(ErrorKind::InvalidValue, "internal error: no chain"))?;
-            if !self.unreachable_warning(wildcard || section == POLICYACTION_SECTION, cr) {
-                let rule = self.parse_matches(&rule_s)?;
-                let prerule = self.parse_matches(&prerule)?;
-                let exceptionrule = self.parse_matches(&exceptionrule)?;
-                let ug = usergenerated && loglevel.is_empty();
-                self.expand_rule(ExpandArgs {
-                    chain: cr,
-                    restriction,
-                    prerule,
-                    rule,
-                    source,
-                    dest,
-                    origdest,
-                    target: action,
-                    loglevel,
-                    disposition: log_action,
-                    exceptionrule,
-                    usergenerated: ug,
-                    logname: String::new(),
-                    device: String::new(),
-                    classid: String::new(),
-                })?;
             }
         }
         Ok(true)
     }
 
+    /// The chain of the rules chain `cr` for the blacklist or a state
+    /// section, made (and jumped to from `cr`) the first time.
+    fn section_chain(&mut self, w: &RuleWork, (sz, dz): (&str, &str), aux: Section, cr: ChainId) -> Result<(String, ChainId)> {
+        let (auxchain, auxlog) = match aux {
+            Section::Blacklist => (format!("{}~", w.chain), format!("{}~", self.chains.rules_log(sz, dz))),
+            Section::Established => (self.chains.established_chain(sz, dz), self.chains.established_log(sz, dz)),
+            Section::Related => (self.chains.related_chain(sz, dz), self.chains.related_log(sz, dz)),
+            Section::Invalid => (self.chains.invalid_chain(sz, dz), self.chains.invalid_log(sz, dz)),
+            _ => (self.chains.untracked_chain(sz, dz), self.chains.untracked_log(sz, dz)),
+        };
+        let auxref = match self.chains.find(Table::Filter, &auxchain) {
+            Some(a) => a,
+            None => {
+                let save = std::mem::take(&mut self.chains.comment);
+                let a = self.chains.new_chain(Table::Filter, &auxchain)?;
+                self.chains.get_mut(a).logname = auxlog;
+                if w.blacklist {
+                    self.chains.get_mut(a).blacklistsection = true;
+                }
+                let st = self.rules.section_states.get(&aux).cloned().unwrap_or_default();
+                let m = self.state_imatch(&st);
+                self.chains.add_ijump(cr, Jump::J, To::Chain(a), m)?;
+                self.chains.comment = save;
+                a
+            }
+        };
+        Ok((auxchain, auxref))
+    }
+
+    /// An action: process its body (once per set of parameters) and jump
+    /// to its chain.
+    fn expand_rule_action(&mut self, w: &mut RuleWork) -> Result<()> {
+        w.c.proto = self.determine_action_protocol(&w.basictarget, w.c.proto.as_deref())?;
+        if w.c.proto.is_some() {
+            w.c.ports = self.determine_action_dport(&w.basictarget, w.c.ports.as_deref())?;
+        }
+        let (dest, proto, ports) = (w.c.dest.clone(), w.c.proto.clone(), w.c.ports.clone());
+        // PROTO and DEST PORT(S) that are not given come from the invoking
+        // action's %nat_columns
+        let nc = self.rules.nat_columns.clone();
+        self.rules.nat_columns = NatColumns { dest: dest.clone(), proto: proto.clone().or(nc.proto), ports: ports.clone().or(nc.ports) };
+        let savecolumns = self.rules.columns.clone();
+        self.rules.columns = Cols { dest, proto, ports, ..Cols::default() };
+        let aopts = self.rules.actions.get(&w.basictarget).map(|a| a.options).unwrap_or_default();
+        if aopts.contains(ActionOpts::SECTION) {
+            let sn = section_rmap(w.section);
+            w.param = if w.param.is_empty() { sn.to_string() } else { format!("{},{}", sn, w.param) };
+        }
+        let normalized = self.normalize_action(&w.basictarget, &w.loglevel, &w.param);
+        if self.rules.active.get(&w.basictarget).copied().unwrap_or_default() > 0 {
+            let mut stack = self.rules.actionstack.clone();
+            stack.push(normalized.clone());
+            return Err(self.err(ErrorKind::InvalidValue, format!("Action {} invoked Recursively ({})", w.basictarget, stack.join("->"))));
+        }
+        if let Some(mut r) = self.use_action(Table::Filter, &normalized)? {
+            let mut whole = normalized.clone();
+            let savestate = std::mem::take(&mut self.rules.statematch);
+            self.process_action(&mut whole, &mut r, &w.chain)?;
+            w.actionchain = self.chains.get(r).name.clone();
+            w.actiontype = self.rules.targets.get(&w.basictarget).copied().unwrap_or_default();
+            if w.actiontype.contains(TargetType::NATRULE) {
+                self.chains.ensure_chain(Table::Nat, &w.actionchain)?;
+            }
+            if w.actiontype.contains(TargetType::HELPER) {
+                self.chains.ensure_chain(Table::Raw, &w.actionchain)?;
+            }
+            self.rules.statematch = savestate;
+        } else {
+            let id = self.rules.usedactions[&normalized];
+            w.actionchain = self.chains.get(id).name.clone();
+        }
+        w.action = w.basictarget.clone();
+        self.rules.columns = savecolumns;
+        Ok(())
+    }
+
+    /// An inline action: process its body in the rule's chain.
+    fn expand_rule_inline(&mut self, w: RuleWork) -> Result<bool> {
+        self.rules.macro_nest += 1;
+        if self.rules.macro_nest > MAX_MACRO_NEST_LEVEL {
+            return Err(self.err(ErrorKind::InvalidValue, "Macro/Inline invocations nested too deeply"));
+        }
+        let saved_cols = self.rules.columns.clone();
+        let saved_result = self.rules.actionresult;
+        self.rules.columns = w.c.clone();
+        self.rules.actionresult = false;
+        let m = self.merge_matches(&MatchSeq::text(&w.prerule).then(&w.rule_s))?;
+        let m1 = self.merge_matches(&MatchSeq::from(w.matches1.clone()).then(&MatchSeq::text(&w.raw_matches)))?;
+        let cr = w.chainref.ok_or_else(|| self.err(ErrorKind::InvalidValue, format!("{} may not be used here", w.basictarget)))?;
+        let g = self.process_inline(&w.basictarget, cr, &w.loglevel, Invocation { matches: m, matches1: m1, param: &w.param, c: w.c });
+        let res = self.rules.actionresult;
+        self.rules.columns = saved_cols;
+        self.rules.actionresult = saved_result;
+        self.rules.macro_nest -= 1;
+        Ok(g? || res)
+    }
+
+    /// The matches of the columns after SOURCE and DEST, and the checks of
+    /// the state sections.
+    fn build_rule_matches(&mut self, w: &mut RuleWork) -> Result<()> {
+        let tc_mask = self.cx.cfg.conf.globals.tc_mask;
+        let c = &w.c;
+        let mut rule_s = std::mem::take(&mut w.rule_s);
+        if w.actiontype.intersects(TargetType::NATRULE | TargetType::NONAT) && !w.actiontype.contains(TargetType::NATONLY) {
+            rule_s.extend(self.do_proto(c.proto.as_deref(), c.ports.as_deref(), c.sports.as_deref(), true)?);
+            rule_s.extend(self.do_ratelimit(c.rate.as_deref(), "ACCEPT")?);
+            rule_s.extend(self.do_user(c.user.as_deref())?);
+            rule_s.extend(self.do_test(c.mark.as_deref(), tc_mask)?);
+            rule_s.extend(self.do_connlimit(c.connlimit.as_deref())?);
+            rule_s.extend(self.do_ratelimit(c.rate.as_deref(), "ACCEPT")?);
+            rule_s.extend(self.do_time(c.time.as_deref())?);
+            rule_s.extend(self.do_headers(c.headers.as_deref())?);
+            rule_s.extend(self.do_condition(c.condition.as_deref(), &w.chain)?);
+            rule_s.push_text(&w.raw_matches);
+        } else {
+            rule_s.extend(self.do_proto(c.proto.as_deref(), c.ports.as_deref(), c.sports.as_deref(), true)?);
+            rule_s.extend(self.do_ratelimit(c.rate.as_deref(), &w.basictarget)?);
+            rule_s.extend(self.do_user(c.user.as_deref())?);
+            rule_s.extend(self.do_test(c.mark.as_deref(), tc_mask)?);
+            rule_s.extend(self.do_connlimit(c.connlimit.as_deref())?);
+            rule_s.extend(self.do_time(c.time.as_deref())?);
+            rule_s.extend(self.do_headers(c.headers.as_deref())?);
+            rule_s.extend(self.do_condition(c.condition.as_deref(), &w.chain)?);
+            if matches!(w.section, Some(Section::Established | Section::Invalid | Section::Related | Section::Untracked)) {
+                rule_s.extend(self.do_helper(c.helper.as_deref())?);
+            }
+            rule_s.extend(w.matches1.iter().cloned());
+            rule_s.push_text(&w.raw_matches);
+        }
+        w.rule_s = rule_s;
+
+        let section = w.section;
+        if !(matches!(section, Some(Section::New | Section::PolicyAction)) || !w.inaction.is_empty() || w.blacklist || w.basictarget == "dropInvalid") {
+            if self.cx.cfg.conf.fastaccept {
+                let ok = matches!(section, Some(Section::Untracked | Section::Invalid | Section::All)) || (section == Some(Section::Related) && (self.cx.cfg.conf.related_disposition.as_str() != "ACCEPT" || !self.cx.cfg.conf.related_log_level.is_empty()));
+                if !ok {
+                    return Err(self.err(ErrorKind::InvalidValue, format!("Entries in the {} SECTION of the rules file not permitted with FASTACCEPT=Yes", section_rmap(section))));
+                }
+            }
+            if w.actiontype.intersects(TargetType::NATRULE | TargetType::NONAT) {
+                return Err(self.err(ErrorKind::InvalidValue, format!("{} rules are not allowed in the {} SECTION", w.basictarget, section_rmap(section))));
+            }
+            if section == Some(Section::Established) {
+                w.rule_s.extend(self.state_match("ESTABLISHED"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The conntrack (raw table) part of a rule with a helper.
+    fn rule_helper(&mut self, w: &RuleWork) -> Result<()> {
+        if !w.actiontype.contains(TargetType::HELPER) {
+            return Ok(());
+        }
+        let c = &w.c;
+        self.handle_helper_rule(&HelperRule {
+            helper: c.helper.as_deref(),
+            source: c.source.as_deref(),
+            // Perl: `$origdest || $dest`: an ORIGINAL DEST that is not given
+            // (`-`) is taken too, only an empty one gives the DEST
+            dest: if c.origdest.as_deref() == Some("") { c.dest.as_deref() } else { c.origdest.as_deref() },
+            proto: c.proto.as_deref(),
+            ports: c.ports.as_deref(),
+            sports: c.sports.as_deref(),
+            sourceref: w.sourceref.as_ref(),
+            action_target: if w.actiontype.contains(TargetType::ACTION) { &w.actionchain } else { "" },
+            actionchain: if w.inchain { &w.chain } else { "" },
+            user: c.user.as_deref(),
+            rule: &w.rule_s,
+        })?;
+        if !w.inaction.is_empty() {
+            *self.rules.targets.entry(w.inaction.clone()).or_default() |= TargetType::HELPER;
+        }
+        Ok(())
+    }
+
+    /// The nat-table part of a NAT rule (and the matches of the filter rule
+    /// that accepts its traffic), or of a NONAT rule.
+    fn rule_nat(&mut self, w: &mut RuleWork) -> Result<()> {
+        if w.actiontype.contains(TargetType::NATRULE) {
+            self.require_capability(Cap::NatEnabled, &format!("{} rules", w.basictarget), false)?;
+            let natrule = self.merge_matches(&w.rule_s)?;
+            let r = self.handle_nat_rule(nat::NatArgs {
+                dest: w.c.dest.as_deref(),
+                proto: w.c.proto.as_deref(),
+                ports: w.c.ports.as_deref(),
+                origdest: w.c.origdest.as_deref(),
+                action_target: if w.actiontype.contains(TargetType::ACTION) { &w.actionchain } else { "" },
+                action: &w.action,
+                sourceref: w.sourceref.as_ref(),
+                action_chain: if !w.inaction.is_empty() { &w.chain } else { "" },
+                rule: natrule,
+                source: w.c.source.as_deref(),
+                loglevel: if w.actiontype.contains(TargetType::ACTION) { "" } else { &w.loglevel },
+                log_action: &w.log_action,
+                wildcard: w.c.wildcard,
+            })?;
+            w.c.ports = r.ports;
+            w.origdstports = r.origdstports;
+            w.c.dest = r.server;
+            if !w.actiontype.contains(TargetType::NATONLY) {
+                let tc_mask = self.cx.cfg.conf.globals.tc_mask;
+                let c = &w.c;
+                let mut rule_s = w.matches_s.clone();
+                rule_s.extend(self.do_proto(c.proto.as_deref(), c.ports.as_deref(), c.sports.as_deref(), true)?);
+                rule_s.extend(self.do_user(c.user.as_deref())?);
+                rule_s.extend(self.do_test(c.mark.as_deref(), tc_mask)?);
+                rule_s.extend(self.do_condition(c.condition.as_deref(), &w.chain)?);
+                rule_s.push_text(&w.raw_matches);
+                w.rule_s = rule_s;
+                w.loglevel = String::new();
+                w.action = "ACCEPT".into();
+                if w.c.origdest.as_deref().is_some_and(|o| o.contains('+')) {
+                    w.c.origdest = Some(w.allip.clone());
+                }
+                w.c.helper = None;
+            }
+        } else if w.actiontype.contains(TargetType::NONAT) {
+            let rule = self.merge_matches(&w.rule_s)?;
+            let sr = w.sourceref.clone().ok_or_else(|| self.err(ErrorKind::InvalidValue, format!("{} rules are not allowed here", w.action)))?;
+            self.handle_nonat_rule(NonatRule {
+                action: &w.action,
+                source: w.c.source.as_deref(),
+                dest: w.c.dest.as_deref(),
+                origdest: w.c.origdest.as_deref(),
+                sourceref: &sr,
+                inaction: &w.inaction,
+                chain: &w.chain,
+                loglevel: &w.loglevel,
+                log_action: &w.log_action,
+                rule,
+                wildcard: w.c.wildcard,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The filter-table rule.
+    fn emit_filter_rule(&mut self, mut w: RuleWork) -> Result<()> {
+        if w.actiontype.contains(TargetType::ACTION) {
+            w.action = w.actionchain.clone();
+            let logjump = self.rules.actions.get(&w.basictarget).map(|a| a.options.contains(ActionOpts::LOGJUMP)).unwrap_or(false);
+            if logjump {
+                w.log_action = w.basictarget.clone();
+            } else {
+                w.loglevel = String::new();
+            }
+        }
+        if w.c.origdest.as_deref().is_some_and(|o| !o.is_empty()) && !w.actiontype.contains(TargetType::NATRULE) {
+            self.require_capability(Cap::ConntrackMatch, "ORIGINAL DEST in a non-NAT rule", true)?;
+        }
+        if self.cx.cfg.caps.have(Cap::NewConntrackMatch) {
+            if let Some(p) = &w.origdstports {
+                w.rule_s.push(Match::conntrack("--ctorigdstport", false, p.to_string()));
+            }
+        }
+        if w.actiontype.contains(TargetType::AUDIT) {
+            self.verify_audit(&w.action, None, None)?;
+        }
+        let cr = w.chainref.ok_or_else(|| self.err(ErrorKind::InvalidValue, "internal error: no chain"))?;
+        if !self.unreachable_warning(w.c.wildcard || w.section == Some(Section::PolicyAction), cr) {
+            let rule = self.merge_matches(&w.rule_s)?;
+            let prerule = self.parse_matches(&w.prerule)?;
+            let exceptionrule = self.merge_matches(&w.exceptionrule.clone().into())?;
+            let ug = w.usergenerated && w.loglevel.is_empty();
+            self.expand_rule(ExpandArgs {
+                chain: cr,
+                restriction: w.restriction,
+                prerule,
+                rule,
+                source: w.c.source,
+                dest: w.c.dest,
+                origdest: w.c.origdest,
+                target: w.action,
+                loglevel: w.loglevel,
+                disposition: w.log_action,
+                exceptionrule,
+                usergenerated: ug,
+                logname: String::new(),
+                device: String::new(),
+                classid: String::new(),
+            })?;
+        }
+        Ok(())
+    }
+
     /// The single interface of a zone, or "".
     // Perl: Zones.pm::single_interface
     pub fn single_interface(&self, zone: &str) -> String {
-        let ifs = self.zones.zone_interfaces(zone);
+        let ifs = self.cx.zones.zone_interfaces(zone);
         if ifs.len() == 1 {
             ifs[0].clone()
         } else {
@@ -883,48 +1138,48 @@ impl Ctx {
         }
     }
 
-    /// `-m state`/`-m conntrack --ctstate` text.
+    /// `-m conntrack --ctstate` or `-m state` for a state list.
     // Perl: Chains.pm::state_match
-    pub fn state_match(&self, state: &str) -> String {
+    pub fn state_match(&self, state: &str) -> Vec<Match> {
         if state == "ALL" || state == "-" {
-            return String::new();
+            return Vec::new();
         }
-        if self.caps.have("CONNTRACK_MATCH").unwrap_or(false) {
-            format!("-m conntrack --ctstate {} ", state)
+        if self.cx.cfg.caps.have(Cap::ConntrackMatch) {
+            vec![Match::state(state)]
         } else {
-            format!("-m state --state {} ", state)
+            vec![Match::of("state", &format!("--state {}", state))]
         }
     }
 
     /// The raw-table part of an ACCEPT/NAT rule with a HELPER, or of an action
     /// that sets a helper.
     // Perl: Raw.pm::handle_helper_rule
-    #[allow(clippy::too_many_arguments)]
-    fn handle_helper_rule(&mut self, helper: &str, source: &str, dest: &str, proto: &str, ports: &str, sports: &str, sourceref: Option<&ZoneRef>, action_target: &str, actionchain: &str, user: &str, rule: &str) -> Result<()> {
-        if helper != "-" {
-            if !action_target.is_empty() {
+    fn handle_helper_rule(&mut self, h: &HelperRule) -> Result<()> {
+        if let Some(helper) = h.helper {
+            if !h.action_target.is_empty() {
                 return Err(self.err(ErrorKind::InvalidValue, "A HELPER is not allowed with this ACTION"));
             }
-            let cr = if actionchain.is_empty() { None } else { Some(self.ensure_raw_chain(actionchain)?) };
-            self.process_conntrack_rule(cr, sourceref.cloned(), &format!("CT:helper:{}", helper), source, dest, proto, ports, sports, user, "-")?;
+            let cr = if h.actionchain.is_empty() { None } else { Some(self.ensure_raw_chain(h.actionchain)?) };
+            let cols = ConntrackCols { source: h.source, dest: h.dest, proto: h.proto, ports: h.ports, sports: h.sports, user: h.user, switch: None };
+            self.process_conntrack_rule(cr, h.sourceref.cloned(), &format!("CT:helper:{}", helper), &cols)?;
         } else {
-            let rule = self.parse_matches(rule)?;
-            let (chain, restriction) = if !actionchain.is_empty() {
-                (self.ensure_raw_chain(actionchain)?, crate::chains::PREROUTE_RESTRICT)
+            let rule = self.merge_matches(h.rule)?;
+            let (chain, restriction) = if !h.actionchain.is_empty() {
+                (self.ensure_raw_chain(h.actionchain)?, Restriction::PREROUTE)
             } else {
-                let sr = sourceref.ok_or_else(|| self.err(ErrorKind::InvalidValue, "internal error: no source zone"))?;
+                let sr = h.sourceref.ok_or_else(|| self.err(ErrorKind::InvalidValue, "internal error: no source zone"))?;
                 let c = self.ensure_raw_chain(&names::notrack_chain(&sr.name))?;
-                (c, if sr.ztype == FIREWALL || sr.ztype == VSERVER { crate::chains::OUTPUT_RESTRICT } else { crate::chains::PREROUTE_RESTRICT })
+                (c, if sr.ztype.is_firewall_or_vserver() { Restriction::OUTPUT } else { Restriction::PREROUTE })
             };
             self.expand_rule(ExpandArgs {
                 chain,
                 restriction,
                 prerule: Vec::new(),
                 rule,
-                source: source.to_string(),
-                dest: dest.to_string(),
-                origdest: String::new(),
-                target: action_target.to_string(),
+                source: h.source.map(str::to_string),
+                dest: h.dest.map(str::to_string),
+                origdest: None,
+                target: h.action_target.to_string(),
                 loglevel: String::new(),
                 disposition: "CT".into(),
                 exceptionrule: Vec::new(),
@@ -946,27 +1201,25 @@ impl Ctx {
 
     /// The nat-table part of NONAT and ACCEPT+.
     // Perl: Nat.pm::handle_nonat_rule
-    #[allow(clippy::too_many_arguments)]
-    fn handle_nonat_rule(&mut self, action: &str, source: &str, dest: &str, origdest: &str, sourceref: &ZoneRef, inaction: &str, chain: &str, loglevel: &str, log_action: &str, rule: Vec<Match>, wildcard: bool) -> Result<()> {
-        let sourcezone = sourceref.name.clone();
-        if dest.contains(':') {
-            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid DEST ({}) in {} rule", dest, action)));
+    fn handle_nonat_rule(&mut self, n: NonatRule) -> Result<()> {
+        let sourcezone = n.sourceref.name.clone();
+        if let Some(d) = n.dest.filter(|d| d.contains(':')) {
+            return Err(self.err(ErrorKind::InvalidValue, format!("Invalid DEST ({}) in {} rule", d, n.action)));
         }
-        let mut origdest = if origdest.is_empty() || origdest == "-" { String::new() } else { origdest.to_string() };
-        if origdest == "detect" {
-            let ifs = self.zones.zone_interfaces(&sourcezone);
-            origdest = format!("detect:{}", ifs.join(" "));
-        }
+        let origdest = match n.origdest {
+            Some("detect") => Some(format!("detect:{}", self.cx.zones.zone_interfaces(&sourcezone).join(" "))),
+            o => o.map(str::to_string),
+        };
         let mut tgt = "RETURN".to_string();
-        let mut loglevel = loglevel.to_string();
+        let mut loglevel = n.loglevel.to_string();
         let nonat_chain;
-        if !inaction.is_empty() {
-            nonat_chain = self.chains.ensure_chain(Table::Nat, chain)?;
-        } else if sourceref.ztype == FIREWALL {
+        if !n.inaction.is_empty() {
+            nonat_chain = self.chains.ensure_chain(Table::Nat, n.chain)?;
+        } else if n.sourceref.ztype == ZoneType::Firewall {
             nonat_chain = self.chains.id(Table::Nat, "OUTPUT")?;
         } else {
             nonat_chain = self.chains.ensure_chain(Table::Nat, &names::dnat_chain(&sourcezone))?;
-            let interfaces = self.zones.zone_interfaces(&sourcezone);
+            let interfaces = self.cx.zones.zone_interfaces(&sourcezone);
             let mut chn: Option<ChainId> = None;
             for i in &interfaces {
                 let ichain = names::input_chain(&self.ibase(i));
@@ -985,18 +1238,18 @@ impl Ctx {
                 }
             }
             if let Some(c) = chn {
-                if !self.unreachable_warning(wildcard, c) {
+                if !self.unreachable_warning(n.wildcard, c) {
                     self.expand_rule(ExpandArgs {
                         chain: c,
-                        restriction: crate::chains::PREROUTE_RESTRICT,
+                        restriction: Restriction::PREROUTE,
                         prerule: Vec::new(),
                         rule: Vec::new(),
-                        source: String::new(),
-                        dest: String::new(),
-                        origdest: String::new(),
+                        source: None,
+                        dest: None,
+                        origdest: None,
                         target: "ACCEPT".into(),
                         loglevel: loglevel.clone(),
-                        disposition: log_action.to_string(),
+                        disposition: n.log_action.to_string(),
                         exceptionrule: Vec::new(),
                         usergenerated: false,
                         logname: names::dnat_chain(&sourcezone),
@@ -1010,18 +1263,18 @@ impl Ctx {
                 tgt = "ACCEPT".into();
             }
         }
-        if !self.unreachable_warning(wildcard, nonat_chain) {
+        if !self.unreachable_warning(n.wildcard, nonat_chain) {
             self.expand_rule(ExpandArgs {
                 chain: nonat_chain,
-                restriction: crate::chains::PREROUTE_RESTRICT,
+                restriction: Restriction::PREROUTE,
                 prerule: Vec::new(),
-                rule,
-                source: source.to_string(),
-                dest: dest.to_string(),
+                rule: n.rule,
+                source: n.source.map(str::to_string),
+                dest: n.dest.map(str::to_string),
                 origdest,
                 target: tgt,
                 loglevel,
-                disposition: log_action.to_string(),
+                disposition: n.log_action.to_string(),
                 exceptionrule: Vec::new(),
                 usergenerated: false,
                 logname: String::new(),
@@ -1033,13 +1286,10 @@ impl Ctx {
     }
 }
 
-/// `%section_rmap`.
-pub fn section_rmap(s: u32) -> &'static str {
-    match s {
-        BLACKLIST_SECTION => "BLACKLIST",
-        POLICYACTION_SECTION => "POLICYACTION",
-        _ => section_name(s),
-    }
+/// `$section_rmap{$section}`: the name of the current section, empty before
+/// the first section (where Perl's lookup is undefined).
+pub fn section_rmap(s: Option<Section>) -> &'static str {
+    s.map_or("", Section::name)
 }
 
 #[cfg(test)]
@@ -1048,8 +1298,8 @@ mod tests {
 
     #[test]
     fn match_text_round_trip() {
-        let v = vec![Match::p("6"), Match::new("tcp", "--dport 22")];
-        assert_eq!(matches_text(&v), "-p 6 -m tcp --dport 22 ");
-        assert_eq!(matches_text(&[]), "");
+        let v = vec![Match::p("6"), Match::module("tcp", "--dport 22")];
+        assert_eq!(crate::chains::emit::matches_text(&v), "-p 6 -m tcp --dport 22 ");
+        assert_eq!(crate::chains::emit::matches_text(&[]), "");
     }
 }

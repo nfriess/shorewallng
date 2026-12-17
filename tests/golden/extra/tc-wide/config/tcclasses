@@ -1,0 +1,3 @@
+#INTERFACE:CLASS	MARK	RATE		CEIL		PRIORITY	OPTIONS
+eth0			1	1mbit		full		1		default
+eth0			2	1mbit		full		2

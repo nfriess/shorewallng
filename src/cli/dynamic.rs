@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The dynamic commands (plan 5.3, phase 13): drop, logdrop, reject,
+//! The dynamic commands: drop, logdrop, reject,
 //! logreject, blacklist[!] and allow (DYNAMIC_BLACKLIST in its chain form,
 //! the `dynamic` chain, and its ipset form, an ipset with a timeout),
 //! open/close (ACCEPT rules at the top of the `dynamic` chain), add/delete
@@ -14,18 +14,21 @@
 //! setup_dbl for blacklist, allow, drop, logdrop and reject).
 //!
 //! Every tool runs through [`System`] (via [`Rep`]), so the unit tests use
-//! [`crate::system::FakeSystem`]. Exit statuses are the shell CLI's,
-//! including its quirks: drop, logdrop, reject, logreject, allow and
-//! blacklist exit 0 even when a rule or set member could not be changed
-//! (the shell's last command is mutex_off); open/close exit 2 when iptables
-//! fails; iptrace/noiptrace exit with the status of the last iptables run.
+//! [`crate::system::FakeSystem`]. Exit statuses follow the CLI's table
+//! ([`super::status`]): drop, logdrop, reject, logreject and blacklist exit
+//! 1 when a rule or set member could not be added (the shell CLI exited 0,
+//! its last command being mutex_off); allow exits 0 when an address was not
+//! blacklisted (a warning); iptrace/noiptrace exit with the status of the
+//! first iptables run that failed. The command line is checked
+//! ([`check_arguments`]) before the root check.
 
 use super::env::{get_config, CliEnv};
 use super::lifecycle::{mutex_on, product_is_started, timestamp};
 use super::report::Rep;
-use super::{only_root, CliError, Globals, Output};
+use super::{only_root, status, CliError, Globals, Output};
+use crate::config::values::{is_executable, DynamicBlacklist};
 use crate::family::Family;
-use crate::system::System;
+use crate::system::{System, XtablesWait};
 use std::cell::RefCell;
 
 /// The commands of this module.
@@ -44,56 +47,27 @@ pub struct Dbl {
     pub disconnect: Option<&'static str>,
 }
 
-/// Parse DYNAMIC_BLACKLIST as lib.cli setup_dbl does. `have_conntrack`
-/// says whether conntrack is in PATH (needed by `disconnect`).
+/// DYNAMIC_BLACKLIST for the dynamic commands (lib.cli setup_dbl), from
+/// the setting as the compiler parses it ([`CliConf::dynamic_blacklist`]).
+/// An invalid setting is an error here. `have_conntrack` says whether
+/// conntrack is in PATH (needed by `disconnect`).
+///
+/// [`CliConf::dynamic_blacklist`]: super::env::CliConf::dynamic_blacklist
 // Perl/shell: lib.cli setup_dbl
-pub fn parse_dbl(value: &str, family: Family, have_conntrack: bool) -> Result<Dbl, CliError> {
-    let invalid = || CliError::fatal(format!("Invalid value ({}) for DYNAMIC_BLACKLIST", value));
-    let mut d = Dbl::default();
-    let mut v = value.to_string();
-    if v.contains(':') && v.ends_with(',') {
-        return Err(invalid());
-    }
-    if v.starts_with("ipset") {
-        if v.contains(",disconnect") {
-            if !have_conntrack {
-                return Err(CliError::fatal("The 'disconnect' option requires that the conntrack utility be installed"));
-            }
-            d.disconnect = Some("src");
-            v = v.replacen(",disconnect", "", 1);
-        }
-        if v.contains(",src-dst") {
-            v = v.replacen(",src-dst", "", 1);
-            if d.disconnect.is_some() {
-                d.disconnect = Some("src-dst");
-            }
-        }
-        if v.contains(",log") {
-            v = v.replacen(",log", "", 1);
-            d.log = true;
-        }
-        if v.contains(",noupdate") {
-            v = v.replacen(",noupdate", "", 1);
-        }
-        if v.contains(",timeout") {
-            if let Some(t) = v.split(',').find_map(|f| f.strip_prefix("timeout=")) {
-                d.timeout = t.split(':').next().unwrap_or("").to_string();
-            }
-            let re = regex_lite::Regex::new(r",timeout=[0-9]+").unwrap();
-            v = re.replace(&v, "").into_owned();
-        }
-    }
-    let name_after = |prefix: &str| -> Option<String> {
-        let rest = v.strip_prefix(prefix)?;
-        rest.starts_with(|c: char| c.is_ascii_alphabetic()).then(|| rest.split(':').next().unwrap_or("").to_string())
+pub fn parse_dbl(setting: &Result<DynamicBlacklist, String>, have_conntrack: bool) -> Result<Dbl, CliError> {
+    let setting = setting.as_ref().map_err(|v| CliError::fatal(format!("Invalid value ({}) for DYNAMIC_BLACKLIST", v)))?;
+    let DynamicBlacklist::Ipset(d) = setting else {
+        return Ok(Dbl::default());
     };
-    d.ipset = match v.as_str() {
-        "" | "No" | "no" | "Yes" | "yes" => None,
-        "ipset" | "ipset-only" => Some(format!("SW_DBL{}", family.number())),
-        x if x.starts_with("ipset::") || x.starts_with("ipset-only::") => Some(format!("SW_DBL{}", family.number())),
-        _ => Some(name_after("ipset:").or_else(|| name_after("ipset-only:")).ok_or_else(invalid)?),
-    };
-    Ok(d)
+    if d.disconnect && !have_conntrack {
+        return Err(CliError::fatal("The 'disconnect' option requires that the conntrack utility be installed"));
+    }
+    Ok(Dbl {
+        ipset: Some(d.set.clone()),
+        timeout: d.timeout.clone().unwrap_or_default(),
+        log: d.log,
+        disconnect: d.disconnect.then_some(if d.src_dst { "src-dst" } else { "src" }),
+    })
 }
 
 /// lib.cli separate_list: a comma-separated list as words (square
@@ -208,17 +182,12 @@ impl<'a> Dyn<'a> {
         self.sys().run(prog, args).map(|o| o.status == 0).unwrap_or(false)
     }
 
-    /// lib.common chain_exists (filter table), retried while the xtables
-    /// lock is busy (status 4) as qt1 does.
+    /// lib.common chain_exists (filter table), retried while another
+    /// process holds the xtables lock (the policy of [`XtablesWait`], as for
+    /// the capability probe).
     fn chain_exists(&self, chain: &str) -> bool {
-        for _ in 0..100 {
-            match self.sys().run(&self.rep.cc.iptables, &["-t", "filter", "-L", chain, "-n"]) {
-                Ok(o) if o.status == 4 => std::thread::sleep(std::time::Duration::from_millis(100)),
-                Ok(o) => return o.status == 0,
-                Err(_) => return false,
-            }
-        }
-        false
+        let r = XtablesWait::DEFAULT.run(self.sys(), &self.rep.cc.iptables, &["-t", "filter", "-L", chain, "-n"], false);
+        matches!(r, Ok(o) if o.status == 0)
     }
 
     fn started(&self) -> bool {
@@ -235,7 +204,7 @@ impl<'a> Dyn<'a> {
     fn ipset(&self) -> Result<String, CliError> {
         let v = if self.rep.cc.ipset.is_empty() { "ipset" } else { self.rep.cc.ipset.as_str() };
         if v.contains('/') {
-            if !is_executable(v) {
+            if !is_executable(std::path::Path::new(v)) {
                 return Err(CliError::fatal(format!("IPSET={} does not exist or is not executable", v)));
             }
             return Ok(v.to_string());
@@ -261,22 +230,18 @@ impl<'a> Dyn<'a> {
     }
 }
 
-fn is_executable(p: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
-}
-
 /// Run a dynamic command; `args` excludes the command word. Returns the
 /// exit status.
 // Perl/shell: lib.cli shorewall_cli (drop ... noiptrace)
 pub fn run(family: Family, g: &Globals, command: &str, args: &[String], sys: &dyn System, out: &mut Output) -> Result<u8, CliError> {
+    check_arguments(command, args, family)?;
     only_root(sys, command)?;
     let env = CliEnv::new(family, g)?;
     let cc = get_config(&env, g, sys, false)?;
     let rep = Rep::new(&env, &cc, g, sys);
     // lib.cli-std std_get_config: setup_dbl for these commands only
     let dbl = if matches!(command, "blacklist" | "blacklist!" | "allow" | "drop" | "logdrop" | "reject") {
-        parse_dbl(cc.conf.get("DYNAMIC_BLACKLIST").unwrap_or(""), family, rep.which("conntrack").is_some())?
+        parse_dbl(&cc.dynamic_blacklist, rep.which("conntrack").is_some())?
     } else {
         Dbl::default()
     };
@@ -284,22 +249,38 @@ pub fn run(family: Family, g: &Globals, command: &str, args: &[String], sys: &dy
     dispatch(&d, command, args, out)
 }
 
+/// The checks that need nothing but the command line: missing and extra
+/// arguments, a malformed temporary open number, more than one ICMP type.
+/// [`run`] makes them before the root check.
+// Perl/shell: lib.cli shorewall_cli, blacklist_command, open_close_command
+pub fn check_arguments(command: &str, args: &[String], family: Family) -> Result<(), CliError> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match command {
+        "drop" | "logdrop" | "reject" | "logreject" | "allow" if args.is_empty() => Err(CliError::usage("Missing argument")),
+        "blacklist" | "blacklist!" if args.is_empty() => Err(CliError::usage("Missing address")),
+        "open" | "close" => {
+            if args.len() > 4 {
+                return Err(CliError::usage("Too many parameters"));
+            }
+            if args.len() < if command == "open" { 2 } else { 1 } {
+                return Err(CliError::usage("Too few parameters"));
+            }
+            match args.as_slice() {
+                [n] if !is_open_number(n) => Err(CliError::usage(format!("{} is not a valid temporary open number", n))),
+                [_] => Ok(()),
+                _ => open_rule(&args, family).map(|_| ()),
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 fn dispatch(d: &Dyn, command: &str, args: &[String], out: &mut Output) -> Result<u8, CliError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match command {
-        "drop" | "logdrop" | "reject" | "logreject" => {
-            if args.is_empty() {
-                return Err(CliError::fatal("Missing argument"));
-            }
-            block_command(d, command, &args, out)
-        }
+        "drop" | "logdrop" | "reject" | "logreject" => block_command(d, command, &args, out),
         "blacklist" | "blacklist!" => blacklist(d, command == "blacklist!", &args, out),
-        "allow" => {
-            if args.is_empty() {
-                return Err(CliError::fatal("Missing argument"));
-            }
-            allow(d, &args, out)
-        }
+        "allow" => allow(d, &args, out),
         "open" | "close" => open_close(d, command, &args, out),
         "add" => add_delete(d, true, &args, out),
         "delete" => add_delete(d, false, &args, out),
@@ -322,7 +303,7 @@ fn block_command(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Res
     };
     if matches!(command, "drop" | "logdrop") && !d.chain_exists("dynamic") {
         out.line(&format!("Dynamic blacklisting is not supported in the current {} configuration", d.product()));
-        return Ok(2);
+        return Ok(status::FAILURE);
     }
     let _m = d.lock()?;
     block(d, chain, finished, args, out)
@@ -334,7 +315,7 @@ fn block_command(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Res
 fn block(d: &Dyn, chain: &str, finished: &str, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     if !d.chain_exists("dynamic") {
         d.err(&format!("Dynamic blacklisting is not enabled in the current {} configuration", d.product()));
-        return Ok(2);
+        return Ok(status::FAILURE);
     }
     let (mut which, mut range) = ("-s", "--src-range");
     for &a in args {
@@ -360,7 +341,7 @@ fn block(d: &Dyn, chain: &str, finished: &str, args: &[&str], out: &mut Output) 
         v.extend(&spec);
         v.extend(["-j", chain]);
         if d.tool(out, &v, false) != 0 {
-            break;
+            return Ok(status::FAILURE);
         }
         out.line(&format!("{} {}", a, finished));
     }
@@ -372,7 +353,8 @@ fn block(d: &Dyn, chain: &str, finished: &str, args: &[&str], out: &mut Output) 
 // Perl/shell: lib.cli blacklist_command
 fn blacklist(d: &Dyn, permanent: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let _m = d.lock()?;
-    let Some(first) = args.first() else { return Err(CliError::fatal("Missing address")) };
+    // check_arguments: there is one
+    let first = args[0];
     let Some(set) = &d.dbl.ipset else {
         return Err(CliError::fatal(format!("The blacklist command is not supported in the current {} configuration", d.product())));
     };
@@ -390,7 +372,7 @@ fn blacklist(d: &Dyn, permanent: bool, args: &[&str], out: &mut Output) -> Resul
     v.push("-exist");
     if d.prog(out, &ipset, &v, false) != 0 {
         d.error_message(&format!("ERROR: Address {} not blacklisted", first));
-        return Ok(0);
+        return Ok(status::FAILURE);
     }
     d.progress2(out, &format!("{} Blacklisted", first));
     if d.dbl.log {
@@ -445,7 +427,7 @@ fn allow(d: &Dyn, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     if !dynexists && ipset.is_none() {
         if !d.started() {
             d.error_message(&format!("ERROR: {} is not started", d.product()));
-            return Ok(2);
+            return Ok(status::FAILURE);
         }
         return Err(CliError::fatal(format!("Dynamic blacklisting is not enabled in the current {} configuration", d.product())));
     }
@@ -529,7 +511,7 @@ pub fn open_rule(args: &[&str], family: Family) -> Result<(Vec<String>, String),
     if let Some(&port) = args.get(3) {
         if let Some(t) = icmptype {
             if port.contains(',') {
-                return Err(CliError::fatal("Only a single ICMP type may be specified"));
+                return Err(CliError::usage("Only a single ICMP type may be specified"));
             }
             desc.push_str(&if starts_with_digit(port) { format!(" type {}", port) } else { format!(" {}", port) });
             cmd.extend([t.into(), port.into()]);
@@ -556,12 +538,7 @@ pub fn open_rule(args: &[&str], family: Family) -> Result<(Vec<String>, String),
 /// or `close <number>`.
 // Perl/shell: lib.cli open_close_command
 fn open_close(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
-    if args.len() > 4 {
-        return Err(CliError::fatal("Too many parameters"));
-    }
-    if args.len() < if command == "open" { 2 } else { 1 } {
-        return Err(CliError::fatal("Too few parameters"));
-    }
+    // check_arguments has checked the number of arguments
     // open_close_setup: the lock, then the checks
     let setup = || -> Result<Option<super::lock::Mutex>, CliError> {
         let m = d.lock()?;
@@ -575,9 +552,6 @@ fn open_close(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Result
     };
     if args.len() == 1 {
         let n = args[0];
-        if !is_open_number(n) {
-            return Err(CliError::fatal(format!("{} is not a valid temporary open number", n)));
-        }
         let _m = setup()?;
         // `$g_tool -L dynamic --line-numbers | grep -q "^$1 .* ACCEPT "`
         // (with -n: no name lookups; the columns are the same)
@@ -591,7 +565,7 @@ fn open_close(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Result
             out.line(&format!("Temporary open #{} closed", n));
             return Ok(0);
         }
-        return Ok(2);
+        return Ok(status::FAILURE);
     }
     let (rule, desc) = open_rule(args, d.rep.family())?;
     let _m = setup()?;
@@ -603,7 +577,7 @@ fn open_close(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Result
             out.line(&format!("Firewall dynamically opened for connections {}", desc));
             return Ok(0);
         }
-        return Ok(2);
+        return Ok(status::FAILURE);
     }
     let mut v = vec!["-D"];
     v.extend(&rule);
@@ -732,9 +706,12 @@ fn iptrace(d: &Dyn, on: bool, args: &[&str], out: &mut Output) -> Result<u8, Cli
         let mut v = vec!["-t", "raw", op, chain];
         v.extend(args);
         v.extend(["-j", "TRACE"]);
-        status = d.tool(out, &v, false);
+        let st = d.tool(out, &v, false);
+        if status == 0 {
+            status = st;
+        }
     }
-    Ok(status.clamp(0, 255) as u8)
+    Ok(super::own_status(status))
 }
 
 #[cfg(test)]

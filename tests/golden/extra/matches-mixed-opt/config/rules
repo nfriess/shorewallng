@@ -1,0 +1,48 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER
+?SECTION ALL
+ACCEPT		net		$FW		tcp	2001	-	-	-	-	-	-	-	-	-	- ;; -m conntrack --ctstate NEW
+ACCEPT		net		$FW		tcp	2002	-	-	5/sec:10	-	0x1	3	timestart=08:00&timestop=17:30&weekdays=Mon,Tue	-	sw1 ;; -m mark --mark 0x2 -m set --match-set s1 src
+?SECTION ESTABLISHED
+ACCEPT		net		$FW		tcp	2003 ;; -m conntrack --ctstate RELATED
+ACCEPT		loc		$FW		udp	2004	-	-	-	-	0x4/0xff ;; -m mark --mark 0x8/0xff
+ACCEPT		loc		$FW		tcp	2005 ;; -m conntrack --ctorigdst 10.9.9.9 -m recent --name r1 --rcheck
+?SECTION RELATED
+ACCEPT		loc		$FW		tcp	2006	-	-	-	-	-	-	-	-	-	ftp
+ACCEPT		loc		$FW		tcp	2007	-	-	-	-	-	-	-	-	-	ftp ;; -m helper --helper ftp
+?SECTION NEW
+ACCEPT		net:+s1[src]	loc:192.168.1.5	tcp	80,443	1024:65535	-	s:web:10/sec:20,d:5/min	-	0x10/0xff	d:5:24	timestart=08:00&weekdays=Mon&utc	-	!sw2=1 ;; -m set ! --match-set s3 src -m nfacct --nfacct-name cnt
+ACCEPT		net:+s2(cnt2)	loc		udp	53	-	-	-	-	0x20:C	!7	datestart=2020-01-01&datestop=2030-12-31T23:59	-	sw3
+ACCEPT		loc:192.168.1.0/24!192.168.1.128/25	net:!1.2.3.0/24	tcp	22	-	-	-	-	-	-	-	-	-	- ;; -p 6 -m mark --mark 0x40
+ACCEPT		loc:192.168.1.10-192.168.1.20	net:2.3.4.5-2.3.4.9	tcp	!25,587	!1024
+ACCEPT		$FW		net		tcp	25	-	-	-	0	0x1	-	-	-	-	- ;; -m owner --gid-owner 0
+ACCEPT		$FW		net		udp	123	-	-	-	!0:0
+ACCEPT		loc:~00-11-22-33-44-55	$FW	tcp	3128 ;; -m mac --mac-source 00:11:22:33:44:66
+ACCEPT		br		net		tcp	443 ;; -m physdev --physdev-is-in
+ACCEPT		net		loc:192.168.1.7	tcp	8080	-	1.2.3.4 ;; -m conntrack --ctorigdst 1.2.3.5 --ctstate NEW
+ACCEPT		net		$FW		tcp	2222 ;; --syn
+ACCEPT		net		$FW		tcp	2223 ;; ! --syn -m tcp --tcp-flags SYN,ACK SYN
+ACCEPT		net		$FW		icmp	8 ;; -m limit --limit 1/sec -m limit --limit 2/sec
+ACCEPT		net		$FW		tcp	2224 ;;+ -m mark --mark 0x3 -m conntrack --ctstate NEW
+ACCEPT		net		$FW		tcp	2225 ;;+ -p 6 -m set --match-set s4 src -m recent --name r2 --set
+ACCEPT		net		$FW		- 	-	-	-	-	-	-	-	-	-	-	- ;; -p 17 --dport 69 -m multiport --sports 1:1023
+ACCEPT		net		$FW		ipp2p
+ACCEPT		net		$FW		tcp	2226	-	-	-	-	0x5	-	-	-	-	- ;; -m mark --mark 0x5/0xff -m mark --mark 0x6
+ACCEPT		net		$FW		tcp	2227	-	-	-	-	-	-	-	-	-	- ;; -m set --match-set s5 src -m set --match-set s5 src
+ACCEPT		net		$FW		tcp	2228	-	-	-	-	-	-	-	-	-	- ;; -m geoip --src-cc US -m set --match-set s6 dst
+DNAT		net		loc:192.168.1.30:8080	tcp	8081	-	1.2.3.4	5/min	-	0x7	2	-	-	sw4 ;; -m mark --mark 0x9
+DNAT-		net		loc:192.168.1.31	tcp	8082	-	- ;; -m conntrack --ctstate NEW
+REDIRECT	loc		3128		tcp	80	-	!192.168.1.1 ;; -m set --match-set s7 dst
+NONAT		loc		net:1.2.3.0/24	tcp	99
+ACCEPT		net		loc		tcp	21	-	-	-	-	-	-	-	-	-	ftp ;; -m mark --mark 0x11
+MMix(ACCEPT)	net		$FW		tcp	3001	-	-	-	-	0x12 ;; -m conntrack --ctstate NEW
+MMix(CONTINUE)	loc:192.168.1.0/24	net	udp	3002
+AMix		net		$FW		tcp	3003	-	-	-	-	0x13 ;; -m recent --name r3 --rcheck
+AMix:info	loc		net
+IMix(ACCEPT)	net		$FW		tcp	3004 ;; -m mark --mark 0x14
+IMix(ACCEPT)	net		loc		udp	3005	-	-	1/sec
+INLINE		net		$FW		tcp	3006 ;; -m mark --mark 0x15 -j ACCEPT
+IPTABLES(ACCEPT -m mark --mark 0x16)	net	$FW	tcp	3007 ;; -m conntrack --ctstate NEW
+Limit(LIMIT,5,60)	net	$FW	tcp	3008
+SetEvent(EV1,ACCEPT,src)	net	$FW	tcp	3009 ;; -m mark --mark 0x17
+IfEvent(EV1,ACCEPT,10,2,src,check)	net	$FW	tcp	3010 ;; -m mark --mark 0x18
+ResetEvent(EV1,ACCEPT,src)	net	$FW	tcp	3011

@@ -1,0 +1,7 @@
+# Golden-only case: omitted (`-`) and empty (`column=""`) columns in the rules
+# file and in the bodies of macros, actions and inline actions: SOURCE and DEST
+# merges (SOURCE, DEST, SOURCE:-, DEST:-), the other columns merged with the
+# invocation's, PROTO and USER lists with `-` elements, DEFAULT and DEFAULTS
+# with `-`, NAT, REDIRECT and HELPER rules in action bodies, and ORIGDEST.
+family = 4
+capabilities = "full"

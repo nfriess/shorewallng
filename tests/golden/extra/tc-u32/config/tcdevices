@@ -1,0 +1,4 @@
+#INTERFACE	IN-BANDWIDTH	OUT-BANDWIDTH	OPTIONS				REDIRECTED INTERFACES
+eth2		-		10mbit		flow=dst
+eth3		-		100mbit		linklayer=ethernet,overhead=10,mpu=64
+ifb0		-		5mbit		connmark			eth2

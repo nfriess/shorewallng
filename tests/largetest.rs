@@ -8,16 +8,27 @@
 //!
 //! The configuration is written for Shorewall (`shorewall.conf`,
 //! `CONFIG_PATH=...${SHAREDIR}/shorewall`). The test copies it into a scratch
-//! directory under the cargo target directory and applies the documented
-//! migration (README "Migrating from Shorewall"): rename `shorewall.conf` to
-//! `shorewallng.conf` and point `CONFIG_PATH` at the `shorewallng` directories.
-//! The fixture `ipv4.capabilities` is added, as it was for the Perl run.
+//! directory under the cargo target directory, which it deletes afterwards,
+//! and applies the documented migration (docs/MIGRATION.md):
+//! the settings of removed options are dropped
+//! ([`cases::drop_removed_options`]), `shorewall.conf` is renamed to
+//! `shorewallng.conf` and `CONFIG_PATH` points at the `shorewallng`
+//! directories. The fixture `ipv4.capabilities` is added, as it was for the
+//! Perl run.
+//!
+//! `SW_DUMP_LARGETEST=DIR` writes the output of each run (`preview`,
+//! `script`, `warnings.preview`, `warnings.script`; the run with helpers in
+//! `DIR/helpers`), so that two versions of the compiler can be compared with
+//! `diff -r`.
 
 #[path = "support/canon.rs"]
 mod canon;
+#[path = "support/cases.rs"]
+mod cases;
 #[path = "support/script_cmp.rs"]
 mod script_cmp;
 
+use cases::{root, share_parent, ConfigCopy};
 use shorewallng::context::Ctx;
 use shorewallng::diag::Diag;
 use shorewallng::family::Family;
@@ -25,41 +36,13 @@ use shorewallng::options::{Command, Options};
 use shorewallng::system::RealSystem;
 use std::path::{Path, PathBuf};
 
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// A directory whose `shorewallng` entry is the repository's `share/` tree.
-fn share_parent() -> PathBuf {
-    let parent = root().join("target/test-share");
-    let _ = std::fs::create_dir_all(&parent);
-    let link = parent.join("shorewallng");
-    if !link.exists() {
-        let _ = std::os::unix::fs::symlink(root().join("share"), &link);
-    }
-    parent
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let p = e.path();
-        if p.is_dir() {
-            copy_dir(&p, &to.join(e.file_name()));
-        } else {
-            std::fs::copy(&p, to.join(e.file_name())).unwrap();
-        }
-    }
-}
-
-/// Copy the configuration and migrate it to the shorewallng names. With
-/// `helpers`, every `*_HELPER` capability (and `HELPER_MATCH`) is set, as in
-/// the `largetest/perl-helpers` reference.
-fn migrated_config(src: &Path, helpers: bool) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(if helpers { "largetest-config-helpers" } else { "largetest-config" });
-    let _ = std::fs::remove_dir_all(&dir);
-    copy_dir(src, &dir);
+/// Copy the configuration (without the removed options) and migrate it to
+/// the shorewallng names. With `helpers`, every `*_HELPER` capability (and
+/// `HELPER_MATCH`) is set, as in the `largetest/perl-helpers` reference. The
+/// copy is deleted when the result is dropped.
+fn migrated_config(src: &Path, helpers: bool) -> ConfigCopy {
+    let copy = ConfigCopy::at(src, &PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(if helpers { "largetest-config-helpers" } else { "largetest-config" }));
+    let dir = copy.path();
     let conf = dir.join("shorewall.conf");
     if conf.exists() {
         let text = std::fs::read_to_string(&conf).unwrap();
@@ -86,7 +69,7 @@ fn migrated_config(src: &Path, helpers: bool) -> PathBuf {
         })
         .collect();
     std::fs::write(dir.join("capabilities"), caps).unwrap();
-    dir
+    copy
 }
 
 fn options(cfg: &Path, command: Command) -> Options {
@@ -116,11 +99,12 @@ fn run(reference: &str, helpers: bool) {
         eprintln!("largetest: {} or its Perl reference {} is absent; skipped", src.display(), perl_dir.display());
         return;
     }
-    let cfg = migrated_config(&src, helpers);
+    let copy = migrated_config(&src, helpers);
+    let cfg = copy.path();
 
-    let mut opts = options(&cfg, Command::Check);
+    let mut opts = options(cfg, Command::Check);
     opts.preview = true;
-    let mut ctx = Ctx::new(opts, Box::new(RealSystem), Diag::buffered(1));
+    let mut ctx = Ctx::new(opts, Box::new(RealSystem::with_environment(cases::test_environment(&[]))), Diag::buffered(1));
     let preview = shorewallng::compiler::compile_to_preview(&mut ctx).unwrap_or_else(|e| panic!("preview: {}", e));
     let dump = std::env::var("SW_DUMP_LARGETEST").ok().map(|d| if helpers { format!("{}/helpers", d) } else { d });
     if let Some(d) = &dump {
@@ -128,6 +112,7 @@ fn run(reference: &str, helpers: bool) {
     }
     if let Some(d) = &dump {
         std::fs::write(Path::new(d).join("preview"), &preview).unwrap();
+        std::fs::write(Path::new(d).join("warnings.preview"), ctx.diag.captured()).unwrap();
     }
     let mut failures = Vec::new();
     let perl_preview = std::fs::read_to_string(perl_dir.join("preview")).unwrap();
@@ -137,13 +122,14 @@ fn run(reference: &str, helpers: bool) {
         failures.push(format!("preview differs from Perl\n{}", d));
     }
 
-    let mut ctx = Ctx::new(options(&cfg, Command::Compile), Box::new(RealSystem), Diag::buffered(1));
+    let mut ctx = Ctx::new(options(cfg, Command::Compile), Box::new(RealSystem::with_environment(cases::test_environment(&[]))), Diag::buffered(1));
     let script = match shorewallng::compiler::compile_to_script(&mut ctx) {
         Ok(s) => s,
         Err(e) => panic!("{}\nscript: {}", failures.join("\n"), e),
     };
     if let Some(d) = &dump {
         std::fs::write(Path::new(d).join("script"), &script).unwrap();
+        std::fs::write(Path::new(d).join("warnings.script"), ctx.diag.captured()).unwrap();
     }
 
     let perl_script = std::fs::read_to_string(perl_dir.join("script")).unwrap();

@@ -120,7 +120,15 @@
         <replaceable>protocol-name-or-number</replaceable>[,...]</term>
 
         <listitem>
-          <para>Protocol.</para>
+          <para>Protocol, written as in <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>:
+          <emphasis role="bold">tcp:syn</emphasis> and <emphasis
+          role="bold">tcp:!syn</emphasis> match only packets with and without
+          the SYN flag, a leading <emphasis role="bold">!</emphasis> inverts
+          the protocol (no ports may be given then), and <emphasis
+          role="bold">ipp2p</emphasis>[<emphasis
+          role="bold">:</emphasis>{<emphasis role="bold">tcp</emphasis>|<emphasis
+          role="bold">udp</emphasis>|<emphasis role="bold">all</emphasis>}]
+          takes ipp2p options in the DPORT column.</para>
 
           <para>Beginning with Shorewall 4.5.12, this column can accept a
           comma-separated list of protocols.</para>
@@ -128,30 +136,57 @@
       </varlistentry>
 
       <varlistentry>
-        <term><emphasis role="bold">DPORT</emphasis> ‒
-        <replaceable>service-name/port-number-list</replaceable></term>
+        <term><emphasis role="bold">DPORT</emphasis> - {<emphasis
+        role="bold">-</emphasis>|<emphasis>port-name-number-or-range</emphasis>[<emphasis
+        role="bold">,</emphasis><emphasis>port-name-number-or-range</emphasis>]...|+<replaceable>ipset</replaceable>}</term>
 
         <listitem>
-          <para>Optional. A comma-separated list of port numbers and/or
-          service names from <filename>/etc/services</filename>. May also
-          include port ranges of the form
+          <para>Optional. The port syntax is the same as in the DPORT column
+          of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>. A
+          comma-separated list of service names from
+          <filename>/etc/services</filename>, port numbers (decimal, or
+          hexadecimal with a leading <emphasis role="bold">0x</emphasis>) and
+          port ranges. A leading <emphasis role="bold">!</emphasis> inverts the
+          match.</para>
+
+          <para>A port range is written
           <replaceable>low-port</replaceable>:<replaceable>high-port</replaceable>
-          if your kernel and iptables include port range support.</para>
+          or, with numbers only,
+          <replaceable>low-port</replaceable>-<replaceable>high-port</replaceable>.
+          An omitted <replaceable>low-port</replaceable> means 0 and an
+          omitted <replaceable>high-port</replaceable> means 65535.
+          <replaceable>low-port</replaceable> must be less than
+          <replaceable>high-port</replaceable>: a range such as 22:22 is an
+          error (write 22).</para>
+
+          <para>A list needs multi-port match support in your kernel and
+          iptables and may hold up to 15 ports (a range counts as two); a
+          range in a list also needs extended multi-port match support, and a
+          list with a protocol other than tcp or udp needs enhanced
+          multi-port match support.</para>
+
+          <para>If the protocol is <emphasis role="bold">icmp</emphasis> (or
+          <emphasis role="bold">ipv6-icmp</emphasis>), this column holds one
+          ICMP type: a number, a number and code separated by a slash (e.g.
+          3/4), or a type name. A list of ICMP types is not allowed in this
+          file.</para>
+
+          <para>An <replaceable>ipset</replaceable> name can also be given;
+          this is intended to be used with <firstterm>bitmap:port</firstterm>
+          ipsets.</para>
 
           <para>This column was formerly labelled DEST PORT(S).</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term><emphasis role="bold">SPORT</emphasis> ‒
-        <replaceable>service-name/port-number-list</replaceable></term>
+        <term><emphasis role="bold">SPORT</emphasis> - {<emphasis
+        role="bold">-</emphasis>|<emphasis>port-name-number-or-range</emphasis>[<emphasis
+        role="bold">,</emphasis><emphasis>port-name-number-or-range</emphasis>]...|+<replaceable>ipset</replaceable>|<emphasis
+        role="bold">=</emphasis>}</term>
 
         <listitem>
-          <para>Optional. A comma-separated list of port numbers and/or
-          service names from <filename>/etc/services</filename>. May also
-          include port ranges of the form
-          <replaceable>low-port</replaceable>:<replaceable>high-port</replaceable>
-          if your kernel and iptables include port range support.</para>
+          <para>Optional. Source ports, written as in the DPORT column.</para>
 
           <para>Beginning with Shorewall 4.5.15, you may place '=' in this
           column, provided that the DPORT column is non-empty. This causes the

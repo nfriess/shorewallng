@@ -1,0 +1,5 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT
+ACCEPT	loc	$FW	tcp	22
+ACCEPT	net:[64:ff9b::192.0.2.1]			$FW	tcp	22
+ACCEPT	net:[::ffff:192.0.2.1]-[::ffff:192.0.3.0]	$FW	tcp	23
+ACCEPT	net:[1::1.2.3.4],[::2:3:4:5:6:7:8]		$FW	tcp	24

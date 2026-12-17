@@ -1,0 +1,5 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	USER	SWITCH
+?FORMAT 2
+NOTRACK		net:1.2.3.4	-	udp	53	-	-	sw10 ;; -m mark --mark 0x1
+CT:helper:ftp	loc	-	tcp	21	-	-	- ;; -m set --match-set s12 src
+NOTRACK		$FW	-	udp	123	-	0 ;; -m conntrack --ctstate NEW

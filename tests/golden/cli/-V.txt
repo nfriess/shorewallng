@@ -1,0 +1,5 @@
+$ shorewallng -V
+status: 0
+--- stdout
+@VERSION@
+--- stderr

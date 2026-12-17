@@ -1,0 +1,6 @@
+#ZONE	TYPE
+fw	firewall
+lb	loopback
+lb2:lb	loopback
+net	ipv4
+loc	ipv4

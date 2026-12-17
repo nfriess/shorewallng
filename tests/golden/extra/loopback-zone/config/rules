@@ -1,0 +1,9 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT
+ACCEPT	lb	$FW	icmp	8
+ACCEPT	lb	$FW	tcp	22
+DROP	$FW	lb	tcp	23
+ACCEPT	$FW	$FW	tcp	80
+REJECT	lb2	$FW	udp	53
+REDIRECT	lb	2226	tcp	2227
+ACCEPT	loc	$FW	tcp	22
+ACCEPT	all	all	tcp	99

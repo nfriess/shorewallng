@@ -1,0 +1,5 @@
+# Golden-only case: a sectioned accounting file with IPSEC columns (the
+# direction from the section, and from an in/out prefix in FORWARD), an
+# ACCOUNT table used twice and an `any` SOURCE.
+family = 4
+capabilities = "full"

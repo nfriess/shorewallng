@@ -1,0 +1,5 @@
+?FORMAT 2
+net	eth0		tcpflags
+net	eth1		optional
+loc	eth2		routeback
+dmz	eth3

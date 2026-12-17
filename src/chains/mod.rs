@@ -8,7 +8,9 @@
 
 pub mod emit;
 pub mod expand;
+pub mod heredoc;
 pub mod logging;
+pub mod matches;
 pub mod names;
 pub mod optimize;
 
@@ -16,7 +18,41 @@ use crate::diag::{Error, ErrorKind, Result};
 use crate::family::Family;
 use indexmap::{IndexMap, IndexSet};
 
-pub type ChainId = usize;
+pub use matches::{add_match, merge_matches, transform, Header, Match, MatchSeq, OptType, Parsed};
+
+/// A handle on a chain in the chain table. Only [`Chains`] makes one (when
+/// it creates the chain), so every `ChainId` names a chain that exists:
+/// chains are cleared but never removed from the arena.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChainId(u32);
+
+/// The chains, addressed by [`ChainId`].
+#[derive(Debug, Default)]
+struct Arena(Vec<Chain>);
+
+impl Arena {
+    /// Add a chain and return its handle.
+    fn push(&mut self, c: Chain) -> ChainId {
+        // invariant: a configuration cannot make 2^32 chains (each one is a
+        // line of the generated ruleset)
+        let id = ChainId(u32::try_from(self.0.len()).expect("chain table overflow"));
+        self.0.push(c);
+        id
+    }
+}
+
+impl std::ops::Index<ChainId> for Arena {
+    type Output = Chain;
+    fn index(&self, id: ChainId) -> &Chain {
+        &self.0[id.0 as usize]
+    }
+}
+
+impl std::ops::IndexMut<ChainId> for Arena {
+    fn index_mut(&mut self, id: ChainId) -> &mut Chain {
+        &mut self.0[id.0 as usize]
+    }
+}
 
 /// Netfilter tables, in the order Shorewall processes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,8 +64,6 @@ pub enum Table {
 }
 
 impl Table {
-    pub const ALL: [Table; 4] = [Table::Raw, Table::Mangle, Table::Nat, Table::Filter];
-
     pub fn name(self) -> &'static str {
         match self {
             Table::Raw => "raw",
@@ -49,67 +83,57 @@ impl Table {
     }
 }
 
-/// Chain optimization flags.
-pub const DONT_OPTIMIZE: u32 = 1;
-pub const DONT_DELETE: u32 = 2;
-pub const DONT_MOVE: u32 = 4;
-pub const RETURNS: u32 = 8;
-pub const RETURNS_DONT_MOVE: u32 = 12;
+bitflags::bitflags! {
+    /// Chain optimization flags (Perl: Chains.pm `optflags`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct OptFlags: u32 {
+        const DONT_OPTIMIZE = 1;
+        const DONT_DELETE = 2;
+        const DONT_MOVE = 4;
+        const RETURNS = 8;
+        const RETURNS_DONT_MOVE = Self::RETURNS.bits() | Self::DONT_MOVE.bits();
+    }
+}
 
-/// `expand_rule()` restrictions.
-pub const NO_RESTRICT: u32 = 0;
-pub const PREROUTE_RESTRICT: u32 = 1;
-pub const INPUT_RESTRICT: u32 = 4;
-pub const OUTPUT_RESTRICT: u32 = 8;
-pub const POSTROUTE_RESTRICT: u32 = 16;
-pub const ALL_RESTRICT: u32 = 12;
-pub const DESTIFACE_DISALLOW: u32 = 32;
+bitflags::bitflags! {
+    /// `expand_rule()` restrictions: the builtin chains a rule may reach,
+    /// and whether it may name an output interface (Perl: Chains.pm
+    /// `*_RESTRICT`, `DESTIFACE_DISALLOW`). No restriction is `empty()`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Restriction: u32 {
+        const PREROUTE = 1;
+        const INPUT = 4;
+        const OUTPUT = 8;
+        const POSTROUTE = 16;
+        const ALL = Self::INPUT.bits() | Self::OUTPUT.bits();
+        const DESTIFACE_DISALLOW = 32;
+    }
+}
+
+bitflags::bitflags! {
+    /// The mangle chains (Perl: Chains.pm `PREROUTING` ... `ACTIONCHAIN`).
+    /// A mangle chain's number is one of them; the chains a mangle command
+    /// or an action may be used in (`allowedchains`) are a set of them.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct MangleChains: u32 {
+        const PREROUTING = 1;
+        const INPUT = 2;
+        const FORWARD = 4;
+        const OUTPUT = 8;
+        const POSTROUTING = 16;
+        const STICKY = 32;
+        const STICKO = 64;
+        const REALPREROUTING = 128;
+        const REALINPUT = 256;
+        const REALOUTPUT = 512;
+        const REALPOSTROUTING = 1024;
+        const ALLCHAINS = 2047;
+        const ACTIONCHAIN = 2048;
+    }
+}
 
 /// Builtin chains in the order iptables-restore wants them.
 pub const BUILTINS: [&str; 5] = ["PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING"];
-
-/// Header options that may appear only once in a rule.
-pub const UNIQUE_OPTIONS: [&str; 9] = ["p", "dport", "sport", "icmp-type", "icmpv6-type", "s", "d", "i", "o"];
-
-/// One match of a rule. Header options (`i`, `o`, `s`, `d`, `p`, `dport`, `sport`,
-/// `icmp-type`, `icmpv6-type`) are rendered as ` -x value` / ` --name value`; everything
-/// else is a module match rendered as ` -m name value`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Match {
-    pub name: String,
-    pub value: String,
-}
-
-impl Match {
-    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Match {
-        Match { name: name.into(), value: value.into() }
-    }
-
-    pub fn is_unique(&self) -> bool {
-        UNIQUE_OPTIONS.contains(&self.name.as_str())
-    }
-
-    /// `-i eth0` style header match.
-    pub fn i(v: impl Into<String>) -> Match {
-        Match::new("i", v)
-    }
-    pub fn o(v: impl Into<String>) -> Match {
-        Match::new("o", v)
-    }
-    pub fn s(v: impl Into<String>) -> Match {
-        Match::new("s", v)
-    }
-    pub fn d(v: impl Into<String>) -> Match {
-        Match::new("d", v)
-    }
-    pub fn p(v: impl Into<String>) -> Match {
-        Match::new("p", v)
-    }
-    /// `-m conntrack --ctstate X`
-    pub fn state(v: impl Into<String>) -> Match {
-        Match::new("conntrack --ctstate", v)
-    }
-}
 
 /// How a rule jumps to its target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +151,11 @@ pub struct Rule {
     pub jump: Option<Jump>,
     pub target: String,
     pub targetopts: String,
+    /// `targetopts` ends with a log prefix built from the configuration (a
+    /// log tag and LOGFORMAT): `--log-prefix "<text>"` or
+    /// `--nflog-prefix "<text>"`. The script writes that text literally
+    /// (`emit::log_prefix`, `heredoc::literal`).
+    pub logprefix: bool,
     pub comment: String,
     pub origin: String,
     pub cmdlevel: u32,
@@ -142,73 +171,170 @@ impl Rule {
         self.matches.is_empty()
     }
 
-    pub fn has_match(&self, name: &str) -> bool {
-        self.matches.iter().any(|m| m.name == name)
+    /// The value of the first header option `h` (with its `! `).
+    pub fn header(&self, h: Header) -> Option<String> {
+        self.matches.iter().find(|m| m.header_opt() == Some(h)).map(|m| m.value_text())
     }
 
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.matches.iter().find(|m| m.name == name).map(|m| m.value.as_str())
+    /// The arguments of the first match of `module`.
+    pub fn module(&self, module: &str) -> Option<&str> {
+        self.matches.iter().find_map(|m| match m {
+            Match::Module { module: n, args } if n == module => Some(args.as_str()),
+            _ => None,
+        })
+    }
+
+    /// The states of the first `-m conntrack --ctstate` match.
+    pub fn ctstate(&self) -> Option<String> {
+        self.matches.iter().find_map(|m| match m {
+            Match::Conntrack { option, invert: false, value } if option == "--ctstate" => Some(value.clone()),
+            _ => None,
+        })
     }
 }
 
+/// A chain: what every chain has, and the data of its [`ChainKind`].
 #[derive(Debug, Clone)]
 pub struct Chain {
     pub name: String,
+    /// The name used in log prefixes (Perl: `{logname}`).
     pub logname: String,
     pub table: Table,
     pub rules: Vec<Rule>,
     pub referenced: bool,
     pub complete: bool,
-    pub builtin: bool,
-    pub policy: String,
-    pub optflags: u32,
-    /// Referring chain name -> number of references.
-    pub references: IndexMap<String, u32>,
-    pub loglevel: String,
+    pub optflags: OptFlags,
+    /// Referring chain -> number of jumps from it to this chain, in the
+    /// order the referring chains first jumped here (Perl: `{references}`,
+    /// keyed by chain name there).
+    pub references: IndexMap<ChainId, u32>,
     /// Rule counter used by `LOG_RULE_NUMBERS`.
     pub log: u32,
     pub cmdlevel: u32,
     pub origin: String,
-    pub restriction: u32,
-    /// Position at which `insert_ijump` inserts the next raw/nat rule.
-    pub insert: usize,
-    pub synparams: String,
-    pub policychain: String,
-    pub is_policy: bool,
-    pub provisional: bool,
-    pub wild: bool,
-    pub pactions: Vec<String>,
-    /// Name of the action when this chain is an action chain.
-    pub action: Option<String>,
-    pub sourcezone: String,
-    pub destzone: String,
-    pub sections: IndexMap<String, bool>,
-    pub blacklistsection: bool,
-    /// Created by new_manual_chain.
-    pub manual: bool,
-    /// Mangle chains an action chain may be used from (Perl: `allowedchains`).
-    pub allowedchains: u32,
-    pub chainnumber: u32,
+    pub restriction: Restriction,
     /// Number of interface-filter rules at the head of the chain.
     pub filtered: usize,
-    /// Perl's `{new}`: where add_tunnel_rule inserts its next rule.
-    pub newpos: usize,
-    /// Accounting chain (Perl `{accounting}`) and its IPSEC direction (`{ipsec}`).
-    pub accounting: bool,
-    /// Audited policy (`:audit`).
-    pub audit: bool,
-    /// SYN-flood chain base name and its log name (Perl `{synchain}`, `{synlog}`).
-    pub synchain: String,
-    pub synlog: String,
-    pub acct_ipsec: String,
+    /// The chain is (or is reached from) a blacklist-section chain.
+    pub blacklistsection: bool,
     /// Logging chains created for this chain, by parameter key.
     pub logchains: IndexMap<String, ChainId>,
     /// The "unreachable rules" warning was given for this chain.
     pub unreachable_warned: bool,
+    /// What kind of chain this is, with the data only that kind has.
+    pub kind: ChainKind,
+}
+
+/// The kind of a chain and the data that only chains of that kind carry.
+/// Perl keeps all of it as optional keys of one hash; here a chain cannot
+/// carry the data of a kind it is not. The accessors on [`Chain`] return
+/// `None` for a chain of another kind.
+#[derive(Debug, Clone)]
+pub enum ChainKind {
+    /// No data of its own: interface, exclusion, logging, SYN-flood,
+    /// section and other chains created by name.
+    Plain,
+    /// A netfilter builtin chain (Perl: `new_builtin_chain`).
+    Builtin(BuiltinChain),
+    /// A zone-to-zone rules chain, possibly also a policy chain (Perl:
+    /// `new_rules_chain`, `convert_to_policy_chain`).
+    Rules(Box<RulesChain>),
+    /// An action chain (Perl: `new_action_chain`).
+    Action(ActionChain),
+    /// An accounting chain (Perl: `ensure_accounting_chain`, `{accounting}`).
+    Accounting(AccountingChain),
+    /// A mangle chain with a number (`tcpre`, `tcout`, ...; Perl:
+    /// `ensure_mangle_chain` with a number).
+    Mangle(MangleChains),
+    /// Created by `new_manual_chain` (Perl: `{manual}`).
+    Manual,
+}
+
+/// Data of a builtin chain.
+#[derive(Debug, Clone)]
+pub struct BuiltinChain {
+    /// The netfilter policy (`ACCEPT`, `DROP`).
+    pub policy: String,
+    /// Position at which the next raw-table rule is inserted (Perl:
+    /// `{insert}`).
+    pub insert: usize,
+    /// The mangle chain this is, or empty (Perl: `{chainnumber}`).
+    pub chainnumber: MangleChains,
+}
+
+/// Data of a zone-to-zone rules chain.
+#[derive(Debug, Clone, Default)]
+pub struct RulesChain {
+    /// The zones of the rules that were added to the chain (Perl:
+    /// `{sourcezone}`, `{destzone}`).
+    pub sourcezone: String,
+    pub destzone: String,
+    /// The sections already finished in the chain.
+    pub sections: IndexSet<String>,
+    /// Perl's `{new}`: where add_tunnel_rule inserts its next rule.
+    pub newpos: usize,
+    /// The policy that applies to the zone pair (copied from the policy
+    /// chain), or empty when none has been set.
+    pub policy: String,
+    /// The policy chain whose policy applies to this chain (Perl:
+    /// `{policychain}`, a chain name there); `None` when no policy has
+    /// been set. Always a filter-table chain.
+    pub policychain: Option<ChainId>,
+    /// Set when the chain is a policy chain (Perl: `{is_policy}`).
+    pub policy_chain: Option<PolicyChain>,
+}
+
+/// Data of a policy chain (a rules chain with a policy of its own).
+#[derive(Debug, Clone, Default)]
+pub struct PolicyChain {
+    /// Made for IMPLICIT_CONTINUE; a policy in the file replaces it.
+    pub provisional: bool,
+    /// The policy names `all` as SOURCE or DEST.
+    pub wild: bool,
+    /// Audited policy (`:audit`).
+    pub audit: bool,
+    pub loglevel: String,
+    /// The default actions of the policy (Perl: `{pactions}`).
+    pub pactions: Vec<String>,
+    /// The policy's LIMIT and CONNLIMIT, when given.
+    pub synflood: Option<Synflood>,
+}
+
+/// SYN-flood protection of a policy chain (Perl: `{synparams}`,
+/// `{synchain}`, `{synlog}`). The `@` chain itself is a plain chain.
+#[derive(Debug, Clone)]
+pub struct Synflood {
+    /// The rate and connection limit matches (not empty, not yet merged).
+    pub params: Vec<Match>,
+    /// Base name of the `@...` SYN-flood chain.
+    pub chain: String,
+    /// Log name of the SYN-flood chain.
+    pub log: String,
+}
+
+/// Data of an action chain.
+#[derive(Debug, Clone)]
+pub struct ActionChain {
+    /// The normalized action invocation.
+    pub action: String,
+    /// Mangle chains the action may be used from (Perl: `allowedchains`).
+    pub allowedchains: MangleChains,
+}
+
+/// Data of an accounting chain.
+#[derive(Debug, Clone)]
+pub struct AccountingChain {
+    /// IPSEC direction (`in`, `out`) or empty (Perl: `{ipsec}`).
+    pub ipsec: String,
+    /// The mangle chain number, or empty. Set only when ACCOUNTING_TABLE is
+    /// mangle and the chain has the name of a numbered mangle chain
+    /// (`tcpre`, ...): Perl's `ensure_mangle_chain` numbers whatever chain
+    /// has the name.
+    pub chainnumber: MangleChains,
 }
 
 impl Chain {
-    fn new(table: Table, name: &str, origin: String) -> Chain {
+    fn new(table: Table, name: &str, origin: String, kind: ChainKind) -> Chain {
         Chain {
             name: name.to_string(),
             logname: name.to_string(),
@@ -216,39 +342,117 @@ impl Chain {
             rules: Vec::new(),
             referenced: false,
             complete: false,
-            builtin: false,
-            policy: String::new(),
-            optflags: 0,
+            optflags: OptFlags::empty(),
             references: IndexMap::new(),
-            loglevel: String::new(),
             log: 1,
             cmdlevel: 0,
             origin,
-            restriction: NO_RESTRICT,
-            insert: 0,
-            synparams: String::new(),
-            policychain: String::new(),
-            is_policy: false,
-            provisional: false,
-            wild: false,
-            pactions: Vec::new(),
-            action: None,
-            sourcezone: String::new(),
-            destzone: String::new(),
-            sections: IndexMap::new(),
-            blacklistsection: false,
-            manual: false,
-            chainnumber: 0,
-            allowedchains: 0,
+            restriction: Restriction::empty(),
             filtered: 0,
-            newpos: 0,
-            accounting: false,
-            audit: false,
-            synchain: String::new(),
-            synlog: String::new(),
-            acct_ipsec: String::new(),
+            blacklistsection: false,
             logchains: IndexMap::new(),
             unreachable_warned: false,
+            kind,
+        }
+    }
+
+    pub fn is_builtin(&self) -> bool {
+        matches!(self.kind, ChainKind::Builtin(_))
+    }
+
+    /// The policy of a builtin chain or of a rules chain (empty when none
+    /// has been set); `None` for other chains.
+    pub fn policy(&self) -> Option<&str> {
+        match &self.kind {
+            ChainKind::Builtin(b) => Some(&b.policy),
+            ChainKind::Rules(r) => Some(&r.policy),
+            _ => None,
+        }
+    }
+
+    pub fn as_rules(&self) -> Option<&RulesChain> {
+        match &self.kind {
+            ChainKind::Rules(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// The policy chain of a rules chain.
+    pub fn policychain(&self) -> Option<ChainId> {
+        self.as_rules().and_then(|r| r.policychain)
+    }
+
+    /// The policy data when this is a policy chain.
+    pub fn as_policy(&self) -> Option<&PolicyChain> {
+        self.as_rules().and_then(|r| r.policy_chain.as_ref())
+    }
+
+    /// The SYN-flood protection when this is a policy chain that has one.
+    pub fn synflood(&self) -> Option<&Synflood> {
+        self.as_policy().and_then(|p| p.synflood.as_ref())
+    }
+
+    pub fn as_action(&self) -> Option<&ActionChain> {
+        match &self.kind {
+            ChainKind::Action(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn as_accounting(&self) -> Option<&AccountingChain> {
+        match &self.kind {
+            ChainKind::Accounting(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn as_accounting_mut(&mut self) -> Option<&mut AccountingChain> {
+        match &mut self.kind {
+            ChainKind::Accounting(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// The mangle chain number of a builtin or numbered mangle chain (or
+    /// of an accounting chain with such a name).
+    pub fn chainnumber(&self) -> Option<MangleChains> {
+        match &self.kind {
+            ChainKind::Builtin(b) => Some(b.chainnumber),
+            ChainKind::Mangle(n) => Some(*n),
+            ChainKind::Accounting(a) => Some(a.chainnumber),
+            _ => None,
+        }
+    }
+
+    /// The rules-chain data, making a plain chain a rules chain. Perl sets
+    /// these keys on whatever chain has the zone pair's name; that is
+    /// always a rules chain or a chain just created by name. `None` for a
+    /// chain of another kind.
+    pub fn rules_mut(&mut self) -> Option<&mut RulesChain> {
+        if matches!(self.kind, ChainKind::Plain) {
+            self.kind = ChainKind::Rules(Box::default());
+        }
+        match &mut self.kind {
+            ChainKind::Rules(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// Set the policy and policy chain of a non-builtin chain (optimizer
+    /// level 8, which makes a combining chain take the policy of the
+    /// chains it absorbs). A chain of another kind becomes a rules chain:
+    /// `rules_chain()` of the absorbed zone pair now finds it, and the data
+    /// of its own kind is used only while the rules are processed, before
+    /// the optimizer runs.
+    fn take_policy(&mut self, policychain: Option<ChainId>, policy: String) {
+        match &mut self.kind {
+            ChainKind::Rules(r) => {
+                r.policychain = policychain;
+                r.policy = policy;
+            }
+            // invariant: level 8 takes only non-builtin chains
+            ChainKind::Builtin(_) => unreachable!("policy moved to builtin chain {}", self.name),
+            _ => self.kind = ChainKind::Rules(Box::new(RulesChain { policy, policychain, ..RulesChain::default() })),
         }
     }
 }
@@ -298,170 +502,12 @@ pub fn is_builtin_target(t: &str) -> bool {
 }
 
 
-/// Option types (Perl: Chains.pm `%opttype`).
-pub const OPT_UNIQUE: u32 = 2;
-pub const OPT_EXCLUSIVE: u32 = 4;
-pub const OPT_MATCH: u32 = 8;
-pub const OPT_NFACCT: u32 = 64;
-pub const OPT_EXPENSIVE: u32 = 128;
-pub const OPT_RECENT: u32 = 256;
-
-/// Perl: Chains.pm::get_opttype
-pub fn opttype(name: &str) -> u32 {
-    match name {
-        "i" | "s" | "o" | "d" | "p" | "dport" | "sport" | "icmp-type" | "icmpv6-type" => OPT_UNIQUE,
-        "state" | "conntrack --ctstate" => OPT_EXCLUSIVE,
-        "nfacct" => OPT_NFACCT,
-        "recent" => OPT_RECENT,
-        "set" | "geoip" => OPT_EXPENSIVE,
-        _ => OPT_MATCH,
-    }
-}
-
-/// Add one option to a rule's match list, merging repeated options the way Perl does.
-// Perl: Chains.pm::set_rule_option
-pub fn add_match(v: &mut Vec<Match>, m: Match, kludgefree: bool) -> Result<()> {
-    let Match { mut name, mut value } = m;
-    let mut t = opttype(&name);
-    if name == "conntrack" {
-        // COMPLEX: each conntrack sub-option is a separate option
-        let toks: Vec<&str> = value.split_whitespace().collect();
-        if toks.len() == 3 && toks[0] == "!" {
-            name = format!("conntrack ! {}", toks[1]);
-            value = toks[2].to_string();
-            t = OPT_EXCLUSIVE;
-        } else if toks.len() == 2 {
-            name = format!("conntrack {}", toks[0]);
-            value = toks[1].to_string();
-            t = OPT_EXCLUSIVE;
-        }
-    } else if name.starts_with("conntrack ") {
-        t = OPT_EXCLUSIVE;
-    }
-    if let Some(pos) = v.iter().position(|x| x.name == name) {
-        if t & (OPT_MATCH | OPT_NFACCT | OPT_RECENT | OPT_EXPENSIVE) != 0 {
-            if kludgefree {
-                if v.iter().filter(|x| x.name == name).count() == 1 && v[pos].value == value {
-                    return Ok(());
-                }
-            } else {
-                if v[pos].value != value {
-                    v[pos].value = format!("{} {}", v[pos].value, value);
-                }
-                return Ok(());
-            }
-        } else if t == OPT_EXCLUSIVE {
-            v[pos].value = format!("{},{}", v[pos].value, value);
-            return Ok(());
-        } else if t == OPT_UNIQUE {
-            if name == "p" && v[pos].value.split_whitespace().next() == Some(value.as_str()) {
-                return Ok(());
-            }
-            return Err(Error::config(ErrorKind::InvalidValue, format!("Multiple {} settings in one rule is prohibited", name), None));
-        }
-    }
-    v.push(Match { name, value });
-    Ok(())
-}
-
-/// A rule parsed from iptables syntax.
-#[derive(Debug, Clone, Default)]
-pub struct Parsed {
-    pub matches: Vec<Match>,
-    /// (`j`/`g`, target, target options)
-    pub jump: Option<(Jump, String, String)>,
-}
-
-fn option_alias(o: &str) -> Option<&'static str> {
-    Some(match o {
-        "protocol" => "p",
-        "source" => "s",
-        "destination" => "d",
-        "jump" => "j",
-        "goto" => "g",
-        "in-interface" => "i",
-        "out-interface" => "o",
-        "dport" => "dport",
-        "sport" => "sport",
-        "icmp-type" => "icmp-type",
-        "icmpv6-type" => "icmpv6-type",
-        _ => return None,
-    })
-}
-
-/// Parse iptables rule text (matches and optionally `-j target opts`).
-// Perl: Chains.pm::transform_rule
-pub fn transform(input: &str, kludgefree: bool) -> Result<Parsed> {
-    let bad = |m: String| Error::config(ErrorKind::Syntax, m, None);
-    let toks: Vec<&str> = input.split_whitespace().collect();
-    let mut i = 0;
-    let mut out = Parsed::default();
-    let is_short = |t: &str| t.len() == 2 && t.starts_with('-') && "psdjgiomt".contains(&t[1..]);
-    let is_alias = |t: &str| t.strip_prefix("--").and_then(option_alias).is_some();
-    while i < toks.len() {
-        let mut invert = false;
-        if toks[i] == "!" && i + 1 < toks.len() && (is_short(toks[i + 1]) || toks[i + 1].starts_with("--")) {
-            invert = true;
-            i += 1;
-        }
-        let tok = toks[i];
-        let mut option: String = if is_short(tok) {
-            tok[1..].to_string()
-        } else if let Some(o) = tok.strip_prefix("--") {
-            match option_alias(o) {
-                Some(a) => a.to_string(),
-                None => return Err(bad(format!("Unrecognized iptables option ({})", o))),
-            }
-        } else {
-            return Err(bad(format!("Unrecognized iptables option string ({})", toks[i..].join(" "))));
-        };
-        i += 1;
-        let mut jump = None;
-        if option == "j" || option == "g" {
-            let target = toks.get(i).copied().unwrap_or("").to_string();
-            i += 1;
-            jump = Some((if option == "g" { Jump::G } else { Jump::J }, target));
-            option = "targetopts".into();
-        } else if option == "m" {
-            option = toks.get(i).copied().unwrap_or("").to_string();
-            i += 1;
-        }
-        let mut params: Vec<&str> = if invert { vec!["!"] } else { Vec::new() };
-        loop {
-            while i < toks.len() && toks[i] != "!" && !is_short(toks[i]) {
-                if is_alias(toks[i]) {
-                    break;
-                }
-                params.push(toks[i]);
-                i += 1;
-            }
-            if i + 1 < toks.len() && toks[i] == "!" && !toks[i + 1].starts_with('-') {
-                params.push("!");
-                i += 1;
-                continue;
-            }
-            if i + 1 < toks.len() && toks[i] == "!" && toks[i + 1].starts_with("--") && !is_alias(toks[i + 1]) {
-                params.push("!");
-                i += 1;
-                continue;
-            }
-            break;
-        }
-        let value = params.join(" ");
-        if let Some((j, target)) = jump {
-            out.jump = Some((j, target, value));
-        } else {
-            add_match(&mut out.matches, Match::new(option, value), kludgefree)?;
-        }
-    }
-    Ok(out)
-}
 
 /// The chain table.
 #[derive(Debug)]
 pub struct Chains {
     pub family: Family,
-    pub arena: Vec<Chain>,
+    arena: Arena,
     tables: [IndexMap<String, ChainId>; 4],
     pub terminating: IndexSet<String>,
     /// User-defined builtin targets (actions with the `builtin` option).
@@ -479,8 +525,10 @@ pub struct Chains {
     pub origin: String,
     /// Sequence numbers for generated chain names (`~excl%d`, ...).
     pub chainseq: IndexMap<String, u32>,
-    /// Chains renamed through the `ZONE2ZONE` check.
-    pub renamed: IndexMap<String, String>,
+    /// The record of optimizer level 8, for each table: the old name of
+    /// every chain it combined or renamed, mapped to the name of the chain
+    /// that now holds its rules. `rules_chain` follows the filter table's.
+    renamed: [IndexMap<String, String>; 4],
     /// ZONE2ZONE separator.
     pub zone2zone: String,
     /// LOG_ZONE: `both`, `src` or `dst`.
@@ -489,15 +537,13 @@ pub struct Chains {
     /// Overrides for log prefixes inside actions (`get_action_chain_name`, `get_action_disposition`).
     pub action_chain: String,
     pub action_disposition: String,
-    /// Warnings raised by chain operations, drained by the caller.
-    pub warnings: Vec<String>,
 }
 
 impl Chains {
     pub fn new(family: Family, goto_ok: bool) -> Chains {
         Chains {
             family,
-            arena: Vec::new(),
+            arena: Arena::default(),
             tables: Default::default(),
             terminating: initial_terminating(),
             user_builtins: IndexSet::new(),
@@ -507,13 +553,12 @@ impl Chains {
             comment: String::new(),
             origin: String::new(),
             chainseq: IndexMap::new(),
-            renamed: IndexMap::new(),
+            renamed: Default::default(),
             zone2zone: "-".into(),
             log_zone: "both".into(),
             log: logging::LogCfg::default(),
             action_chain: String::new(),
             action_disposition: String::new(),
-            warnings: Vec::new(),
         }
     }
 
@@ -541,13 +586,48 @@ impl Chains {
 
     /// Perl: Chains.pm::new_chain
     pub fn new_chain(&mut self, t: Table, name: &str) -> Result<ChainId> {
+        self.new_chain_of_kind(t, name, ChainKind::Plain)
+    }
+
+    /// A new chain of the given kind.
+    pub fn new_chain_of_kind(&mut self, t: Table, name: &str, kind: ChainKind) -> Result<ChainId> {
         if self.find(t, name).is_some() || is_builtin_target(name) {
             return Err(Error::config(ErrorKind::Duplicate, format!("internal error: chain {} already exists", name), None));
         }
-        let id = self.arena.len();
-        self.arena.push(Chain::new(t, name, self.origin.clone()));
+        let id = self.arena.push(Chain::new(t, name, self.origin.clone(), kind));
         self.tables[t.index()].insert(name.to_string(), id);
         Ok(id)
+    }
+
+    /// The rules-chain data of a chain (a plain chain becomes a rules
+    /// chain; see [`Chain::rules_mut`]). An internal error for a chain of
+    /// another kind.
+    pub fn rules_mut(&mut self, id: ChainId) -> Result<&mut RulesChain> {
+        let c = &mut self.arena[id];
+        let name = c.name.clone();
+        c.rules_mut().ok_or_else(|| Error::config(ErrorKind::Syntax, format!("internal error: chain {} is not a rules chain", name), None))
+    }
+
+    /// The next raw-table insert position of a builtin chain, advanced by
+    /// one (Perl: `$chainref->{insert}++`).
+    pub fn next_insert(&mut self, id: ChainId) -> usize {
+        match &mut self.arena[id].kind {
+            ChainKind::Builtin(b) => {
+                b.insert += 1;
+                b.insert - 1
+            }
+            // invariant: callers pass the raw PREROUTING and OUTPUT chains
+            _ => unreachable!("insert position of non-builtin chain {}", self.arena[id].name),
+        }
+    }
+
+    /// Set the netfilter policy of a builtin chain.
+    pub fn set_builtin_policy(&mut self, id: ChainId, policy: &str) {
+        match &mut self.arena[id].kind {
+            ChainKind::Builtin(b) => b.policy = policy.to_string(),
+            // invariant: callers pass a builtin chain
+            _ => unreachable!("policy of non-builtin chain {}", self.arena[id].name),
+        }
     }
 
     /// Perl: Chains.pm::ensure_chain
@@ -560,12 +640,10 @@ impl Chains {
 
     /// Perl: Chains.pm::new_builtin_chain
     pub fn new_builtin_chain(&mut self, t: Table, name: &str, policy: &str) -> Result<ChainId> {
-        let id = self.new_chain(t, name)?;
+        let id = self.new_chain_of_kind(t, name, ChainKind::Builtin(BuiltinChain { policy: policy.to_string(), insert: 0, chainnumber: MangleChains::empty() }))?;
         let c = &mut self.arena[id];
         c.referenced = true;
-        c.policy = policy.to_string();
-        c.builtin = true;
-        c.optflags = DONT_DELETE;
+        c.optflags = OptFlags::DONT_DELETE;
         Ok(id)
     }
 
@@ -591,20 +669,35 @@ impl Chains {
     }
 
     /// Perl: Chains.pm::ensure_mangle_chain with a chain number and a restriction
-    pub fn ensure_mangle_chain_n(&mut self, name: &str, number: u32, restriction: u32) -> Result<ChainId> {
+    pub fn ensure_mangle_chain_n(&mut self, name: &str, number: MangleChains, restriction: Restriction) -> Result<ChainId> {
         let id = self.ensure_mangle_chain(name)?;
-        if number != 0 {
-            self.arena[id].chainnumber = number;
+        if !number.is_empty() {
+            self.set_chainnumber(id, number)?;
         }
-        if restriction != 0 {
+        if !restriction.is_empty() {
             self.arena[id].restriction = restriction;
         }
         Ok(id)
     }
 
+    /// Set the mangle chain number; a plain chain becomes a numbered mangle
+    /// chain. An internal error for a chain that cannot have a number (an
+    /// action, rules or manual chain: none of them is in the mangle table
+    /// when the numbered chains are made).
+    fn set_chainnumber(&mut self, id: ChainId, number: MangleChains) -> Result<()> {
+        let c = &mut self.arena[id];
+        match &mut c.kind {
+            ChainKind::Plain | ChainKind::Mangle(_) => c.kind = ChainKind::Mangle(number),
+            ChainKind::Builtin(b) => b.chainnumber = number,
+            ChainKind::Accounting(a) => a.chainnumber = number,
+            _ => return Err(Error::config(ErrorKind::Syntax, format!("internal error: chain {} is not a mangle chain", c.name), None)),
+        }
+        Ok(())
+    }
+
     /// The DOCKER part of Chains.pm::initialize_chain_table (after the builtin chains).
     pub fn init_docker_chains(&mut self, full: bool) -> Result<()> {
-        let flags = DONT_OPTIMIZE | DONT_DELETE | DONT_MOVE;
+        let flags = OptFlags::DONT_OPTIMIZE | OptFlags::DONT_DELETE | OptFlags::DONT_MOVE;
         if full {
             let c = self.new_nat_chain("SHOREWALL")?;
             self.set_optflags(c, flags);
@@ -659,11 +752,10 @@ impl Chains {
 
     /// Perl: Chains.pm::initialize_chain_table (builtin chains and the early `reject` chain)
     pub fn initialize_chain_table(&mut self, full: bool, nat_input: bool, mangle_forward: bool) -> Result<()> {
+        // Perl also sets the raw chains' insert positions to 0, which new
+        // builtin chains have.
         self.new_builtin_chain(Table::Raw, "OUTPUT", "ACCEPT")?;
-        let id = self.new_builtin_chain(Table::Raw, "PREROUTING", "ACCEPT")?;
-        self.arena[id].insert = 0;
-        let raw_out = self.id(Table::Raw, "OUTPUT")?;
-        self.arena[raw_out].insert = 0;
+        self.new_builtin_chain(Table::Raw, "PREROUTING", "ACCEPT")?;
         // Perl creates OUTPUT then PREROUTING but the emitter orders builtins itself.
         for c in ["INPUT", "OUTPUT", "FORWARD"] {
             self.new_builtin_chain(Table::Filter, c, "DROP")?;
@@ -684,9 +776,9 @@ impl Chains {
         }
         if full {
             self.new_standard_chain("reject")?;
-            for (c, n) in [("PREROUTING", 1), ("INPUT", 2), ("OUTPUT", 8), ("FORWARD", 4), ("POSTROUTING", 16)] {
+            for (c, n) in [("PREROUTING", MangleChains::PREROUTING), ("INPUT", MangleChains::INPUT), ("OUTPUT", MangleChains::OUTPUT), ("FORWARD", MangleChains::FORWARD), ("POSTROUTING", MangleChains::POSTROUTING)] {
                 if let Some(id) = self.find(Table::Mangle, c) {
-                    self.arena[id].chainnumber = n;
+                    self.set_chainnumber(id, n)?;
                 }
             }
         }
@@ -697,21 +789,21 @@ impl Chains {
 
     // Perl: Chains.pm::add_reference
     pub fn add_reference(&mut self, from: ChainId, to: ChainId) {
-        let name = self.arena[from].name.clone();
+        // invariant: a jump never leaves its table (iptables cannot express one)
+        debug_assert_eq!(self.arena[from].table, self.arena[to].table, "jump between tables");
         let bl = self.arena[from].blacklistsection;
         let t = &mut self.arena[to];
         t.blacklistsection = t.blacklistsection || bl;
-        *t.references.entry(name).or_insert(0) += 1;
+        *t.references.entry(from).or_insert(0) += 1;
     }
 
     // Perl: Chains.pm::delete_reference
     pub fn delete_reference(&mut self, from: ChainId, to: ChainId) {
-        let name = self.arena[from].name.clone();
         let t = &mut self.arena[to];
-        if let Some(n) = t.references.get_mut(&name) {
+        if let Some(n) = t.references.get_mut(&from) {
             *n = n.saturating_sub(1);
             if *n == 0 {
-                t.references.shift_remove(&name);
+                t.references.shift_remove(&from);
             }
         }
     }
@@ -726,7 +818,7 @@ impl Chains {
     // Perl: Chains.pm::terminating
     pub fn terminating_chain(&self, id: ChainId) -> bool {
         let c = &self.arena[id];
-        c.complete && c.optflags & RETURNS == 0
+        c.complete && !c.optflags.contains(OptFlags::RETURNS)
     }
 
     // ---- adding rules ------------------------------------------------------
@@ -742,11 +834,11 @@ impl Chains {
         for m in matches0 {
             add_match(&mut matches, m, self.kludgefree)?;
         }
-        let mut r = Rule { matches, jump: None, target: String::new(), targetopts: String::new(), comment: self.comment.clone(), origin: self.arena[from].origin.clone(), cmdlevel, cmd: None, dhcp: false };
+        let mut r = Rule { matches, jump: None, target: String::new(), targetopts: String::new(), logprefix: false, comment: self.comment.clone(), origin: self.arena[from].origin.clone(), cmdlevel, cmd: None, dhcp: false };
         if jump != Jump::None {
             r.jump = Some(jump);
             if t == "RETURN" {
-                self.arena[from].optflags |= RETURNS_DONT_MOVE;
+                self.arena[from].optflags |= OptFlags::RETURNS_DONT_MOVE;
             }
             if r.matches.is_empty() && (jump == Jump::G || self.is_terminating(table, &t)) {
                 self.arena[from].complete = true;
@@ -756,8 +848,8 @@ impl Chains {
         }
         self.arena[from].referenced = true;
         // Perl: Chains.pm::push_matches -- negated header matches make the chain unoptimizable
-        if r.matches.iter().any(|m| matches!(m.name.as_str(), "p" | "i" | "o" | "s" | "d") && m.value.starts_with('!')) {
-            self.arena[from].optflags |= DONT_OPTIMIZE;
+        if r.matches.iter().any(|m| matches!(m, Match::Header { opt: Header::Proto | Header::In | Header::Out | Header::Source | Header::Dest, .. }) && m.value_text().starts_with('!')) {
+            self.arena[from].optflags |= OptFlags::DONT_OPTIMIZE;
         }
         Ok(r)
     }
@@ -848,14 +940,14 @@ impl Chains {
             c.rules.push(Rule { cmd: Some((*cmd).to_string()), cmdlevel: c.cmdlevel, ..Default::default() });
         }
         c.referenced = true;
-        c.optflags |= DONT_OPTIMIZE | DONT_MOVE;
+        c.optflags |= OptFlags::DONT_OPTIMIZE | OptFlags::DONT_MOVE;
     }
 
     // Perl: Chains.pm::incr_cmd_level
     pub fn incr_cmd_level(&mut self, chain: ChainId) {
         let c = &mut self.arena[chain];
         c.cmdlevel += 1;
-        c.optflags |= DONT_OPTIMIZE | DONT_MOVE;
+        c.optflags |= OptFlags::DONT_OPTIMIZE | OptFlags::DONT_MOVE;
     }
 
     // Perl: Chains.pm::decr_cmd_level
@@ -864,7 +956,7 @@ impl Chains {
         c.cmdlevel = c.cmdlevel.saturating_sub(1);
     }
 
-    pub fn set_optflags(&mut self, chain: ChainId, flags: u32) {
+    pub fn set_optflags(&mut self, chain: ChainId, flags: OptFlags) {
         self.arena[chain].optflags |= flags;
     }
 
@@ -884,32 +976,30 @@ impl Chains {
     pub fn delete_chain_and_references(&mut self, id: ChainId) {
         let table = self.arena[id].table;
         let name = self.arena[id].name.clone();
-        let referrers: Vec<String> = self.arena[id].references.keys().cloned().collect();
-        for r in referrers {
-            if let Some(rid) = self.find(table, &r) {
-                self.arena[rid].rules.retain(|x| x.target != name || x.cmd.is_some());
-            }
+        let referrers: Vec<ChainId> = self.arena[id].references.keys().copied().collect();
+        for rid in referrers {
+            self.arena[rid].rules.retain(|x| x.target != name || x.cmd.is_some());
         }
         let targets: Vec<String> = self.arena[id].rules.iter().filter(|r| r.cmd.is_none() && !r.target.is_empty()).map(|r| r.target.clone()).collect();
         for t in targets {
             if let Some(tid) = self.find(table, &t) {
-                self.decrement_reference_count(tid, &name);
+                self.decrement_reference_count(tid, id);
             }
         }
         self.delete_chain(id);
     }
 
     // Perl: Chains.pm::decrement_reference_count
-    pub fn decrement_reference_count(&mut self, to: ChainId, chain: &str) {
+    pub fn decrement_reference_count(&mut self, to: ChainId, from: ChainId) {
         if !self.arena[to].referenced {
             return;
         }
         let gone = {
             let t = &mut self.arena[to];
-            if let Some(n) = t.references.get_mut(chain) {
+            if let Some(n) = t.references.get_mut(&from) {
                 *n = n.saturating_sub(1);
                 if *n == 0 {
-                    t.references.shift_remove(chain);
+                    t.references.shift_remove(&from);
                 }
             }
             t.references.is_empty()
@@ -919,16 +1009,17 @@ impl Chains {
         }
     }
 
-    fn adjust_reference_counts(&mut self, to: Option<ChainId>, name1: &str, name2: &str) {
+    /// Move one reference to `to` from `chain1` to `chain2`.
+    fn adjust_reference_counts(&mut self, to: Option<ChainId>, chain1: ChainId, chain2: ChainId) {
         if let Some(t) = to {
             let c = &mut self.arena[t];
-            if let Some(n) = c.references.get_mut(name1) {
+            if let Some(n) = c.references.get_mut(&chain1) {
                 *n = n.saturating_sub(1);
                 if *n == 0 {
-                    c.references.shift_remove(name1);
+                    c.references.shift_remove(&chain1);
                 }
             }
-            *c.references.entry(name2.to_string()).or_insert(0) += 1;
+            *c.references.entry(chain2).or_insert(0) += 1;
         }
     }
 
@@ -938,15 +1029,13 @@ impl Chains {
         if !self.arena[chain1].referenced {
             return 0;
         }
-        let name1 = self.arena[chain1].name.clone();
-        let name2 = self.arena[chain2].name.clone();
         let table = self.arena[chain1].table;
         let mut moved: Vec<Rule> = std::mem::take(&mut self.arena[chain1].rules);
         let count = moved.len();
         for r in &moved {
             if r.cmd.is_none() && !r.target.is_empty() {
                 let t = self.find(table, &r.target);
-                self.adjust_reference_counts(t, &name1, &name2);
+                self.adjust_reference_counts(t, chain1, chain2);
             }
         }
         // The filter rules stay at the head of the destination chain.
@@ -984,6 +1073,15 @@ impl Chains {
         *n
     }
 
+    /// Test only: the name that optimizer level 8 recorded for the chain of
+    /// table `t` that was called `name` (the chain that now holds its
+    /// rules), if level 8 combined or renamed it. Reads that table's record
+    /// in `renamed`; written for the tests of level 8.
+    #[cfg(test)]
+    pub(crate) fn renamed_in(&self, t: Table, name: &str) -> Option<&str> {
+        self.renamed[t.index()].get(name).map(String::as_str)
+    }
+
     /// Chains that are in the table and referenced, sorted by name.
     pub fn referenced_sorted(&self, t: Table) -> Vec<ChainId> {
         let mut v: Vec<(&String, ChainId)> = self.tables[t.index()].iter().map(|(k, v)| (k, *v)).filter(|(_, id)| self.arena[*id].referenced).collect();
@@ -1000,7 +1098,7 @@ impl Chains {
                 let mut progress = false;
                 for id in ids {
                     let c = &self.arena[id];
-                    if c.optflags & DONT_DELETE == 0 && c.references.is_empty() && c.referenced {
+                    if !c.optflags.contains(OptFlags::DONT_DELETE) && c.references.is_empty() && c.referenced {
                         self.delete_chain_and_references(id);
                         progress = true;
                     }
@@ -1027,8 +1125,8 @@ mod tests {
     fn builtin_chains_and_reject() {
         let c = chains();
         assert_eq!(c.table(Table::Filter).keys().collect::<Vec<_>>(), vec!["INPUT", "OUTPUT", "FORWARD", "reject"]);
-        assert!(c.get(c.find(Table::Mangle, "FORWARD").unwrap()).builtin);
-        assert_eq!(c.get(c.find(Table::Filter, "INPUT").unwrap()).policy, "DROP");
+        assert!(c.get(c.find(Table::Mangle, "FORWARD").unwrap()).is_builtin());
+        assert_eq!(c.get(c.find(Table::Filter, "INPUT").unwrap()).policy(), Some("DROP"));
         let mut c2 = Chains::new(Family::Ipv4, true);
         c2.initialize_chain_table(false, false, false).unwrap();
         assert!(c2.find(Table::Nat, "INPUT").is_none());
@@ -1037,12 +1135,46 @@ mod tests {
     }
 
     #[test]
+    fn chain_kinds_carry_only_their_own_data() {
+        let mut c = chains();
+        let input = c.find(Table::Filter, "INPUT").unwrap();
+        assert_eq!(c.get(input).policychain(), None);
+        assert_eq!(c.get(c.find(Table::Mangle, "PREROUTING").unwrap()).chainnumber(), Some(MangleChains::PREROUTING));
+        let raw = c.find(Table::Raw, "PREROUTING").unwrap();
+        assert_eq!((c.next_insert(raw), c.next_insert(raw)), (0, 1));
+        // a plain chain has no policy; used as a rules chain, it becomes one
+        let p = c.new_chain(Table::Filter, "net-fw").unwrap();
+        assert!(c.get(p).policy().is_none() && c.get(p).as_rules().is_none());
+        c.rules_mut(p).unwrap().policy = "DROP".into();
+        assert_eq!(c.get(p).policy(), Some("DROP"));
+        assert!(c.get(p).as_policy().is_none() && c.get(p).synflood().is_none());
+        // other kinds cannot take rules-chain data
+        let a = c.new_chain_of_kind(Table::Filter, "Act", ChainKind::Action(ActionChain { action: "Act:none:::".into(), allowedchains: MangleChains::ACTIONCHAIN })).unwrap();
+        assert!(c.rules_mut(a).is_err());
+        assert!(c.get(a).policy().is_none() && c.get(a).as_accounting().is_none());
+        assert_eq!(c.get(a).as_action().map(|x| x.action.as_str()), Some("Act:none:::"));
+        // a numbered mangle chain
+        let tcpre = c.ensure_mangle_chain_n("tcpre", MangleChains::PREROUTING, Restriction::PREROUTE).unwrap();
+        assert_eq!(c.get(tcpre).chainnumber(), Some(MangleChains::PREROUTING));
+        assert!(c.get(tcpre).policy().is_none());
+        // an accounting chain in the mangle table with a numbered chain's name
+        let acct = c.new_chain_of_kind(Table::Mangle, "tcout", ChainKind::Accounting(AccountingChain { ipsec: String::new(), chainnumber: MangleChains::empty() })).unwrap();
+        assert_eq!(c.ensure_mangle_chain_n("tcout", MangleChains::OUTPUT, Restriction::OUTPUT).unwrap(), acct);
+        assert_eq!(c.get(acct).chainnumber(), Some(MangleChains::OUTPUT));
+        assert!(c.get(acct).as_accounting().is_some());
+        // an action chain cannot be numbered
+        let ma = c.new_chain_of_kind(Table::Mangle, "tcin", ChainKind::Action(ActionChain { action: "tcin:none:::".into(), allowedchains: MangleChains::ACTIONCHAIN })).unwrap();
+        assert!(c.ensure_mangle_chain_n("tcin", MangleChains::INPUT, Restriction::INPUT).is_err());
+        assert_eq!(c.get(ma).chainnumber(), None);
+    }
+
+    #[test]
     fn jumps_references_and_completion() {
         let mut c = chains();
         let a = c.new_standard_chain("a").unwrap();
         let b = c.new_standard_chain("b").unwrap();
         c.add_ijump(a, Jump::J, b, vec![Match::p("tcp")]).unwrap();
-        assert_eq!(c.get(b).references["a"], 1);
+        assert_eq!(c.get(b).references[&a], 1);
         assert!(!c.get(a).complete);
         c.add_ijump(a, Jump::J, "ACCEPT", vec![]).unwrap();
         assert!(c.get(a).complete);
@@ -1079,7 +1211,7 @@ mod tests {
         assert!(!c.get(a).referenced);
         assert_eq!(c.get(b).rules.len(), 2);
         assert_eq!(c.get(b).rules[0].target, "t");
-        assert_eq!(c.get(t).references.keys().collect::<Vec<_>>(), vec!["b"]);
+        assert_eq!(c.get(t).references.keys().copied().collect::<Vec<_>>(), vec![b]);
     }
 
     #[test]
@@ -1107,6 +1239,6 @@ mod tests {
         c.add_commands(a, &["done"]);
         assert_eq!(c.get(a).rules[1].cmdlevel, 1);
         assert_eq!(c.get(a).rules[2].cmdlevel, 0);
-        assert!(c.get(a).optflags & DONT_OPTIMIZE != 0);
+        assert!(c.get(a).optflags.contains(OptFlags::DONT_OPTIMIZE));
     }
 }

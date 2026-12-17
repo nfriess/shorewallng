@@ -1,0 +1,9 @@
+# Golden-only case: OPTIMIZE=8 with three identical policy chains (net-all,
+# loc-all and dmz-all) and three zone-to-firewall chains that become
+# identical once the policy chains are combined. In their level-8 order the
+# second chain of each group is identical to the third as well, after it
+# has itself been combined. The zone pairs without rules keep a policy
+# chain (the policy listing of the script). The expected rule set and
+# policy listing are also written out by hand in tests/golden.rs.
+family = 4
+capabilities = "full"

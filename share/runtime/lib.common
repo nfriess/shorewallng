@@ -1,5 +1,5 @@
 #
-# Shorewall 5.2 -- /usr/share/shorewallng/runtime/lib.common
+# Shorewall 5.2 -- lib.common
 #
 #     (c) 2010-2018 - Tom Eastep (teastep@shorewall.net)
 #
@@ -48,9 +48,8 @@ startup_error() # $* = Error Message
 {
     echo "   ERROR: $@: Firewall state not changed" >&2
 
-    if [ $LOG_VERBOSITY -ge 0 ]; then
-        timestamp="$(date +'%b %e %T') "
-        echo "${timestamp}  ERROR: $@" >> $STARTUP_LOG
+    if [ -n "$SW_SYSLOG_ERRORS" ]; then
+	mylogger daemon.err "ERROR: $*: Firewall state not changed"
     fi
 
     case $COMMAND in
@@ -64,22 +63,6 @@ startup_error() # $* = Error Message
 	    mylogger daemon.err "ERROR:$g_product restore failed:Firewall state not changed"
 	    ;;
     esac
-
-    if [ $LOG_VERBOSITY -ge 0 ]; then
-        timestamp="$(date +'%b %e %T') "
-
-	case $COMMAND in
-	    start)
-		echo "${timestamp}  ERROR:$g_product start failed:Firewall state not changed" >> $STARTUP_LOG
-		;;
-	    restart)
-		echo "${timestamp}  ERROR:$g_product restart failed:Firewall state not changed" >> $STARTUP_LOG
-		;;
-	    restore)
-		echo "${timestamp}  ERROR:$g_product restore failed:Firewall state not changed" >> $STARTUP_LOG
-		;;
-	esac
-    fi
 
     mutex_off
     kill $$
@@ -745,6 +728,9 @@ truncate() # $1 = length
 # Otherwise, it uses a somewhat race-prone algorithm to attempt to simulate the
 # behavior of lockfile.
 #
+# If the lock cannot be had within MUTEX_TIMEOUT seconds, the script fails
+# without changing the firewall.
+#
 mutex_on()
 {
     local try
@@ -783,14 +769,25 @@ mutex_on()
 	fi
 
 	if [ -n "$openwrt" ]; then
-	    lock ${lockf} || fatal_error "Can't lock ${lockf}"
-	    g_havemutex="lock -u ${lockf}"
+	    #
+	    # busybox lock without -n waits for ever: try once a second
+	    #
+	    while :; do
+		if lock -n ${lockf} 2> /dev/null; then
+		    g_havemutex="lock -u ${lockf}"
+		    break
+		fi
+		[ ${try} -lt ${MUTEX_TIMEOUT} ] || break
+		sleep 1
+		try=$((${try} + 1))
+	    done
 	elif qt mywhich lockfile; then
-	    lockfile -${MUTEX_TIMEOUT} -r1 ${lockf} || fatal_error "Can't lock ${lockf}"
-	    g_havemutex="rm -f ${lockf}"
-	    chmod u+w ${lockf}
-	    echo $$ > ${lockf}
-	    chmod u-w ${lockf}
+	    if lockfile -${MUTEX_TIMEOUT} -r1 ${lockf}; then
+		g_havemutex="rm -f ${lockf}"
+		chmod u+w ${lockf}
+		echo $$ > ${lockf}
+		chmod u-w ${lockf}
+	    fi
 	else
 	    while [ -f ${lockf} -a ${try} -lt ${MUTEX_TIMEOUT} ] ; do
 		sleep 1
@@ -801,13 +798,19 @@ mutex_on()
 	        # Create the lockfile
 		echo $$ > ${lockf}
 		g_havemutex="rm -f ${lockf}"
-	    else
-		echo "Giving up on lock file ${lockf}" >&2
 	    fi
 	fi
 
 	if [ -n "$g_havemutex" ]; then
 	    trap mutex_off EXIT
+	else
+	    #
+	    # Not fatal_error: that would stop or restore the firewall while
+	    # another process holds the lock and is changing it
+	    #
+	    echo "   ERROR: Can't lock ${lockf}" >&2
+	    mylogger daemon.err "ERROR:$g_product $COMMAND failed:Can't lock ${lockf}"
+	    exit 2
 	fi
     fi
 }

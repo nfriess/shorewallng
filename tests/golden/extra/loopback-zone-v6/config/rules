@@ -1,0 +1,6 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT
+ACCEPT	lb	$FW	ipv6-icmp	128
+ACCEPT	self	$FW	tcp	22
+DROP	$FW	self	tcp	23
+REDIRECT	lb	2226	tcp	2227
+ACCEPT	loc	$FW	tcp	22

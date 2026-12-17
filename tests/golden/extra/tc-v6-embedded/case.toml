@@ -1,0 +1,8 @@
+# Golden-only case: IPv6 u32 tcfilters (BASIC_FILTERS=No) on addresses and
+# networks written with an embedded IPv4 part, as source and destination,
+# with and without brackets, one plain IPv6 network for comparison, and the
+# forms Shorewall 5.2.9 rejected (64:ff9b::192.0.2.0/120, ::2:3:4:5:6:7:8).
+# The rules use those forms too, and a range whose bounds have an embedded
+# IPv4 part.
+family = 6
+capabilities = "full6"

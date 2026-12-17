@@ -5,3 +5,7 @@
 family = 4
 capabilities = "full"
 expect = "script"
+# Set names reach the script as shell words: the name that Perl keeps with
+# its [dst] flag (from tcfilters) is quoted, so the shell never reads it as a
+# file name pattern.
+accepted_command = for set in myset set1 set2[dst]; do ==> for set in myset set1 'set2[dst]'; do

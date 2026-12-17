@@ -1,0 +1,7 @@
+#INTERFACE:CLASS	MARK	RATE		CEIL		PRIORITY	OPTIONS
+eth2:10			4	2mbit		full		1		default
+eth2:11			5	1mbit		full		2		pfifo
+eth3:10			6	10mbit		full		1		default
+eth3:11			7	20mbit		full		2
+eth3:11:12		8	5mbit		full		2
+ifb0:10			9	1mbit		full		1		default

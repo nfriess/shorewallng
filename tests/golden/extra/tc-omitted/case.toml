@@ -1,0 +1,6 @@
+# Golden-only case: omitted (`-`) and empty columns in the tcdevices,
+# tcclasses and tcfilters files (HFSC, basic filters): classes without RATE
+# or PRIO, `lsceil:-`, filters with only a SOURCE PORT, an empty PROTO, PROTO
+# lists with `-` elements and omitted PRIORITY.
+family = 4
+capabilities = "full"

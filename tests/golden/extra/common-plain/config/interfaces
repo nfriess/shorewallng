@@ -1,0 +1,4 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+net	eth0		tcpflags,nosmurfs,rpfilter,dbl=src-dst
+loc	eth1		sfilter=192.168.1.0/24

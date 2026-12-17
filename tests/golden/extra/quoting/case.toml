@@ -1,0 +1,7 @@
+# Golden-only case: params and shorewallng.conf values with shell
+# metacharacters (', ", &, ;, $, back-quotes, backslashes, spaces). Each
+# reaches the script exactly as written: the script passes the shell syntax
+# checks, and the params block, run on its own, gives every variable exactly
+# its params value (tests/golden.rs).
+family = 4
+capabilities = "ipv4"

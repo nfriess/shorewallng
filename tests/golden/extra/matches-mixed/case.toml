@@ -1,0 +1,11 @@
+# Golden-only case: many kinds of match in one rule, so that the merge of
+# repeated options is exercised in every order: PROTO and ports, RATE (limit
+# and hashlimit), USER, MARK (mark and connmark), CONNLIMIT, TIME, SWITCH,
+# HELPER, ORIGDEST, ipsets, MAC addresses, ranges and exclusions, together
+# with raw iptables text after ';;' (merged with the columns' matches, early
+# matches after ';;+', text that continues the last column's option), the
+# state of the ESTABLISHED and RELATED sections, macros, actions, inline
+# actions, the event actions, and the mangle, snat, accounting, conntrack
+# and stoppedrules files. No optimization.
+family = 4
+capabilities = "full"

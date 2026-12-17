@@ -1,0 +1,3 @@
+ACCEPT	net	$FW	tcp	22
+ACCEPT	loc	$FW	tcp	22
+ACCEPT	dmz	$FW	tcp	22

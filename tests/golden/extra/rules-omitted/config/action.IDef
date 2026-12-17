@@ -1,0 +1,3 @@
+DEFAULTS	ACCEPT,-
+$1	-	-	tcp	3211
+REJECT	-	-	tcp	3212

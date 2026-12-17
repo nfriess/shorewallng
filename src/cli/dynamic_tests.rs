@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Unit tests of the dynamic commands (phase 13) against [`FakeSystem`]:
+//! Unit tests of the dynamic commands against [`FakeSystem`]:
 //! every iptables, ipset, conntrack and logger run is recorded, no tool
 //! runs. These are the only tests of the ipset forms (ipset and conntrack
 //! are not installed where the side-by-side tests run).
 
+use crate::cli::env::read_dynamic_blacklist;
 use super::*;
 use crate::system::{CmdOutput, FakeSystem};
 
@@ -81,8 +82,10 @@ impl Inst {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let mut out = Output::default();
         let r = (|| {
+            // as run does, before the root check
+            check_arguments(c, &args, self.family)?;
             let dbl = if matches!(c, "blacklist" | "blacklist!" | "allow" | "drop" | "logdrop" | "reject") {
-                parse_dbl(cc.conf.get("DYNAMIC_BLACKLIST").unwrap_or(""), self.family, rep.which("conntrack").is_some())?
+                parse_dbl(&cc.dynamic_blacklist, rep.which("conntrack").is_some())?
             } else {
                 Dbl::default()
             };
@@ -92,8 +95,8 @@ impl Inst {
         })();
         let (status, mut stderr) = match r {
             Ok((Ok(st), errs)) => (st, errs),
-            Ok((Err(e), errs)) => (e.status, errs.into_iter().chain([format!("ERROR: {}", e.msg)]).collect()),
-            Err(e) => (e.status, vec![format!("ERROR: {}", e.msg)]),
+            Ok((Err(e), errs)) => (e.status(), errs.into_iter().chain([format!("ERROR: {}", e.msg)]).collect()),
+            Err(e) => (e.status(), vec![format!("ERROR: {}", e.msg)]),
         };
         stderr.retain(|l| !l.is_empty());
         let probes = [format!("{} -L shorewall -n", T), format!("{} -t filter -L dynamic -n", T)];
@@ -102,24 +105,40 @@ impl Inst {
     }
 }
 
+/// DYNAMIC_BLACKLIST=`v` as the dynamic commands see it.
+fn dbl(v: &str, family: Family, have_conntrack: bool) -> Result<Dbl, CliError> {
+    parse_dbl(&read_dynamic_blacklist(v, family), have_conntrack)
+}
+
 #[test]
 fn dynamic_blacklist_settings() {
-    let p = |v: &str| parse_dbl(v, Family::Ipv4, true);
+    let p = |v: &str| dbl(v, Family::Ipv4, true);
     assert_eq!(p("Yes").unwrap(), Dbl::default());
     assert_eq!(p("").unwrap(), Dbl::default());
     assert_eq!(p("No").unwrap(), Dbl::default());
+    // yes/no in any case, as the compiler reads it
+    assert_eq!(p("YES").unwrap(), Dbl::default());
+    assert_eq!(p("nO").unwrap(), Dbl::default());
     assert_eq!(p("ipset").unwrap().ipset.as_deref(), Some("SW_DBL4"));
-    assert_eq!(parse_dbl("ipset-only", Family::Ipv6, false).unwrap().ipset.as_deref(), Some("SW_DBL6"));
+    assert_eq!(dbl("ipset-only", Family::Ipv6, false).unwrap().ipset.as_deref(), Some("SW_DBL6"));
     let d = p("ipset-only,src-dst,timeout=3600:SW_DBL4:info").unwrap();
     assert_eq!(d, Dbl { ipset: Some("SW_DBL4".into()), timeout: "3600".into(), log: false, disconnect: None });
     let d = p("ipset,disconnect,src-dst,log,noupdate,timeout=60:blk:info:tag").unwrap();
     assert_eq!(d, Dbl { ipset: Some("blk".into()), timeout: "60".into(), log: true, disconnect: Some("src-dst") });
     let d = p("ipset,timeout=7,disconnect::info").unwrap();
     assert_eq!(d, Dbl { ipset: Some("SW_DBL4".into()), timeout: "7".into(), log: false, disconnect: Some("src") });
-    assert!(parse_dbl("ipset,disconnect", Family::Ipv4, false).unwrap_err().msg.contains("requires that the conntrack utility be installed"));
-    assert_eq!(p("ipset:blk:info,").unwrap_err().msg, "Invalid value (ipset:blk:info,) for DYNAMIC_BLACKLIST");
+    assert!(dbl("ipset,disconnect", Family::Ipv4, false).unwrap_err().msg.contains("requires that the conntrack utility be installed"));
     assert_eq!(p("bogus").unwrap_err().msg, "Invalid value (bogus) for DYNAMIC_BLACKLIST");
     assert!(p("ipset:1abc").is_err());
+    // the compiler's grammar: options only before the first colon, at most
+    // four fields, no unknown option; the level is the compiler's to check
+    assert_eq!(p("ipset:blk:info,").unwrap().ipset.as_deref(), Some("blk"));
+    assert_eq!(p("ipset:").unwrap().ipset.as_deref(), Some("SW_DBL4"));
+    assert_eq!(p("ipset,log,log:blk").unwrap(), Dbl { ipset: Some("blk".into()), timeout: String::new(), log: true, disconnect: None });
+    assert_eq!(p("ipset:blk,log").unwrap(), Dbl { ipset: Some("blk,log".into()), timeout: String::new(), log: false, disconnect: None });
+    for v in ["ipset:blk:info:tag:x", "ipset,bogus", "ipset,timeout=x", "ipsetx", "ipset,dst"] {
+        assert_eq!(p(v).unwrap_err().msg, format!("Invalid value ({}) for DYNAMIC_BLACKLIST", v), "{}", v);
+    }
 }
 
 #[test]
@@ -157,8 +176,8 @@ fn drop_reject_and_ranges() {
     let r = i.run("reject", &["to", "198.51.100.1"]);
     assert_eq!(r.stdout, "198.51.100.1 Rejected\n");
     let r = i.run("logdrop", &["to", "x", "from", "203.0.113.10-203.0.113.20"]);
-    // `x` fails (no canned answer): the loop stops there, exit status 0
-    assert_eq!((r.status, r.stdout.as_str()), (0, ""));
+    // `x` fails (no canned answer): the loop stops there, exit status 1
+    assert_eq!((r.status, r.stdout.as_str()), (1, ""));
     assert!(r.stderr[0].contains("fake: no command"), "{:?}", r.stderr);
     let r = i.run("logdrop", &["from", "203.0.113.10-203.0.113.20"]);
     assert_eq!(r.stdout, "203.0.113.10-203.0.113.20 Dropped\n");
@@ -167,10 +186,10 @@ fn drop_reject_and_ranges() {
     assert_eq!(r.stdout, "10.0.0.1-10.0.0.3 Rejected\n");
     // missing argument
     assert_eq!(i.run("drop", &[]).stderr, ["ERROR: Missing argument"]);
-    // an iptables error: its message, no "Dropped", exit status 0
+    // an iptables error: its message, no "Dropped", exit status 1
     i.cmd("$T -A dynamic -s 999.1.1.1 -j DROP", failed(2, "iptables v1.8.10 (nf_tables): host/network `999.1.1.1' not found\n"));
     let r = i.run("drop", &["999.1.1.1", "203.0.113.1"]);
-    assert_eq!((r.status, r.stdout.as_str()), (0, ""));
+    assert_eq!((r.status, r.stdout.as_str()), (1, ""));
     assert_eq!(r.stderr, ["iptables v1.8.10 (nf_tables): host/network `999.1.1.1' not found"]);
 }
 
@@ -178,18 +197,18 @@ fn drop_reject_and_ranges() {
 fn block_without_the_dynamic_chain_or_firewall() {
     let i = Inst::new(Family::Ipv4, "DYNAMIC_BLACKLIST=No\n").started(false);
     let r = i.run("drop", &["1.2.3.4"]);
-    assert_eq!((r.status, r.stdout.as_str()), (2, "Dynamic blacklisting is not supported in the current Shorewallng configuration\n"));
+    assert_eq!((r.status, r.stdout.as_str()), (1, "Dynamic blacklisting is not supported in the current Shorewallng configuration\n"));
     let r = i.run("reject", &["1.2.3.4"]);
-    assert_eq!((r.status, r.stdout.as_str()), (2, ""));
+    assert_eq!((r.status, r.stdout.as_str()), (1, ""));
     assert_eq!(r.stderr, ["Dynamic blacklisting is not enabled in the current Shorewallng configuration"]);
     let r = i.run("allow", &["1.2.3.4"]);
-    assert_eq!((r.status, r.stderr.as_slice()), (2, &["ERROR: Dynamic blacklisting is not enabled in the current Shorewallng configuration".to_string()][..]));
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: Dynamic blacklisting is not enabled in the current Shorewallng configuration".to_string()][..]));
     let r = i.run("open", &["all", "all"]);
     assert_eq!(r.stderr, ["ERROR: The open command requires DYNAMIC_BLACKLIST=Yes in the running configuration"]);
     let stopped = Inst::new(Family::Ipv6, "");
     for c in ["drop", "logdrop", "reject", "logreject", "iptrace", "noiptrace"] {
         let r = stopped.run(c, &["2001:db8::1"]);
-        assert_eq!((r.status, r.stderr.as_slice()), (2, &["ERROR: Shorewallng6 is not started".to_string()][..]), "{}", c);
+        assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: Shorewallng6 is not started".to_string()][..]), "{}", c);
     }
     assert_eq!(stopped.run("allow", &["2001:db8::1"]).stderr, ["   ERROR: Shorewallng6 is not started"]);
     assert_eq!(stopped.run("close", &["1"]).stderr, ["ERROR: The close command requires the firewall to be running"]);
@@ -232,7 +251,7 @@ fn blacklist_ipset_form() {
     assert_eq!(i.run("blacklist!", &["203.0.113.2"]).stdout, "203.0.113.2 Blacklisted\n");
     assert_eq!(i.run("blacklist", &["203.0.113.3", "timeout", "60"]).stdout, "203.0.113.3 Blacklisted\n");
     let r = i.run("blacklist", &["bogus"]);
-    assert_eq!((r.status, r.stdout.as_str()), (0, ""));
+    assert_eq!((r.status, r.stdout.as_str()), (1, ""));
     assert_eq!(r.stderr[1], "   ERROR: Address bogus not blacklisted");
     assert_eq!(i.run("blacklist", &[]).stderr, ["ERROR: Missing address"]);
     // without timeout=: the set's default timeout (5.2.9 passes a bare `timeout`)
@@ -317,9 +336,9 @@ fn open_and_close() {
     let r = i.run("close", &["192.168.1.0/24", "all", "tcp", "22"]);
     assert_eq!(r.stdout, "Firewall dynamically closed for connections from 192.168.1.0/24 to all tcp port 22 (may still be permitted by rules/policies)\n");
     let r = i.run("close", &["all", "all"]);
-    assert_eq!((r.status, r.stderr.as_slice()), (2, &["ERROR: Connections from all to all are not currently opened".to_string()][..]));
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: Connections from all to all are not currently opened".to_string()][..]));
     let r = i.run("open", &["all", "all", "tcp", "99999"]);
-    assert_eq!((r.status, r.stdout.as_str()), (2, ""));
+    assert_eq!((r.status, r.stdout.as_str()), (1, ""));
     assert_eq!(r.stderr.len(), 1);
     let r = i.run("close", &["1"]);
     assert_eq!((r.status, r.stdout.as_str()), (0, "Temporary open #1 closed\n"));
@@ -368,7 +387,7 @@ fn add_and_delete_dynamic_zones() {
     let n = Inst::new(Family::Ipv4, "").started(false);
     for c in ["add", "delete"] {
         let r = n.run(c, &["eth1:192.168.1.5", "loc"]);
-        assert_eq!((r.status, r.stderr.as_slice()), (2, &["ERROR: The ipset utility cannot be located".to_string()][..]));
+        assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: The ipset utility cannot be located".to_string()][..]));
     }
     // IPv6: `interface|hosts`, sets named 6_<zone>_<interface>
     let mut s = Inst::new(Family::Ipv6, "").with_ipset().started(false);
@@ -394,4 +413,9 @@ fn iptrace_and_noiptrace() {
     let r = i.run("noiptrace", &["-s", "203.0.113.7"]);
     assert_eq!(r.status, 1);
     assert_eq!(r.stderr, ["iptables: Bad rule (does a matching rule exist in that chain?)."]);
+    // the first failure counts, also when the second run succeeds
+    i.cmd("$T -t raw -A PREROUTING -s 203.0.113.8 -j TRACE", failed(4, "iptables: Resource temporarily unavailable.\n"));
+    i.cmd("$T -t raw -A OUTPUT -s 203.0.113.8 -j TRACE", ok(""));
+    let r = i.run("iptrace", &["-s", "203.0.113.8"]);
+    assert_eq!((r.status, r.log.len()), (4, 2));
 }

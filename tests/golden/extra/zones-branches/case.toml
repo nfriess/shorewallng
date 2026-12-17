@@ -1,0 +1,12 @@
+# Golden-only case: the zones and interfaces branches the feature cases do
+# not reach: zone marks (ZONE_BITS) with a nomark zone, a loopback zone, an
+# ipsec zone nested in an ip zone, the blacklist zone option in OPTIONS and
+# IN_OPTIONS; a FORMAT 1 interfaces file with a BROADCAST column, the
+# blacklist interface option on a zone and on a multi-zone interface,
+# arp_ignore, dbl=none, nodbl, ignore=1, routefilter with LOG_MARTIANS=Keep,
+# an obsolete option, dynamic nets with and without dynamic_shared, a
+# wildcard physical name with a /proc option (optional, next to another
+# optional interface), an unmanaged interface and a destonly interface with
+# a host group.
+family = 4
+capabilities = "full"

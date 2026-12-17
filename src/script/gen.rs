@@ -2,84 +2,115 @@
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! The functions that write each part of the compiled script.
 
+use crate::config::values::{RouteFilter, TriValue};
+use crate::config::conf::Opt;
+use crate::config::capabilities::Cap;
 use crate::diag::ErrorKind;
+use super::quote::{dq_literal, param_default, shell_word, sq_inner};
 use super::writer::Writer;
-use crate::chains::{Chains, Jump, Match, Table, BUILTINS};
-use crate::config::reader::opt;
+use crate::chains::heredoc::{Load, Sink};
+use crate::chains::{Chains, Jump, Match, Table};
+use crate::chains::emit::matches_text;
+use crate::config::reader::ReadOpts;
 use crate::context::Ctx;
+use crate::ruleset::{RuleBuilder, RuleSet};
 use crate::diag::{Error, Result};
 use crate::family::Family;
-use crate::zones::BPORT;
+use crate::providers::emit as providers;
+use crate::zones::ZoneType;
 
+// The shell runtime is built into the binary and not installed, so the
+// script names these files without a path.
 const LIB_RUNTIME: &str = include_str!("../../share/runtime/lib.runtime");
 const LIB_COMMON: &str = include_str!("../../share/runtime/lib.common");
 const PROG_FOOTER: &str = include_str!("../../share/runtime/prog.footer");
 
 
-/// `ctime`-style time stamp (UTC).
-// Perl: Config.pm::compiletime
-pub fn compiletime() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
-    let days = secs.div_euclid(86400);
-    let rem = secs.rem_euclid(86400);
-    let (h, m, s) = (rem / 3600, rem % 3600 / 60, rem % 60);
-    // civil_from_days
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z.rem_euclid(146097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if mo <= 2 { y + 1 } else { y };
-    const WD: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    const MN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    format!("{} {} {:2} {:02}:{:02}:{:02} {}", WD[days.rem_euclid(7) as usize], MN[(mo - 1) as usize], d, h, m, s, y)
-}
-
 fn in_hex(v: u64) -> String {
     format!("0x{:x}", v)
 }
 
+/// A generated script: its text, and where its copied lines came from.
+#[derive(Debug)]
+pub struct Script {
+    pub text: String,
+    pub origins: Vec<super::writer::Origin>,
+}
+
 /// Generate the complete script text.
 // Perl: Compiler.pm::compiler (script branch)
-pub fn generate_script(ctx: &mut Ctx, tables: &[Table]) -> Result<String> {
+pub fn generate_script(ctx: &mut Ctx, rs: &RuleSet) -> Result<String> {
+    Ok(generate(ctx, rs)?.text)
+}
+
+/// Generate the complete script, with the origins of its copied lines. An
+/// error without a location gets the position of the line being processed
+/// (`proxyarp`, `stoppedrules`, ...).
+// Perl: Compiler.pm::compiler (script branch)
+pub fn generate(ctx: &mut Ctx, rs: &RuleSet) -> Result<Script> {
+    let r = script(ctx, rs);
+    r.map_err(|e| ctx.locate(e))
+}
+
+fn script(ctx: &mut Ctx, rs: &RuleSet) -> Result<Script> {
     let mut w = Writer::new();
     let ipv4 = ctx.family == Family::Ipv4;
     generate_script_1(ctx, &mut w)?;
-    setup_common_rules(ctx, &mut w)?;
-    // Perl: process_providers writes the provider functions here; the
-    // compiler then wraps setup_providers/setup_tc in this function.
-    w.append(&ctx.prov.functions);
+    let proxyarp = setup_common_rules(ctx, rs, &mut w)?;
+    // Perl: process_tc and process_providers write the device and provider
+    // functions here; the compiler then wraps setup_providers/setup_tc in
+    // this function.
+    crate::tc::emit::functions(&mut w, &rs.tc);
+    providers::functions(ctx, rs, &mut w);
     w.emit("\n#\n# Setup routing and traffic shaping\n#\nsetup_routing_and_traffic_shaping() {");
-    w.append(&ctx.prov.routing);
+    providers::routing(ctx, rs, &mut w);
+    crate::tc::emit::setup(ctx, rs, &mut w)?;
     w.emit("}\n");
-    generate_script_2(ctx, &mut w)?;
-    generate_script_3(ctx, &mut w, tables)?;
-    compile_stop_firewall(ctx, &mut w)?;
-    compile_updown(ctx, &mut w)?;
-    if !ctx.opts.test {
+    generate_script_2(ctx, rs, &mut w)?;
+    generate_script_3(ctx, rs, &mut w, &proxyarp)?;
+    compile_stop_firewall(ctx, rs, &mut w)?;
+    compile_updown(ctx, rs, &mut w)?;
+    if !ctx.cfg.opts.test {
         compile_info_command(ctx, &mut w);
     }
     w.copy(PROG_FOOTER, ipv4)?;
-    Ok(w.out)
+    let mut script = Script { text: w.out, origins: w.origins };
+    record_environment(ctx, &mut script);
+    Ok(script)
+}
+
+/// Put what the compile read from the environment into the header, after
+/// the "Compiled firewall script" line, for AUTOMAKE
+/// ([`crate::config::environment`]). Done last, once every file has been
+/// read; nothing is added when the compile read no environment variable
+/// and ran no shell code.
+fn record_environment(ctx: &Ctx, script: &mut Script) {
+    let Some(line) = ctx.vars.environment().record().header_line() else { return };
+    let mut at = 0;
+    for _ in 0..3 {
+        match script.text[at..].find('\n') {
+            Some(i) => at += i + 1,
+            None => return,
+        }
+    }
+    script.text.insert_str(at, &format!("{}\n", line));
+    for o in script.origins.iter_mut().filter(|o| o.line > 3) {
+        o.line += 1;
+    }
 }
 
 // Perl: Compiler.pm::generate_script_1
 fn generate_script_1(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
     let ipv4 = ctx.family == Family::Ipv4;
-    let shell = ctx.conf.str("SHOREWALL_SHELL").to_string();
-    if ctx.opts.test {
+    let shell = ctx.cfg.conf.shorewall_shell.clone();
+    if ctx.cfg.opts.test {
         w.emit(&format!("#!{}\n#\n# Compiled firewall script generated by Shorewallng\n#", shell));
     } else {
-        w.emit(&format!("#!{}\n#\n# Compiled firewall script generated by Shorewallng {} - {}\n#", shell, crate::VERSION, compiletime()));
+        w.emit(&format!("#!{}\n#\n# Compiled firewall script generated by Shorewallng {} - {}\n#", shell, crate::VERSION, ctx.compiletime));
     }
     w.copy(LIB_RUNTIME, ipv4)?;
-    let lib = ctx.paths.sharedir().join("runtime").join("lib.common");
-    w.copy2(LIB_COMMON, &lib.display().to_string(), ipv4)?;
-    let private = ctx.config_path.find_file("lib.private");
+    w.copy2(LIB_COMMON, "lib.common", ipv4)?;
+    let private = ctx.cfg.config_path.find_file("lib.private");
     if private.is_file() {
         let text = std::fs::read_to_string(&private).map_err(|e| Error::io(private.display().to_string(), e))?;
         w.copy2(&text, &private.display().to_string(), ipv4)?;
@@ -103,26 +134,27 @@ fn generate_script_1(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
 /// makes the function non-empty.
 // Perl: Config.pm::append_file
 pub(crate) fn append_file(ctx: &Ctx, w: &mut Writer, file: &str, nomsg: bool) -> Result<bool> {
-    let path = ctx.config_path.find_file(file);
-    if path.starts_with(ctx.paths.sharedir()) || !path.is_file() {
+    let path = ctx.cfg.config_path.find_file(file);
+    if path.starts_with(ctx.cfg.paths.sharedir()) || !path.is_file() {
         return Ok(false);
     }
     let text = std::fs::read_to_string(&path).map_err(|e| Error::io(path.display().to_string(), e))?;
     let ipv4 = ctx.family == Family::Ipv4;
     // Perl: copy1's INCLUDE (files are found through CONFIG_PATH)
-    let include = |name: &str| -> Result<Option<String>> {
-        let f = ctx.config_path.find_file(name);
+    let include = |name: &str| -> Result<Option<(String, String)>> {
+        let f = ctx.cfg.config_path.find_file(name);
         if !f.is_file() {
             return Err(Error::config(crate::diag::ErrorKind::File, format!("INCLUDE file {} not found", f.display()), None));
         }
         let t = std::fs::read_to_string(&f).map_err(|e| Error::io(f.display().to_string(), e))?;
-        Ok(if t.is_empty() { None } else { Some(t) })
+        Ok(if t.is_empty() { None } else { Some((f.display().to_string(), t)) })
     };
+    let name = path.display().to_string();
     if nomsg {
-        w.copy1_with(&text, ipv4, &include)
+        w.copy1_with(&text, &name, ipv4, &include)
     } else {
-        w.save_progress_message(&format!("Processing {} ...", path.display()));
-        w.copy1_with(&text, ipv4, &include)?;
+        w.save_progress_message(&format!("Processing {} ...", shell_word(&name)));
+        w.copy1_with(&text, &name, ipv4, &include)?;
         Ok(true)
     }
 }
@@ -131,19 +163,20 @@ fn doing(_ctx: &Ctx) -> &'static str {
     "Compiling"
 }
 
+/// Returns the proxyarp/proxyndp entries for `${VARDIR}/proxyarp`.
 // Perl: Proc.pm and Compiler.pm (setup_common_rules)
-fn setup_common_rules(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn setup_common_rules(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<Vec<String>> {
     w.emit("\n#\n# Setup Common Rules (/proc)\n#\nsetup_common_rules() {");
     w.push_indent();
     if ctx.family == Family::Ipv4 {
-        setup_route_filtering(ctx, w)?;
-        setup_martian_logging(ctx, w)?;
+        setup_route_filtering(ctx, rs, w)?;
+        setup_martian_logging(ctx, rs, w)?;
     }
-    setup_source_routing(ctx, w)?;
-    if !ctx.conf.str("LOG_BACKEND").is_empty() {
+    setup_source_routing(ctx, rs, w)?;
+    if !ctx.cfg.conf.log_backend.is_empty() {
         setup_log_backend(ctx, w);
     }
-    setup_proxy_arp(ctx, w)?;
+    let proxyarp = setup_proxy_arp(ctx, rs, w)?;
     w.emit("#\n# Disable automatic helper association on kernel 3.5.0 and later\n#");
     w.emit_all(&[
         "if [ -f /proc/sys/net/netfilter/nf_conntrack_helper ]; then",
@@ -153,16 +186,17 @@ fn setup_common_rules(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         "",
     ]);
     if ctx.family == Family::Ipv6 {
-        setup_accept_ra(ctx, w)?;
+        setup_accept_ra(ctx, rs, w)?;
     }
     w.emit("return 0");
     w.pop_indent();
     w.emit("}");
-    Ok(())
+    Ok(proxyarp)
 }
 
+/// Returns the entries for `${VARDIR}/proxyarp` (`address interface external haveroute`).
 // Perl: Proxyarp.pm::setup_proxy_arp
-fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn setup_proxy_arp(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<Vec<String>> {
     let v4 = ctx.family == Family::Ipv4;
     let proto = if v4 { "arp" } else { "ndp" };
     let file_opt = format!("proxy{}", proto);
@@ -170,27 +204,30 @@ fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
     let fam = ctx.family.number();
     let interfaces = ctx.zones.find_interfaces_by_option(&file_opt, false);
     let have_file = ctx.open_file(&file_opt, 1, true, false, 1)?;
+    let mut entries = Vec::new();
     if interfaces.is_empty() && !have_file {
-        return Ok(());
+        return Ok(entries);
     }
     w.save_progress_message(&format!("Setting up Proxy {}...", proto.to_uppercase()));
     let mut set: Vec<String> = Vec::new();
     let mut reset: Vec<String> = Vec::new();
     let mut first = true;
     // the loop ends when the file (if any) is exhausted
-    while let Some(item) = if have_file { ctx.read(opt::NORMAL_READ)? } else { None } {
-        let crate::config::reader::Item::Line(l) = item else { continue };
-        let sp = crate::config::columns::split_line(&l.text, &format!("{}file ", file_opt), &["address", "interface", "external", "haveroute", "persistent"], &Default::default()).map_err(|e| e.locate(ctx.location.as_ref()))?;
-        let c = sp.columns;
+    while let Some(l) = if have_file { ctx.read_line(ReadOpts::NORMAL_READ)? } else { None } {
+        // a line of the file; a column is `None` when omitted or `-`
+        let [address, interface, external, haveroute, persistent] = crate::config::columns::split_line(&l.text, &format!("{}file ", file_opt), &["address", "interface", "external", "haveroute", "persistent"], &Default::default())?.take();
         if first {
             let d = doing(ctx);
             ctx.diag.progress2(&format!("{} {}...", d, file_opt));
             first = false;
         }
-        let (address, interface, external) = (c[0].clone(), c[1].clone(), c[2].clone());
-        if external == "-" {
+        // ADDRESS and INTERFACE go into the script and the proxyarp file as
+        // written, `-` when not given
+        let address = address.unwrap_or_else(|| "-".into());
+        let Some(external) = external else {
             return Err(ctx.err(ErrorKind::Missing, "EXTERNAL must be specified"));
-        }
+        };
+        ctx.check_interface_name(&external)?;
         if ctx.zones.known_interface(&external).is_none() {
             return Err(ctx.err(ErrorKind::Undefined, format!("Unknown interface ({})", external)));
         }
@@ -202,21 +239,23 @@ fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         }
         let extphy = ctx.zones.get_physical(&external)?;
         let mut physical = "-".to_string();
-        if interface != "-" {
-            if ctx.zones.known_interface(&interface).is_none() {
+        if let Some(interface) = &interface {
+            ctx.check_interface_name(interface)?;
+            if ctx.zones.known_interface(interface).is_none() {
                 return Err(ctx.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface)));
             }
             if interface.ends_with('+') {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("Wildcard interface ({}) not allowed", interface)));
             }
-            physical = ctx.zones.get_physical(&interface)?;
-            if !set.contains(&interface) {
+            physical = ctx.zones.get_physical(interface)?;
+            if !set.contains(interface) {
                 set.push(interface.clone());
             }
         }
         // Perl: setup_one_proxy_arp
-        let yesno = |v: &str, what: &str| -> Result<bool> {
-            if v.eq_ignore_ascii_case("no") || v == "-" {
+        let yesno = |v: Option<String>, what: &str| -> Result<bool> {
+            let Some(v) = v else { return Ok(false) };
+            if v.eq_ignore_ascii_case("no") {
                 Ok(false)
             } else if v.eq_ignore_ascii_case("yes") {
                 Ok(true)
@@ -224,13 +263,14 @@ fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
                 Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for {}", v, what)))
             }
         };
-        let haveroute = yesno(&c[3], "HAVEROUTE")?;
+        let haveroute = yesno(haveroute, "HAVEROUTE")?;
         let mut hr = if haveroute { "yes" } else { "" };
-        let persistent = yesno(&c[4], "PERSISTENT")?;
+        let persistent = yesno(persistent, "PERSISTENT")?;
+        if !haveroute && interface.is_none() {
+            return Err(ctx.err(ErrorKind::Missing, "HAVEROUTE=No requires an INTERFACE"));
+        }
+        let interface = interface.unwrap_or_else(|| "-".into());
         if !haveroute {
-            if interface == "-" {
-                return Err(ctx.err(ErrorKind::Missing, "HAVEROUTE=No requires an INTERFACE"));
-            }
             if v4 {
                 w.emit(&format!("[ -n \"$g_noroutes\" ] || run_ip route replace {}/32 dev {}", address, physical));
             } else {
@@ -242,7 +282,7 @@ fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         }
         let uproto = proto.to_uppercase();
         w.emit_all(&[&format!("run_ip neigh add proxy {} nud permanent dev {}", address, extphy), "", &format!("progress_message \"   Host {} connected to {} added to {} on {}\"\n", address, interface, uproto, extphy)]);
-        ctx.rules.proxyarp.push(format!("{} {} {} {}", address, interface, external, hr));
+        entries.push(format!("{} {} {} {}", address, interface, external, hr));
     }
     w.emit("");
     reset.sort();
@@ -256,7 +296,7 @@ fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
     for i in &set {
         let p = ctx.zones.get_physical(i)?;
         w.emit_all(&[&format!("if [ -f /proc/sys/net/ipv{}/conf/{}/{} ]; then", fam, p, proc_file), &format!("    echo 1 > /proc/sys/net/ipv{}/conf/{}/{}", fam, p, proc_file)]);
-        if !optional(ctx, i) {
+        if !optional(ctx, rs, i) {
             w.emit_all(&["else", &format!("    error_message \"    WARNING: Cannot set the '{}' option for interface {}\"", file_opt, p)]);
         }
         w.emit("fi\n");
@@ -265,24 +305,24 @@ fn setup_proxy_arp(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         let value = ctx.zones.get_interface_option(i, &file_opt)?.unwrap_or(0);
         let p = ctx.zones.get_physical(i)?;
         w.emit_all(&[&format!("if [ -f /proc/sys/net/ipv{}/conf/{}/{} ] ; then", fam, p, proc_file), &format!("    echo {} > /proc/sys/net/ipv{}/conf/{}/{}", value, fam, p, proc_file)]);
-        if !optional(ctx, i) {
+        if !optional(ctx, rs, i) {
             w.emit_all(&["else", &format!("    error_message \"WARNING: Unable to set/reset the '{}' option on {}\"", file_opt, p)]);
         }
         w.emit("fi\n");
     }
     ctx.location = None;
-    Ok(())
+    Ok(entries)
 }
 
-fn optional(ctx: &Ctx, i: &str) -> bool {
-    ctx.zones.interfaces.get(i).is_some_and(|x| x.opt("optional") != 0)
+fn optional(ctx: &Ctx, rs: &RuleSet, i: &str) -> bool {
+    ctx.zones.interfaces.get(i).is_some_and(|x| rs.prov.iface_optional(x))
 }
 
 /// One `if [ -f FILE ] ...` block.
-fn proc_block(ctx: &Ctx, w: &mut Writer, file: &str, value: u32, warning: &str, iface: &str) {
+fn proc_block(ctx: &Ctx, rs: &RuleSet, w: &mut Writer, file: &str, value: u32, warning: &str, iface: &str) {
     w.emit(&format!("if [ -f {} ]; then", file));
     w.emit(&format!("    echo {} > {}", value, file));
-    if !optional(ctx, iface) {
+    if !optional(ctx, rs, iface) {
         w.emit("else");
         w.emit(&format!("    error_message \"{}\"", warning));
     }
@@ -290,28 +330,28 @@ fn proc_block(ctx: &Ctx, w: &mut Writer, file: &str, value: u32, warning: &str, 
 }
 
 // Perl: Proc.pm::setup_route_filtering
-fn setup_route_filtering(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn setup_route_filtering(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let ifs = ctx.zones.find_interfaces_by_option("routefilter", false);
-    let config = ctx.conf.str("ROUTE_FILTER").to_string();
-    if !ifs.is_empty() || !config.is_empty() {
+    let config = ctx.cfg.conf.route_filter.clone();
+    if !ifs.is_empty() || config != RouteFilter::Tri(TriValue::Keep) {
         let d = doing(ctx);
         ctx.diag.progress2(&format!("{} Kernel Route Filtering...", d));
         w.save_progress_message("Setting up Route Filtering...");
         let mut val = String::new();
-        if !config.is_empty() {
-            val = match config.as_str() {
-                "on" => "1".into(),
-                "off" => "0".into(),
-                o => o.to_string(),
+        if config != RouteFilter::Tri(TriValue::Keep) {
+            val = match &config {
+                RouteFilter::Tri(TriValue::On) => "1".into(),
+                RouteFilter::Tri(_) => "0".into(),
+                RouteFilter::Mode(m) => m.clone(),
             };
             w.emit_all(&["for file in /proc/sys/net/ipv4/conf/*; do", &format!("    [ -f $file/rp_filter ] && echo {} > $file/rp_filter", val), "done", ""]);
         }
         for i in &ifs {
             let v = ctx.zones.get_interface_option(i, "routefilter")?.unwrap_or(0);
             let phys = ctx.zones.get_physical(i)?;
-            proc_block(ctx, w, &format!("/proc/sys/net/ipv4/conf/{}/rp_filter", phys), v, &format!("WARNING: Cannot set route filtering on {}", phys), i);
+            proc_block(ctx, rs, w, &format!("/proc/sys/net/ipv4/conf/{}/rp_filter", phys), v, &format!("WARNING: Cannot set route filtering on {}", phys), i);
         }
-        if ctx.caps.number("KERNELVERSION") < 20631 {
+        if ctx.cfg.caps.number(Cap::Kernelversion) < 20631 {
             w.emit("echo 1 > /proc/sys/net/ipv4/conf/all/rp_filter");
         } else if !val.is_empty() {
             w.emit(&format!("echo {} > /proc/sys/net/ipv4/conf/all/rp_filter", val));
@@ -325,15 +365,15 @@ fn setup_route_filtering(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
 }
 
 // Perl: Proc.pm::setup_martian_logging
-fn setup_martian_logging(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn setup_martian_logging(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let ifs = ctx.zones.find_interfaces_by_option("logmartians", false);
-    let config = ctx.conf.str("LOG_MARTIANS").to_string();
-    if !ifs.is_empty() || !config.is_empty() {
+    let config = ctx.cfg.conf.log_martians;
+    if !ifs.is_empty() || config != TriValue::Keep {
         let d = doing(ctx);
         ctx.diag.progress2(&format!("{} Martian Logging...", d));
         w.save_progress_message("Setting up Martian Logging...");
-        if !config.is_empty() {
-            let val = if config == "on" { 1 } else { 0 };
+        if config != TriValue::Keep {
+            let val = if config == TriValue::On { 1 } else { 0 };
             w.emit_all(&["for file in /proc/sys/net/ipv4/conf/*; do", &format!("    [ -f $file/log_martians ] && echo {} > $file/log_martians", val), "done", ""]);
             if val == 1 {
                 w.emit_all(&["echo 0 > /proc/sys/net/ipv4/conf/all/log_martians", ""]);
@@ -342,14 +382,14 @@ fn setup_martian_logging(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         for i in &ifs {
             let v = ctx.zones.get_interface_option(i, "logmartians")?.unwrap_or(0);
             let phys = ctx.zones.get_physical(i)?;
-            proc_block(ctx, w, &format!("/proc/sys/net/ipv4/conf/{}/log_martians", phys), v, &format!("WARNING: Cannot set Martian logging on {}", phys), i);
+            proc_block(ctx, rs, w, &format!("/proc/sys/net/ipv4/conf/{}/log_martians", phys), v, &format!("WARNING: Cannot set Martian logging on {}", phys), i);
         }
     }
     Ok(())
 }
 
 // Perl: Proc.pm::setup_source_routing
-fn setup_source_routing(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn setup_source_routing(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let ifs = ctx.zones.find_interfaces_by_option("sourceroute", false);
     if !ifs.is_empty() {
         let d = doing(ctx);
@@ -359,14 +399,14 @@ fn setup_source_routing(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         for i in &ifs {
             let v = ctx.zones.get_interface_option(i, "sourceroute")?.unwrap_or(0);
             let phys = ctx.zones.get_physical(i)?;
-            proc_block(ctx, w, &format!("/proc/sys/net/ipv{}/conf/{}/accept_source_route", fam, phys), v, &format!("WARNING: Cannot set Accept Source Routing on {}", phys), i);
+            proc_block(ctx, rs, w, &format!("/proc/sys/net/ipv{}/conf/{}/accept_source_route", fam, phys), v, &format!("WARNING: Cannot set Accept Source Routing on {}", phys), i);
         }
     }
     Ok(())
 }
 
 // Perl: Proc.pm::setup_accept_ra
-fn setup_accept_ra(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn setup_accept_ra(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let ifs = ctx.zones.find_interfaces_by_option("accept_ra", false);
     if !ifs.is_empty() {
         let d = doing(ctx);
@@ -375,7 +415,7 @@ fn setup_accept_ra(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         for i in &ifs {
             let v = ctx.zones.get_interface_option(i, "accept_ra")?.unwrap_or(0);
             let phys = ctx.zones.get_physical(i)?;
-            proc_block(ctx, w, &format!("/proc/sys/net/ipv6/conf/{}/accept_ra", phys), v, &format!("WARNING: Cannot set Accept Source Routing on {}", phys), i);
+            proc_block(ctx, rs, w, &format!("/proc/sys/net/ipv6/conf/{}/accept_ra", phys), v, &format!("WARNING: Cannot set Accept Source Routing on {}", phys), i);
         }
     }
     Ok(())
@@ -383,7 +423,7 @@ fn setup_accept_ra(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
 
 // Perl: Proc.pm::setup_log_backend
 fn setup_log_backend(ctx: &Ctx, w: &mut Writer) {
-    let setting = ctx.conf.str("LOG_BACKEND").to_string();
+    let setting = ctx.cfg.conf.log_backend.clone();
     let ipv4 = ctx.family == Family::Ipv4;
     let file = format!("/proc/sys/net/netfilter/nf_log/{}", if ipv4 { 2 } else { 10 });
     w.emit_all(&["progress_message2 \"Setting up log backend\"", "", &format!("if [ -f {} ]; then", file)]);
@@ -421,17 +461,17 @@ fn setup_log_backend(ctx: &Ctx, w: &mut Writer) {
 /// Emit `name="value"` lines for the options that are copied to the script.
 // Perl: Config.pm::propagateconfig
 fn propagateconfig(ctx: &Ctx, w: &mut Writer) {
-    for o in ["DISABLE_IPV6", "MODULESDIR", "LOCKFILE", "SUBSYSLOCK", "LOG_VERBOSITY", "RESTART"] {
-        w.emit(&format!("{}=\"{}\"", o, ctx.conf.str(o)));
+    for o in [Opt::DisableIpv6, Opt::Modulesdir, Opt::Lockfile, Opt::Subsyslock, Opt::Restart] {
+        w.emit_literal(&format!("{}={}", o, dq_literal(&ctx.cfg.conf.text(o))));
     }
 }
 
 // Perl: Chains.pm::set_chain_variables
 fn set_chain_variables(ctx: &Ctx, w: &mut Writer) -> Result<()> {
     if ctx.family == Family::Ipv4 {
-        let iptables = ctx.conf.str("IPTABLES").to_string();
+        let iptables = ctx.cfg.conf.iptables.clone();
         let checkname = if !iptables.is_empty() {
-            w.emit(&format!("IPTABLES=\"{}\"", iptables));
+            w.emit_literal(&format!("IPTABLES={}", dq_literal(&iptables)));
             w.emit("[ -x \"$IPTABLES\" ] || startup_error \"IPTABLES=$IPTABLES does not exist or is not executable\"");
             !iptables.contains('/')
         } else {
@@ -443,15 +483,15 @@ fn set_chain_variables(ctx: &Ctx, w: &mut Writer) -> Result<()> {
             w.emit_all(&["", "case $IPTABLES in", "    */*)", "        ;;", "    *)", "        IPTABLES=./$IPTABLES", "        ;;", "esac", "", "IP6TABLES=${IPTABLES%/*}/ip6tables"]);
         } else {
             let dir = &iptables[..iptables.rfind('/').unwrap_or(0)];
-            w.emit(&format!("IP6TABLES={}/ip6tables", dir));
+            w.emit_literal(&format!("IP6TABLES={}", shell_word(&format!("{}/ip6tables", dir))));
         }
         w.emit("IPTABLES_RESTORE=${IPTABLES}-restore");
         w.emit("[ -x \"$IPTABLES_RESTORE\" ] || startup_error \"$IPTABLES_RESTORE does not exist or is not executable\"");
         w.emit("g_tool=$IPTABLES");
     } else {
-        let ip6tables = ctx.conf.str("IP6TABLES").to_string();
+        let ip6tables = ctx.cfg.conf.ip6tables.clone();
         if !ip6tables.is_empty() {
-            w.emit(&format!("IP6TABLES=\"{}\"", ip6tables));
+            w.emit_literal(&format!("IP6TABLES={}", dq_literal(&ip6tables)));
             w.emit("[ -x \"$IP6TABLES\" ] || startup_error \"IP6TABLES=$IP6TABLES does not exist or is not executable\"");
         } else {
             w.emit("[ -z \"$IP6TABLES\" ] && IP6TABLES=$(mywhich ip6tables) # /sbin/shorewall6 exports IP6TABLES");
@@ -461,13 +501,12 @@ fn set_chain_variables(ctx: &Ctx, w: &mut Writer) -> Result<()> {
         w.emit("[ -x \"$IP6TABLES_RESTORE\" ] || startup_error \"$IP6TABLES_RESTORE does not exist or is not executable\"");
         w.emit("g_tool=$IP6TABLES");
     }
-    if ctx.caps.have("WAIT_OPTION")? {
+    if ctx.cfg.caps.have(Cap::WaitOption) {
         w.emit("g_tool=\"$g_tool --wait\"");
     }
-    for (opt, dflt) in [("IP", "ip"), ("TC", "tc"), ("IPSET", "ipset")] {
-        let v = ctx.conf.str(opt);
+    for (opt, v, dflt) in [(Opt::Ip, &ctx.cfg.conf.ip, "ip"), (Opt::Tc, &ctx.cfg.conf.tc, "tc"), (Opt::Ipset, &ctx.cfg.conf.ipset, "ipset")] {
         if !v.is_empty() {
-            w.emit(&format!("{}=\"{}\"", opt, v));
+            w.emit_literal(&format!("{}={}", opt, dq_literal(v)));
             w.emit(&format!("[ -x \"${}\" ] || startup_error \"{}=${} does not exist or is not executable\"", opt, opt, opt));
         } else {
             w.emit(&format!("{}={}", opt, dflt));
@@ -479,75 +518,67 @@ fn set_chain_variables(ctx: &Ctx, w: &mut Writer) -> Result<()> {
 /// The variables set by the params file.
 // Perl: Config.pm::export_params (values as printed by dash's `export -p`)
 fn export_params(ctx: &Ctx, w: &mut Writer) {
-    let mut names: Vec<&String> = ctx.params.keys().collect();
+    let mut names: Vec<&String> = ctx.cfg.params.keys().collect();
     names.sort();
     let mut count = 0;
     for name in names {
         if name == "FW" {
             continue;
         }
-        let value = ctx.params[name].trim_end_matches('\n');
+        let value = ctx.cfg.params[name].trim_end_matches('\n');
         if count == 0 {
             w.emit("#\n# From the params file\n#");
         }
         count += 1;
-        let quoted = value.len() >= 2 && value.starts_with('"') && value.ends_with('"') && !value[1..value.len() - 1].contains('"');
-        if quoted {
-            w.emit(&format!("{}={}", name, value));
-        } else if value.chars().any(|c| c.is_whitespace() || "()['\"".contains(c)) {
-            w.emit(&format!("{}='{}'", name, value.replace('"', "\\\"")));
-        } else {
-            w.emit(&format!("{}={}", name, value));
-        }
+        w.emit_literal(&format!("{}={}", name, shell_word(value)));
     }
 }
 
 // Perl: Compiler.pm::generate_script_2
-fn generate_script_2(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn generate_script_2(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let ipv4 = ctx.family == Family::Ipv4;
     w.emit("\n#\n# This function initializes the global variables used by the program\n#\ninitialize()\n{\n    #\n    # Be sure that umask is sane\n    #\n    umask 077");
     w.emit("\n    #\n    # These variables are required by the library functions called in this script\n    #");
     w.push_indent();
     let product = ctx.family.product();
     let (prod_cap, program) = (format!("{}{}", &product[..1].to_ascii_uppercase(), &product[1..]), product.to_string());
-    let paths = ctx.paths.clone();
+    let paths = ctx.cfg.paths.clone();
     w.emit(&format!("g_family={}", ctx.family.number()));
-    w.emit(&format!("g_confdir={}", paths.confdir().display()));
+    w.emit_literal(&format!("g_confdir={}", shell_word(&paths.confdir().display().to_string())));
     w.emit(&format!("g_product={}", prod_cap));
     w.emit(&format!("g_program={}", program));
-    w.emit(&format!("g_basedir={}", paths.sharedir().display()));
-    let mut cp = ctx.config_path.to_config_string();
+    w.emit_literal(&format!("g_basedir={}", shell_word(&paths.sharedir().display().to_string())));
+    let mut cp = ctx.cfg.config_path.to_config_string();
     let dep = format!("{}/deprecated/", paths.sharedir().display());
     if !cp.ends_with(&dep) {
         cp.push(':');
         cp.push_str(&dep);
     }
-    w.emit(&format!("CONFIG_PATH=\"{}\"", cp));
+    w.emit_literal(&format!("CONFIG_PATH={}", dq_literal(&cp)));
     w.emit("[ -f ${g_confdir}/vardir ] && . ${g_confdir}/vardir");
-    w.emit(&format!("[ -n \"${{VARDIR:={}}}\" ]", paths.vardir().display()));
-    w.emit(&format!("[ -n \"${{VARLIB:={}}}\" ]", paths.varlib.display()));
-    w.emit(&format!("[ -n \"${{CONFDIR:={}}}\" ]", paths.confdir_parent.display()));
-    w.emit(&format!("[ -n \"${{SHAREDIR:={}}}\" ]", paths.sharedir_parent.display()));
+    w.emit_literal(&param_default("VARDIR", &paths.vardir().display().to_string()));
+    w.emit_literal(&param_default("VARLIB", &paths.varlib.display().to_string()));
+    w.emit_literal(&param_default("CONFDIR", &paths.confdir_parent.display().to_string()));
+    w.emit_literal(&param_default("SHAREDIR", &paths.sharedir_parent.display().to_string()));
     w.emit("TEMPFILE=");
     propagateconfig(ctx, w);
-    let dont_load = crate::zones::split_list(ctx.conf.str("DONT_LOAD"), "module")?.join(" ");
+    let dont_load = crate::zones::split_list(ctx.cfg.conf.dont_load.as_str(), "module")?.join(" ");
     w.emit("[ -n \"${COMMAND:=reload}\" ]");
     w.emit("[ -n \"${VERBOSITY:=0}\" ]");
-    w.emit(&format!("[ -n \"${{RESTOREFILE:={}}}\" ]", ctx.conf.str("RESTOREFILE")));
-    if !ctx.opts.test {
+    w.emit_literal(&param_default(Opt::Restorefile.name(), ctx.cfg.conf.restorefile.as_str()));
+    if !ctx.cfg.opts.test {
         w.emit(&format!("SHOREWALL_VERSION=\"{}\"", crate::VERSION));
     }
-    w.emit(&format!("PATH=\"{}\"", ctx.conf.str("PATH")));
+    w.emit_literal(&format!("PATH={}", dq_literal(ctx.cfg.conf.path.as_str())));
     w.emit("TERMINATOR=fatal_error");
-    w.emit(&format!("DONT_LOAD=\"{}\"", dont_load));
-    w.emit(&format!("STARTUP_LOG=\"{}\"", ctx.conf.str("STARTUP_LOG")));
+    w.emit_literal(&format!("DONT_LOAD={}", dq_literal(&dont_load)));
     w.emit("");
     set_chain_variables(ctx, w)?;
     // Perl: Compiler.pm::generate_script_2 (arptables)
-    let need_arptables = ctx.rules.arp.is_some() || ctx.conf.flag("SAVE_ARPTABLES");
-    let arptables = ctx.conf.str("ARPTABLES").to_string();
+    let need_arptables = rs.rules.arp.is_some() || ctx.cfg.conf.save_arptables;
+    let arptables = ctx.cfg.conf.arptables.clone();
     if !arptables.is_empty() {
-        w.emit(&format!("ARPTABLES=\"{}\"", arptables));
+        w.emit_literal(&format!("ARPTABLES={}", dq_literal(&arptables)));
         w.emit("[ -x \"$ARPTABLES\" ] || startup_error \"ARPTABLES=$ARPTABLES does not exist or is not executable\"");
     } else if need_arptables {
         w.emit("[ -z \"$ARPTABLES\" ] && ARPTABLES=$(mywhich arptables)");
@@ -559,7 +590,7 @@ fn generate_script_2(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
     }
     export_params(ctx, w);
     w.emit_all(&["", "g_stopping=", "", "#", "# The library requires that ${VARDIR} exist", "#", "[ -d ${VARDIR} ] || mkdir -p ${VARDIR}"]);
-    if ctx.conf.flag("DOCKER") {
+    if ctx.cfg.conf.docker {
         w.emit_all(&["", "chain_exists DOCKER nat && chain_exists DOCKER && g_docker=Yes"]);
         w.emit("chain_exists DOCKER-INGRESS && g_dockeringress=Yes");
         w.emit("chain_exists DOCKER-USER && g_dockeruser=Yes");
@@ -569,30 +600,30 @@ fn generate_script_2(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
     w.pop_indent();
     w.emit("}\n");
 
-    let call_acasts_s = if !ipv4 && !ctx.caps.have("ADDRTYPE")? { generate_all_acasts(ctx, w) } else { String::new() };
+    let call_acasts_s = if !ipv4 && !ctx.cfg.caps.have(Cap::Addrtype) { generate_all_acasts(ctx, w) } else { String::new() };
     let call_acasts = call_acasts_s.as_str();
 
     w.emit("\n#\n# Set global variables holding detected IP information\n#\ndetect_configuration()\n{");
     w.push_indent();
-    let global = ctx.have_global_variables();
-    let optional_ifs = ctx.zones.find_interfaces_by_option("optional", false);
-    if ctx.have_address_variables() || !optional_ifs.is_empty() {
+    let global = rs.rt.have_global_variables(&ctx.cfg.caps);
+    let optional_ifs = rs.prov.optional_interfaces(&ctx.zones);
+    if rs.rt.have_address_variables() || !optional_ifs.is_empty() {
         w.emit_all(&["local interface", "", "interface=\"$1\"", ""]);
     }
-    if ctx.have_providers() {
-        ctx.map_provider_to_interface(w);
+    if rs.prov.have_providers() {
+        providers::map_provider_to_interface(rs, w);
     }
-    if global != 0 {
-        use crate::rtvars::{ALL_COMMANDS, NOT_RESTORE};
-        if global & NOT_RESTORE != 0 {
+    if !global.is_empty() {
+        use crate::rtvars::GlobalVars;
+        if global.contains(GlobalVars::NOT_RESTORE) {
             w.emit("case $COMMAND in");
             w.push_indent();
             w.emit("restore)");
             w.push_indent();
-            if global == ALL_COMMANDS | NOT_RESTORE {
+            if global == GlobalVars::all() {
                 verify_required_interfaces(ctx, w, false)?;
-                set_global_variables(ctx, w, !ipv4, false, call_acasts)?;
-                ctx.handle_optional_interfaces(w)?;
+                set_global_variables(ctx, rs, w, !ipv4, false, call_acasts)?;
+                providers::handle_optional_interfaces(ctx, rs, w)?;
             }
             w.emit(";;");
             w.pop_indent();
@@ -600,9 +631,9 @@ fn generate_script_2(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
             w.push_indent();
         }
         verify_required_interfaces(ctx, w, true)?;
-        set_global_variables(ctx, w, true, true, call_acasts)?;
-        ctx.handle_optional_interfaces(w)?;
-        if global & NOT_RESTORE != 0 {
+        set_global_variables(ctx, rs, w, true, true, call_acasts)?;
+        providers::handle_optional_interfaces(ctx, rs, w)?;
+        if global.contains(GlobalVars::NOT_RESTORE) {
             w.emit(";;");
             w.pop_indent();
             w.pop_indent();
@@ -610,7 +641,7 @@ fn generate_script_2(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         }
     } else {
         verify_required_interfaces(ctx, w, true)?;
-        if !ctx.handle_optional_interfaces(w)? {
+        if !providers::handle_optional_interfaces(ctx, rs, w)? {
             w.emit("true");
         }
     }
@@ -686,7 +717,7 @@ fn verify_required_interfaces(ctx: &Ctx, w: &mut Writer, generate_case: bool) ->
         for i in &interfaces {
             let physical = ctx.zones.get_physical(i)?;
             if let Some(p) = physical.strip_suffix('+') {
-                let base = ctx.rt_base(&physical).to_ascii_uppercase();
+                let base = crate::rtvars::rt_base(&ctx.zones, &physical).to_ascii_uppercase();
                 w.emit_all(&[
                     &format!("SW_{}_IS_UP=\n", base),
                     "for interface in $(find_all_interfaces); do",
@@ -784,9 +815,9 @@ fn generate_all_acasts(ctx: &Ctx, w: &mut Writer) -> String {
 /// Run-time checks of the `&{name}`/`%{name}` and `%{name}` port variables.
 // Perl: Chains.pm::verify_address_variables (Perl walks unsorted hashes; with one
 // variable of each kind the order is the same)
-fn verify_address_variables(ctx: &Ctx, w: &mut Writer) {
+fn verify_address_variables(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let nil = crate::rtvars::nilip(ctx.family);
-    for (variable, t) in ctx.ms.address_variables.borrow().iter() {
+    for (variable, t) in rs.ms.address_variables.iter() {
         let address = format!("${}", variable);
         if *t == '&' {
             w.emit_all(&[&format!("[ -n \"{a}\" ] || startup_error \"Address variable {v} had not been assigned an address\"", a = address, v = variable), "", &format!("if qt $g_tool -A INPUT -s {}; then", address)]);
@@ -795,7 +826,7 @@ fn verify_address_variables(ctx: &Ctx, w: &mut Writer) {
         }
         w.emit_all(&[&format!("    qt $g_tool -D INPUT -s {}", address), "else", &format!("    startup_error \"Invalid value ({}) for address variable {}\"", address, variable), "fi\n"]);
     }
-    for variable in ctx.ms.port_variables.borrow().iter() {
+    for variable in rs.ms.port_variables.iter() {
         let port = format!("${}", variable);
         w.emit_all(&[
             &format!("if [ -z \"{}\" ]; then", port),
@@ -810,8 +841,8 @@ fn verify_address_variables(ctx: &Ctx, w: &mut Writer) {
 }
 
 // Perl: Chains.pm::set_global_variables
-fn set_global_variables(ctx: &mut Ctx, w: &mut Writer, setall: bool, conditional: bool, call_acasts: &str) -> Result<()> {
-    let rt = ctx.rt.borrow().clone();
+fn set_global_variables(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer, setall: bool, conditional: bool, call_acasts: &str) -> Result<()> {
+    let rt = rs.rt.clone();
     if conditional {
         for (i, v) in &rt.addr {
             w.emit(&format!("[ -z \"$interface\" -o \"$interface\" = \"{}\" ] && {}", i, v));
@@ -843,7 +874,7 @@ fn set_global_variables(ctx: &mut Ctx, w: &mut Writer, setall: bool, conditional
                 w.emit(v);
             }
         }
-        if !ctx.caps.have("ADDRTYPE")? {
+        if !ctx.cfg.caps.have(Cap::Addrtype) {
             if ctx.family == Family::Ipv4 {
                 w.emit("ALL_BCASTS=\"$(get_all_bcasts) 255.255.255.255\"");
                 for v in rt.bcasts.values() {
@@ -860,107 +891,48 @@ fn set_global_variables(ctx: &mut Ctx, w: &mut Writer, setall: bool, conditional
     Ok(())
 }
 
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum Mode {
-    Null,
-    Cat,
-    Cmd,
-}
+/// The script's iptables-restore input (Perl: Chains.pm `enter_cat_mode`,
+/// `enter_cmd_mode` and `emitr`).
+impl Sink for &mut Writer {
+    const PREVIEW: bool = false;
 
-struct Load<'a> {
-    w: &'a mut Writer,
-    mode: Mode,
-}
-
-impl Load<'_> {
-    // Perl: Chains.pm::enter_cat_mode
-    fn enter_cat(&mut self) {
-        self.w.emit("");
-        self.w.emit("cat >&3 << __EOF__");
-        self.mode = Mode::Cat;
-    }
-    // Perl: Chains.pm::enter_cmd_mode
-    fn enter_cmd(&mut self) {
-        if self.mode == Mode::Cat {
-            self.w.emit_unindented("__EOF__\n");
-        }
-        self.mode = Mode::Cmd;
-    }
-    fn ensure_cat(&mut self) {
-        if self.mode != Mode::Cat {
-            self.enter_cat();
-        }
-    }
-    fn ensure_cmd(&mut self) {
-        if self.mode != Mode::Cmd {
-            self.enter_cmd();
-        }
+    fn open(&mut self) {
+        self.emit("");
+        self.emit("cat >&3 << __EOF__");
     }
 
-    /// Write the table sections shared by the start and stop loads.
-    fn tables(&mut self, chains: &Chains, tables: &[Table], sha1: bool) {
-        for &t in tables {
-            self.w.emit_unindented(&format!("*{}", t.name()));
-            let mut list = Vec::new();
-            for b in BUILTINS {
-                if let Some(id) = chains.find(t, b) {
-                    self.w.emit_unindented(&format!(":{} {} [0:0]", b, chains.get(id).policy));
-                    list.push(id);
-                }
-            }
-            for id in chains.referenced_sorted(t) {
-                let c = chains.get(id);
-                if !c.builtin {
-                    if let Some(d) = crate::chains::emit::docker_chain_decl(&c.name, false) {
-                        self.ensure_cmd();
-                        self.w.emit(&d);
-                    } else {
-                        self.ensure_cat();
-                        self.w.emit_unindented(&format!(":{} - [0:0]", c.name));
-                    }
-                    list.push(id);
-                }
-            }
-            if sha1 && t == Table::Filter {
-                self.w.emit_unindented(":$g_sha1sum1 - [0:0]");
-                self.w.emit_unindented(":$g_sha1sum2 - [0:0]");
-            }
-            self.ensure_cat();
-            for id in list {
-                let c = chains.get(id);
-                for r in &c.rules {
-                    // Perl: Chains.pm::emitr
-                    if r.cmd.is_none() && r.cmdlevel == 0 {
-                        self.ensure_cat();
-                        self.w.emit_unindented(&crate::chains::emit::format_rule(c, r));
-                    } else {
-                        self.ensure_cmd();
-                        let pad = "    ".repeat(r.cmdlevel as usize);
-                        match &r.cmd {
-                            Some(cmd) => self.w.emit(&format!("{}{}", pad, cmd)),
-                            None => {
-                                let rule = crate::chains::emit::format_rule(c, r).replace('"', "\\\"");
-                                self.w.emit(&format!("{}echo \"{}\" >&3", pad, rule));
-                            }
-                        }
-                    }
-                }
-            }
-            self.ensure_cat();
-            self.w.emit_unindented("COMMIT");
+    fn close(&mut self) {
+        self.emit_unindented("__EOF__\n");
+    }
+
+    fn text(&mut self, line: &str) {
+        self.emit_unindented(line);
+    }
+
+    fn command(&mut self, level: u32, line: &str) {
+        self.emit(&format!("{}{}", "    ".repeat(level as usize), line));
+    }
+
+    fn literal_command(&mut self, level: u32, line: &str) {
+        for _ in 0..level {
+            self.push_indent();
+        }
+        self.emit_literal(line);
+        for _ in 0..level {
+            self.pop_indent();
         }
     }
 }
 
 // Perl: Chains.pm::create_netfilter_load
-fn create_netfilter_load(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Result<()> {
+fn create_netfilter_load(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let utility = if ctx.family == Family::Ipv4 { "iptables-restore" } else { "ip6tables-restore" };
     let util_var = if ctx.family == Family::Ipv4 { "IPTABLES_RESTORE" } else { "IP6TABLES_RESTORE" };
     w.emit("#\n# Create the input to iptables-restore/ip6tables-restore and pass that input to the utility\n#\nsetup_netfilter()\n{\n    local option");
     w.push_indent();
     w.emit_all(&["", "if [ \"$COMMAND\" = reload -a -n \"$g_counters\" ] && chain_exists $g_sha1sum1 && chain_exists $g_sha1sum2 ; then"]);
-    let wait = ctx.caps.have("RESTORE_WAIT_OPTION")?;
-    let timeout = ctx.conf.str("MUTEX_TIMEOUT").to_string();
+    let wait = ctx.cfg.caps.have(Cap::RestoreWaitOption);
+    let timeout = ctx.cfg.conf.mutex_timeout.text.clone();
     if wait {
         w.emit(&format!("    option=\"--counters --wait \"{}", timeout));
     } else {
@@ -975,16 +947,16 @@ fn create_netfilter_load(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Res
     }
     w.save_progress_message(&format!("Preparing {} input...", utility));
     w.emit(&format!("exec 3>${{VARDIR}}/.{}-input", utility));
-    let mut l = Load { w, mode: Mode::Null };
+    let mut l = Load::new(w);
     l.enter_cat();
-    if !ctx.opts.test {
-        l.w.emit_unindented("#");
-        l.w.emit_unindented(&format!("# Generated by Shorewallng {} - {}", crate::VERSION, compiletime()));
-        l.w.emit_unindented("#");
+    if !ctx.cfg.opts.test {
+        l.text("#");
+        l.text(&format!("# Generated by Shorewallng {} - {}", crate::VERSION, ctx.compiletime));
+        l.text("#");
     }
-    l.tables(&ctx.chains, tables, true);
+    l.tables(&rs.chains, &rs.tables, true);
     l.ensure_cmd();
-    let w = l.w;
+    let w = l.into_sink();
     w.pop_indent();
     w.emit("fi\n");
     w.emit_all(&["exec 3>&-", ""]);
@@ -1007,14 +979,14 @@ fn create_netfilter_load(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Res
 fn dump_zone_contents(ctx: &Ctx, w: &mut Writer) {
     for zone in &ctx.zones.order {
         let z = &ctx.zones.zones[zone];
-        let mut entry = format!("{} {}", zone, crate::zones::zone_type_name(z.ztype, ctx.family));
-        if z.ztype & BPORT != 0 {
+        let mut entry = format!("{} {}", zone, z.ztype.name(ctx.family));
+        if z.ztype == ZoneType::Bport {
             entry.push_str(&format!(":{}", z.bridge));
         }
         if let Some(m) = z.mark {
             entry.push_str(&format!(" mark={}", in_hex(m)));
         }
-        let mut types: Vec<&String> = z.hosts.keys().collect();
+        let mut types: Vec<&crate::zones::HostType> = z.hosts.keys().collect();
         types.sort();
         for t in types {
             let ifs = &z.hosts[t];
@@ -1043,17 +1015,16 @@ fn dump_zone_contents(ctx: &Ctx, w: &mut Writer) {
 }
 
 // Perl: Rules.pm::save_policies
-fn save_policies(ctx: &Ctx, w: &mut Writer) {
+fn save_policies(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let all = ctx.zones.all_zones();
     for z1 in &all {
         for z2 in &all {
-            let name = ctx.chains.rules_chain(z1, z2);
-            let Some(cid) = ctx.chains.find(Table::Filter, &name) else { continue };
-            let pname = ctx.chains.get(cid).policychain.clone();
-            let pid = ctx.chains.find(Table::Filter, &pname);
-            let (policy, referenced) = match pid {
-                Some(p) => (ctx.chains.get(p).policy.clone(), ctx.chains.get(p).referenced),
-                None => (ctx.chains.get(cid).policy.clone(), false),
+            let name = rs.chains.rules_chain(z1, z2);
+            let Some(cid) = rs.chains.find(Table::Filter, &name) else { continue };
+            let pid = rs.chains.get(cid).policychain();
+            let (policy, referenced, pname) = match pid {
+                Some(p) => (rs.chains.get(p).policy().unwrap_or(""), rs.chains.get(p).referenced, rs.chains.get(p).name.as_str()),
+                None => (rs.chains.get(cid).policy().unwrap_or(""), false, ""),
             };
             if referenced {
                 w.emit_unindented(&format!("{} \t=>\t{}\t{} using chain {}", z1, z2, policy, pname));
@@ -1066,7 +1037,7 @@ fn save_policies(ctx: &Ctx, w: &mut Writer) {
 
 // Perl: Config.pm::dump_mark_layout
 fn dump_mark_layout(ctx: &Ctx, w: &mut Writer) {
-    let g = &ctx.conf.globals;
+    let g = &ctx.cfg.conf.globals;
     let mut dumpout = |name: &str, bits: u64, min: u64, max: u64, mask: u64| {
         if bits != 0 {
             if min == max {
@@ -1078,22 +1049,22 @@ fn dump_mark_layout(ctx: &Ctx, w: &mut Writer) {
             w.emit_unindented(&format!("{}: Not Enabled", name));
         }
     };
-    dumpout("Traffic Shaping", ctx.conf.num("TC_BITS"), 0, g.tc_max, g.tc_mask);
+    dumpout("Traffic Shaping", u64::from(ctx.cfg.conf.tc_bits), 0, g.tc_max, g.tc_mask);
     dumpout("User", g.user_bits as u64, g.tc_max + 1, g.user_mask, g.user_mask);
-    dumpout("Provider", ctx.conf.num("PROVIDER_BITS"), g.provider_min, g.provider_mask, g.provider_mask);
-    dumpout("Zone", ctx.conf.num("ZONE_BITS"), 1u64 << g.zone_offset.min(63), g.zone_mask, g.zone_mask);
+    dumpout("Provider", u64::from(ctx.cfg.conf.provider_bits), g.provider_min, g.provider_mask, g.provider_mask);
+    dumpout("Zone", u64::from(ctx.cfg.conf.zone_bits), 1u64 << g.zone_offset.min(63), g.zone_mask, g.zone_mask);
     dumpout("Exclusion", 1, g.exclusion_mask, g.exclusion_mask, g.exclusion_mask);
     dumpout("TProxy", 1, g.tproxy_mark, g.tproxy_mark, g.tproxy_mark);
 }
 
 // Perl: Proc.pm::setup_forwarding
-fn setup_forwarding(ctx: &Ctx, w: &mut Writer) -> Result<()> {
-    let fwd = ctx.conf.str("IP_FORWARDING").to_string();
+fn setup_forwarding(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
+    let fwd = ctx.cfg.conf.ip_forwarding;
     if ctx.family == Family::Ipv4 {
-        if fwd == "on" {
+        if fwd == TriValue::On {
             w.emit("echo 1 > /proc/sys/net/ipv4/ip_forward");
             w.emit("progress_message2 IPv4 Forwarding Enabled");
-        } else if fwd == "off" {
+        } else if fwd == TriValue::Off {
             w.emit("echo 0 > /proc/sys/net/ipv4/ip_forward");
             w.emit("progress_message2 IPv4 Forwarding Disabled!");
         }
@@ -1102,10 +1073,10 @@ fn setup_forwarding(ctx: &Ctx, w: &mut Writer) -> Result<()> {
             w.emit_all(&["echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables", ""]);
         }
     } else {
-        if fwd == "on" {
+        if fwd == TriValue::On {
             w.emit("echo 1 > /proc/sys/net/ipv6/conf/all/forwarding");
             w.emit("progress_message2 IPv6 Forwarding Enabled");
-        } else if fwd == "off" {
+        } else if fwd == TriValue::Off {
             w.emit("echo 0 > /proc/sys/net/ipv6/conf/all/forwarding");
             w.emit("progress_message2 IPv6 Forwarding Disabled!");
         }
@@ -1119,7 +1090,7 @@ fn setup_forwarding(ctx: &Ctx, w: &mut Writer) -> Result<()> {
             for i in &ifs {
                 let v = ctx.zones.get_interface_option(i, "forward")?.unwrap_or(0);
                 let phys = ctx.zones.get_physical(i)?;
-                proc_block(ctx, w, &format!("/proc/sys/net/ipv6/conf/{}/forwarding", phys), v, &format!("WARNING: Cannot set IPv6 forwarding on {}", phys), i);
+                proc_block(ctx, rs, w, &format!("/proc/sys/net/ipv6/conf/{}/forwarding", phys), v, &format!("WARNING: Cannot set IPv6 forwarding on {}", phys), i);
             }
         }
     }
@@ -1127,50 +1098,50 @@ fn setup_forwarding(ctx: &Ctx, w: &mut Writer) -> Result<()> {
 }
 
 // Perl: Chains.pm::create_nfobjects
-fn create_nfobjects(ctx: &Ctx, w: &mut Writer) {
-    let mut objects: Vec<String> = ctx.ms.nfobjects.borrow().iter().cloned().collect();
+fn create_nfobjects(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
+    let mut objects: Vec<String> = rs.ms.nfobjects.iter().cloned().collect();
     objects.sort();
     if objects.is_empty() {
         return;
     }
-    let nfacct = ctx.conf.str("NFACCT").to_string();
+    let nfacct = ctx.cfg.conf.nfacct.clone();
     if !nfacct.is_empty() {
-        w.emit_all(&[&format!("NFACCT=\"{}\"", nfacct), "[ -x \"$NFACCT\" ] || startup_error \"NFACCT=$NFACCT does not exist or is not executable\""]);
+        w.emit_literal(&format!("NFACCT={}", dq_literal(&nfacct)));
+        w.emit("[ -x \"$NFACCT\" ] || startup_error \"NFACCT=$NFACCT does not exist or is not executable\"");
     } else {
         w.emit_all(&["NFACCT=$(mywhich nfacct)", "[ -n \"$NFACCT\" ] || startup_error \"No nfacct utility found\"", ""]);
     }
     for o in &objects {
+        let o = shell_word(o);
         w.emit_all(&[&format!("if ! qt $NFACCT get {}; then", o), &format!("    $NFACCT add {}", o), "fi\n"]);
     }
 }
 
 // Perl: Compiler.pm::generate_script_3
-fn generate_script_3(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Result<()> {
+fn generate_script_3(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer, proxyarp: &[String]) -> Result<()> {
     let ipv4 = ctx.family == Family::Ipv4;
     let d = if ipv4 { "iptables" } else { "ip6tables" };
     ctx.diag.progress2(&format!("Creating {}-restore input...", d));
-    create_netfilter_load(ctx, w, tables)?;
-    if let Some(a) = &ctx.rules.arp {
-        a.create_load(w, ctx.opts.test);
+    create_netfilter_load(ctx, rs, w)?;
+    if let Some(a) = &rs.rules.arp {
+        a.create_load(w, ctx.cfg.opts.test, &ctx.compiletime);
     }
-    super::ipsets::create_save_ipsets(ctx, w);
-    super::ipsets::create_load_ipsets(ctx, w);
+    super::ipsets::create_save_ipsets(ctx, rs, w);
+    super::ipsets::create_load_ipsets(ctx, rs, w);
 
     w.emit("#\n# Start/Reload the Firewall\n#");
     w.emit("define_firewall() {\n    local options");
     w.push_indent();
     w.save_progress_message("Initializing...");
 
-    if ctx.conf.flag("EXPORTMODULES") {
-        let helpers = ctx.config_path.find_file("helpers");
+    if ctx.cfg.conf.exportmodules {
+        let helpers = ctx.cfg.config_path.find_file("helpers");
         if helpers.is_file() {
             w.emit("echo MODULESDIR=\\\"$MODULESDIR\\\" > ${VARDIR}/.modulesdir");
             w.emit("cat > ${VARDIR}/.modules << EOF");
             if ctx.open_file("helpers", 1, false, false, 1)? {
-                while let Some(item) = ctx.read(opt::NORMAL_READ)? {
-                    if let crate::config::reader::Item::Line(l) = item {
-                        w.emit_unindented(&l.text);
-                    }
+                while let Some(l) = ctx.read_line(ReadOpts::NORMAL_READ)? {
+                    w.emit_unindented(&l.text);
                 }
             }
             w.emit_unindented("EOF");
@@ -1183,8 +1154,8 @@ fn generate_script_3(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Result<
     }
 
     w.emit_all(&["", "run_init_exit", "", "load_ipsets", ""]);
-    create_nfobjects(ctx, w);
-    verify_address_variables(ctx, w);
+    create_nfobjects(ctx, rs, w);
+    verify_address_variables(ctx, rs, w);
     save_dynamic_chains(ctx, w)?;
     if ipv4 {
         w.emit("qt1 $IPTABLES -L shorewall -n && qt1 $IPTABLES -F shorewall && qt1 $IPTABLES -X shorewall");
@@ -1192,7 +1163,7 @@ fn generate_script_3(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Result<
     } else {
         w.emit("qt1 $IP6TABLES -L shorewall -n && qt1 $IP6TABLES -F shorewall && qt1 $IP6TABLES -X shorewall");
     }
-    if ctx.caps.have("NAT_ENABLED")? {
+    if ctx.cfg.caps.have(Cap::NatEnabled) {
         w.emit_all(&[
             "if [ -f ${VARDIR}/nat ]; then",
             "    while read external interface; do",
@@ -1203,40 +1174,40 @@ fn generate_script_3(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Result<
             "fi\n",
         ]);
     }
-    if ipv4 && ctx.conf.flag("DISABLE_IPV6") {
+    if ipv4 && ctx.cfg.conf.disable_ipv6 {
         w.emit("disable_ipv6\n");
     }
     if !ipv4 {
         w.emit_all(&["", "delete_proxyndp", ""]);
     }
-    if ctx.conf.flag("CLEAR_TC") {
+    if ctx.cfg.conf.clear_tc {
         w.emit("delete_tc1\n");
     }
     w.emit_all(&["setup_common_rules", ""]);
     w.emit_all(&["setup_routing_and_traffic_shaping", ""]);
-    w.emit(if ipv4 { "cat > ${VARDIR}/proxyarp << __EOF__" } else { "cat > ${VARDIR}/proxyndp << __EOF__" });
-    for l in &ctx.rules.proxyarp {
+    w.emit(if ipv4 { "cat > ${VARDIR}/proxyarp << '__EOF__'" } else { "cat > ${VARDIR}/proxyndp << '__EOF__'" });
+    for l in proxyarp {
         w.emit_unindented(l);
     }
     w.emit_unindented("__EOF__");
-    w.emit("cat > ${VARDIR}/zones << __EOF__");
+    w.emit("cat > ${VARDIR}/zones << '__EOF__'");
     dump_zone_contents(ctx, w);
     w.emit_unindented("__EOF__");
-    w.emit("cat > ${VARDIR}/policies << __EOF__");
-    save_policies(ctx, w);
+    w.emit("cat > ${VARDIR}/policies << '__EOF__'");
+    save_policies(ctx, rs, w);
     w.emit_unindented("__EOF__");
-    w.emit("cat > ${VARDIR}/marks << __EOF__");
+    w.emit("cat > ${VARDIR}/marks << '__EOF__'");
     dump_mark_layout(ctx, w);
     w.emit_unindented("__EOF__");
     w.emit("> ${VARDIR}/nat");
-    for l in ctx.add_addresses_lines() {
+    for l in rs.rules.add_addresses_lines(ctx.cfg.conf.retain_aliases) {
         w.emit(&l);
     }
 
     w.emit_all(&["", "if [ $COMMAND = restore ]; then", "    iptables_save_file=${VARDIR}/$(basename $0)-iptables", "    if [ -f $iptables_save_file ]; then", "        [ -n \"$g_counters\" ] && options=--counters"]);
     if ipv4 {
         w.emit("        cat $iptables_save_file | $IPTABLES_RESTORE $options # Use this nonsensical form to appease SELinux");
-        if ctx.conf.flag("SAVE_ARPTABLES") {
+        if ctx.cfg.conf.save_arptables {
             w.emit_all(&["", "        arptables_save_file=${VARDIR}/$(basename $0)-arptables", "        if [ -f $arptables_save_file ]; then", "            cat $arptables_save_file | $ARPTABLES_RESTORE", "        fi"]);
         }
     } else {
@@ -1244,11 +1215,11 @@ fn generate_script_3(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Result<
     }
     w.emit_all(&["    else", "       fatal_error \"$iptables_save_file does not exist\"", "    fi", ""]);
     w.push_indent();
-    ctx.setup_load_distribution(w);
-    setup_forwarding(ctx, w)?;
+    providers::setup_load_distribution(rs, w);
+    setup_forwarding(ctx, rs, w)?;
     w.pop_indent();
     let config_dir = ctx
-        .config_path
+        .cfg.config_path
         .dirs
         .first()
         .map(|p| {
@@ -1256,23 +1227,23 @@ fn generate_script_3(ctx: &mut Ctx, w: &mut Writer, tables: &[Table]) -> Result<
             if abs.ends_with('/') { abs } else { format!("{}/", abs) }
         })
         .unwrap_or_default();
-    w.emit(&format!("    set_state Started {}\n    run_restored_exit\nelse\n    setup_netfilter", config_dir));
+    w.emit(&format!("    set_state Started {}\n    run_restored_exit\nelse\n    setup_netfilter", shell_word(&config_dir)));
     w.push_indent();
-    if ctx.rules.arp.is_some() {
+    if rs.rules.arp.is_some() {
         w.emit("setup_arptables");
     }
-    ctx.setup_load_distribution(w);
+    providers::setup_load_distribution(rs, w);
     w.pop_indent();
     w.emit("    conditionally_flush_conntrack\n");
     w.push_indent();
-    setup_forwarding(ctx, w)?;
+    setup_forwarding(ctx, rs, w)?;
     w.pop_indent();
     w.emit_all(&["    run_start_exit", "    do_iptables -N shorewall", ""]);
-    if ctx.caps.have("RECENT_MATCH")? {
+    if ctx.cfg.caps.have(Cap::RecentMatch) {
         w.emit("    do_iptables -A shorewall -m recent --set --name %CURRENTTIME");
     }
     w.emit_all(&[
-        &format!("    set_state Started {}", config_dir),
+        &format!("    set_state Started {}", shell_word(&config_dir)),
         "    my_pathname=$(my_pathname)",
         "    [ $my_pathname = ${VARDIR}/firewall ] || cp -f $my_pathname ${VARDIR}/firewall",
         "    run_started_exit",
@@ -1292,12 +1263,12 @@ fn save_dynamic_chains(ctx: &Ctx, w: &mut Writer) -> Result<()> {
     w.emit("if [ \"$COMMAND\" = reload ]; then");
     w.push_indent();
     w.emit_all(&["if [ -n \"$g_counters\" ]; then", &format!("    {}-save --counters | grep -vE '[ :]shorewall ' > ${{VARDIR}}/.{}-input", tool, utility), "fi\n"]);
-    if ctx.caps.have("IPTABLES_S")? {
+    if ctx.cfg.caps.have(Cap::IptablesS) {
         w.emit(&format!(
             "if chain_exists 'UPnP -t nat'; then\n    {t} -t nat -S UPnP | tail -n +2 > ${{VARDIR}}/.UPnP\nelse\n    rm -f ${{VARDIR}}/.UPnP\nfi\n\nif chain_exists forwardUPnP; then\n    {t} -S forwardUPnP | tail -n +2 > ${{VARDIR}}/.forwardUPnP\nelse\n    rm -f ${{VARDIR}}/.forwardUPnP\nfi\n\nif chain_exists dynamic; then\n    {t} -S dynamic | tail -n +2 | fgrep -v -- '-j ACCEPT' > ${{VARDIR}}/.dynamic\nelse\n    rm -f ${{VARDIR}}/.dynamic\nfi",
             t = tool
         ));
-        if ctx.conf.flag("MINIUPNPD") {
+        if ctx.cfg.conf.miniupnpd {
             w.emit(&format!("\nif chain_exists 'MINIUPNPD-POSTROUTING -t nat'; then\n    {t} -t nat -S MINIUPNPD-POSTROUTING | tail -n +2 > ${{VARDIR}}/.MINIUPNPD-POSTROUTING\nelse\n    rm -f ${{VARDIR}}/.MINIUPNPD-POSTROUTING\nfi", t = tool));
         }
     } else {
@@ -1305,7 +1276,7 @@ fn save_dynamic_chains(ctx: &Ctx, w: &mut Writer) -> Result<()> {
             "if chain_exists 'UPnP -t nat'; then\n    {u} -t nat | grep '^-A UPnP ' > ${{VARDIR}}/.UPnP\nelse\n    rm -f ${{VARDIR}}/.UPnP\nfi\n\nif chain_exists forwardUPnP; then\n    {u} -t filter | grep '^-A forwardUPnP ' > ${{VARDIR}}/.forwardUPnP\nelse\n    rm -f ${{VARDIR}}/.forwardUPnP\nfi\n\nif chain_exists dynamic; then\n    {u} -t filter | grep '^-A dynamic ' > ${{VARDIR}}/.dynamic\nelse\n    rm -f ${{VARDIR}}/.dynamic\nfi",
             u = utility
         ));
-        if ctx.conf.flag("MINIUPNPD") {
+        if ctx.cfg.conf.miniupnpd {
             w.emit(&format!("\nif chain_exists 'MINIUPNPD-POSTROUTING -t nat'; then\n    {u} -t nat | grep '^-A MINIUPNPD-POSTROUTING' > ${{VARDIR}}/.MINIUPNPD-POSTROUTING\nelse\n    rm -f ${{VARDIR}}/.MINIUPNPD-POSTROUTING    \nfi", u = utility));
         }
     }
@@ -1315,7 +1286,7 @@ fn save_dynamic_chains(ctx: &Ctx, w: &mut Writer) -> Result<()> {
     w.emit("rm -f ${VARDIR}/.UPnP\nrm -f ${VARDIR}/.forwardUPnP");
     w.pop_indent();
     w.emit("fi");
-    if ctx.conf.flag("DOCKER") {
+    if ctx.cfg.conf.docker {
         w.emit("");
         save_docker_rules(ctx, w, tool);
         w.emit("");
@@ -1326,7 +1297,7 @@ fn save_dynamic_chains(ctx: &Ctx, w: &mut Writer) -> Result<()> {
 
 // Perl: Chains.pm::save_docker_rules
 fn save_docker_rules(ctx: &Ctx, w: &mut Writer, tool: &str) {
-    let bridge = ctx.conf.str("DOCKER_BRIDGE").to_string();
+    let bridge = ctx.cfg.conf.docker_bridge.clone();
     w.emit_all(&[
         "if [ -n \"$g_docker\" ]; then",
         &format!("    {} -t nat -S DOCKER | tail -n +2 > ${{VARDIR}}/.nat_DOCKER", tool),
@@ -1347,7 +1318,7 @@ fn save_docker_rules(ctx: &Ctx, w: &mut Writer, tool: &str) {
     if ctx.zones.known_interface(&bridge).is_some() {
         w.emit(&format!("    {} -t filter -S FORWARD | grep '^-A FORWARD.*[io] br-[a-z0-9]\\{{12\\}}' > ${{VARDIR}}/.filter_FORWARD", tool));
     } else {
-        w.emit(&format!("    {} -t filter -S FORWARD | egrep '^-A FORWARD.*[io] ({}|br-[a-z0-9]{{12}})' > ${{VARDIR}}/.filter_FORWARD", tool, bridge));
+        w.emit(&format!("    {} -t filter -S FORWARD | egrep '^-A FORWARD.*[io] ({}|br-[a-z0-9]{{12}})' > ${{VARDIR}}/.filter_FORWARD", tool, sq_inner(&bridge)));
     }
     w.emit_all(&[
         "    [ -s ${VARDIR}/.filter_FORWARD ] || rm -f ${VARDIR}/.filter_FORWARD",
@@ -1365,27 +1336,30 @@ fn save_docker_rules(ctx: &Ctx, w: &mut Writer, tool: &str) {
 }
 
 // Perl: Misc.pm::compile_stop_firewall
-fn compile_stop_firewall(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn compile_stop_firewall(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let ipv4 = ctx.family == Family::Ipv4;
     // Shorewall::Chains::initialize + initialize_chain_table(0)
-    let goto = ctx.caps.have("GOTO_TARGET")?;
+    let goto = ctx.cfg.caps.have(Cap::GotoTarget);
     let mut c = Chains::new(ctx.family, goto);
-    c.kludgefree = ctx.caps.have("KLUDGEFREE")?;
-    let nat_input = ctx.caps.have("NAT_INPUT_CHAIN")?;
-    let mf = ctx.caps.have("MANGLE_FORWARD")?;
+    c.kludgefree = ctx.cfg.caps.have(Cap::Kludgefree);
+    let nat_input = ctx.cfg.caps.have(Cap::NatInputChain);
+    let mf = ctx.cfg.caps.have(Cap::MangleForward);
     c.initialize_chain_table(false, nat_input, mf)?;
-    if ctx.conf.flag("DOCKER") {
+    if ctx.cfg.conf.docker {
         c.init_docker_chains(false)?;
     }
-    let tables = crate::compiler::valid_tables(ctx)?;
-    let absent = ctx.conf.flag("ADMINISABSENTMINDED");
-    let input = c.id(Table::Filter, "INPUT")?;
-    let output = c.id(Table::Filter, "OUTPUT")?;
-    let forward = c.id(Table::Filter, "FORWARD")?;
+    // the rule builder, continued from the rule set's state, with the stop
+    // table (Perl reinitializes the chain table and keeps the rest)
+    let mut sb = RuleBuilder::resume(ctx, rs, c);
+    let tables = crate::compiler::valid_tables(&sb.cx.cfg)?;
+    let absent = sb.cx.cfg.conf.adminisabsentminded;
+    let input = sb.chains.id(Table::Filter, "INPUT")?;
+    let output = sb.chains.id(Table::Filter, "OUTPUT")?;
+    let forward = sb.chains.id(Table::Filter, "FORWARD")?;
 
     w.emit("#\n# Stop/restore the firewall after an error or because of a 'stop' or 'clear' command\n#\nstop_firewall() {\n");
     if absent {
-        c.get_mut(output).policy = "ACCEPT".into();
+        sb.chains.set_builtin_policy(output, "ACCEPT");
     }
     let save = if ipv4 { "${IPTABLES}-save" } else { "${IP6TABLES}-save" };
     w.emit(&format!(
@@ -1393,17 +1367,17 @@ fn compile_stop_firewall(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         save = save
     ));
     w.emit(STOP_PART1);
-    if ctx.conf.flag("DOCKER") {
+    if sb.cx.cfg.conf.docker {
         let tool = if ipv4 { "${IPTABLES}" } else { "${IP6TABLES}" };
         w.push_indent();
         w.emit("if [ $COMMAND = stop ]; then");
         w.push_indent();
-        save_docker_rules(ctx, w, tool);
+        save_docker_rules(sb.cx, w, tool);
         w.pop_indent();
         w.emit("fi\n");
         w.pop_indent();
     }
-    if ctx.caps.have("NAT_ENABLED")? {
+    if sb.cx.cfg.caps.have(Cap::NatEnabled) {
         w.emit("    if [ -f ${VARDIR}/nat ]; then\n        while read external interface; do\n      \t    del_ip_addr $external $interface\n\tdone < ${VARDIR}/nat\n\n\trm -f ${VARDIR}/nat\n    fi\n");
     }
     if ipv4 {
@@ -1412,72 +1386,72 @@ fn compile_stop_firewall(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         w.emit("    if [ -f ${VARDIR}/proxyndp ]; then\n\twhile read address interface external haveroute; do\n\t    qtnoin $IP -6 neigh del proxy $address dev $external\n\t    [ -z \"${haveroute}${g_noroutes}\" ] && qtnoin $IP -6 route del $address/128 dev $interface\n\t    f=/proc/sys/net/ipv4/conf/$interface/proxy_ndp\n\t    [ -f $f ] && echo 0 > $f\n\tdone < ${VARDIR}/proxyndp\n\n        rm -f ${VARDIR}/proxyndp\n    fi\n");
     }
     w.push_indent();
-    if ctx.conf.flag("CLEAR_TC") {
+    if sb.cx.cfg.conf.clear_tc {
         w.emit("delete_tc1");
     }
     w.emit("undo_routing");
-    w.emit(&format!("restore_default_route {}", ctx.conf.str("USE_DEFAULT_RT")));
-    if ctx.conf.flag("DOCKER") {
-        let bridge = ctx.conf.str("DOCKER_BRIDGE").to_string();
-        let iref = ctx.zones.known_interface(&bridge);
-        c.create_docker_rules(&bridge, iref.is_some(), iref.as_ref().is_some_and(|i| i.opt("routeback") != 0), ctx.state_imatch("ESTABLISHED,RELATED"))?;
+    w.emit(&format!("restore_default_route {}", sb.cx.cfg.conf.text(Opt::UseDefaultRt)));
+    if sb.cx.cfg.conf.docker {
+        let bridge = sb.cx.cfg.conf.docker_bridge.clone();
+        let iref = sb.cx.zones.known_interface(&bridge);
+        sb.chains.create_docker_rules(&bridge, iref.is_some(), iref.as_ref().is_some_and(|i| i.opt("routeback") != 0), sb.state_imatch("ESTABLISHED,RELATED"))?;
     }
 
     if absent {
         for ch in [input, forward] {
-            c.add_ijump(ch, Jump::J, "ACCEPT", ctx.state_imatch("ESTABLISHED,RELATED"))?;
+            sb.chains.add_ijump(ch, Jump::J, "ACCEPT", sb.state_imatch("ESTABLISHED,RELATED"))?;
         }
     }
     if !ipv4 {
-        c.add_ijump(input, Jump::J, "ACCEPT", vec![Match::s(crate::ipaddrs::IPV6_LINKLOCAL)])?;
-        c.add_ijump(input, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_LINKLOCAL)])?;
-        c.add_ijump(input, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_MULTICAST)])?;
+        sb.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::s(crate::ipaddrs::IPV6_LINKLOCAL)])?;
+        sb.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_LINKLOCAL)])?;
+        sb.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_MULTICAST)])?;
         if !absent {
-            c.add_ijump(output, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_LINKLOCAL)])?;
-            c.add_ijump(output, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_MULTICAST)])?;
+            sb.chains.add_ijump(output, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_LINKLOCAL)])?;
+            sb.chains.add_ijump(output, Jump::J, "ACCEPT", vec![Match::d(crate::ipaddrs::IPV6_MULTICAST)])?;
         }
     }
-    process_stoppedrules(ctx, &mut c)?;
+    process_stoppedrules(&mut sb)?;
     if !ipv4 {
-        let chain = c.new_chain(Table::Filter, "AllowICMPs")?;
+        let chain = sb.chains.new_chain(Table::Filter, "AllowICMPs")?;
         for t in [1, 2, 3, 4, 130, 131, 132, 133, 134, 135, 136, 137, 141, 142, 143, 148, 149, 151, 152, 153] {
-            c.add_ijump(chain, Jump::J, "ACCEPT", vec![Match::p(format!("58 --icmpv6-type {}", t))])?;
+            sb.chains.add_ijump(chain, Jump::J, "ACCEPT", vec![Match::p(format!("58 --icmpv6-type {}", t))])?;
         }
         for ch in [input, output, forward] {
             if ch == output && absent {
                 continue;
             }
-            c.add_ijump(ch, Jump::J, chain, vec![Match::p("58")])?;
+            sb.chains.add_ijump(ch, Jump::J, chain, vec![Match::p("58")])?;
         }
     }
-    let lo = if ctx.zones.loopback_interface.is_empty() { "lo".to_string() } else { ctx.zones.loopback_interface.clone() };
-    if ctx.caps.have("IFACE_MATCH")? {
-        c.add_ijump(input, Jump::J, "ACCEPT", vec![Match::new("iface", "--dev-in --loopback")])?;
+    let lo = if sb.cx.zones.loopback_interface.is_empty() { "lo".to_string() } else { sb.cx.zones.loopback_interface.clone() };
+    if sb.cx.cfg.caps.have(Cap::IfaceMatch) {
+        sb.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::module("iface", "--dev-in --loopback")])?;
         if !absent {
-            c.add_ijump(output, Jump::J, "ACCEPT", vec![Match::new("iface", "--dev-out --loopback")])?;
+            sb.chains.add_ijump(output, Jump::J, "ACCEPT", vec![Match::module("iface", "--dev-out --loopback")])?;
         }
     } else {
-        c.add_ijump(input, Jump::J, "ACCEPT", vec![Match::i(lo.clone())])?;
+        sb.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::i(lo.clone())])?;
         if !absent {
-            c.add_ijump(output, Jump::J, "ACCEPT", vec![Match::o(lo)])?;
+            sb.chains.add_ijump(output, Jump::J, "ACCEPT", vec![Match::o(lo)])?;
         }
     }
-    let dhcp = ctx.zones.find_interfaces_by_option("dhcp", false);
+    let dhcp = sb.cx.zones.find_interfaces_by_option("dhcp", false);
     if !dhcp.is_empty() {
         let ports = if ipv4 { "67:68" } else { "546:547" };
         for i in &dhcp {
             let mut m = vec![Match::p(format!("udp --dport {}", ports))];
-            m.extend(ctx.imatch_source_dev(i)?);
-            c.add_ijump(input, Jump::J, "ACCEPT", m)?;
+            m.extend(sb.imatch_source_dev(i)?);
+            sb.chains.add_ijump(input, Jump::J, "ACCEPT", m)?;
             if !absent {
                 let mut m = vec![Match::p(format!("udp --dport {}", ports))];
-                m.extend(ctx.imatch_dest_dev(i)?);
-                c.add_ijump(output, Jump::J, "ACCEPT", m)?;
+                m.extend(sb.imatch_dest_dev(i)?);
+                sb.chains.add_ijump(output, Jump::J, "ACCEPT", m)?;
             }
             let mut m = vec![Match::p(format!("udp --dport {}", ports))];
-            m.extend(ctx.imatch_source_dev(i)?);
-            m.extend(ctx.imatch_dest_dev(i)?);
-            c.add_ijump(forward, Jump::J, "ACCEPT", m)?;
+            m.extend(sb.imatch_source_dev(i)?);
+            m.extend(sb.imatch_dest_dev(i)?);
+            sb.chains.add_ijump(forward, Jump::J, "ACCEPT", m)?;
         }
     }
     w.emit("");
@@ -1487,18 +1461,18 @@ fn compile_stop_firewall(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
     w.emit("");
     w.save_progress_message(&format!("Preparing {} input...", utility));
     w.emit(&format!("exec 3>${{VARDIR}}/.{}-stop-input", utility));
-    let mut l = Load { w, mode: Mode::Null };
+    let mut l = Load::new(w);
     l.enter_cat();
-    if !ctx.opts.test {
-        l.w.emit_unindented("#");
-        l.w.emit_unindented(&format!("# Generated by Shorewallng {} - {}", crate::VERSION, compiletime()));
-        l.w.emit_unindented("#");
+    if !sb.cx.cfg.opts.test {
+        l.text("#");
+        l.text(&format!("# Generated by Shorewallng {} - {}", crate::VERSION, sb.cx.compiletime));
+        l.text("#");
     }
-    l.tables(&c, &tables, false);
+    l.tables(&sb.chains, &tables, false);
     l.enter_cmd();
-    let w = l.w;
-    if ctx.caps.have("RESTORE_WAIT_OPTION")? {
-        w.emit(&format!("[ -n \"$g_debug_iptables\" ] && command=debug_restore_input || command=\"${} --wait {}\"", util_var, ctx.conf.str("MUTEX_TIMEOUT")));
+    let w = l.into_sink();
+    if sb.cx.cfg.caps.have(Cap::RestoreWaitOption) {
+        w.emit(&format!("[ -n \"$g_debug_iptables\" ] && command=debug_restore_input || command=\"${} --wait {}\"", util_var, sb.cx.cfg.conf.mutex_timeout.text));
     } else {
         w.emit(&format!("[ -n \"$g_debug_iptables\" ] && command=debug_restore_input || command=${}", util_var));
     }
@@ -1512,131 +1486,123 @@ fn compile_stop_firewall(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         "    error_message \"ERROR: $command Failed.\"",
         "fi\n",
     ]);
-    let fwd = ctx.conf.str("IP_FORWARDING").to_string();
+    let fwd = sb.cx.cfg.conf.ip_forwarding;
     if ipv4 {
-        if ctx.rules.arp.is_some() {
+        if rs.rules.arp.is_some() {
             w.emit_all(&["$ARPTABLES -F", ""]);
         }
-        if fwd == "on" {
+        if fwd == TriValue::On {
             w.emit_all(&["echo 1 > /proc/sys/net/ipv4/ip_forward", "progress_message2 IPv4 Forwarding Enabled"]);
-        } else if fwd == "off" {
+        } else if fwd == TriValue::Off {
             w.emit_all(&["echo 0 > /proc/sys/net/ipv4/ip_forward", "progress_message2 IPv4 Forwarding Disabled!"]);
         }
     } else {
-        for b in ctx.zones.all_bridges() {
-            let rule = format!("{}{}", ctx.match_source_dev(&b, false)?, ctx.match_dest_dev(&b, false)?);
+        for b in sb.cx.zones.all_bridges() {
+            let rule = format!("{}{}", matches_text(&sb.match_source_dev(&b, false)?), matches_text(&sb.match_dest_dev(&b, false)?));
             w.emit(&format!("do_iptables -A FORWARD -p 58 {}-j ACCEPT", rule));
         }
-        if fwd == "on" {
+        if fwd == TriValue::On {
             w.emit_all(&["echo 1 > /proc/sys/net/ipv6/conf/all/forwarding", "progress_message2 IPv6 Forwarding Enabled"]);
-        } else if fwd == "off" {
+        } else if fwd == TriValue::Off {
             w.emit_all(&["echo 0 > /proc/sys/net/ipv6/conf/all/forwarding", "progress_message2 IPv6 Forwarding Disabled!"]);
         }
     }
     w.pop_indent();
     w.emit("\n    rm -f ${VARDIR}/*.address\n    rm -f ${VARDIR}/*.gateway\n    rm -f ${VARDIR}/*.status\n\n    run_stopped_exit");
-    if super::ipsets::have_sets(ctx) {
+    if super::ipsets::have_sets(sb.cx, &sb.tc, &sb.ms) {
         w.emit_all(&["", "    save_ipsets ${VARDIR}/ipsets.save"]);
     }
     w.emit("\n\n    set_state \"Stopped\"\n    mylogger daemon.info \"$g_product Stopped\"\n\n    case $COMMAND in\n    stop|clear)\n\t;;\n    *)\n\t#\n\t# The firewall is being stopped when we were trying to do something\n\t# else. Kill the shell in case we're running in a subshell\n\t#\n\tkill $$\n\t;;\n    esac\n}\n");
-    ctx.chains = Chains::new(ctx.family, goto);
     Ok(())
 }
 
-/// Process the stoppedrules file into `c` (the chain table used when the firewall is stopped).
+/// Process the stoppedrules file into the stop builder's chain table (the
+/// one used when the firewall is stopped).
 /// Only plain `ACCEPT` rules between interfaces are supported.
 // Perl: Misc.pm::process_stoppedrules
-pub fn process_stoppedrules(ctx: &mut Ctx, c: &mut Chains) -> Result<bool> {
-    // expand_rule works on ctx.chains: lend it the stop table
-    std::mem::swap(&mut ctx.chains, c);
-    let r = process_stoppedrules1(ctx);
-    std::mem::swap(&mut ctx.chains, c);
-    r
-}
-
-fn process_stoppedrules1(ctx: &mut Ctx) -> Result<bool> {
+pub fn process_stoppedrules(sb: &mut RuleBuilder) -> Result<bool> {
     use crate::chains::expand::ExpandArgs;
-    use crate::chains::{DESTIFACE_DISALLOW, INPUT_RESTRICT, NO_RESTRICT, OUTPUT_RESTRICT, PREROUTE_RESTRICT};
-    use crate::config::columns::{split_line, split_list, SplitOpts};
+    use crate::chains::Restriction;
+    use crate::config::columns::{split_column_list, split_line, SplitOpts};
     let mut result = false;
-    if !ctx.open_file("stoppedrules", 1, true, false, 1)? {
+    if !sb.open_file("stoppedrules", 1, true, false, 1)? {
         return Ok(false);
     }
-    let fname = ctx.config_path.find_file("stoppedrules").display().to_string();
-    let absent = ctx.conf.flag("ADMINISABSENTMINDED");
-    let fw = ctx.zones.firewall_zone().to_string();
+    let fname = sb.cx.cfg.config_path.find_file("stoppedrules").display().to_string();
+    let absent = sb.cx.cfg.conf.adminisabsentminded;
+    let fw = sb.cx.zones.firewall_zone().to_string();
     let mut first = true;
-    while let Some(item) = ctx.read(opt::NORMAL_READ)? {
-        let crate::config::reader::Item::Line(l) = item else { continue };
+    while let Some(l) = sb.read(ReadOpts::NORMAL_READ)? {
         if first {
             first = false;
-            ctx.diag.progress2(&format!("Processing {}...", fname));
+            sb.cx.diag.progress2(&format!("Processing {}...", fname));
             if !absent {
                 for ch in ["INPUT", "FORWARD"] {
-                    let id = ctx.chains.id(Table::Filter, ch)?;
-                    let m = ctx.state_imatch("ESTABLISHED,RELATED");
-                    ctx.chains.insert_ijump(id, Jump::J, "ACCEPT", 0, m)?;
+                    let id = sb.chains.id(Table::Filter, ch)?;
+                    let m = sb.state_imatch("ESTABLISHED,RELATED");
+                    sb.chains.insert_ijump(id, Jump::J, "ACCEPT", 0, m)?;
                 }
             }
         }
         result = true;
-        let sp = split_line(&l.text, "stoppedrules file", &["target", "source", "dest", "proto", "dport", "sport"], &SplitOpts::default()).map_err(|e| e.locate(ctx.location.as_ref()))?;
-        let col = sp.columns;
-        let (mut target, mut source, mut dest) = (col[0].clone(), col[1].clone(), col[2].clone());
-        let (protos, ports, sports) = (col[3].clone(), col[4].clone(), col[5].clone());
-        if !matches!(target.as_str(), "ACCEPT" | "DROP" | "NOTRACK") {
-            return Err(ctx.err(crate::diag::ErrorKind::InvalidValue, format!("Invalid TARGET ({})", target)));
-        }
+        // a line of the file; a column is `None` when omitted or `-`
+        let [target, source, dest, protos, ports, sports] = split_line(&l.text, "stoppedrules file", &["target", "source", "dest", "proto", "dport", "sport"], &SplitOpts::default())?.take();
+        let mut target = match target {
+            Some(t) if matches!(t.as_str(), "ACCEPT" | "DROP" | "NOTRACK") => t,
+            t => return Err(sb.err(crate::diag::ErrorKind::InvalidValue, format!("Invalid TARGET ({})", t.as_deref().unwrap_or("-")))),
+        };
+        // no SOURCE or DEST: empty for expand_rule
+        let (mut source, mut dest) = (source.unwrap_or_default(), dest.unwrap_or_default());
         let raw = target == "NOTRACK" || target == "DROP";
         let table = if raw { Table::Raw } else { Table::Filter };
         let mut chain = None;
-        let mut restriction = NO_RESTRICT;
+        let mut restriction = Restriction::empty();
         if raw {
-            if !ctx.caps.have("RAW_TABLE")? {
-                return Err(ctx.err(crate::diag::ErrorKind::Capability, "NOTRACK requires the Raw Table capability"));
+            if !sb.cx.cfg.caps.have(Cap::RawTable) {
+                return Err(sb.err(crate::diag::ErrorKind::Capability, "NOTRACK requires the Raw Table capability"));
             }
-            chain = Some(ctx.chains.id(Table::Raw, "PREROUTING")?);
-            restriction = PREROUTE_RESTRICT | DESTIFACE_DISALLOW;
+            chain = Some(sb.chains.id(Table::Raw, "PREROUTING")?);
+            restriction = Restriction::PREROUTE | Restriction::DESTIFACE_DISALLOW;
         }
         if source == fw {
-            chain = Some(ctx.chains.id(table, "OUTPUT")?);
+            chain = Some(sb.chains.id(table, "OUTPUT")?);
             source.clear();
-            restriction = OUTPUT_RESTRICT;
+            restriction = Restriction::OUTPUT;
         } else if let Some(s) = source.strip_prefix(&format!("{}:", fw)) {
             source = s.to_string();
-            chain = Some(ctx.chains.id(table, "OUTPUT")?);
-            restriction = OUTPUT_RESTRICT;
+            chain = Some(sb.chains.id(table, "OUTPUT")?);
+            restriction = Restriction::OUTPUT;
         }
         let dest_fw = dest == fw;
         let dest_fw_q = dest.starts_with(&format!("{}:", fw));
         if dest_fw || dest_fw_q {
             if raw {
-                return Err(ctx.err(crate::diag::ErrorKind::InvalidValue, "$FW may not be specified as the destination of a NOTRACK or DROP rule"));
+                return Err(sb.err(crate::diag::ErrorKind::InvalidValue, "$FW may not be specified as the destination of a NOTRACK or DROP rule"));
             }
-            chain = Some(ctx.chains.id(Table::Filter, "INPUT")?);
+            chain = Some(sb.chains.id(Table::Filter, "INPUT")?);
             dest = if dest_fw { String::new() } else { dest[fw.len() + 1..].to_string() };
-            restriction = INPUT_RESTRICT;
+            restriction = Restriction::INPUT;
         }
         let chain = match chain {
             Some(c) => c,
-            None => ctx.chains.id(table, "FORWARD")?,
+            None => sb.chains.id(table, "FORWARD")?,
         };
         let disposition = target.clone();
-        if target == "NOTRACK" && ctx.caps.have("CT_TARGET")? {
+        if target == "NOTRACK" && sb.cx.cfg.caps.have(Cap::CtTarget) {
             target = "CT --notrack".into();
         }
-        if !(restriction == OUTPUT_RESTRICT && target == "ACCEPT" && absent) {
-            for proto in split_list(&protos, "Protocol").map_err(|e| e.locate(ctx.location.as_ref()))? {
-                let rule = ctx.do_iproto(&proto, &ports, &sports)?;
-                let exceptionrule = ctx.do_iproto(&proto, "-", "-")?;
-                ctx.expand_rule(ExpandArgs {
+        if !(restriction == Restriction::OUTPUT && target == "ACCEPT" && absent) {
+            for proto in split_column_list(protos.as_deref(), "Protocol")? {
+                let rule = sb.do_iproto(proto.as_deref(), ports.as_deref(), sports.as_deref())?;
+                let exceptionrule = sb.do_iproto(proto.as_deref(), None, None)?;
+                sb.expand_rule(ExpandArgs {
                     chain,
                     restriction,
                     prerule: Vec::new(),
                     rule,
-                    source: source.clone(),
-                    dest: dest.clone(),
-                    origdest: String::new(),
+                    source: Some(source.clone()),
+                    dest: Some(dest.clone()),
+                    origdest: None,
                     target: target.clone(),
                     loglevel: String::new(),
                     disposition: disposition.clone(),
@@ -1648,7 +1614,7 @@ fn process_stoppedrules1(ctx: &mut Ctx) -> Result<bool> {
                 })?;
             }
         } else {
-            ctx.warn("Redundant OUTPUT rule ignored because ADMINISABSENTMINDED=Yes");
+            sb.warn("Redundant OUTPUT rule ignored because ADMINISABSENTMINDED=Yes");
         }
     }
     Ok(result)
@@ -1717,7 +1683,7 @@ const STOP_PART1: &str = "            case $COMMAND in
 ";
 
 // Perl: Providers.pm::compile_updown
-fn compile_updown(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
+fn compile_updown(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     w.emit("\n#\n# Handle the \"up\" and \"down\" commands\n#\nupdown() # $1 = interface\n{");
     w.push_indent();
     w.emit_all(&["local state", "state=cleared", ""]);
@@ -1752,7 +1718,7 @@ fn compile_updown(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         }
         w.emit_all(&[&format!("{})", v.join("|").replace('+', "*")), "    progress_message3 \"$COMMAND on interface $1 ignored\"", "    exit 0", "    ;;"]);
     }
-    ctx.updown_providers(w);
+    providers::updown_providers(ctx, rs, w);
     let required = ctx.zones.find_interfaces_by_option("required", false);
     if !required.is_empty() {
         let mut v = Vec::new();
@@ -1777,8 +1743,8 @@ fn compile_updown(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
         w.pop_indent();
         w.emit_all(&["    fi", "    ;;"]);
     }
-    ctx.updown_optional_plain(w)?;
-    let plain = all_plain_interfaces(ctx)?;
+    providers::updown_optional_plain(ctx, rs, w)?;
+    let plain = all_plain_interfaces(ctx, rs)?;
     if !plain.is_empty() {
         w.emit_all(&[
             &format!("{})", plain.join("|").replace('+', "*")),
@@ -1803,14 +1769,14 @@ fn compile_updown(ctx: &mut Ctx, w: &mut Writer) -> Result<()> {
 }
 
 // Perl: Zones.pm::all_plain_interfaces
-fn all_plain_interfaces(ctx: &Ctx) -> Result<Vec<String>> {
+fn all_plain_interfaces(ctx: &Ctx, rs: &RuleSet) -> Result<Vec<String>> {
     let mut plain1 = Vec::new();
     for n in ctx.zones.all_interfaces() {
         let i = &ctx.zones.interfaces[&n];
         if n == "%vserver%" {
             continue;
         }
-        let is_plain = i.bridge == i.name && !(i.opt("required") != 0 || i.opt("optional") != 0 || i.opt("ignore") != 0);
+        let is_plain = i.bridge == i.name && !(i.opt("required") != 0 || rs.prov.iface_optional(i) || i.opt("ignore") != 0);
         if is_plain {
             plain1.push(ctx.zones.get_physical(&n)?);
         }
@@ -1836,40 +1802,50 @@ fn all_plain_interfaces(ctx: &Ctx) -> Result<Vec<String>> {
 }
 
 // Perl: Compiler.pm::compile_info_command
-fn compile_info_command(_ctx: &Ctx, w: &mut Writer) {
-    w.emit(&format!("\n\n#\n# Echo the date and time when this script was compiled along with the Shorewall version\n#\ninfo_command() {{\n    echo \"compiled {} by Shorewallng version {}\"\n}}\n", compiletime(), crate::VERSION));
-}
-
-/// Validate the stoppedrules file the way `check` does (the rules go to a scratch chain table).
-// Perl: Compiler.pm::compiler (check branch, process_stoppedrules)
-pub fn check_stoppedrules(ctx: &mut Ctx) -> Result<()> {
-    let goto = ctx.caps.have("GOTO_TARGET")?;
-    let mut c = Chains::new(ctx.family, goto);
-    let nat_input = ctx.caps.have("NAT_INPUT_CHAIN")?;
-    let mf = ctx.caps.have("MANGLE_FORWARD")?;
-    c.initialize_chain_table(false, nat_input, mf)?;
-    process_stoppedrules(ctx, &mut c)?;
-    Ok(())
+fn compile_info_command(ctx: &Ctx, w: &mut Writer) {
+    w.emit(&format!("\n\n#\n# Echo the date and time when this script was compiled along with the Shorewall version\n#\ninfo_command() {{\n    echo \"compiled {} by Shorewallng version {}\"\n}}\n", ctx.compiletime, crate::VERSION));
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::compiler::tests_support::case_ctx;
 
     fn script(case: &str) -> String {
         let mut ctx = case_ctx(case);
-        ctx.opts.command = crate::options::Command::Compile;
+        ctx.cfg_mut().opts.command = crate::options::Command::Compile;
         crate::compiler::compile_to_script(&mut ctx).unwrap()
     }
 
+    /// Outside `--test` every time stamp is the compile context's local
+    /// time, taken once from the system clock.
     #[test]
-    fn compiletime_has_ctime_shape() {
-        let t = compiletime();
-        let parts: Vec<&str> = t.split_whitespace().collect();
-        assert_eq!(parts.len(), 5, "{}", t);
-        assert_eq!(parts[3].len(), 8);
-        assert!(parts[4].parse::<u32>().unwrap() >= 2024);
+    fn time_stamps_use_the_compile_time() {
+        const T: &str = "Fri Jan 15 08:00:00 2027"; // FakeSystem's local time
+        let mut ctx = case_ctx("v4-arprules");
+        assert_eq!(ctx.compiletime, T);
+        ctx.cfg_mut().opts.command = crate::options::Command::Compile;
+        ctx.cfg_mut().opts.test = false;
+        let s = crate::compiler::compile_to_script(&mut ctx).unwrap();
+        assert!(s.contains(&format!("\n# Compiled firewall script generated by Shorewallng {} - {}\n", crate::VERSION, T)), "header");
+        // setup_netfilter, the stop ruleset and setup_arptables
+        assert_eq!(s.matches(&format!("\n# Generated by Shorewallng {} - {}\n", crate::VERSION, T)).count(), 3);
+        assert!(s.contains(&format!("echo \"compiled {} by Shorewallng version {}\"", T, crate::VERSION)), "info_command");
+        let mut ctx = case_ctx("v4-arprules");
+        ctx.cfg_mut().opts.test = false;
+        let p = crate::compiler::compile_to_preview(&mut ctx).unwrap();
+        assert!(p.contains(&format!("\n# Generated by Shorewallng {} - {}\n", crate::VERSION, T)), "arptables preview");
+    }
+
+    /// With `--test` neither the script nor the preview has a time stamp.
+    #[test]
+    fn test_output_has_no_time_stamps() {
+        let s = script("v4-arprules");
+        assert!(!s.contains("# Generated by"), "script");
+        assert!(!s.contains("Fri Jan 15"), "script");
+        let mut ctx = case_ctx("v4-arprules");
+        let p = crate::compiler::compile_to_preview(&mut ctx).unwrap();
+        assert!(!p.contains("# Generated by"), "preview");
+        assert!(!p.contains("Fri Jan 15"), "preview");
     }
 
     #[test]
@@ -1906,14 +1882,11 @@ mod tests {
     fn stoppedrules_drop_goes_to_the_raw_table() {
         let d = tempfile::tempdir().unwrap();
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/v4-two-interfaces/config");
-        for e in std::fs::read_dir(&src).unwrap() {
-            let e = e.unwrap();
-            std::fs::copy(e.path(), d.path().join(e.file_name())).unwrap();
-        }
+        crate::compiler::tests_support::copy_config(&src, d.path());
         std::fs::write(d.path().join("stoppedrules"), "DROP\t-\t-\ttcp\t22\n").unwrap();
         let mut ctx = case_ctx("v4-two-interfaces");
-        ctx.opts.directory = Some(d.path().to_path_buf());
-        ctx.opts.command = crate::options::Command::Compile;
+        ctx.cfg_mut().opts.directory = Some(d.path().to_path_buf());
+        ctx.cfg_mut().opts.command = crate::options::Command::Compile;
         let s = crate::compiler::compile_to_script(&mut ctx).unwrap();
         let stop = &s[s.find("stop_firewall()").unwrap()..];
         assert!(stop.contains("*raw\n") && stop.contains("-A PREROUTING -p 6 --dport 22 -j DROP\n"), "{}", stop);
@@ -1923,14 +1896,11 @@ mod tests {
     fn user_exit_files_are_copied() {
         let d = tempfile::tempdir().unwrap();
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/v4-one-interface/config");
-        for e in std::fs::read_dir(&src).unwrap() {
-            let e = e.unwrap();
-            std::fs::copy(e.path(), d.path().join(e.file_name())).unwrap();
-        }
+        crate::compiler::tests_support::copy_config(&src, d.path());
         std::fs::write(d.path().join("start"), "echo hi\n").unwrap();
         let mut ctx = case_ctx("v4-one-interface");
-        ctx.opts.directory = Some(d.path().to_path_buf());
-        ctx.opts.command = crate::options::Command::Compile;
+        ctx.cfg_mut().opts.directory = Some(d.path().to_path_buf());
+        ctx.cfg_mut().opts.command = crate::options::Command::Compile;
         let s = crate::compiler::compile_to_script(&mut ctx).unwrap();
         assert!(s.contains("run_start_exit() {\n\n    progress_message2 Processing ") && s.contains("start ...\n\n    echo hi\n"), "{}", s);
     }
@@ -1940,7 +1910,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let mut ctx = case_ctx("v4-one-interface");
-        ctx.opts.test = false;
+        ctx.cfg_mut().opts.test = false;
         let out = d.path().join("fw");
         crate::compiler::write_script(&mut ctx, &out, "a\ng_sha1sum1=\ng_sha1sum2=\n").unwrap();
         assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o700);

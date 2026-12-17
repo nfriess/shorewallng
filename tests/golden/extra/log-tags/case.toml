@@ -1,0 +1,7 @@
+# Golden-only case: a log tag on SFILTER_LOG_LEVEL (the sfilter chain of
+# an interface with the sfilter option) and on LOGALLNEW (the first rule of
+# each builtin chain) is carried into the log prefix. LOGFORMAT is short,
+# so no prefix is shortened. There is no IGNOREUNKNOWNVARIABLES line, so
+# its default applies.
+family = 4
+capabilities = "full"

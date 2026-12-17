@@ -1,0 +1,5 @@
+ISP1		10.80.0.0/16
+ISP1		10.81.0.0/16	-		-	-
+ISP2		10.82.0.0/16	-		eth2
+ISP2		10.83.0.0/16	1.2.3.4		eth2	persistent=-
+ISP3		10.84.0.0/16	unreachable	-	persistent

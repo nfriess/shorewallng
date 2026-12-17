@@ -1,0 +1,12 @@
+#ACTION		SOURCE		DEST		PROTO	DPORT	SPORT	ORIGDEST
+?SECTION NEW
+MSD6(ACCEPT)	net		loc
+MSD6(DROP)	loc		$FW
+ANat6		net		loc		tcp
+ARedir6		loc		$FW
+IBody6		net		loc		tcp
+DNAT		net		loc:[2001:db8:1::30]	tcp	4301
+DNAT		net		loc:[2001:db8:1::31]:4303	tcp	4302 ; origdest=""
+REDIRECT	loc		4304		tcp	4305
+ACCEPT		net:<2001:db8::6>	loc:([2001:db8:1::32],[2001:db8:1::33])	tcp	4306
+ACCEPT		net		$FW ; proto="" origdest=""

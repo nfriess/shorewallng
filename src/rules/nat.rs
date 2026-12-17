@@ -4,20 +4,24 @@
 //!
 //! DNAT, DNAT-, REDIRECT and REDIRECT- rules, and actions that contain them.
 
+use crate::config::capabilities::Cap;
 use super::*;
 use super::rule::ZoneRef;
 use crate::chains::expand::ExpandArgs;
-use crate::chains::{names, Match, Table, OUTPUT_RESTRICT, PREROUTE_RESTRICT};
-use crate::context::Ctx;
-use crate::zones::{FIREWALL, VSERVER};
+use crate::chains::{names, Match, Restriction, Table};
+use crate::ruleset::RuleBuilder;
+use crate::config::columns::given_owned;
+use crate::proto::PortSpec;
 
 /// Result of `handle_nat_rule`: the destination port(s) after NAT, the original
-/// destination port (for `--ctorigdstport`) and the server address.
+/// destination port (for `--ctorigdstport`) and the server address (`None`:
+/// not given).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NatResult {
-    pub ports: String,
-    pub origdstports: String,
-    pub server: String,
+    pub ports: Option<String>,
+    /// The original destination port, when DEST PORT(S) holds one port.
+    pub origdstports: Option<PortSpec>,
+    pub server: Option<String>,
 }
 
 /// Number of ports in a port list (Perl: Chains.pm::port_count).
@@ -48,12 +52,12 @@ pub fn split_server_port(family: Family, dest: &str) -> Option<(String, String)>
     }
 }
 
-/// Arguments of `handle_nat_rule`.
+/// Arguments of `handle_nat_rule`; a column is `None` when not given.
 pub struct NatArgs<'a> {
-    pub dest: &'a str,
-    pub proto: &'a str,
-    pub ports: &'a str,
-    pub origdest: &'a str,
+    pub dest: Option<&'a str>,
+    pub proto: Option<&'a str>,
+    pub ports: Option<&'a str>,
+    pub origdest: Option<&'a str>,
     /// If the target is an action, the name of the action chain to jump to.
     pub action_target: &'a str,
     /// `DNAT` or `REDIRECT`.
@@ -62,21 +66,26 @@ pub struct NatArgs<'a> {
     /// Name of the action chain if the rule is in an action.
     pub action_chain: &'a str,
     pub rule: Vec<Match>,
-    pub source: &'a str,
+    pub source: Option<&'a str>,
     pub loglevel: &'a str,
     pub log_action: &'a str,
     pub wildcard: bool,
 }
 
-impl Ctx {
+impl RuleBuilder<'_> {
     /// Add the nat-table rule of a DNAT/REDIRECT rule.
     // Perl: Nat.pm::handle_nat_rule
     pub fn handle_nat_rule(&mut self, a: NatArgs) -> Result<NatResult> {
-        let family = self.family;
-        let mut dest = a.dest.to_string();
-        let mut ports = a.ports.to_string();
-        let mut origdest = a.origdest.to_string();
-        let (mut server, mut serverport, mut origdstports) = (String::new(), String::new(), String::new());
+        let family = self.cx.family;
+        // A DEST that is not given is taken as written (`-`): a server that
+        // fails the checks of a DNAT or REDIRECT rule, and none when the
+        // rule invokes an action. A PROTO that is not given is named `-` in
+        // the port checks and their messages.
+        let mut dest = a.dest.unwrap_or("-").to_string();
+        let proto = a.proto.unwrap_or("-");
+        let mut ports = a.ports.map(str::to_string);
+        let mut origdest = a.origdest.map(str::to_string);
+        let (mut server, mut serverport, mut origdstports) = (String::new(), String::new(), None);
         let randomize = if let Some(d) = dest.strip_suffix(":random") {
             dest = d.to_string();
             " --random"
@@ -86,24 +95,24 @@ impl Ctx {
         if let Some((s, p)) = split_server_port(family, &dest) {
             server = s;
             serverport = p;
-            let p0 = a.proto.split(':').next().unwrap_or("");
-            if crate::ipaddrs::resolve_proto(family, p0).map_err(|e| e.locate(self.location.as_ref()))? == Some(crate::ipaddrs::UDPLITE) && !self.caps.have("UDPLITEREDIRECT")? {
+            let p0 = proto.split(':').next().unwrap_or("");
+            if crate::ipaddrs::resolve_proto(family, p0)? == Some(crate::ipaddrs::UDPLITE) && !self.cx.cfg.caps.have(Cap::Udpliteredirect) {
                 return Err(self.err(ErrorKind::Capability, "UDPLITE Port Redirection requires the UDPLITE Port Redirection capability"));
             }
-            if !ports.is_empty() && ports != "-" && port_count(&ports) == 1 {
-                origdstports = self.validate_port(a.proto, &ports)?;
+            if let Some(p) = ports.as_deref().filter(|p| !p.is_empty() && port_count(p) == 1) {
+                origdstports = Some(self.validate_port(proto, p)?);
             }
-            let pname = crate::ipaddrs::proto_name(a.proto);
+            let pname = crate::ipaddrs::proto_name(proto);
             if let Some((lo, hi)) = serverport.split_once('-').filter(|(l, h)| !l.is_empty() && !h.is_empty() && l.bytes().all(|c| c.is_ascii_digit()) && h.bytes().all(|c| c.is_ascii_digit())) {
                 if lo.parse::<u32>().unwrap_or(0) >= hi.parse::<u32>().unwrap_or(0) {
                     return Err(self.err(ErrorKind::InvalidValue, format!("Invalid port range ({})", serverport)));
                 }
                 self.validate_port(&pname, lo)?;
                 self.validate_port(&pname, hi)?;
-                ports = serverport.replace('-', ":");
+                ports = Some(serverport.replace('-', ":"));
             } else {
-                serverport = self.validate_port(&pname, &serverport)?;
-                ports = serverport.clone();
+                serverport = self.validate_port(&pname, &serverport)?.to_string();
+                ports = Some(serverport.clone());
             }
         } else if dest != ":" {
             server = dest.clone();
@@ -121,13 +130,15 @@ impl Ctx {
             if !serverport.is_empty() {
                 target.push_str(&format!(" --to-port {}", serverport));
             }
-            if origdest.is_empty() || origdest == "-" {
-                origdest = family.allip().to_string();
-            } else if origdest == "detect" {
-                if !a.action_chain.is_empty() {
-                    return Err(self.err(ErrorKind::InvalidValue, "ORIGINAL DEST \"detect\" is invalid in an action"));
+            match origdest.as_deref() {
+                None | Some("") => origdest = Some(family.allip().to_string()),
+                Some("detect") => {
+                    if !a.action_chain.is_empty() {
+                        return Err(self.err(ErrorKind::InvalidValue, "ORIGINAL DEST \"detect\" is invalid in an action"));
+                    }
+                    origdest = Some(self.detect_dnat_origdest(a.sourceref.map(|z| z.name.as_str()).unwrap_or("")));
                 }
-                origdest = self.detect_dnat_origdest(a.sourceref.map(|z| z.name.as_str()).unwrap_or(""));
+                Some(_) => {}
             }
         } else if !a.action_target.is_empty() {
             if !serverport.is_empty() {
@@ -142,8 +153,8 @@ impl Ctx {
             } else if server == family.allip() || server == nil {
                 return Err(self.err(ErrorKind::InvalidValue, "Invalid or missing server IP address"));
             } else if let Some((lo, hi)) = range_parts(family, &server) {
-                let ip = crate::ipaddrs::IpCtx::new(family, false, &*self.sys);
-                ip.validate_range(&lo, &hi).map_err(|e| e.locate(self.location.as_ref()))?;
+                let ip = crate::ipaddrs::IpCtx::new(family, false, &*self.cx.sys);
+                ip.validate_range(&lo, &hi)?;
                 server = format!("{}-{}", lo, hi);
             } else {
                 if family == Family::Ipv6 {
@@ -157,8 +168,8 @@ impl Ctx {
                 let servers = if let Some(t) = server.chars().next().filter(|c| *c == '&' || *c == '%') {
                     vec![self.record_runtime_address(t, &server[1..])?]
                 } else {
-                    let ip = crate::ipaddrs::IpCtx::new(family, self.conf.flag("DEFER_DNS_RESOLUTION"), &*self.sys);
-                    ip.validate_address(&server, true).map_err(|e| e.locate(self.location.as_ref()))?
+                    let ip = crate::ipaddrs::IpCtx::new(family, self.cx.cfg.conf.defer_dns_resolution, &*self.cx.sys);
+                    ip.validate_address(&server, true)?.into_iter().map(|a| a.text).collect()
                 };
                 server = servers.join(",");
             }
@@ -177,13 +188,13 @@ impl Ctx {
             } else {
                 target.push_str(&format!(" --to-destination :{}", serverport));
             }
-            if origdest.is_empty() || origdest == "-" || origdest == "detect" {
-                origdest = if a.action_chain.is_empty() && self.conf.flag("DETECT_DNAT_IPADDRS") { self.detect_dnat_origdest(a.sourceref.map(|z| z.name.as_str()).unwrap_or("")) } else { family.allip().to_string() };
+            if matches!(origdest.as_deref(), None | Some("" | "detect")) {
+                origdest = Some(if a.action_chain.is_empty() && self.cx.cfg.conf.detect_dnat_ipaddrs { self.detect_dnat_origdest(a.sourceref.map(|z| z.name.as_str()).unwrap_or("")) } else { family.allip().to_string() });
             }
         }
         target.push_str(randomize);
 
-        let firewallsource = a.sourceref.map(|z| z.ztype & (FIREWALL | VSERVER) != 0).unwrap_or(false);
+        let firewallsource = a.sourceref.is_some_and(|z| z.ztype.is_firewall_or_vserver());
         let chainname = if !a.action_chain.is_empty() {
             a.action_chain.to_string()
         } else if firewallsource {
@@ -192,16 +203,21 @@ impl Ctx {
             names::dnat_chain(a.sourceref.map(|z| z.name.as_str()).unwrap_or(""))
         };
         let chain = self.chains.ensure_chain(Table::Nat, &chainname)?;
-        let exceptionrule = if serverport.is_empty() { Vec::new() } else { self.parse_matches(&self.do_proto(a.proto, "", "", true)?)? };
+        let exceptionrule = if serverport.is_empty() {
+            Vec::new()
+        } else {
+            let t = self.do_proto(a.proto, None, None, true)?;
+            self.merge_matches(&t.into())?
+        };
         if !self.unreachable_warning(a.wildcard, chain) {
             self.expand_rule(ExpandArgs {
                 chain,
-                restriction: if firewallsource { OUTPUT_RESTRICT } else { PREROUTE_RESTRICT },
+                restriction: if firewallsource { Restriction::OUTPUT } else { Restriction::PREROUTE },
                 prerule: Vec::new(),
                 rule: a.rule,
-                source: a.source.to_string(),
+                source: a.source.map(str::to_string),
                 dest: origdest,
-                origdest: String::new(),
+                origdest: None,
                 target,
                 loglevel: a.loglevel.to_string(),
                 disposition: a.log_action.to_string(),
@@ -212,17 +228,18 @@ impl Ctx {
                 classid: String::new(),
             })?;
         }
-        Ok(NatResult { ports, origdstports, server })
+        // the server of a DEST that is not given is none
+        Ok(NatResult { ports, origdstports, server: given_owned(server) })
     }
 
     /// `detect:<interfaces of the zone>` (DETECT_DNAT_IPADDRS=Yes), or ALLIP.
     fn detect_dnat_origdest(&self, zone: &str) -> String {
-        if !self.conf.flag("DETECT_DNAT_IPADDRS") {
-            return self.family.allip().to_string();
+        if !self.cx.cfg.conf.detect_dnat_ipaddrs {
+            return self.cx.family.allip().to_string();
         }
-        let ifs = self.zones.zone_interfaces(zone);
+        let ifs = self.cx.zones.zone_interfaces(zone);
         if ifs.is_empty() {
-            self.family.allip().to_string()
+            self.cx.family.allip().to_string()
         } else {
             format!("detect:{}", ifs.join(" "))
         }

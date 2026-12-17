@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! `dump [-x] [-l] [-m] [-c]` (plan 5.3, phase 12): everything the other
+//! `dump [-x] [-l] [-m] [-c]`: everything the other
 //! reporting commands show, in one listing, through the user's `dumpfilter`
 //! file when there is one.
 //!
@@ -9,28 +9,17 @@
 use super::lifecycle;
 use super::log::{self, LogReader};
 use super::report::{heading, Rep};
-use super::show::{self, parse_letters, perip_accounting, resolve_arptables, show_events, show_ipsec, show_nfacct, show_routing, show_tc1};
+use super::args::CmdOpts;
+use super::show::{self, perip_accounting, resolve_arptables, show_events, show_ipsec, show_nfacct, show_routing, show_tc1};
 use super::{CliError, Output};
 use std::path::Path;
 
-/// Parse dump's options into `rep`; returns the remaining arguments.
-pub fn parse_dump_options(rep: &mut Rep, args: &[String]) -> Result<Vec<String>, CliError> {
-    let (mut x, mut m, mut l, mut c) = (false, false, false, false);
-    let rest = parse_letters(args, "dump", |ch| {
-        match ch {
-            'x' => x = true,
-            'm' => m = true,
-            'l' => l = true,
-            'c' => c = true,
-            _ => return false,
-        }
-        true
-    })?;
-    rep.exact |= x;
-    rep.showmacs |= m;
-    rep.line_numbers |= l;
-    rep.routecache |= c;
-    Ok(rest)
+/// Apply dump's options to `rep`.
+fn apply_dump_options(rep: &mut Rep, o: &CmdOpts) {
+    rep.exact |= o.has('x');
+    rep.showmacs |= o.has('m');
+    rep.line_numbers |= o.has('l');
+    rep.routecache |= o.has('c');
 }
 
 /// The dump itself (before the dump filter).
@@ -63,7 +52,7 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
         rep.cat(out, a, &["-L", "-n", "-v"]);
     }
 
-    heading(out, &format!("Log ({})", log.logfile));
+    heading(out, &format!("Log ({})", log.name));
     log::packet_log(rep, log, 20, out);
 
     for (table, title) in [("nat", "NAT Table"), ("mangle", "Mangle Table"), ("raw", "Raw Table")] {
@@ -153,7 +142,7 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
 
     if let Some(l) = rep.which("lsmod") {
         heading(out, "Modules");
-        let re = regex_lite::Regex::new(if rep.v4() { "^(ip_|ipt_|iptable_|nf_|xt_)" } else { "^(x_|ip6|nf_|xt_)" }).unwrap();
+        let re = if rep.v4() { static_re!("^(ip_|ipt_|iptable_|nf_|xt_)") } else { static_re!("^(x_|ip6|nf_|xt_)") };
         let mut mods: Vec<String> = rep.stdout(&l, &[]).lines().filter(|l| re.is_match(l)).map(str::to_string).collect();
         mods.sort();
         for m in mods {
@@ -173,23 +162,19 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
         rep.cat(out, &ns, &["-tunap"]);
     }
 
-    let tc = rep.cc.conf.get("TC_ENABLED").unwrap_or("");
-    if !matches!(tc, "No" | "NO" | "no") {
+    if !rep.cc.tc_disabled {
         heading(out, "Traffic Control");
         show_tc1(rep, None, out);
     }
     Ok(())
 }
 
-/// `dump`; `args` exclude the command word.
+/// `dump` with its options (it takes no operands).
 // Perl/shell: lib.cli dump_command
-pub fn dump(rep: &mut Rep, args: &[String], out: &mut Output) -> Result<(), CliError> {
-    let rest = parse_dump_options(rep, args)?;
-    let log = log::setup_logread(rep)?;
+pub fn dump(rep: &mut Rep, o: &CmdOpts, out: &mut Output) -> Result<(), CliError> {
+    apply_dump_options(rep, o);
+    let log = log::setup_logread(rep, o.long_value("log-file"))?;
     rep.verbosity = rep.verbosity.max(2);
-    if let Some(a) = rest.first() {
-        return Err(CliError::fatal(format!("Too many arguments: {}", a)));
-    }
     let mut body = Output::default();
     dump_text(rep, &log, &mut body)?;
     out.pager = rep.cc.pager.clone();

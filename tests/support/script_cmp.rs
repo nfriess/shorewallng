@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Script comparison (plan 11.3): split a generated script into shell functions and
+//! Script comparison: split a generated script into shell functions and
 //! compare the runtime commands after normalizing whitespace, comments, progress
 //! messages and the fixed Perl-to-shorewallng substitutions. The rulesets inside
 //! `setup_netfilter` and `stop_firewall` are compared separately by `canon`.
@@ -170,27 +170,234 @@ pub fn compare(perl: &str, rust: &str, env: &Env) -> Option<String> {
 /// normalized Rust line that replaces it (case.toml `accepted_command`).
 pub type AcceptedCommand = (String, String);
 
-/// Accepted command differences that apply to every generated script: changes
-/// made on purpose to the shared runtime (share/runtime/CHANGES), which every
-/// Perl reference predates. They are applied like case.toml `accepted_command`
-/// entries; `global_accepted_unused` reports an entry that a full Perl script
-/// does not contain, so the harness can insist that each one is still needed.
-pub const GLOBAL_ACCEPTED_COMMANDS: &[(&str, &str)] = &[
+/// One accepted command difference that applies to every generated script of
+/// a family (`family` 4 or 6) or of both (`family` 0).
+pub struct GlobalAccepted {
+    pub family: u8,
+    pub perl: &'static str,
+    pub rust: &'static str,
+}
+
+/// Accepted command differences that apply to every generated script, made on
+/// purpose and predated by every Perl reference: changes to the shared runtime
+/// (share/runtime/CHANGES) and to the script's own commands. They are applied
+/// like case.toml `accepted_command` entries; `global_accepted_unused` reports
+/// an entry that a full Perl script of its family does not contain, so the
+/// harness can insist that each one is still needed.
+pub const GLOBAL_ACCEPTED_COMMANDS: &[GlobalAccepted] = &[
     // S10: MODULESDIR also searches /lib/modules/$uname (lib.common, twice).
-    (
-        "MODULESDIR=/lib/modules/$uname/kernel/net/ipv${g_family}/netfilter:/lib/modules/$uname/kernel/net/netfilter:/lib/modules/$uname/kernel/net/sched:/lib/modules/$uname/extra:/lib/modules/$uname/extra/ipset",
-        "MODULESDIR=/lib/modules/$uname:/lib/modules/$uname/kernel/net/ipv${g_family}/netfilter:/lib/modules/$uname/kernel/net/netfilter:/lib/modules/$uname/kernel/net/sched:/lib/modules/$uname/extra:/lib/modules/$uname/extra/ipset",
-    ),
+    GlobalAccepted {
+        family: 0,
+        perl: "MODULESDIR=/lib/modules/$uname/kernel/net/ipv${g_family}/netfilter:/lib/modules/$uname/kernel/net/netfilter:/lib/modules/$uname/kernel/net/sched:/lib/modules/$uname/extra:/lib/modules/$uname/extra/ipset",
+        rust: "MODULESDIR=/lib/modules/$uname:/lib/modules/$uname/kernel/net/ipv${g_family}/netfilter:/lib/modules/$uname/kernel/net/netfilter:/lib/modules/$uname/kernel/net/sched:/lib/modules/$uname/extra:/lib/modules/$uname/extra/ipset",
+    },
+    // The state files are written by quoted here-documents: their text is
+    // written as it is, never expanded.
+    GlobalAccepted { family: 4, perl: "cat > ${VARDIR}/proxyarp << __EOF__", rust: "cat > ${VARDIR}/proxyarp << '__EOF__'" },
+    GlobalAccepted { family: 6, perl: "cat > ${VARDIR}/proxyndp << __EOF__", rust: "cat > ${VARDIR}/proxyndp << '__EOF__'" },
+    GlobalAccepted { family: 0, perl: "cat > ${VARDIR}/zones << __EOF__", rust: "cat > ${VARDIR}/zones << '__EOF__'" },
+    GlobalAccepted { family: 0, perl: "cat > ${VARDIR}/policies << __EOF__", rust: "cat > ${VARDIR}/policies << '__EOF__'" },
+    GlobalAccepted { family: 0, perl: "cat > ${VARDIR}/marks << __EOF__", rust: "cat > ${VARDIR}/marks << '__EOF__'" },
 ];
 
-/// The Perl sides of `GLOBAL_ACCEPTED_COMMANDS` that do not occur in `perl`.
-pub fn global_accepted_unused(perl: &str, env: &Env) -> Vec<String> {
+/// An accepted difference of several lines in one runtime function of every
+/// generated script: the run of command lines `perl` (contiguous after
+/// normalization) is replaced by the run `rust`, which may be longer or
+/// shorter. For changes that do not map line to line.
+pub struct GlobalAcceptedBlock {
+    /// 4 or 6 for the scripts of one family, 0 for both.
+    pub family: u8,
+    pub function: &'static str,
+    pub perl: &'static [&'static str],
+    pub rust: &'static [&'static str],
+}
+
+/// Accepted block differences of every generated script (both families),
+/// changes to the shared runtime recorded in share/runtime/CHANGES.
+pub const GLOBAL_ACCEPTED_BLOCKS: &[GlobalAcceptedBlock] = &[
+    // lib.common mutex_on: MUTEX_TIMEOUT running out fails without touching
+    // the firewall (it gave up and went on without the lock, or called
+    // fatal_error); busybox `lock -n` is polled until MUTEX_TIMEOUT.
+    GlobalAcceptedBlock {
+        family: 0,
+        function: "mutex_on",
+        perl: &[
+            r#"if [ -n "$openwrt" ]; then"#,
+            r#"lock ${lockf} || fatal_error "Can't lock ${lockf}""#,
+            r#"g_havemutex="lock -u ${lockf}""#,
+            r#"elif qt mywhich lockfile; then"#,
+            r#"lockfile -${MUTEX_TIMEOUT} -r1 ${lockf} || fatal_error "Can't lock ${lockf}""#,
+            r#"g_havemutex="rm -f ${lockf}""#,
+            r#"chmod u+w ${lockf}"#,
+            r#"echo $$ > ${lockf}"#,
+            r#"chmod u-w ${lockf}"#,
+            r#"else"#,
+            r#"while [ -f ${lockf} -a ${try} -lt ${MUTEX_TIMEOUT} ] ; do"#,
+            r#"sleep 1"#,
+            r#"try=$((${try} + 1))"#,
+            r#"done"#,
+            r#"if [ ${try} -lt ${MUTEX_TIMEOUT} ] ; then"#,
+            r#"echo $$ > ${lockf}"#,
+            r#"g_havemutex="rm -f ${lockf}""#,
+            r#"else"#,
+            r#"echo "Giving up on lock file ${lockf}" >&2"#,
+            r#"fi"#,
+            r#"fi"#,
+            r#"if [ -n "$g_havemutex" ]; then"#,
+            r#"trap mutex_off EXIT"#,
+            r#"fi"#,
+        ],
+        rust: &[
+            r#"if [ -n "$openwrt" ]; then"#,
+            r#"while :; do"#,
+            r#"if lock -n ${lockf} 2> /dev/null; then"#,
+            r#"g_havemutex="lock -u ${lockf}""#,
+            r#"break"#,
+            r#"fi"#,
+            r#"[ ${try} -lt ${MUTEX_TIMEOUT} ] || break"#,
+            r#"sleep 1"#,
+            r#"try=$((${try} + 1))"#,
+            r#"done"#,
+            r#"elif qt mywhich lockfile; then"#,
+            r#"if lockfile -${MUTEX_TIMEOUT} -r1 ${lockf}; then"#,
+            r#"g_havemutex="rm -f ${lockf}""#,
+            r#"chmod u+w ${lockf}"#,
+            r#"echo $$ > ${lockf}"#,
+            r#"chmod u-w ${lockf}"#,
+            r#"fi"#,
+            r#"else"#,
+            r#"while [ -f ${lockf} -a ${try} -lt ${MUTEX_TIMEOUT} ] ; do"#,
+            r#"sleep 1"#,
+            r#"try=$((${try} + 1))"#,
+            r#"done"#,
+            r#"if [ ${try} -lt ${MUTEX_TIMEOUT} ] ; then"#,
+            r#"echo $$ > ${lockf}"#,
+            r#"g_havemutex="rm -f ${lockf}""#,
+            r#"fi"#,
+            r#"fi"#,
+            r#"if [ -n "$g_havemutex" ]; then"#,
+            r#"trap mutex_off EXIT"#,
+            r#"else"#,
+            r#"echo "   ERROR: Can't lock ${lockf}" >&2"#,
+            r#"mylogger daemon.err "ERROR:$g_product $COMMAND failed:Can't lock ${lockf}""#,
+            r#"exit 2"#,
+            r#"fi"#,
+        ],
+    },
+    // No start-up log: the script neither sets STARTUP_LOG and
+    // LOG_VERBOSITY nor writes to the file; the init system keeps the
+    // output. startup_error and fatal_error send their message to the
+    // system log when the CLI asks for it (SW_SYSLOG_ERRORS).
+    GlobalAcceptedBlock { family: 0, function: "initialize", perl: &[r#"LOG_VERBOSITY="2""#], rust: &[] },
+    GlobalAcceptedBlock { family: 4, function: "initialize", perl: &[r#"STARTUP_LOG="/var/log/shorewall-init.log""#], rust: &[] },
+    GlobalAcceptedBlock { family: 6, function: "initialize", perl: &[r#"STARTUP_LOG="/var/log/shorewall6-init.log""#], rust: &[] },
+    GlobalAcceptedBlock { family: 0, function: "progress_message", perl: STARTUP_LOG_WRITE[0], rust: &[] },
+    GlobalAcceptedBlock { family: 0, function: "progress_message2", perl: STARTUP_LOG_WRITE[1], rust: &[] },
+    GlobalAcceptedBlock { family: 0, function: "progress_message3", perl: STARTUP_LOG_WRITE[2], rust: &[] },
+    GlobalAcceptedBlock { family: 0, function: "fatal_error", perl: STARTUP_LOG_ERROR, rust: SYSLOG_ERROR },
+    GlobalAcceptedBlock { family: 0, function: "startup_error", perl: STARTUP_LOG_ERROR, rust: SYSLOG_STARTUP_ERROR },
+    GlobalAcceptedBlock {
+        family: 0,
+        function: "startup_error",
+        perl: &[
+            r#"if [ $LOG_VERBOSITY -ge 0 ]; then"#,
+            r#"timestamp="$(date +'%b %e %T') ""#,
+            r#"case $COMMAND in"#,
+            r#"start)"#,
+            r#"echo "${timestamp}  ERROR:$g_product start failed:Firewall state not changed" >> $STARTUP_LOG"#,
+            r#";;"#,
+            r#"restart)"#,
+            r#"echo "${timestamp}  ERROR:$g_product restart failed:Firewall state not changed" >> $STARTUP_LOG"#,
+            r#";;"#,
+            r#"restore)"#,
+            r#"echo "${timestamp}  ERROR:$g_product restore failed:Firewall state not changed" >> $STARTUP_LOG"#,
+            r#";;"#,
+            r#"esac"#,
+            r#"fi"#,
+        ],
+        rust: &[],
+    },
+    // prog.footer, at the top level after the last function definition
+    GlobalAcceptedBlock {
+        family: 0,
+        function: "reload_command",
+        perl: &[
+            r#"if [ -n "$STARTUP_LOG" ]; then"#,
+            r#"touch $STARTUP_LOG"#,
+            r#"chmod 0600 $STARTUP_LOG"#,
+            r#"if [ ${SHOREWALL_INIT_SCRIPT:-0} -eq 1 ]; then"#,
+            r#"exec 2>>$STARTUP_LOG"#,
+            r#"fi"#,
+            r#"fi"#,
+        ],
+        rust: &[],
+    },
+];
+
+/// The start-up log writes of progress_message, progress_message2 and
+/// progress_message3 (Perl side).
+const STARTUP_LOG_WRITE: [&[&str]; 3] = [
+    &[r#"if [ $LOG_VERBOSITY -gt 1 ]; then"#, r#"timestamp="$(date +'%b %e %T') ""#, r#"echo "${timestamp}$@" >> $STARTUP_LOG"#, r#"fi"#],
+    &[r#"if [ $LOG_VERBOSITY -gt 0 ]; then"#, r#"timestamp="$(date +'%b %e %T') ""#, r#"echo "${timestamp}$@" >> $STARTUP_LOG"#, r#"fi"#],
+    &[r#"if [ $LOG_VERBOSITY -ge 0 ]; then"#, r#"timestamp="$(date +'%b %e %T') ""#, r#"echo "${timestamp}$@" >> $STARTUP_LOG"#, r#"fi"#],
+];
+
+/// The start-up log write of an error (startup_error, fatal_error).
+const STARTUP_LOG_ERROR: &[&str] = &[r#"if [ $LOG_VERBOSITY -ge 0 ]; then"#, r#"timestamp="$(date +'%b %e %T') ""#, r#"echo "${timestamp}  ERROR: $@" >> $STARTUP_LOG"#, r#"fi"#];
+
+/// fatal_error's message to the system log.
+const SYSLOG_ERROR: &[&str] = &[r#"if [ -n "$SW_SYSLOG_ERRORS" ]; then"#, r#"mylogger daemon.err "ERROR: $*""#, r#"fi"#];
+
+/// startup_error's message to the system log.
+const SYSLOG_STARTUP_ERROR: &[&str] = &[r#"if [ -n "$SW_SYSLOG_ERRORS" ]; then"#, r#"mylogger daemon.err "ERROR: $*: Firewall state not changed""#, r#"fi"#];
+
+fn normalize_block(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|l| normalize_ws(l)).collect()
+}
+
+/// Where the run `block` starts in `lines`.
+fn find_block(lines: &[String], block: &[String]) -> Option<usize> {
+    if block.is_empty() || block.len() > lines.len() {
+        return None;
+    }
+    (0..=lines.len() - block.len()).find(|&i| lines[i..i + block.len()] == *block)
+}
+
+/// Replace the Perl run of every `GLOBAL_ACCEPTED_BLOCKS` entry by its Rust
+/// run, in each function of its name (an entry of the other family finds
+/// nothing to replace).
+fn apply_global_blocks(p: &mut Functions) {
+    for b in GLOBAL_ACCEPTED_BLOCKS {
+        let (from, to) = (normalize_block(b.perl), normalize_block(b.rust));
+        for (name, lines) in p.iter_mut() {
+            if name != b.function {
+                continue;
+            }
+            if let Some(i) = find_block(lines, &from) {
+                lines.splice(i..i + from.len(), to.iter().cloned());
+            }
+        }
+    }
+}
+
+/// The Perl sides of the `GLOBAL_ACCEPTED_COMMANDS` of `family` (4 or 6)
+/// that do not occur in `perl`, and the first Perl line of each
+/// `GLOBAL_ACCEPTED_BLOCKS` entry whose run its function does not contain.
+pub fn global_accepted_unused(perl: &str, env: &Env, family: u8) -> Vec<String> {
     let p = normalize(perl, &env.perl_cfg, None, true);
-    GLOBAL_ACCEPTED_COMMANDS
+    let mut unused: Vec<String> = GLOBAL_ACCEPTED_COMMANDS
         .iter()
-        .map(|(from, _)| normalize_ws(from))
+        .filter(|g| g.family == 0 || g.family == family)
+        .map(|g| normalize_ws(g.perl))
         .filter(|from| !p.iter().flat_map(|f| f.1.iter()).any(|l| l == from))
-        .collect()
+        .collect();
+    for b in GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family == 0 || b.family == family) {
+        let from = normalize_block(b.perl);
+        if !p.iter().any(|(name, lines)| name == b.function && find_block(lines, &from).is_some()) {
+            unused.push(format!("{}: {}", b.function, from[0]));
+        }
+    }
+    unused
 }
 
 /// `compare`, with accepted command differences: each Perl command line equal
@@ -201,14 +408,15 @@ pub fn compare_accepting(perl: &str, rust: &str, env: &Env, accepted: &[Accepted
     let mut p = normalize(perl, &env.perl_cfg, None, true);
     let r = normalize(rust, &env.rust_cfg, Some(env.rust_share_parent), false);
     let mut report = Vec::new();
-    for (from, to) in GLOBAL_ACCEPTED_COMMANDS {
-        let (from, to) = (normalize_ws(from), normalize_ws(to));
+    for g in GLOBAL_ACCEPTED_COMMANDS {
+        let (from, to) = (normalize_ws(g.perl), normalize_ws(g.rust));
         for line in p.iter_mut().flat_map(|f| f.1.iter_mut()) {
             if *line == from {
                 *line = to.clone();
             }
         }
     }
+    apply_global_blocks(&mut p);
     for (from, to) in accepted {
         let (from, to) = (normalize_ws(from), normalize_ws(to));
         let mut used = false;
@@ -310,14 +518,37 @@ mod tests {
 
     #[test]
     fn global_accepted_commands_apply_everywhere() {
-        let (from, to) = GLOBAL_ACCEPTED_COMMANDS[0];
-        let a = format!("load_kernel_modules()\n{{\n\t{}\n}}\n", from);
-        let b = format!("load_kernel_modules()\n{{\n\t{}\n}}\n", to);
-        assert_eq!(compare(&a, &b, &env()), None);
-        assert!(global_accepted_unused(&a, &env()).is_empty());
-        assert_eq!(global_accepted_unused("foo()\n{\n    true\n}\n", &env()).len(), 1);
+        let body = |side: &dyn Fn(&GlobalAccepted) -> &'static str, family: u8| -> String {
+            let lines: Vec<String> = GLOBAL_ACCEPTED_COMMANDS.iter().filter(|g| g.family == 0 || g.family == family).map(|g| format!("\t{}\n", side(g))).collect();
+            format!("load_kernel_modules()\n{{\n{}}}\n", lines.concat())
+        };
+        let blocks = |side: &dyn Fn(&GlobalAcceptedBlock) -> &'static [&'static str]| -> String {
+            GLOBAL_ACCEPTED_BLOCKS.iter().map(|b| format!("{}()\n{{\n    true\n\t{}\n    false\n}}\n", b.function, side(b).join("\n\t"))).collect()
+        };
+        let (pb, rb) = (blocks(&|b| b.perl), blocks(&|b| b.rust));
+        for family in [4, 6] {
+            let a = body(&|g| g.perl, family) + &pb;
+            let b = body(&|g| g.rust, family) + &rb;
+            assert_eq!(compare(&a, &b, &env()), None);
+            assert!(global_accepted_unused(&a, &env(), family).is_empty());
+            // the other family's entry is missing from this script
+            assert_eq!(global_accepted_unused(&a, &env(), 10 - family).len(), 1, "{}", family);
+        }
+        let commands = GLOBAL_ACCEPTED_COMMANDS.iter().filter(|g| g.family != 6).count();
+        let n = commands + GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family != 6).count();
+        assert_eq!(global_accepted_unused("foo()\n{\n    true\n}\n", &env(), 4).len(), n);
+        let a = body(&|g| g.perl, 4);
         // the old line on the Rust side is still a difference
         assert!(compare(&a, &a, &env()).is_some());
+        // so is the old block, and a block outside its function is not accepted
+        assert!(compare(&pb, &pb, &env()).is_some());
+        let moved = pb.replace("mutex_on()", "other()");
+        assert!(compare(&moved, &rb.replace("mutex_on()", "other()"), &env()).is_some());
+        assert_eq!(global_accepted_unused(&moved, &env(), 4).len(), commands + 1);
+        // a block of the other family is not required
+        let n6 = GLOBAL_ACCEPTED_COMMANDS.iter().filter(|g| g.family != 4).count() + GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family != 4).count();
+        assert_eq!(global_accepted_unused("foo()\n{\n    true\n}\n", &env(), 6).len(), n6);
+        assert!(n6 < GLOBAL_ACCEPTED_COMMANDS.len() + GLOBAL_ACCEPTED_BLOCKS.len());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Ruleset canonicalizer and structural comparison (plan 11.3).
+//! Ruleset canonicalizer and structural comparison.
 //!
 //! Input is either the `--preview` text or a whole generated script. Both are
 //! shell fragments made of `cat << __EOF__ >&3` here-documents (iptables-restore

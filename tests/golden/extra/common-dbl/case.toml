@@ -1,0 +1,5 @@
+# Golden-only case: ipset blacklisting of the source only with a timeout,
+# MACLIST_DISPOSITION=ACCEPT with MACLIST_TABLE=mangle, LOG_BACKEND=LOG,
+# SAVE_IPSETS=ipv4.
+family = 4
+capabilities = "full"

@@ -1,0 +1,12 @@
+?FORMAT 2
+#ACTION			SOURCE		DEST	PROTO	DPORT	SPORT	USER	SWITCH
+NOTRACK			net:1.2.3.4	-	udp	53
+NFLOG(1,0,1)		net		-	udp	54
+DROP:info		net		-	udp	55
+IPTABLES(NOTRACK):info	net		-	udp	56
+CT:notrack::info	loc		-	udp	57
+CT:helper:ftp		net		-	tcp:all	21
+CT:helper:ftp(expevents=new)	loc	-	tcp	2121
+CT:helper:snmp(ctevents=new)	loc	-	udp	161
+CT:ctevents:new,related	net		-	tcp	80
+CT:expevents:new	net		-	tcp	81

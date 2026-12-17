@@ -2,12 +2,15 @@
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! The zone matrix (Perl: Misc.pm::generate_matrix and helpers; Chains.pm::add_interface_options).
 
+use crate::config::capabilities::Cap;
+use crate::config::values::Optimize;
 use super::*;
-use crate::chains::{names, ChainId, Jump, Match, Table, To};
+use crate::chains::logging::LogRule;
+use crate::chains::{names, ChainId, Jump, Match, OptFlags, Table, To};
 use indexmap::IndexMap;
-use crate::context::Ctx;
+use crate::ruleset::RuleBuilder;
 use crate::diag::ErrorKind;
-use crate::zones::{HostGroup, Zone, BPORT, FIREWALL, IPSEC, LOCAL, VSERVER};
+use crate::zones::{HostGroup, HostType, Zone, ZoneType};
 use indexmap::IndexSet;
 
 /// State of one `generate_matrix` run.
@@ -20,7 +23,31 @@ pub struct MatrixState {
     vservers: Vec<String>,
 }
 
-impl Ctx {
+/// One network of a zone's host group and the interface it is on: what
+/// the jumps of the rule matrix are generated for (Perl: the arguments the
+/// add_*_jumps functions of Misc.pm share).
+#[derive(Clone, Copy)]
+struct HostNet<'a> {
+    zone: &'a str,
+    interface: &'a str,
+    h: &'a HostGroup,
+    net: &'a str,
+    /// The interface is a bridge port.
+    isport: bool,
+    /// The bridge of a bridge port.
+    bridge: &'a str,
+}
+
+/// A nested zone, and whether a parent zone has DNAT or conntrack rules
+/// (Perl: the results of Misc.pm::handle_nested_zone).
+#[derive(Debug, Clone, Copy, Default)]
+struct Nesting {
+    nested: bool,
+    parenthasnat: bool,
+    parenthasnotrack: bool,
+}
+
+impl RuleBuilder<'_> {
     fn filter_id(&self, name: &str) -> Result<ChainId> {
         self.chains.id(Table::Filter, name)
     }
@@ -32,18 +59,18 @@ impl Ctx {
         }
         for interface in self.real_interfaces() {
             let base = self.ibase(&interface);
-            for (opt, which) in [("use_input_chain", 0), ("use_forward_chain", 1), ("use_output_chain", 2)] {
+            for which in [IfaceChain::Input, IfaceChain::Forward, IfaceChain::Output] {
                 let (o, c) = match which {
-                    0 => (names::input_option_chain(&base), names::input_chain(&base)),
-                    1 => (names::forward_option_chain(&base), names::forward_chain(&base)),
-                    _ => (names::output_option_chain(&base), names::output_chain(&base)),
+                    IfaceChain::Input => (names::input_option_chain(&base), names::input_chain(&base)),
+                    IfaceChain::Forward => (names::forward_option_chain(&base), names::forward_chain(&base)),
+                    IfaceChain::Output => (names::output_option_chain(&base), names::output_chain(&base)),
                 };
                 let oc = self.filter_id(&o)?;
                 if !self.chains.get(oc).rules.is_empty() {
                     let cc = self.filter_id(&c)?;
                     self.chains.move_rules(oc, cc);
-                    if let Some(i) = self.zones.interfaces.get_mut(&interface) {
-                        i.options.insert(opt.to_string(), 1);
+                    if self.cx.zones.interfaces.contains_key(&interface) {
+                        self.rules.iface_chains.insert((interface.clone(), which));
                     }
                 }
             }
@@ -64,16 +91,16 @@ impl Ctx {
             let fc = self.filter_id(&names::forward_option_chain(&base))?;
             for c in [ic, fc] {
                 let ch = self.chains.get(c);
-                let d: Vec<String> = ch.rules.iter().map(|r| crate::chains::emit::format_rule(ch, r).replacen(&format!("-A {}", ch.name), "", 1)).collect();
+                let d: Vec<String> = ch.rules.iter().map(|r| crate::chains::emit::format_rule(ch, r, crate::chains::heredoc::Quote::Raw).replacen(&format!("-A {}", ch.name), "", 1)).collect();
                 digest.insert(c, d.join(" |"));
             }
             input.insert(interface.clone(), ic);
             forward.insert(interface, fc);
         }
-        let copy_options = |ctx: &Ctx, i: &str| ctx.zones.interface_zones(i).len() == 1;
-        for zone1 in self.zones.off_firewall_zones() {
+        let copy_options = |ctx: &RuleBuilder, i: &str| ctx.cx.zones.interface_zones(i).len() == 1;
+        for zone1 in self.cx.zones.off_firewall_zones() {
             // Perl: sortkeysiftest
-            let mut input_interfaces = self.zones.zone_interfaces(&zone1);
+            let mut input_interfaces = self.cx.zones.zone_interfaces(&zone1);
             input_interfaces.sort();
             let mut forward_interfaces = input_interfaces.clone();
             if input_interfaces.len() > 1 {
@@ -86,9 +113,9 @@ impl Ctx {
                     forward_interfaces.truncate(1);
                 }
             }
-            for zone2 in self.zones.all_zones() {
+            for zone2 in self.cx.zones.all_zones() {
                 let Some(chainref) = self.chains.find(Table::Filter, &self.chains.rules_chain(&zone1, &zone2)) else { continue };
-                let tofw = self.zones.find_zone(&zone2).map(|z| z.ztype & (FIREWALL | VSERVER) != 0).unwrap_or(false);
+                let tofw = self.cx.zones.find_zone(&zone2).is_some_and(|z| z.ztype.is_firewall_or_vserver());
                 let (ifs, map) = if tofw { (&input_interfaces, &input) } else { (&forward_interfaces, &forward) };
                 if ifs.len() == 1 && copy_options(self, &ifs[0]) {
                     let c1 = map[&ifs[0]];
@@ -105,12 +132,12 @@ impl Ctx {
                 }
             }
         }
-        let mut z1s = vec![self.zones.firewall_zone().to_string()];
-        z1s.extend(self.zones.vserver_zones());
+        let mut z1s = vec![self.cx.zones.firewall_zone().to_string()];
+        z1s.extend(self.cx.zones.vserver_zones());
         for zone1 in z1s {
-            for zone2 in self.zones.off_firewall_zones() {
+            for zone2 in self.cx.zones.off_firewall_zones() {
                 let Some(chainref) = self.chains.find(Table::Filter, &self.chains.rules_chain(&zone1, &zone2)) else { continue };
-                let mut ifs = self.zones.zone_interfaces(&zone2);
+                let mut ifs = self.cx.zones.zone_interfaces(&zone2);
                 ifs.sort();
                 for i in ifs {
                     let base = self.ibase(&i);
@@ -138,10 +165,9 @@ impl Ctx {
             return Ok("ACCEPT".into());
         }
         let c = c.ok_or_else(|| self.err(ErrorKind::Syntax, format!("internal error: no chain {}", chain)))?;
-        let policy = self.chains.get(c).policy.clone();
+        let policy = self.chains.get(c).policy().unwrap_or("").to_string();
         if policy != "CONTINUE" {
-            let pn = self.chains.get(c).policychain.clone();
-            let p = self.filter_id(&pn)?;
+            let p = self.chains.get(c).policychain().ok_or_else(|| Error::config(ErrorKind::Undefined, format!("internal error: chain {} has no policy chain", chain), None))?;
             if p != c {
                 return Ok(self.chains.get(p).name.clone());
             }
@@ -152,58 +178,58 @@ impl Ctx {
 
     /// Perl: Chains.pm::match_ipsec_in
     pub(crate) fn match_ipsec_in(&self, zone: &str, h: &HostGroup) -> Vec<Match> {
-        let Some(z) = self.zones.find_zone(zone) else { return Vec::new() };
-        if z.super_ || z.ztype == VSERVER {
+        let Some(z) = self.cx.zones.find_zone(zone) else { return Vec::new() };
+        if z.super_ || z.ztype == ZoneType::Vserver {
             return Vec::new();
         }
         let o = &z.options;
-        let m = if z.ztype & IPSEC != 0 {
-            format!("--dir in --pol ipsec {}{}", o.ipsec("in_out"), o.ipsec("in"))
-        } else if self.zones.have_ipsec {
-            format!("--dir in --pol {} {}{}", h.ipsec, o.ipsec("in_out"), o.ipsec("in"))
+        let m = if z.ztype == ZoneType::Ipsec {
+            format!("--dir in --pol ipsec {}{}", o.in_out.ipsec, o.in_.ipsec)
+        } else if self.cx.zones.have_ipsec {
+            format!("--dir in --pol {} {}{}", h.htype.policy(), o.in_out.ipsec, o.in_.ipsec)
         } else {
             return Vec::new();
         };
-        vec![Match::new("policy", m)]
+        vec![Match::module("policy", m)]
     }
 
     /// Perl: Chains.pm::match_ipsec_out (Perl tests `$optionsref->{super}`, which
     /// is never set, so super zones still get a match)
     pub(crate) fn match_ipsec_out(&self, zone: &str, h: &HostGroup) -> Vec<Match> {
-        let Some(z) = self.zones.find_zone(zone) else { return Vec::new() };
-        if z.ztype == VSERVER {
+        let Some(z) = self.cx.zones.find_zone(zone) else { return Vec::new() };
+        if z.ztype == ZoneType::Vserver {
             return Vec::new();
         }
         let o = &z.options;
-        let m = if z.ztype & IPSEC != 0 {
-            format!("--dir out --pol ipsec {}{}", o.ipsec("in_out"), o.ipsec("out"))
-        } else if self.zones.have_ipsec {
-            format!("--dir out --pol {} {}{}", h.ipsec, o.ipsec("in_out"), o.ipsec("out"))
+        let m = if z.ztype == ZoneType::Ipsec {
+            format!("--dir out --pol ipsec {}{}", o.in_out.ipsec, o.out.ipsec)
+        } else if self.cx.zones.have_ipsec {
+            format!("--dir out --pol {} {}{}", h.htype.policy(), o.in_out.ipsec, o.out.ipsec)
         } else {
             return Vec::new();
         };
-        vec![Match::new("policy", m)]
+        vec![Match::module("policy", m)]
     }
 
     /// `imatch_source_dev( $interface, 1 )`: physdev only for bridge ports.
     pub(crate) fn imatch_source_dev_nodev(&self, interface: &str) -> Result<Vec<Match>> {
         let t = self.match_source_dev(interface, true)?;
-        self.parse_matches(&t)
+        self.merge_matches(&t.into())
     }
 
     /// `imatch_dest_dev( $interface, 1 )`
     pub(crate) fn imatch_dest_dev_nodev(&self, interface: &str) -> Result<Vec<Match>> {
         let t = self.match_dest_dev(interface, true)?;
-        self.parse_matches(&t)
+        self.merge_matches(&t.into())
     }
 
     fn vserver_hosts(&self, zone: &str) -> Vec<HostGroup> {
-        self.zones.find_zone(zone).and_then(|z| z.hosts.get("ip")).and_then(|t| t.get("%vserver%")).cloned().unwrap_or_default()
+        self.cx.zones.find_zone(zone).and_then(|z| z.hosts.get(&HostType::Ip)).and_then(|t| t.get("%vserver%")).cloned().unwrap_or_default()
     }
 
     // Perl: Misc.pm::generate_dest_rules
     fn generate_dest_rules(&mut self, chainref: ChainId, chain: &str, z2: &str, matches: Vec<Match>) -> Result<()> {
-        if self.zones.zone_type(z2) & VSERVER != 0 {
+        if self.cx.zones.zone_type(z2) == Some(ZoneType::Vserver) {
             for h in self.vserver_hosts(z2) {
                 let excl = self.exclusion_target(&h.exclusions, chain, Table::Filter, false)?;
                 for net in &h.hosts {
@@ -238,39 +264,39 @@ impl Ctx {
 
     // Perl: Misc.pm::handle_loopback_traffic
     fn handle_loopback_traffic(&mut self) -> Result<()> {
-        let mut zones = self.zones.vserver_zones();
-        zones.push(self.zones.firewall_zone().to_string());
+        let mut zones = self.cx.zones.vserver_zones();
+        zones.push(self.cx.zones.firewall_zone().to_string());
         let natout = self.chains.id(Table::Nat, "OUTPUT")?;
         let rawout = self.chains.find(Table::Raw, "OUTPUT");
         let mut rulenum = 0;
-        let loopback = !self.zones.loopback_zones.is_empty();
-        let lo = self.zones.loopback_interface.clone();
-        let loref = self.zones.known_interface(&lo);
-        let iface_match = self.caps.have("IFACE_MATCH")?;
+        let loopback = !self.cx.zones.loopback_zones.is_empty();
+        let lo = self.cx.zones.loopback_interface.clone();
+        let loref = self.cx.zones.known_interface(&lo);
+        let iface_match = self.cx.cfg.caps.have(Cap::IfaceMatch);
         let mut unmanaged = false;
         let mut outchain: Option<ChainId> = None;
         let mut rule: Vec<Match> = Vec::new();
         let output = self.filter_id("OUTPUT")?;
         if zones.len() > 1 {
             let c = self.chains.new_standard_chain("loopback")?;
-            let m = if iface_match { vec![Match::new("iface", "--dev-out --loopback")] } else { vec![Match::o(lo.clone())] };
+            let m = if iface_match { vec![Match::module("iface", "--dev-out --loopback")] } else { vec![Match::o(lo.clone())] };
             self.chains.add_ijump(output, Jump::J, c, m)?;
             outchain = Some(c);
         } else {
             unmanaged = loref.as_ref().is_some_and(|i| i.opt("unmanaged") != 0);
             if unmanaged {
-                let m = if iface_match { vec![Match::new("iface", "--dev-out --loopback")] } else { vec![Match::o(lo.clone())] };
+                let m = if iface_match { vec![Match::module("iface", "--dev-out --loopback")] } else { vec![Match::o(lo.clone())] };
                 self.chains.add_ijump(output, Jump::J, "ACCEPT", m)?;
             } else {
                 outchain = Some(output);
-                rule = if iface_match { vec![Match::new("iface", "--dev-out --loopback")] } else { vec![Match::o(lo.clone())] };
+                rule = if iface_match { vec![Match::module("iface", "--dev-out --loopback")] } else { vec![Match::o(lo.clone())] };
             }
         }
         for z1 in &zones {
-            let type1 = self.zones.zone_type(z1);
+            let type1 = self.cx.zones.zone_type(z1);
             let natref = self.chains.find(Table::Nat, &names::dnat_chain(z1));
             let notrackref = self.chains.find(Table::Raw, &names::notrack_chain(z1));
-            if type1 == FIREWALL {
+            if type1 == Some(ZoneType::Firewall) {
                 for z2 in &zones {
                     if z1 == z2 && (loopback || unmanaged) {
                         continue;
@@ -301,8 +327,7 @@ impl Ctx {
                             for net in &h.hosts {
                                 let mut m = self.imatch_source_net(net)?;
                                 m.extend(ipsec.clone());
-                                let idx = self.chains.get(ro).insert;
-                                self.chains.get_mut(ro).insert += 1;
+                                let idx = self.chains.next_insert(ro);
                                 self.chains.insert_ijump(ro, Jump::J, excl.as_str(), idx, m)?;
                             }
                         }
@@ -311,7 +336,7 @@ impl Ctx {
             }
             if let Some(nr) = natref.filter(|c| self.chains.get(*c).referenced) {
                 let nn = self.chains.get(nr).name.clone();
-                let hosts: Vec<HostGroup> = self.zones.find_zone(z1).map(|z| z.hosts.values().filter_map(|t| t.get("%vserver%")).flatten().cloned().collect()).unwrap_or_default();
+                let hosts: Vec<HostGroup> = self.cx.zones.find_zone(z1).map(|z| z.hosts.values().filter_map(|t| t.get("%vserver%")).flatten().cloned().collect()).unwrap_or_default();
                 for h in hosts {
                     let excl = self.exclusion_target(&h.exclusions, &nn, Table::Nat, true)?;
                     for net in &h.hosts {
@@ -328,15 +353,15 @@ impl Ctx {
     // Perl: Misc.pm::add_interface_jumps
     fn add_interface_jumps(&mut self, st: &mut MatrixState, all: &[String]) -> Result<()> {
         let interfaces: Vec<String> = all.iter().filter(|i| i.as_str() != "%vserver%").cloned().collect();
-        let lo = self.zones.loopback_interface.clone();
-        let mut lo_jump_added = !self.zones.interface_zone(&lo).is_empty() && self.zones.get_interface_option(&lo, "destonly")?.unwrap_or(0) == 0;
+        let lo = self.cx.zones.loopback_interface.clone();
+        let mut lo_jump_added = !self.cx.zones.interface_zone(&lo).is_empty() && self.cx.zones.get_interface_option(&lo, "destonly")?.unwrap_or(0) == 0;
         for interface in all {
             let base = self.ibase(interface);
             let m = self.imatch_dest_dev(interface)?;
             let pr = self.chains.postrouting.clone();
             self.addnatjump(&pr, &format!("{}_snat", base), m)?;
         }
-        if self.conf.flag("DOCKER") {
+        if self.cx.cfg.conf.docker {
             self.addnatjump("POSTROUTING", "SHOREWALL", vec![])?;
         }
         for interface in &interfaces {
@@ -348,7 +373,7 @@ impl Ctx {
             self.addnatjump(&pr, &names::output_chain(&base), m)?;
             let m = self.imatch_dest_dev(interface)?;
             self.addnatjump(&pr, &names::masq_chain(&base), m)?;
-            if self.zones.known_interface(interface).is_some_and(|i| i.options.contains_key("rpfilter")) {
+            if self.cx.zones.known_interface(interface).is_some_and(|i| i.options.contains_key("rpfilter")) {
                 let pre = self.chains.id(Table::Mangle, "PREROUTING")?;
                 let m = self.imatch_source_dev(interface)?;
                 let rp = self.chains.id(Table::Mangle, "rpfilter")?;
@@ -363,7 +388,7 @@ impl Ctx {
             let forwardref = self.filter_id(&names::forward_chain(&base))?;
             let inputref = self.filter_id(&names::input_chain(&base))?;
             let outputref = self.filter_id(&names::output_chain(&base))?;
-            let iface = self.zones.find_interface(interface)?;
+            let iface = self.cx.zones.find_interface(interface)?;
             if iface.physical == "+" && !lo_jump_added {
                 lo_jump_added = true;
                 self.add_lo_accept(input)?;
@@ -380,7 +405,7 @@ impl Ctx {
                     let m = self.imatch_source_dev_nodev(interface)?;
                     self.chains.add_ijump(bfwd, Jump::J, forwardref, m)?;
                 }
-                if !st.input_jump_added.contains(interface) && self.use_interface_chain(interface, "use_input_chain")? {
+                if !st.input_jump_added.contains(interface) && self.use_interface_chain(interface, IfaceChain::Input)? {
                     let bin = self.filter_id(&names::input_chain(&bbase))?;
                     let m = self.imatch_source_dev_nodev(interface)?;
                     self.chains.add_ijump(bin, Jump::J, inputref, m)?;
@@ -396,11 +421,11 @@ impl Ctx {
                     let m = self.imatch_source_dev(interface)?;
                     self.chains.add_ijump(fwd, Jump::J, forwardref, m)?;
                 }
-                if self.use_interface_chain(interface, "use_input_chain")? && st.input_jump_added.insert(interface.clone()) {
+                if self.use_interface_chain(interface, IfaceChain::Input)? && st.input_jump_added.insert(interface.clone()) {
                     let m = self.imatch_source_dev(interface)?;
                     self.chains.add_ijump(input, Jump::J, inputref, m)?;
                 }
-                if self.use_interface_chain(interface, "use_output_chain")? && st.output_jump_added.insert(interface.clone()) {
+                if self.use_interface_chain(interface, IfaceChain::Output)? && st.output_jump_added.insert(interface.clone()) {
                     let m = self.imatch_dest_dev(interface)?;
                     self.chains.add_ijump(out, Jump::J, outputref, m)?;
                 }
@@ -413,10 +438,10 @@ impl Ctx {
     }
 
     fn add_lo_accept(&mut self, input: ChainId) -> Result<()> {
-        if self.caps.have("IFACE_MATCH")? {
-            self.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::new("iface", "--dev-in --loopback")])?;
+        if self.cx.cfg.caps.have(Cap::IfaceMatch) {
+            self.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::module("iface", "--dev-in --loopback")])?;
         } else {
-            let lo = self.zones.loopback_interface.clone();
+            let lo = self.cx.zones.loopback_interface.clone();
             self.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::i(lo)])?;
         }
         Ok(())
@@ -424,23 +449,23 @@ impl Ctx {
 
     // Perl: Misc.pm::handle_complex_zone
     fn handle_complex_zone(&mut self, st: &mut MatrixState, zone: &str) -> Result<()> {
-        let zr = self.zones.find_zone(zone).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
+        let zr = self.cx.zones.find_zone(zone).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
         let frwd = self.filter_id(&names::zone_forward_chain(zone))?;
         if let Some(mark) = zr.mark.filter(|m| *m != 0) {
-            let t = format!("MARK --set-mark {}/{}", crate::domatch::in_hex(mark), crate::domatch::in_hex(self.conf.globals.zone_mask));
+            let t = format!("MARK --set-mark {}/{}", crate::domatch::in_hex(mark), crate::domatch::in_hex(self.cx.cfg.conf.globals.zone_mask));
             self.chains.add_ijump(frwd, Jump::J, t.as_str(), vec![])?;
         }
-        if self.zones.have_ipsec {
-            let source = zr.hosts.get("ipsec").cloned().unwrap_or_default();
+        if self.cx.zones.have_ipsec {
+            let source = zr.hosts.get(&HostType::Ipsec).cloned().unwrap_or_default();
             let mut ifs: Vec<&String> = source.keys().collect();
-            if self.opts.test {
+            if self.cx.cfg.opts.test {
                 ifs.sort();
             }
             let fwd = self.filter_id("FORWARD")?;
             for interface in ifs {
                 let base = self.ibase(interface);
                 let mut sourcechain = self.filter_id(&names::forward_chain(&base))?;
-                let iface = self.zones.find_interface(interface)?;
+                let iface = self.cx.zones.find_interface(interface)?;
                 if iface.opt("destonly") != 0 {
                     continue;
                 }
@@ -493,7 +518,7 @@ impl Ctx {
     }
 
     // Perl: Misc.pm::handle_nested_zone
-    fn handle_nested_zone(&mut self, zone: &str, zr: &Zone) -> (bool, bool, bool) {
+    fn handle_nested_zone(&mut self, zone: &str, zr: &Zone) -> Nesting {
         let (mut nested, mut parenthasnat, mut parenthasnotrack) = (true, false, false);
         for parent in &zr.parents {
             if self.chains.find(Table::Nat, &names::dnat_chain(parent)).is_some_and(|c| self.chains.get(c).referenced) {
@@ -507,9 +532,9 @@ impl Ctx {
             }
         }
         if parenthasnat || parenthasnotrack {
-            for zone1 in self.zones.all_zones() {
+            for zone1 in self.cx.zones.all_zones() {
                 let rc = self.chains.rules_chain(zone, &zone1);
-                if self.chains.find(Table::Filter, &rc).is_some_and(|c| self.chains.get(c).policy == "CONTINUE") {
+                if self.chains.find(Table::Filter, &rc).is_some_and(|c| self.chains.get(c).policy() == Some("CONTINUE")) {
                     nested = false;
                     break;
                 }
@@ -517,13 +542,13 @@ impl Ctx {
         } else {
             nested = false;
         }
-        (nested, parenthasnat, parenthasnotrack)
+        Nesting { nested, parenthasnat, parenthasnotrack }
     }
 
     // Perl: Misc.pm::add_output_jumps
-    #[allow(clippy::too_many_arguments, reason = "mirrors the Perl function's argument list")]
-    fn add_output_jumps(&mut self, st: &mut MatrixState, zone: &str, interface: &str, h: &HostGroup, net: &str, isport: bool, bridge: &str) -> Result<()> {
-        let fw = self.zones.firewall_zone().to_string();
+    fn add_output_jumps(&mut self, st: &mut MatrixState, hn: &HostNet) -> Result<()> {
+        let HostNet { zone, interface, h, net, isport, bridge } = *hn;
+        let fw = self.cx.zones.firewall_zone().to_string();
         let chain1 = self.rules_target(&fw, zone)?;
         let chain1ref = self.chains.find(Table::Filter, &chain1);
         let nextchain = self.exclusion_target(&h.exclusions, &chain1, Table::Filter, false)?;
@@ -531,12 +556,12 @@ impl Ctx {
         let interfacechainref = self.filter_id(&names::output_chain(&base))?;
         let dest = self.imatch_dest_net(net)?;
         let ipsec_out = self.match_ipsec_out(zone, h);
-        let zone_ifs = self.zones.zone_interfaces(zone).len();
+        let zone_ifs = self.cx.zones.zone_interfaces(zone).len();
         let out = self.filter_id("OUTPUT")?;
         let mut use_output = false;
         let outputref;
         let mut interfacematch = Vec::new();
-        if !st.vservers.is_empty() || self.use_interface_chain(interface, "use_output_chain")? || (!self.chains.get(interfacechainref).rules.is_empty() && chain1ref.is_none()) || zone_ifs > 1 {
+        if !st.vservers.is_empty() || self.use_interface_chain(interface, IfaceChain::Output)? || (!self.chains.get(interfacechainref).rules.is_empty() && chain1ref.is_none()) || zone_ifs > 1 {
             outputref = interfacechainref;
             if st.output_jump_added.insert(interface.to_string()) {
                 if isport {
@@ -567,7 +592,7 @@ impl Ctx {
         m.extend(dest);
         m.extend(ipsec_out.clone());
         self.chains.add_ijump(outputref, Jump::J, nextchain.as_str(), m)?;
-        if self.family == Family::Ipv4 && h.options.get("broadcast").copied().unwrap_or(0) != 0 {
+        if self.cx.family == Family::Ipv4 && h.options.get("broadcast").copied().unwrap_or(0) != 0 {
             let mut m = interfacematch;
             m.push(Match::d("255.255.255.255"));
             m.extend(ipsec_out);
@@ -581,43 +606,51 @@ impl Ctx {
         Ok(())
     }
 
+    /// The jumps to the zone's DNAT and conntrack chains (and the RETURNs
+    /// of a nested zone). For a loopback zone they go in the OUTPUT chains
+    /// of the nat and raw tables, matching the loopback interface as the
+    /// output device: the connection is set up there, when the firewall
+    /// sends its first packet, and a looped-back packet that reaches
+    /// PREROUTING already has its connection, so rules there never apply.
+    /// Shorewall 5.2.9 puts them in PREROUTING.
     // Perl: Misc.pm::add_prerouting_jumps
-    #[allow(clippy::too_many_arguments)]
-    fn add_prerouting_jumps(&mut self, zone: &str, interface: &str, h: &HostGroup, net: &str, nested: bool, parenthasnat: bool, parenthasnotrack: bool) -> Result<()> {
+    fn add_prerouting_jumps(&mut self, hn: &HostNet, nesting: Nesting) -> Result<()> {
+        let HostNet { zone, interface, h, net, .. } = *hn;
+        let Nesting { nested, parenthasnat, parenthasnotrack } = nesting;
         let dnat = self.chains.find(Table::Nat, &names::dnat_chain(zone)).filter(|c| self.chains.get(*c).referenced);
         let notrack = self.chains.find(Table::Raw, &names::notrack_chain(zone)).filter(|c| self.chains.get(*c).referenced);
         let ipsec_in = self.match_ipsec_in(zone, h);
         let source = self.imatch_source_net(net)?;
-        let mut m = self.imatch_source_dev(interface)?;
+        let loopback = self.cx.zones.zone_type(zone) == Some(ZoneType::Loopback);
+        let hook = if loopback { "OUTPUT" } else { "PREROUTING" };
+        let mut m = if loopback { self.imatch_dest_dev(interface)? } else { self.imatch_source_dev(interface)? };
         m.extend(source.clone());
         m.extend(ipsec_in);
         if let Some(d) = dnat {
-            let pre = self.chains.id(Table::Nat, "PREROUTING")?;
+            let pre = self.chains.id(Table::Nat, hook)?;
             let dn = self.chains.get(d).name.clone();
             let t = self.exclusion_target(&h.exclusions, &dn, Table::Nat, true)?;
             self.chains.add_ijump(pre, Jump::J, t.as_str(), m.clone())?;
             // Perl: Chains.pm::check_optimization
-            if !source.is_empty() && self.conf.num("OPTIMIZE") & 4 != 0 && self.chains.get(d).rules.iter().any(|r| r.has_match("s")) {
-                self.chains.set_optflags(d, crate::chains::DONT_OPTIMIZE);
+            if !source.is_empty() && self.cx.cfg.conf.optimize.contains(Optimize::SHORT_CHAINS) && self.chains.get(d).rules.iter().any(|r| r.header(crate::chains::Header::Source).is_some()) {
+                self.chains.set_optflags(d, OptFlags::DONT_OPTIMIZE);
             }
         }
         if let Some(n) = notrack {
-            let raw = self.chains.id(Table::Raw, "PREROUTING")?;
+            let raw = self.chains.id(Table::Raw, hook)?;
             let nn = self.chains.get(n).name.clone();
             let t = self.exclusion_target(&h.exclusions, &nn, Table::Raw, true)?;
-            let idx = self.chains.get(raw).insert;
-            self.chains.get_mut(raw).insert += 1;
+            let idx = self.chains.next_insert(raw);
             self.chains.insert_ijump(raw, Jump::J, t.as_str(), idx, m.clone())?;
         }
         if nested {
             if parenthasnat {
-                let pre = self.chains.id(Table::Nat, "PREROUTING")?;
+                let pre = self.chains.id(Table::Nat, hook)?;
                 self.chains.add_ijump(pre, Jump::J, "RETURN", m.clone())?;
             }
             if parenthasnotrack {
-                let raw = self.chains.id(Table::Raw, "PREROUTING")?;
-                let idx = self.chains.get(raw).insert;
-                self.chains.get_mut(raw).insert += 1;
+                let raw = self.chains.id(Table::Raw, hook)?;
+                let idx = self.chains.next_insert(raw);
                 self.chains.insert_ijump(raw, Jump::J, "RETURN", idx, m)?;
             }
         }
@@ -625,9 +658,9 @@ impl Ctx {
     }
 
     // Perl: Misc.pm::add_input_jumps
-    #[allow(clippy::too_many_arguments, reason = "mirrors the Perl function's argument list")]
-    fn add_input_jumps(&mut self, st: &mut MatrixState, zone: &str, interface: &str, h: &HostGroup, net: &str, isport: bool, bridge: &str) -> Result<()> {
-        let fw = self.zones.firewall_zone().to_string();
+    fn add_input_jumps(&mut self, st: &mut MatrixState, hn: &HostNet) -> Result<()> {
+        let HostNet { zone, interface, h, net, isport, bridge } = *hn;
+        let fw = self.cx.zones.firewall_zone().to_string();
         let chain2 = self.rules_target(zone, &fw)?;
         let chain2ref = self.chains.find(Table::Filter, &chain2);
         let base = self.ibase(interface);
@@ -638,7 +671,7 @@ impl Ctx {
         let inputref;
         let mut interfacematch = Vec::new();
         let mut use_input = false;
-        if !st.vservers.is_empty() || self.use_interface_chain(interface, "use_input_chain")? || chain2.is_empty() || (!self.chains.get(interfacechainref).rules.is_empty() && chain2ref.is_none()) {
+        if !st.vservers.is_empty() || self.use_interface_chain(interface, IfaceChain::Input)? || chain2.is_empty() || (!self.chains.get(interfacechainref).rules.is_empty() && chain2ref.is_none()) {
             inputref = interfacechainref;
             if st.input_jump_added.insert(interface.to_string()) {
                 if isport {
@@ -686,8 +719,8 @@ impl Ctx {
     }
 
     // Perl: Misc.pm::add_forward_jump
-    #[allow(clippy::too_many_arguments)]
-    fn add_forward_jump(&mut self, st: &mut MatrixState, zone: &str, interface: &str, h: &HostGroup, net: &str, frwd: ChainId, isport: bool, bridge: &str) -> Result<()> {
+    fn add_forward_jump(&mut self, st: &mut MatrixState, hn: &HostNet, frwd: ChainId) -> Result<()> {
+        let HostNet { zone, interface, h, net, isport, bridge } = *hn;
         let base = self.ibase(interface);
         let source = self.imatch_source_net(net)?;
         let ipsec_in = self.match_ipsec_in(zone, h);
@@ -732,10 +765,10 @@ impl Ctx {
         let mut dest_zones: Vec<String> = Vec::new();
         let mut temp_zones: Vec<String> = Vec::new();
         for zone1 in zones {
-            let z1r = self.zones.find_zone(zone1).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
+            let z1r = self.cx.zones.find_zone(zone1).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
             let rc = self.chains.rules_chain(zone, zone1);
             let policy = match self.chains.find(Table::Filter, &rc) {
-                Some(c) => self.chains.get(c).policy.clone(),
+                Some(c) => self.chains.get(c).policy().unwrap_or("").to_string(),
                 None => String::new(),
             };
             if policy == "NONE" {
@@ -745,10 +778,10 @@ impl Ctx {
             if chain.is_empty() {
                 continue;
             }
-            if zone == zone1.as_str() && zoneref.interfaces.len() < 2 && !zone_flag(&zoneref.options.in_out, "routeback") {
+            if zone == zone1.as_str() && zoneref.interfaces.len() < 2 && !zoneref.options.in_out.routeback {
                 continue;
             }
-            if z1r.ztype & BPORT != 0 && zoneref.bridge != z1r.bridge {
+            if z1r.ztype == ZoneType::Bport && zoneref.bridge != z1r.bridge {
                 continue;
             }
             if chain.ends_with("2all") || chain.ends_with("-all") {
@@ -777,23 +810,23 @@ impl Ctx {
 
     // Perl: Chains.pm::use_forward_chain
     fn use_forward_chain(&self, interface: &str, chain: ChainId) -> Result<bool> {
-        if interface == self.zones.loopback_interface && self.zones.loopback_zones.is_empty() {
+        if interface == self.cx.zones.loopback_interface && self.cx.zones.loopback_zones.is_empty() {
             return Ok(false);
         }
-        let iface = self.zones.find_interface(interface)?;
+        let iface = self.cx.zones.find_interface(interface)?;
         if !self.chains.get(chain).references.is_empty() {
             return Ok(true);
         }
-        if self.zones.interface_zones(interface).len() > 1 || iface.nets > 1 || iface.ports != 0 || iface.zone.is_empty() {
+        if self.cx.zones.interface_zones(interface).len() > 1 || iface.nets > 1 || iface.ports != 0 || iface.zone.is_empty() {
             return Ok(true);
         }
-        Ok(iface.opt("use_forward_chain") != 0 && self.zones.zone_interfaces(&iface.zone).len() > 1)
+        Ok(self.rules.iface_chains.contains(&(iface.name.clone(), IfaceChain::Forward)) && self.cx.zones.zone_interfaces(&iface.zone).len() > 1)
     }
 
     // Perl: Chains.pm::use_interface_chain
-    fn use_interface_chain(&self, interface: &str, which: &str) -> Result<bool> {
-        let iface = self.zones.find_interface(interface)?;
-        if self.zones.interface_zones(interface).len() > 1 || iface.nets > 1 || iface.ports != 0 {
+    fn use_interface_chain(&self, interface: &str, which: IfaceChain) -> Result<bool> {
+        let iface = self.cx.zones.find_interface(interface)?;
+        if self.cx.zones.interface_zones(interface).len() > 1 || iface.nets > 1 || iface.ports != 0 {
             return Ok(true);
         }
         if iface.nets == 0 {
@@ -802,7 +835,7 @@ impl Ctx {
         if iface.zone.is_empty() {
             return Ok(true);
         }
-        Ok(iface.opt(which) != 0 && self.zones.zone_interfaces(&iface.zone).len() > 1)
+        Ok(self.rules.iface_chains.contains(&(iface.name.clone(), which)) && self.cx.zones.zone_interfaces(&iface.zone).len() > 1)
     }
 
     fn addnatjump(&mut self, source: &str, dest: &str, matches: Vec<Match>) -> Result<()> {
@@ -823,7 +856,7 @@ impl Ctx {
         }
         let name = self.chains.new_exclusion_name(table);
         let c = self.chains.new_chain(table, &name)?;
-        self.chains.set_optflags(c, crate::chains::DONT_MOVE);
+        self.chains.set_optflags(c, OptFlags::DONT_MOVE);
         for e in ex {
             let m = if source { self.imatch_source_net(e)? } else { self.imatch_dest_net(e)? };
             self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
@@ -837,15 +870,15 @@ impl Ctx {
 
     /// Perl: Misc.pm::generate_matrix
     pub fn generate_matrix(&mut self) -> Result<()> {
-        let interfaces = self.zones.managed_interfaces();
-        let zones = self.zones.off_firewall_zones();
-        let mut st = MatrixState { vservers: self.zones.vserver_zones(), ..Default::default() };
+        let interfaces = self.cx.zones.managed_interfaces();
+        let zones = self.cx.zones.off_firewall_zones();
+        let mut st = MatrixState { vservers: self.cx.zones.vserver_zones(), ..Default::default() };
         let mut interface_jumps_added = false;
-        self.diag.progress2("Generating Rule Matrix...");
-        self.diag.progress("  Handling complex zones...");
+        self.cx.diag.progress2("Generating Rule Matrix...");
+        self.cx.diag.progress("  Handling complex zones...");
         for zone in &zones {
-            let zr = self.zones.find_zone(zone).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
-            if zr.ztype != LOCAL {
+            let zr = self.cx.zones.find_zone(zone).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
+            if zr.ztype != ZoneType::Local {
                 if zones.len() > 2 || zr.complex {
                     self.handle_complex_zone(&mut st, zone)?;
                 } else if zones.len() > 1 {
@@ -853,42 +886,43 @@ impl Ctx {
                 }
             }
         }
-        self.diag.progress("  Entering main matrix-generation loop...");
+        self.cx.diag.progress("  Entering main matrix-generation loop...");
         for zone in &zones {
-            let zr = self.zones.find_zone(zone).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
+            let zr = self.cx.zones.find_zone(zone).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
             let frwd = self.chains.find(Table::Filter, &names::zone_forward_chain(zone));
             self.chains.ensure_chain(Table::Nat, &names::dnat_chain(zone))?;
-            let (nested, parenthasnat, parenthasnotrack) = if zr.parents.is_empty() { (false, false, false) } else { self.handle_nested_zone(zone, &zr) };
-            let mut types: Vec<&String> = zr.hosts.keys().collect();
-            if self.opts.test {
+            let nesting = if zr.parents.is_empty() { Nesting::default() } else { self.handle_nested_zone(zone, &zr) };
+            let mut types: Vec<&HostType> = zr.hosts.keys().collect();
+            if self.cx.cfg.opts.test {
                 types.sort();
             }
             for t in types {
                 let typeref = &zr.hosts[t];
                 let mut ifs: Vec<&String> = typeref.keys().collect();
-                if self.opts.test {
+                if self.cx.cfg.opts.test {
                     ifs.sort();
                 }
                 for interface in ifs {
-                    if self.zones.get_physical(interface)? == "+" && !interface_jumps_added {
+                    if self.cx.zones.get_physical(interface)? == "+" && !interface_jumps_added {
                         interface_jumps_added = true;
                         self.add_interface_jumps(&mut st, &interfaces)?;
                     }
-                    let iface = self.zones.find_interface(interface)?;
+                    let iface = self.cx.zones.find_interface(interface)?;
                     let isport = iface.opt("port") != 0;
                     let bridge = iface.bridge.clone();
                     for h in &typeref[interface] {
                         for net in &h.hosts {
-                            let fwz = self.zones.firewall_zone().to_string();
-                            if !self.rules_target(&fwz, zone)?.is_empty() && self.zones.zone_type(zone) & BPORT == 0 {
-                                self.add_output_jumps(&mut st, zone, interface, h, net, isport, &bridge)?;
+                            let hn = HostNet { zone, interface, h, net, isport, bridge: &bridge };
+                            let fwz = self.cx.zones.firewall_zone().to_string();
+                            if !self.rules_target(&fwz, zone)?.is_empty() && self.cx.zones.zone_type(zone) != Some(ZoneType::Bport) {
+                                self.add_output_jumps(&mut st, &hn)?;
                             }
                             if h.options.get("destonly").copied().unwrap_or(0) == 0 {
-                                self.add_prerouting_jumps(zone, interface, h, net, nested, parenthasnat, parenthasnotrack)?;
-                                self.add_input_jumps(&mut st, zone, interface, h, net, isport, &bridge)?;
+                                self.add_prerouting_jumps(&hn, nesting)?;
+                                self.add_input_jumps(&mut st, &hn)?;
                                 if let Some(f) = frwd {
-                                    if h.ipsec != "ipsec" {
-                                        self.add_forward_jump(&mut st, zone, interface, h, net, f, isport, &bridge)?;
+                                    if h.htype != HostType::Ipsec {
+                                        self.add_forward_jump(&mut st, &hn, f)?;
                                     }
                                 }
                             }
@@ -897,11 +931,11 @@ impl Ctx {
                 }
             }
             if let Some(frwd) = frwd {
-                let (last_chain, dest_zones) = if self.conf.num("OPTIMIZE") & 1 != 0 { self.optimize1_zones(zone, &zr, &zones)? } else { (String::new(), zones.clone()) };
+                let (last_chain, dest_zones) = if self.cx.cfg.conf.optimize.contains(Optimize::MATRIX) { self.optimize1_zones(zone, &zr, &zones)? } else { (String::new(), zones.clone()) };
                 for zone1 in &dest_zones {
-                    let z1r = self.zones.find_zone(zone1).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
+                    let z1r = self.cx.zones.find_zone(zone1).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
                     let rc = self.chains.rules_chain(zone, zone1);
-                    if self.chains.find(Table::Filter, &rc).map(|c| self.chains.get(c).policy == "NONE").unwrap_or(false) {
+                    if self.chains.find(Table::Filter, &rc).is_some_and(|c| self.chains.get(c).policy() == Some("NONE")) {
                         continue;
                     }
                     let chain = self.rules_target(zone, zone1)?;
@@ -911,21 +945,21 @@ impl Ctx {
                     let mut num_ifaces = 0;
                     if zone == zone1 {
                         num_ifaces = zr.interfaces.len();
-                        if num_ifaces < 2 && !zone_flag(&zr.options.in_out, "routeback") {
+                        if num_ifaces < 2 && !zr.options.in_out.routeback {
                             continue;
                         }
                     }
-                    if z1r.ztype & BPORT != 0 && zr.bridge != z1r.bridge {
+                    if z1r.ztype == ZoneType::Bport && zr.bridge != z1r.bridge {
                         continue;
                     }
-                    let mut types: Vec<&String> = z1r.hosts.keys().collect();
-                    if self.opts.test {
+                    let mut types: Vec<&HostType> = z1r.hosts.keys().collect();
+                    if self.cx.cfg.opts.test {
                         types.sort();
                     }
                     for t in types {
                         let typeref = &z1r.hosts[t];
                         let mut ifs: Vec<&String> = typeref.keys().collect();
-                        if self.opts.test {
+                        if self.cx.cfg.opts.test {
                             ifs.sort();
                         }
                         for interface in ifs {
@@ -952,22 +986,22 @@ impl Ctx {
                 }
             }
         }
-        self.diag.progress("  Finishing matrix...");
+        self.cx.diag.progress("  Finishing matrix...");
         self.addnatjump("PREROUTING", "nat_in", vec![])?;
         let pr = self.chains.postrouting.clone();
         self.addnatjump(&pr, "nat_out", vec![])?;
         if !interface_jumps_added {
             self.add_interface_jumps(&mut st, &interfaces)?;
         }
-        if !self.conf.flag("COMPLETE") {
-            for i in self.zones.unmanaged_interfaces() {
-                let p = self.zones.get_physical(&i)?;
+        if !self.cx.cfg.conf.complete {
+            for i in self.cx.zones.unmanaged_interfaces() {
+                let p = self.cx.zones.get_physical(&i)?;
                 let input = self.filter_id("INPUT")?;
                 self.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::i(p.clone())])?;
                 let out = self.filter_id("OUTPUT")?;
                 self.chains.add_ijump(out, Jump::J, "ACCEPT", vec![Match::o(p)])?;
             }
-            let fw = self.zones.firewall_zone().to_string();
+            let fw = self.cx.zones.firewall_zone().to_string();
             let input = self.filter_id("INPUT")?;
             self.complete_standard_chain(input, "all", &fw, "DROP")?;
             let out = self.filter_id("OUTPUT")?;
@@ -975,7 +1009,10 @@ impl Ctx {
             let fwd = self.filter_id("FORWARD")?;
             self.complete_standard_chain(fwd, "all", "all", "REJECT")?;
         }
-        let logallnew = self.conf.str("LOGALLNEW").to_string();
+        let logallnew = self.cx.cfg.conf.logallnew.clone();
+        // Shorewall 5.2.9 drops the tag of LOGALLNEW; it is kept here, as
+        // for the other log levels
+        let tag = self.cx.cfg.conf.globals.logallnew_tag.clone();
         if !logallnew.is_empty() {
             let mut tables: Vec<(Table, &str, &[&str])> = vec![(Table::Mangle, "mangle", &["PREROUTING", "INPUT", "FORWARD", "POSTROUTING"]), (Table::Nat, "nat", &["PREROUTING", "OUTPUT", "POSTROUTING"])];
             tables.push((Table::Filter, "filter", &["INPUT", "FORWARD", "OUTPUT"]));
@@ -983,15 +1020,10 @@ impl Ctx {
                 for c in chains {
                     let Some(id) = self.chains.find(t, c) else { continue };
                     let m = self.state_imatch("NEW");
-                    self.chains.log_irule_limit(&logallnew, id, tname, c, &[], "", true, m)?;
+                    self.chains.log_irule_limit(&mut self.cx.here(), id, &LogRule { insert: true, ..LogRule::new(&logallnew, tname, c, &tag) }, m)?;
                 }
             }
         }
         Ok(())
     }
-}
-
-/// True if a zone option is set (Perl truthiness of the stored value).
-fn zone_flag(m: &IndexMap<String, String>, k: &str) -> bool {
-    m.get(k).is_some_and(|v| !v.is_empty() && v != "0")
 }

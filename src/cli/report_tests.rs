@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Unit tests of the reporting commands (phase 12): show, dump, hits and
+//! Unit tests of the reporting commands: show, dump, hits and
 //! logwatch run against recorded tool output through [`FakeSystem`]. No
 //! system tool runs and no real log or /proc file is read.
 
 use super::env::{resolve_pager, CliEnv};
-use super::log::{setup_logread, LogSource};
+use super::log::{setup_logread, LogReader, LogSource};
 use super::report::Rep;
-use super::show::setup_dbl;
+use super::env::read_dynamic_blacklist;
+use super::show;
 use super::{run_command, Globals, Output};
 use crate::family::Family;
 use crate::system::{CmdOutput, FakeSystem};
@@ -42,7 +43,7 @@ impl Inst {
         let var = d.path().join("var/shorewallng");
         std::fs::create_dir_all(&etc).unwrap();
         std::fs::create_dir_all(&var).unwrap();
-        std::fs::write(etc.join("shorewallng.conf"), format!("IPTABLES=/bin/true\nCONFIG_PATH={}\nLOGFILE=/log/messages\nLOGFORMAT=\nVERBOSITY=1\n{}", etc.display(), conf)).unwrap();
+        std::fs::write(etc.join("shorewallng.conf"), format!("IPTABLES=/bin/true\nCONFIG_PATH={}\nLOGFORMAT=\nVERBOSITY=1\n{}", etc.display(), conf)).unwrap();
         let rc = d.path().join("rc");
         std::fs::write(&rc, format!("CONFDIR={0}/etc\nVARLIB={0}/var\n", d.path().display())).unwrap();
         let mut sys = FakeSystem::new();
@@ -55,7 +56,7 @@ impl Inst {
         sys.commands.insert("/bin/true -t filter -L INPUT -nv".into(), ok(&FILTER[..FILTER.find("\nChain FORWARD").unwrap() + 1]));
         sys.commands.insert("/bin/true -t filter -L nosuch -nv".into(), fail());
         sys.commands.insert("/bin/true -L -nv".into(), ok(FILTER));
-        sys.contents.insert(PathBuf::from("/log/messages"), LOG.into());
+        sys.contents.insert(PathBuf::from("/var/log/messages"), LOG.into());
         sys.contents.insert(var.join("restarted"), "RESTARTED\n".into());
         Inst { g: Globals { rc: Some(rc), nopager: true, ..Globals::default() }, var, _d: d, sys }
     }
@@ -65,7 +66,7 @@ impl Inst {
         let mut out = Output::default();
         match run_command("shorewallng", &self.g, c, &args, &self.sys, &mut out) {
             Ok(st) => (st, out.contents().to_string()),
-            Err(e) => (e.status, format!("ERROR: {}", e.msg)),
+            Err(e) => (e.status(), format!("ERROR: {}", e.msg)),
         }
     }
 }
@@ -98,7 +99,12 @@ fn show_tables_and_chains() {
     // the kernel-state forms need root
     let mut j = Inst::new("");
     j.sys.uid = 1000;
-    assert!(j.run("show", &["nat"]).1.contains("may only be run by root"));
+    assert_eq!(j.run("show", &["nat"]), (1, "ERROR: The 'show nat' command may only be run by root".to_string()));
+    // usage errors come before the root check: status 2 for everyone
+    assert_eq!(j.run("show", &["zones", "x"]), (2, "ERROR: Too many arguments: x".to_string()));
+    assert_eq!(j.run("show", &["-t", "nat", "filter"]).0, 2);
+    assert_eq!(j.run("dump", &["extra"]), (2, "ERROR: Too many arguments: extra".to_string()));
+    assert_eq!(j.run("hits", &["-z"]).0, 2);
 }
 
 #[test]
@@ -156,7 +162,7 @@ fn show_log_and_hits() {
     let i = Inst::new("");
     let (st, out) = i.run("show", &["log"]);
     assert_eq!(st, 0);
-    assert!(out.contains("Log (/log/messages) at "), "{}", out);
+    assert!(out.contains("Log (/var/log/messages) at "), "{}", out);
     let body = out.split_once("RESTARTED\n\n").unwrap().1;
     let h = super::log::short_host(&host()).to_string();
     // the host name is removed only when it is this host's (here: "gw" is not)
@@ -170,10 +176,21 @@ fn show_log_and_hits() {
     let body = out.split_once("RESTARTED\n\n").unwrap().1;
     assert_eq!(body.lines().count(), 1);
     assert!(body.contains("MAC=02:00 SRC=198.51.100.1"));
-    // a missing LOGFILE
+    // no packet log anywhere: the message names --log-file
     let mut j = Inst::new("");
     j.sys.contents.clear();
-    assert!(j.run("show", &["log"]).1.contains("LOGFILE (/log/messages) does not exist or is not readable!"));
+    assert!(j.run("show", &["log"]).1.contains("No packet log found: no systemd journal, no logread and none of /var/log/kern.log, /var/log/messages, /var/log/syslog is readable; name the log file with --log-file=PATH"));
+    // --log-file names it (show log only)
+    j.sys.contents.insert(PathBuf::from("/var/log/ulogd.log"), LOG.into());
+    let (st, out) = j.run("show", &["--log-file=/var/log/ulogd.log", "log"]);
+    assert_eq!(st, 0, "{}", out);
+    assert!(out.contains("Log (/var/log/ulogd.log) at ") && out.contains("SRC=198.51.100.1"), "{}", out);
+    assert_eq!(j.run("show", &["--log-file=/var/log/ulogd.log", "zones"]), (2, "ERROR: --log-file is only valid with show log".to_string()));
+    assert!(j.run("show", &["--log-file=/nonexistent", "log"]).1.contains("The log file /nonexistent (--log-file) does not exist or is not readable"));
+    // and for hits
+    let (st, out) = j.run("hits", &["--log-file", "/var/log/ulogd.log"]);
+    assert_eq!(st, 0, "{}", out);
+    assert!(out.contains("      1 198.51.100.1    Dec  2\n"), "{}", out);
     // hits (IPv4 only)
     let (st, out) = i.run("hits", &[]);
     assert_eq!(st, 0);
@@ -194,25 +211,34 @@ fn logwatch_one_screen() {
     assert_eq!(i.run("logwatch", &["5"]).0, 0);
     assert!(i.run("logwatch", &["5", "6"]).1.contains("Too many arguments: 6"));
     assert!(i.run("logwatch", &["x"]).1.contains("Invalid refresh interval"));
-    assert_eq!(i.run("logwatch", &["-m", "-10"]).0, 0);
+    // a negative interval follows --
+    assert_eq!(i.run("logwatch", &["-m", "--", "-10"]).0, 0);
+    assert!(i.run("logwatch", &["-m", "-10"]).1.contains("logwatch -- -30"));
+    // the hint, and status 2, whoever runs it
+    i.sys.uid = 1000;
+    let (st, e) = i.run("logwatch", &["-30"]);
+    assert_eq!(st, 2);
+    assert!(e.contains("logwatch -- -30"), "{}", e);
+    assert_eq!(i.run("logwatch", &["--", "-30"]).0, 1);
 }
 
 #[test]
 fn show_blacklists() {
-    let mut i = Inst::new("DYNAMIC_BLACKLIST=ipset:SW_DBL4,timeout=60\n");
+    let mut i = Inst::new("DYNAMIC_BLACKLIST=ipset,timeout=60:SW_DBL4\n");
     i.sys.programs.push("ipset".into());
     i.sys.commands.insert("/usr/sbin/ipset -L SW_DBL4".into(), ok("Name: SW_DBL4\nMembers:\n203.0.113.5 timeout 50\n"));
     let (st, out) = i.run("show", &["bl"]);
     assert_eq!(st, 0);
     let body = out.split_once("DATE\n\n").unwrap().1;
     assert_eq!(body, "Dynamic:\n203.0.113.5 timeout 50\n\nChain dynamic (2 references)\n pkts bytes target     prot opt in     out     source               destination         \n    3   180 DROP       0    --  *      *       203.0.113.5          0.0.0.0/0           \n\n");
+    let setup_dbl = |v: &str, family: Family, have_conntrack: bool| show::setup_dbl(&read_dynamic_blacklist(v, family), have_conntrack);
     assert_eq!(setup_dbl("Yes", Family::Ipv4, false).unwrap(), None);
     assert_eq!(setup_dbl("ipset", Family::Ipv6, false).unwrap(), Some("SW_DBL6".into()));
     assert_eq!(setup_dbl("ipset-only::30", Family::Ipv4, false).unwrap(), Some("SW_DBL4".into()));
     assert_eq!(setup_dbl("ipset:mybl:30,src-dst,log", Family::Ipv4, false).unwrap(), Some("mybl".into()));
     assert!(setup_dbl("ipset,disconnect", Family::Ipv4, false).unwrap_err().msg.contains("requires that the conntrack utility"));
     assert_eq!(setup_dbl("ipset,disconnect", Family::Ipv4, true).unwrap(), Some("SW_DBL4".into()));
-    assert!(setup_dbl("ipset:a:b,", Family::Ipv4, false).is_err());
+    assert!(setup_dbl("ipset:a:b:c:d", Family::Ipv4, false).is_err());
     assert!(setup_dbl("bogus", Family::Ipv4, false).is_err());
 }
 
@@ -242,7 +268,7 @@ fn dump_sections() {
     let mut i = Inst::new("TC_ENABLED=No\n");
     let pid = std::process::id();
     for cmd in [format!("/bin/true -N fooX{}", pid), format!("/bin/true -A fooX{} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", pid)] {
-        i.sys.shell.insert(format!("{} > /dev/null 2>&1 < /dev/null", cmd), ok(""));
+        i.sys.commands.insert(cmd, ok(""));
     }
     i.sys.commands.insert("/bin/true -L shorewall -n".into(), ok(""));
     i.sys.commands.insert("/bin/true -t nat -L -n".into(), ok(""));
@@ -261,7 +287,7 @@ fn dump_sections() {
     let want = [
         &format!("Shorewallng {} Dump at ", crate::VERSION)[..],
         "Shorewallng is running\nState:Started DATE\n\nCounters reset RESTARTED\n\nChain INPUT",
-        "\nLog (/log/messages)\n\nDec  1 09:00:00 ",
+        "\nLog (/var/log/messages)\n\nDec  1 09:00:00 ",
         "\nNAT Table\n\nChain PREROUTING",
         "\nConntrack Table (3 out of 100)\n\n",
         "\nIP Configuration\n\n1: lo: <LOOPBACK>\n\nIP Stats\n\n1: lo: stats\n",
@@ -284,48 +310,105 @@ fn log_sources_and_pager() {
     let i = Inst::new("");
     let env = CliEnv::new(Family::Ipv4, &i.g).unwrap();
     let cc = super::env::get_config(&env, &i.g, &i.sys, false).unwrap();
-    let rep = Rep::new(&env, &cc, &i.g, &i.sys);
-    assert_eq!(setup_logread(&rep).unwrap().source, LogSource::File(PathBuf::from("/log/messages")));
-    // a busybox circular buffer wins, as in setup_logread
-    let mut s2 = i.sys.clone();
-    s2.commands.insert("/usr/sbin/ps w".into(), ok("  PID USER       VSZ STAT COMMAND\n  700 root      1200 S    /sbin/syslogd -C16\n"));
-    s2.programs.push("logread".into());
-    s2.commands.insert("/usr/sbin/logread".into(), ok(LOG));
-    let rep2 = Rep::new(&env, &cc, &i.g, &s2);
-    let l = setup_logread(&rep2).unwrap();
-    assert_eq!((l.logfile.as_str(), &l.source), ("logread", &LogSource::Logread));
+    let source = |sys: &FakeSystem, log_file: Option<&str>| -> Result<LogReader, String> { setup_logread(&Rep::new(&env, &cc, &i.g, sys), log_file).map_err(|e| e.msg) };
+    let file = |p: &str| Ok(LogReader { name: p.to_string(), source: LogSource::File(PathBuf::from(p)) });
+    let journal = Ok(LogReader { name: "journalctl -k".into(), source: LogSource::Journal });
+    let logread = Ok(LogReader { name: "logread".into(), source: LogSource::Logread });
+    // no journal, no logread: the first readable log file of kern.log,
+    // messages and syslog
+    assert_eq!(source(&i.sys, None), file("/var/log/messages"));
+    let mut s = i.sys.clone();
+    s.contents.insert(PathBuf::from("/var/log/syslog"), LOG.into());
+    assert_eq!(source(&s, None), file("/var/log/messages"));
+    s.contents.insert(PathBuf::from("/var/log/kern.log"), LOG.into());
+    assert_eq!(source(&s, None), file("/var/log/kern.log"));
+    s.contents.remove(&PathBuf::from("/var/log/kern.log"));
+    s.contents.remove(&PathBuf::from("/var/log/messages"));
+    assert_eq!(source(&s, None), file("/var/log/syslog"));
+    // the systemd journal: it runs and journalctl is there; it wins over
+    // the files, but not without either
+    let mut sj = i.sys.clone();
+    sj.files.push(PathBuf::from("/run/systemd/journal"));
+    assert_eq!(source(&sj, None), file("/var/log/messages"));
+    sj.programs.push("journalctl".into());
+    assert_eq!(source(&sj, None), journal);
+    sj.files.clear();
+    assert_eq!(source(&sj, None), file("/var/log/messages"));
+    // logread: with a busybox circular buffer (OpenWrt) it wins over the
+    // files; without one, only when there is no readable file
+    let mut sl = i.sys.clone();
+    sl.programs.push("logread".into());
+    sl.commands.insert("/usr/sbin/logread".into(), ok(LOG));
+    assert_eq!(source(&sl, None), file("/var/log/messages"));
+    sl.commands.insert("/usr/sbin/ps w".into(), ok("  PID USER       VSZ STAT COMMAND\n  700 root      1200 S    /sbin/syslogd -C16\n"));
+    let rep2 = Rep::new(&env, &cc, &i.g, &sl);
+    let l = setup_logread(&rep2, None).unwrap();
+    assert_eq!(Ok(l.clone()), logread);
     assert_eq!(l.matching(&rep2, Some(1), &|l| l.contains("IN=")).len(), 1);
-    // LOGFILE=systemd reads the journal newest first, only as far as needed
-    let j = Inst::new("LOGFILE=systemd\n");
-    let mut s3 = j.sys.clone();
-    s3.programs.push("journalctl".into());
-    s3.commands.insert("/usr/sbin/journalctl -r".into(), ok(&LOG.lines().rev().map(|l| format!("{}\n", l)).collect::<String>()));
-    let env3 = CliEnv::new(Family::Ipv4, &j.g).unwrap();
-    let cc3 = super::env::get_config(&env3, &j.g, &s3, false).unwrap();
-    let rep3 = Rep::new(&env3, &cc3, &j.g, &s3);
-    let l = setup_logread(&rep3).unwrap();
+    sl.commands.insert("/usr/sbin/ps w".into(), ok("  PID USER       VSZ STAT COMMAND\n  700 root      1200 S    /sbin/logd -S 64\n"));
+    assert_eq!(source(&sl, None), logread);
+    sl.commands.remove("/usr/sbin/ps w");
+    sl.contents.clear();
+    assert_eq!(source(&sl, None), logread);
+    // the journal wins over logread
+    sl.files.push(PathBuf::from("/run/systemd/journal"));
+    sl.programs.push("journalctl".into());
+    assert_eq!(source(&sl, None), journal);
+    // nothing at all
+    let mut none = i.sys.clone();
+    none.contents.clear();
+    assert!(source(&none, None).unwrap_err().contains("name the log file with --log-file=PATH"));
+    // --log-file overrides the detection, whatever is there; it must be
+    // readable
+    sj.files.push(PathBuf::from("/run/systemd/journal"));
+    sj.contents.insert(PathBuf::from("/var/log/ulogd/ulogd_syslogemu.log"), LOG.into());
+    assert_eq!(source(&sj, Some("/var/log/ulogd/ulogd_syslogemu.log")), file("/var/log/ulogd/ulogd_syslogemu.log"));
+    assert_eq!(source(&sl, Some("/var/log/messages")), Err("The log file /var/log/messages (--log-file) does not exist or is not readable".to_string()));
+    // the journal's kernel messages, newest first, only as far as needed
+    sj.commands.insert("/usr/sbin/journalctl -k -r".into(), ok(&LOG.lines().rev().map(|l| format!("{}\n", l)).collect::<String>()));
+    let rep3 = Rep::new(&env, &cc, &i.g, &sj);
+    let l = setup_logread(&rep3, None).unwrap();
     assert_eq!(l.source, LogSource::Journal);
     let got = l.matching(&rep3, Some(1), &|l| l.contains("IN="));
     assert_eq!(got.len(), 1);
     assert!(got[0].starts_with("Dec  2"));
-    // the pager: only on a terminal and without -p; PAGER before DEFAULT_PAGER
+    // the pager: the PAGER environment variable split on white space, only
+    // on a terminal and without -p
     let mut s = FakeSystem::new();
     s.programs.push("less".into());
-    assert_eq!(resolve_pager(false, true, "less", "more", &s).unwrap(), Some("/usr/sbin/less".into()));
-    assert_eq!(resolve_pager(true, true, "less", "", &s).unwrap(), None);
-    assert_eq!(resolve_pager(false, false, "less", "", &s).unwrap(), None);
-    assert_eq!(resolve_pager(false, true, "", "", &s).unwrap(), None);
-    assert!(resolve_pager(false, true, "", "more", &s).unwrap_err().msg.contains("PAGER more not found"));
-    assert!(resolve_pager(false, true, "/no/such/pager", "", &s).unwrap_err().msg.contains("does not exist"));
-    // `show log` shows 100 lines through a pager, 20 without
+    s.programs.push("cat".into());
+    let words = |w: &[&str]| Some(w.iter().map(|x| x.to_string()).collect::<Vec<String>>());
+    assert_eq!(resolve_pager(false, true, Some("less"), &s).unwrap(), words(&["/usr/sbin/less"]));
+    assert_eq!(resolve_pager(false, true, Some("cat -A"), &s).unwrap(), words(&["/usr/sbin/cat", "-A"]));
+    assert_eq!(resolve_pager(false, true, Some(" less\t-R  -X "), &s).unwrap(), words(&["/usr/sbin/less", "-R", "-X"]));
+    assert_eq!(resolve_pager(true, true, Some("less"), &s).unwrap(), None);
+    assert_eq!(resolve_pager(false, false, Some("less"), &s).unwrap(), None);
+    assert_eq!(resolve_pager(false, true, None, &s).unwrap(), None);
+    assert_eq!(resolve_pager(false, true, Some(" "), &s).unwrap(), None);
+    assert!(resolve_pager(false, true, Some("more -d"), &s).unwrap_err().msg.contains("PAGER more not found"));
+    assert!(resolve_pager(false, true, Some("/no/such/pager -x"), &s).unwrap_err().msg.contains("PAGER /no/such/pager does not exist"));
+    // `show log` shows 100 lines through a pager, 20 without; PAGER="cat
+    // -A" in the environment is used
+    let mut t = Inst::new("");
+    t.g.nopager = false;
+    t.sys.tty = true;
+    t.sys.programs.push("cat".into());
+    t.sys.environment.insert("PAGER".into(), "cat -A".into());
+    let mut out = Output::default();
+    run_command("shorewallng", &t.g, "show", &["log".to_string()], &t.sys, &mut out).unwrap();
+    assert_eq!(out.pager, words(&["/usr/sbin/cat", "-A"]));
+    let mut out = Output::default();
+    run_command("shorewallng", &t.g, "show", &["zones".to_string()], &t.sys, &mut out).unwrap_err();
+    assert_eq!(out.pager, None);
+    // no PAGER in the environment: no pager, whatever shorewallng.conf (a
+    // removed option, a warning here) and DEFAULT_PAGER in the rc file say
     let mut t = Inst::new("PAGER=less\n");
     t.g.nopager = false;
     t.sys.tty = true;
     t.sys.programs.push("less".into());
+    let rc = t.g.rc.clone().unwrap();
+    std::fs::write(&rc, std::fs::read_to_string(&rc).unwrap() + "DEFAULT_PAGER=less\n").unwrap();
     let mut out = Output::default();
     run_command("shorewallng", &t.g, "show", &["log".to_string()], &t.sys, &mut out).unwrap();
-    assert_eq!(out.pager.as_deref(), Some("/usr/sbin/less"));
-    let mut out = Output::default();
-    run_command("shorewallng", &t.g, "show", &["zones".to_string()], &t.sys, &mut out).unwrap_err();
     assert_eq!(out.pager, None);
 }

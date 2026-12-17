@@ -1,0 +1,8 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+net	NET_IF		dhcp,tcpflags,nosmurfs,physical=eth0
+loc	LOC_IF		routeback,physical=eth1
+loc	br0		bridge,routeback
+br	br0:eth3	tcpflags
+dmz	DMZ_IF		physical=eth2,optional
+dst	eth5		destonly

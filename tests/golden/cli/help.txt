@@ -1,0 +1,122 @@
+$ shorewallng help
+status: 0
+--- stdout
+Usage: shorewallng [ <global options> ] <command> [ <options> ] [ <arguments> ]
+
+Global options:
+  -4                   IPv4
+  -6                   IPv6 (the default when run as shorewallng6)
+  --family=4|6         The address family
+  -q                   Less output (repeatable)
+  -v                   More output (repeatable)
+  --verbosity=N        Run at VERBOSITY N (-1, 0, 1 or 2)
+  -t                   Timestamp all messages
+  -T                   Direct the generated script to produce a shell trace to standard error
+  -D                   Debug iptables commands
+  -N, --nolock         Don't take the shorewallng lock
+  -x                   Exact packet and byte counters
+  -n                   Don't change the routing
+  -f                   Don't recompile if $VARDIR/firewall is up to date
+  -p                   Don't use a pager
+  -c DIR               The configuration directory
+  --rc=FILE            Read the installation paths from FILE
+  --share-dir=DIR      Use DIR instead of <SHAREDIR>/shorewallng for shared files
+  -h, --help           Print this text
+  -V, --version        Print the version
+  (-t, -T, -D, -N, -x, -n, -f and -p are not valid with compile and check)
+
+where <command> is one of:
+   add <interface>[:<host-list>] ... <zone>
+   add <zone> <host-list>
+   allow [ from | to ] <address> ...
+   blacklist[!] <address> [ <option> ... ]
+   call <function> [ <parameter> ... ]
+   check [ <options> ] [ <directory> ]
+   clear
+   compile [ <options> ] [ [ <directory> ] <output file> ]
+   close { <open number> | <source> <dest> [ <protocol> [ <port> ] ] }
+   delete <interface>[:<host-list>] ... <zone>
+   delete <zone> <host-list>
+   disable { <interface> | <provider> }
+   drop [ from | to ] <address> ...
+   dump [ -x ] [ -l ] [ -m ] [ -c ] [ --log-file=<path> ]
+   enable { <interface> | <provider> }
+   forget [ <file name> ]
+   help
+   hits [ -t ] [ --log-file=<path> ]
+   ipcalc { <address>/<vlsm> | <address> <netmask> }
+   ipdecimal { <address> | <integer> }
+   iprange <address>-<address>
+   iptrace <iptables match expression>
+   logdrop [ from | to ] <address> ...
+   logreject [ from | to ] <address> ...
+   logwatch [ -m ] [ -v ] [ -q ] [ --log-file=<path> ] [ <refresh interval> ]
+   noiptrace <iptables match expression>
+   open <source> <dest> [ <protocol> [ <port> ] ]
+   reenable { <interface> | <provider> }
+   reject [ from | to ] <address> ...
+   reload [ -n ] [ -p ] [ -f ] [ -c ] [ -C ] [ <directory> ]
+   reset [ <chain> ... ]
+   restart [ -n ] [ -p ] [ -f ] [ -c ] [ -C ] [ <directory> ]
+   restore [ -n ] [ -p ] [ -C ] [ <file name> ]
+   run <command> [ <parameter> ... ]
+   safe-reload [ -n ] [ -t <timeout> ] [ <directory> ]
+   safe-restart [ -n ] [ -t <timeout> ] [ <directory> ]
+   safe-start [ -n ] [ -t <timeout> ] [ <directory> ]
+   save [ -C ] [ <file name> ]
+   savesets
+   [ show | list | ls ] [ -b ] [ -x ] [ -l ] [ -v ] [ -t {filter|mangle|nat|raw} ] [ {chain [<chain> [ <chain> ... ]} ]
+   [ show | list | ls ] actions
+   [ show | list | ls ] action <action>
+   [ show | list | ls ] arptables
+   [ show | list | ls ] [ -f ] capabilities
+   [ show | list | ls ] [ -x ] {bl|blacklists}
+   [ show | list | ls ] {classifiers|filters}
+   [ show | list | ls ] [ -f ] config
+   [ show | list | ls ] connections [ <filter parameter> ... ]
+   [ show | list | ls ] dynamic [ <zone> ]
+   [ show | list | ls ] event [ <event> ...]
+   [ show | list | ls ] events
+   [ show | list | ls ] ip
+   [ show | list | ls ] ipa
+   [ show | list | ls ] ipsec
+   [ show | list | ls ] [ -m ] [ --log-file=<path> ] log [<regex>]
+   [ show | list | ls ] [ -x ] filter|mangle|nat|raw
+   [ show | list | ls ] macro <macro>
+   [ show | list | ls ] macros
+   [ show | list | ls ] marks
+   [ show | list | ls ] nfacct
+   [ show | list | ls ] [ -b ] opens
+   [ show | list | ls ] policies
+   [ show | list | ls ] rc [ <directory> ]
+   [ show | list | ls ] [ -c ] routing
+   [ show | list | ls ] saves
+   [ show | list | ls ] tc [ device ]
+   [ show | list | ls ] tos
+   [ show | list | ls ] vardir
+   [ show | list | ls ] zones
+   start [ -f ] [ -p ] [ -c ] [ -C ] [ <directory> ]
+   status [ -i ]
+   stop
+   try [ -n ] <directory> [ <timeout> ]
+   version [ -a ]
+
+compile and check:
+  shorewallng [ <global options> ] compile [ <options> ] [ [ <directory> ] <output file> ]
+  shorewallng [ <global options> ] check [ <options> ] [ <directory> ]
+Options of compile and check (also accepted before the command):
+  -4                   IPv4
+  -6                   IPv6 (the default when run as shorewallng6)
+  --family=4|6         The address family
+  -q, --quiet          Less output (repeatable)
+  -v, --verbose        More output (repeatable)
+  -c DIR               The configuration directory
+  --rc=FILE            Read the installation paths from FILE
+  --share-dir=DIR      Use DIR instead of <SHAREDIR>/shorewallng for shared files
+  -h, --help           Print this text
+  -V, --version        Print the version
+  -r, --preview        (check) Print the ruleset instead of compiling
+  --test               Deterministic output (no timestamps or versions)
+  --config-path=PATH   Override CONFIG_PATH
+  --capabilities=FILE  Read the capabilities from FILE (default: a capabilities file in the configuration directory)
+--- stderr

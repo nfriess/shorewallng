@@ -1,0 +1,3 @@
+#ZONE	HOSTS			OPTIONS
+nb	eth0:10.0.0.1	nodbl
+nb	eth0:10.0.0.2	nodbl

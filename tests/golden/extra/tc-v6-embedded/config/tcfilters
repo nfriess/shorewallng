@@ -1,0 +1,9 @@
+#CLASS		SOURCE				DEST				PROTO	DPORT	SPORT	TOS	LENGTH
+eth0:10		::ffff:192.0.2.1		-				tcp	22
+eth0:10		-				::ffff:192.0.2.0/120		udp	53
+eth0:20		::192.0.2.5/96			-				-	-	-	0x10
+eth0:20		1:2:3:4:5:6:192.0.2.9		-
+eth0:20		[::FFFF:198.51.100.7]/112	-
+eth0:10		2001:DB8:0:0::1/64		-				tcp	80
+eth0:20		64:ff9b::192.0.2.0/120		-
+eth0:20		-				::2:3:4:5:6:7:8

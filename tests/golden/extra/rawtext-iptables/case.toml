@@ -1,0 +1,5 @@
+# Golden-only case: the text of IPTABLES(...) is raw iptables text like the
+# text after ';;'. A back-quote in it is an error at its line of the rules
+# file (the line before, with balanced quotes, is accepted).
+family = 4
+capabilities = "ipv4"

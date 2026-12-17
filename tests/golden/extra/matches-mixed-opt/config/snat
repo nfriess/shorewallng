@@ -1,0 +1,5 @@
+#ACTION	SOURCE	DEST	PROTO	PORT	IPSEC	MARK	USER	SWITCH	ORIGDEST	PROBABILITY
+SNAT(10.0.0.20)		192.168.30.0/24	eth0	tcp	80	-	0x2	-	sw9	1.2.3.4	0.5 ;; -m mark --mark 0x3
+SNAT(10.0.0.21)		192.168.31.0/24	eth0:10.1.0.0/16	udp	53	mode=tunnel,reqid=1	!0x4 ;;+ -m conntrack --ctstate NEW
+MASQUERADE		192.168.32.0/24	eth0	tcp	1:1023 ;; -m set --match-set s10 src -p 6
+MASQUERADE		-		eth0	- 	-	-	-	-	-	-	- ;; -m conntrack --ctorigdst 9.9.9.9

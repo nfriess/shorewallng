@@ -1,0 +1,5 @@
+# Golden-only case: a configuration that fails to compile. The
+# DELAYBLACKLISTLOAD=Yes line in shorewallng.conf draws a warning, then the
+# last line of rules (port 99999) is an error.
+family = 4
+capabilities = "ipv4"

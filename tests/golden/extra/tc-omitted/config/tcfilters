@@ -1,0 +1,20 @@
+#INTERFACE:CLASS	SOURCE		DEST			PROTO	DPORT		SPORT	TOS			LENGTH	PRIORITY
+eth0:10			+myset		-			tcp	22
+eth0:10			-		+[set1,set2[dst]]	-
+eth0:20			10.0.0.0/8	-			udp	1000:1003	-
+eth0:31			-		-			icmp	8,0
+eth0:32			-		-			tcp	80	1024:65535
+eth0:20			-		-			-	-		-	tos-minimize-delay	128
+eth2:10			-		192.168.1.0/24		tcp	-		25
+IPV6
+eth2:11			2001:db8::/48	2001:db8:1::/80		tcp	443
+IPV4
+eth0:10			-		-			tcp	-		1000
+eth0:10			-		-			udp	53		1000:1001
+eth0:10			-		-			udp	53 ; sport=""
+eth0:10			-		-			udp ; dport="" sport=22
+eth0:10 ; source="" dest="" proto="" dport="" sport="" tos="" length="" priority=""
+eth0:10			10.1.0.0/16	-			tcp,-,udp
+eth0:10			-		10.2.0.0/16		-	-	-	0x10	64	9
+eth0:10			-		-			sctp	-		1000
+eth0:10			-		-			-	-	-	-	-	70

@@ -8,8 +8,10 @@ DEVICE=${DEVICE:-$(/sbin/uci -p /var/state get network."$INTERFACE".ifname)}
 
 case "$ACTION" in
     ifup)
+        # only when the service is enabled: that is the switch for starting
+        # the firewall automatically (shorewallng has no STARTUP_ENABLED)
         if [ "$INTERFACE" = "lan" ]; then
-            /usr/sbin/shorewallng start
+            /etc/init.d/shorewallng enabled && /usr/sbin/shorewallng start
         elif [ "${INTERFACE:0:3}" = "wan" ] &&
              [ "${INTERFACE:$((${#INTERFACE}-2)):2}" != "_6" ]; then
             /usr/sbin/shorewallng enable "$DEVICE"

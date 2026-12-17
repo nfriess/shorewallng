@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! `show` (alias `list`, `ls`) and its sub-forms (plan 5.3, phases 10 and
-//! 12). Perl/shell: lib.cli show_command and the show_* functions.
+//! `show` (alias `list`, `ls`) and its sub-forms. Perl/shell: lib.cli
+//! show_command and the show_* functions.
 
+use super::args::command_options;
 use super::env::{get_config, CliConf, CliEnv};
 use super::log;
 use super::report::*;
 use super::{only_root, CliError, Globals, Output};
-use crate::config::capabilities::Capabilities;
+use crate::config::capabilities::{Cap, Capabilities};
 use crate::config::probe::{self, ProbeEnv};
+use crate::system::XtablesWait;
 use crate::config::shorewallrc::{DEFAULT_SBINDIR, DEFAULT_VARLIB};
+use crate::config::values::{is_executable, DynamicBlacklist};
 use crate::family::Family;
 use crate::system::System;
 
@@ -31,82 +34,50 @@ pub struct ShowOptions {
     pub routecache: bool,
     /// -b
     pub brief: bool,
+    /// --log-file (show log)
+    pub log_file: Option<String>,
 }
 
-/// Parse the clustered options of `show`; returns them and the remaining arguments.
-// Perl/shell: lib.cli show_command (option loop)
-pub fn parse_show_options(args: &[String]) -> Result<(ShowOptions, Vec<String>), CliError> {
-    let mut o = ShowOptions::default();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if a == "--" || a == "-" {
-            i += 1;
-            break;
-        }
-        let Some(cluster) = a.strip_prefix('-') else { break };
-        let mut chars = cluster.chars();
-        while let Some(c) = chars.next() {
-            match c {
-                'v' => o.verbose += 1,
-                'x' => o.exact = true,
-                'm' => o.macs = true,
-                'f' => o.filemode = true,
-                'l' => o.line_numbers = true,
-                'c' => o.routecache = true,
-                'b' => o.brief = true,
-                '-' => break,
-                't' if chars.as_str().is_empty() => {
-                    let t = args.get(i + 1).ok_or_else(|| CliError::fatal("The -t option requires a value"))?;
-                    if !matches!(t.as_str(), "mangle" | "nat" | "filter" | "raw") {
-                        return Err(CliError::fatal(format!("Invalid table name ({})", t)));
-                    }
-                    o.table = Some(t.clone());
-                    i += 1;
-                }
-                other => return Err(CliError::fatal(format!("The show command does not accept this option: -{}", other))),
+impl ShowOptions {
+    /// The options of `show` (also `list` and `ls`); returns them and the
+    /// remaining arguments.
+    // Perl/shell: lib.cli show_command (option loop)
+    pub fn from_args(args: &[String]) -> Result<(ShowOptions, Vec<String>), CliError> {
+        let (o, rest) = command_options("show", args)?;
+        for (_, t) in o.values.iter().filter(|(c, _)| *c == 't') {
+            if !matches!(t.as_str(), "mangle" | "nat" | "filter" | "raw") {
+                return Err(CliError::usage(format!("Invalid table name ({})", t)));
             }
         }
-        i += 1;
+        let s = ShowOptions {
+            verbose: o.count('v') as u32,
+            exact: o.has('x'),
+            macs: o.has('m'),
+            filemode: o.has('f'),
+            table: o.value('t').map(str::to_string),
+            line_numbers: o.has('l'),
+            routecache: o.has('c'),
+            brief: o.has('b'),
+            log_file: o.long_value("log-file").map(str::to_string),
+        };
+        Ok((s, rest))
     }
-    Ok((o, args[i..].to_vec()))
-}
-
-/// Parse the option clusters of a reporting command whose letters take no
-/// value: `letter` returns false for a letter it does not accept. `-` and
-/// `--` end the options. Returns the remaining arguments.
-pub fn parse_letters(args: &[String], command: &str, mut letter: impl FnMut(char) -> bool) -> Result<Vec<String>, CliError> {
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        let Some(cluster) = a.strip_prefix('-') else { break };
-        i += 1;
-        if cluster.is_empty() || cluster == "-" {
-            break;
-        }
-        for c in cluster.chars() {
-            if c == '-' {
-                break;
-            }
-            if !letter(c) {
-                return Err(CliError::fatal(format!("The {} command does not accept this option: -{}", command, c)));
-            }
-        }
-    }
-    Ok(args[i..].to_vec())
 }
 
 /// The ipset of DYNAMIC_BLACKLIST (`g_blacklistipset`), checking the
 /// setting as lib.cli setup_dbl does.
 // Perl/shell: lib.cli setup_dbl
-pub fn setup_dbl(value: &str, family: Family, have_conntrack: bool) -> Result<Option<String>, CliError> {
-    super::dynamic::parse_dbl(value, family, have_conntrack).map(|d| d.ipset)
+pub fn setup_dbl(setting: &Result<DynamicBlacklist, String>, have_conntrack: bool) -> Result<Option<String>, CliError> {
+    super::dynamic::parse_dbl(setting, have_conntrack).map(|d| d.ipset)
 }
 
 /// `show ...`; `args` excludes the command word. Returns the exit status.
 // Perl/shell: lib.cli show_command
 pub fn show(env: &CliEnv, g: &Globals, sys: &dyn System, args: &[String], out: &mut Output) -> Result<u8, CliError> {
-    let (o, rest) = parse_show_options(args)?;
+    let (o, rest) = ShowOptions::from_args(args)?;
+    if o.log_file.is_some() && rest.first().map(String::as_str) != Some("log") {
+        return Err(CliError::usage("--log-file is only valid with show log"));
+    }
     // the shell reads the configuration before every show command
     let cc = get_config(env, g, sys, false)?;
     let mut rep = Rep::new(env, &cc, g, sys);
@@ -115,319 +86,407 @@ pub fn show(env: &CliEnv, g: &Globals, sys: &dyn System, args: &[String], out: &
     rep.verbosity = cc.verbosity + o.verbose as i32;
     rep.showmacs = o.macs;
     rep.routecache = o.routecache;
-    let rep = rep;
-    let what = rest.first().map(String::as_str).unwrap_or("");
-    let too_many = |n: usize| -> Result<(), CliError> {
-        match rest.get(n) {
-            Some(a) => Err(CliError::fatal(format!("Too many arguments: {}", a))),
+    let s = ShowCtx { env, sys, o: &o, rest: &rest, cc: &cc, rep: &rep };
+    let what = s.what();
+    match SUBCOMMANDS.iter().find(|sub| sub.names.contains(&what) && (!sub.operand || rest.len() > 1)) {
+        Some(sub) => sub.run(&s, out),
+        None => show_named_chains(&s, out),
+    }
+}
+
+/// What a `show` sub-command works with.
+struct ShowCtx<'a> {
+    env: &'a CliEnv,
+    sys: &'a dyn System,
+    o: &'a ShowOptions,
+    /// The sub-command and its arguments.
+    rest: &'a [String],
+    cc: &'a CliConf,
+    rep: &'a Rep<'a>,
+}
+
+impl ShowCtx<'_> {
+    /// The sub-command word (empty for `show` alone).
+    fn what(&self) -> &str {
+        self.rest.first().map(String::as_str).unwrap_or("")
+    }
+
+    /// A usage error if there are more than `n` words.
+    fn too_many(&self, n: usize) -> Result<(), CliError> {
+        match self.rest.get(n) {
+            Some(a) => Err(CliError::usage(format!("Too many arguments: {}", a))),
             None => Ok(()),
         }
-    };
-    let root = || only_root(sys, format!("show {}", what).trim_end());
-    // the forms that go through the pager (`eval ... $g_pager`)
-    let pager = |out: &mut Output| out.pager = cc.pager.clone();
-    match what {
-        "connections" => {
-            root()?;
-            pager(out);
-            show_connections(&rep, &rest[1..], out)?;
-        }
-        "filter" | "nat" | "raw" | "mangle" => {
-            root()?;
-            too_many(1)?;
-            if let Some(t) = &o.table {
-                if t != what {
-                    return Err(CliError::fatal(format!("\"{}\" is not allowed when \"-t {}\" is given", what, t)));
-                }
+    }
+
+    fn root(&self) -> Result<(), CliError> {
+        only_root(self.sys, format!("show {}", self.what()).trim_end())
+    }
+
+    /// The forms that go through the pager (`eval ... $g_pager`).
+    fn pager(&self, out: &mut Output) {
+        out.pager = self.cc.pager.clone();
+    }
+}
+
+/// A `show` sub-command. Before `run`, the checks are made in this order:
+/// at least `min` words (else a usage error with the message), IPv4 only,
+/// at most `max` words, `check`, root, then the pager is set up. A
+/// sub-command that uses the pager only on success (or after a check of
+/// its own) sets it up itself.
+struct Sub {
+    names: &'static [&'static str],
+    /// Only with an operand: `show dynamic` alone shows the chain named
+    /// `dynamic`.
+    operand: bool,
+    min: Option<(usize, &'static str)>,
+    v4_only: bool,
+    max: Option<usize>,
+    check: Option<Check>,
+    root: bool,
+    pager: bool,
+    body: Body,
+}
+
+/// A check made before a sub-command runs.
+type Check = fn(&ShowCtx) -> Result<(), CliError>;
+/// A sub-command; returns the exit status.
+type Body = fn(&ShowCtx, &mut Output) -> Result<u8, CliError>;
+
+impl Sub {
+    fn run(&self, s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+        if let Some((n, msg)) = self.min {
+            if s.rest.len() < n {
+                return Err(CliError::usage(msg));
             }
-            pager(out);
-            show_table(&rep, what, o.brief, out);
         }
-        "tos" => {
-            root()?;
-            too_many(1)?;
-            if o.table.as_deref().is_some_and(|t| t != "mangle") {
-                return Err(CliError::fatal("\"show tos\" is only valid in the mangle table"));
-            }
-            pager(out);
-            show_table(&rep, "mangle", o.brief, out);
+        if self.v4_only && !s.rep.v4() {
+            return Err(CliError::usage(format!("'show {}' is not available in {}", s.what(), s.env.display_product())));
         }
-        "log" => {
-            too_many(2)?;
-            root()?;
-            let log = log::setup_logread(&rep)?;
-            pager(out);
-            out.line(&rep.header(&format!("Log ({})", log.logfile)));
+        if let Some(n) = self.max {
+            s.too_many(n)?;
+        }
+        if let Some(check) = self.check {
+            check(s)?;
+        }
+        if self.root {
+            s.root()?;
+        }
+        if self.pager {
+            s.pager(out);
+        }
+        (self.body)(s, out)
+    }
+}
+
+/// A table row with the common defaults: no operand needed, no minimum,
+/// both families, no check.
+const fn sub(names: &'static [&'static str], max: Option<usize>, root: bool, pager: bool, body: Body) -> Sub {
+    Sub { names, operand: false, min: None, v4_only: false, max, check: None, root, pager, body }
+}
+
+/// The sub-commands of `show`, in lib.cli's order. Anything else is a list
+/// of chain names ([`show_named_chains`]).
+const SUBCOMMANDS: &[Sub] = &[
+    sub(&["connections"], None, true, true, |s, out| show_connections(s.rep, &s.rest[1..], out).map(|()| 0)),
+    Sub {
+        check: Some(check_table_option),
+        ..sub(&["filter", "nat", "raw", "mangle"], Some(1), true, true, |s, out| {
+            show_table(s.rep, s.what(), s.o.brief, out);
+            Ok(0)
+        })
+    },
+    Sub {
+        check: Some(check_tos_table),
+        ..sub(&["tos"], Some(1), true, true, |s, out| {
+            show_table(s.rep, "mangle", s.o.brief, out);
+            Ok(0)
+        })
+    },
+    sub(&["log"], Some(2), true, false, show_log),
+    sub(&["tc"], Some(2), true, true, show_tc),
+    sub(&["classifiers", "filters"], Some(1), true, true, show_classifiers),
+    sub(&["zones"], Some(1), true, false, show_zones),
+    sub(&["ip"], Some(1), false, true, show_ip),
+    sub(&["routing"], Some(1), false, true, |s, out| {
+        out.line(&s.rep.header("Routing"));
+        out.line("");
+        show_routing(s.rep, out);
+        Ok(0)
+    }),
+    sub(&["chain"], None, true, true, show_chain),
+    sub(&["policies"], Some(1), true, true, |s, out| show_vardir_file(s, "Policies", "policies", out)),
+    Sub {
+        v4_only: true,
+        ..sub(&["ipa"], Some(1), true, true, |s, out| {
+            out.line(&s.rep.header("per-IP Accounting"));
             out.line("");
-            rep.show_reset(out);
-            match rest.get(1) {
-                Some(re) => log::search_log(&rep, &log, re, out),
-                None => log::packet_log(&rep, &log, if cc.pager.is_some() { 100 } else { 20 }, out),
-            }
-        }
-        "tc" => {
-            root()?;
-            too_many(2)?;
-            pager(out);
-            out.line(&rep.header("Traffic Control"));
+            perip_accounting(s.rep, out);
+            Ok(0)
+        })
+    },
+    sub(&["marks"], Some(1), true, false, |s, out| show_vardir_file(s, "Mark Layout", "marks", out)),
+    sub(&["nfacct"], Some(1), true, true, |s, out| {
+        out.line(&s.rep.header("NF Accounting"));
+        out.line("");
+        show_nfacct(s.rep, out);
+        Ok(0)
+    }),
+    sub(&["arptables"], Some(1), true, false, show_arptables),
+    Sub {
+        min: Some((2, "Missing argument")),
+        ..sub(&["event"], None, true, false, |s, out| {
+            out.line(&s.rep.header("events"));
             out.line("");
-            let dev = rest.get(1).map(String::as_str);
-            if dev.is_none() {
-                let t = rep.stdout(rep.tool(), &["-t", "mangle", "-L", "-n", "-v"]);
-                out.text(&brief_if(o.brief, t));
-                out.line("");
-            }
-            show_tc1(&rep, dev, out);
-        }
-        "classifiers" | "filters" => {
-            root()?;
-            too_many(1)?;
-            pager(out);
-            out.line(&rep.header("Classifiers"));
-            out.line("");
-            out.line("Warning: This command is deprecated in favor of the 'show tc' command");
-            out.line("");
-            for dev in link_names(&rep.stdout("ip", &["-o", "link", "list"])) {
-                if !rep.stdout("tc", &["qdisc", "list", "dev", &dev]).trim_end_matches('\n').is_empty() {
-                    out.line(&format!("Device {}:", dev));
-                    show_one_classifier(&rep, &dev, out);
-                }
-            }
-        }
-        "zones" => {
-            root()?;
-            too_many(1)?;
-            let f = env.vardir.join("zones");
-            let Ok(text) = sys.read_file(&f) else {
-                return Err(CliError::fatal(format!("{} does not exist", f.display())));
-            };
-            out.line(&rep.header("Zones"));
-            out.line("");
-            out.text(&zones_text(&text));
-        }
-        "ip" => {
-            too_many(1)?;
-            pager(out);
-            out.line(&rep.header("IP"));
-            out.line("");
-            let fam = format!("-{}", rep.fam());
-            rep.cat(out, "ip", &[&fam, "addr", "list"]);
-        }
-        "routing" => {
-            too_many(1)?;
-            pager(out);
-            out.line(&rep.header("Routing"));
-            out.line("");
-            show_routing(&rep, out);
-        }
-        "chain" => {
-            root()?;
-            pager(out);
-            let table = o.table.clone().unwrap_or_else(|| "filter".into());
-            if rest.len() > 1 {
-                show_chains(&rep, &rest[1..], &table, o.brief, out);
-            } else {
-                show_table(&rep, &table, o.brief, out);
-            }
-        }
-        "policies" => {
-            root()?;
-            too_many(1)?;
-            pager(out);
-            out.line(&rep.header("Policies"));
-            out.line("");
-            if let Ok(t) = sys.read_file(&env.vardir.join("policies")) {
-                out.text(&t);
-            }
-        }
-        "ipa" => {
-            root()?;
-            if !rep.v4() {
-                return Err(CliError::fatal(format!("'show ipa' is not available in {}", env.display_product())));
-            }
-            too_many(1)?;
-            pager(out);
-            out.line(&rep.header("per-IP Accounting"));
-            out.line("");
-            perip_accounting(&rep, out);
-        }
-        "marks" => {
-            too_many(1)?;
-            root()?;
-            out.line(&rep.header("Mark Layout"));
-            out.line("");
-            if let Ok(t) = sys.read_file(&env.vardir.join("marks")) {
-                out.text(&t);
-            }
-        }
-        "nfacct" => {
-            too_many(1)?;
-            root()?;
-            pager(out);
-            out.line(&rep.header("NF Accounting"));
-            out.line("");
-            show_nfacct(&rep, out);
-        }
-        "arptables" => {
-            too_many(1)?;
-            root()?;
-            match resolve_arptables(&rep) {
-                Some(a) => {
-                    pager(out);
-                    out.line(&rep.header("arptables"));
-                    out.line("");
-                    rep.cat(out, &a, &["-L", "-n", "-v"]);
-                }
-                None => eprintln!("Cannot locate the arptables executable"),
-            }
-        }
-        "event" => {
-            if rest.len() < 2 {
-                return Err(CliError::fatal("Missing argument"));
-            }
-            root()?;
-            out.line(&rep.header("events"));
-            out.line("");
-            return Ok(show_events(&rep, Some(&rest[1..]), out));
-        }
-        "events" => {
-            too_many(1)?;
-            root()?;
-            pager(out);
-            out.line(&rep.header("events"));
-            out.line("");
-            show_events(&rep, None, out);
-        }
-        "bl" | "blacklists" => {
-            too_many(1)?;
-            root()?;
-            let set = setup_dbl(cc.conf.get("DYNAMIC_BLACKLIST").unwrap_or(""), env.family, rep.which("conntrack").is_some())?;
-            pager(out);
-            out.line(&rep.header("blacklist chains"));
-            out.line("");
-            if let Some(set) = set {
-                out.text(&blacklist_members(&rep.stdout("ipset", &["-L", &set])));
-                out.line("");
-            }
-            let mut a = vec!["-L"];
-            a.extend(rep.ipt_options());
-            out.text(&blacklist_chains(&rep.stdout(rep.tool(), &a)));
-        }
-        "opens" => {
-            too_many(1)?;
-            root()?;
-            out.line(&rep.header("Temporarily opened connections"));
-            if rep.quiet(rep.tool(), &["-t", "filter", "-L", "dynamic", "-n"]) {
-                let mut a = vec!["-t", "filter", "-L", "dynamic"];
-                a.extend(rep.ipt_options());
-                a.push("--line-numbers");
-                let t = rep.stdout(rep.tool(), &a);
-                for l in t.lines().take(2) {
-                    out.line(l);
-                }
-                let accepts: String = t.lines().filter(|l| l.contains("ACCEPT")).map(|l| format!("{}\n", l)).collect();
-                out.text(&brief_if(o.brief, accepts));
-            }
-        }
-        "ipsec" => {
-            too_many(1)?;
-            root()?;
-            pager(out);
-            out.line(&rep.header("IPSEC"));
-            show_ipsec(&rep, out);
-        }
-        "saves" => {
-            too_many(1)?;
-            show_saves(&rep, out);
-        }
-        "action" => {
-            if rest.len() < 2 {
-                return Err(CliError::fatal("Missing <action>"));
-            }
-            too_many(2)?;
-            match find_asset(&cc, "Actions", &format!("action.{}", rest[1])) {
-                Some(f) => {
-                    pager(out);
-                    out.line(&rep.header(&format!("Action {}", rest[1])));
-                    out.text(&shipped_text(env, &f));
-                }
-                None => eprintln!("   WARNING: Action {} not found", rest[1]),
-            }
-        }
-        "actions" => {
-            too_many(1)?;
-            pager(out);
-            show_actions(&rep, out);
-        }
-        "macro" => {
-            if rest.len() < 2 {
-                return Err(CliError::fatal("Missing <macro>"));
-            }
-            too_many(2)?;
-            match find_asset(&cc, "Macros", &format!("macro.{}", rest[1])) {
-                Some(f) => {
-                    pager(out);
-                    out.line(&rep.header(&format!("Macro {}", rest[1])));
-                    out.text(&shipped_text(env, &f));
-                }
-                None => eprintln!("   WARNING: Macro {} not found", rest[1]),
-            }
-        }
-        "macros" => {
-            too_many(1)?;
-            pager(out);
-            show_macros(&cc, out);
-        }
-        "vardir" => {
-            too_many(1)?;
-            out.line(&env.vardir.display().to_string());
-        }
-        "rc" => {
-            too_many(2)?;
-            show_rc(env, rest.get(1).map(String::as_str), out)?;
-        }
-        "config" => {
-            too_many(1)?;
-            show_config(env, o.filemode, out);
-        }
-        "capabilities" => {
-            too_many(1)?;
-            only_root(sys, "show capabilities")?;
-            let caps = probe_capabilities(&rep)?;
-            pager(out);
-            let text = if o.filemode { report_capabilities_file(env.family, &caps, &sys.localtime(sys.now()).ctime()) } else { report_capabilities(env.family, &caps) };
-            out.text(&text);
-        }
-        "" => {
-            root()?;
-            pager(out);
-            show_table(&rep, o.table.as_deref().unwrap_or("filter"), o.brief, out);
-        }
-        "dynamic" if rest.len() > 1 => {
-            root()?;
-            too_many(2)?;
-            list_zone(&rep, &rest[1], out)?;
-        }
-        _ => {
-            root()?;
-            let table = match &o.table {
-                Some(t) => t.clone(),
-                None => {
-                    for chain in &rest {
-                        let mut a = vec!["-t", "filter", "-L", chain.as_str()];
-                        a.extend(rep.ipt_options());
-                        if !rep.quiet(rep.tool(), &a) {
-                            eprintln!("   ERROR: Chain '{}' is not recognized by {}.", chain, rep.tool());
-                            return Ok(1);
-                        }
-                    }
-                    "filter".to_string()
-                }
-            };
-            pager(out);
-            show_chains(&rep, &rest, &table, o.brief, out);
+            Ok(show_events(s.rep, Some(&s.rest[1..]), out))
+        })
+    },
+    sub(&["events"], Some(1), true, true, |s, out| {
+        out.line(&s.rep.header("events"));
+        out.line("");
+        show_events(s.rep, None, out);
+        Ok(0)
+    }),
+    sub(&["bl", "blacklists"], Some(1), true, false, show_blacklists),
+    sub(&["opens"], Some(1), true, false, show_opens),
+    sub(&["ipsec"], Some(1), true, true, |s, out| {
+        out.line(&s.rep.header("IPSEC"));
+        show_ipsec(s.rep, out);
+        Ok(0)
+    }),
+    sub(&["saves"], Some(1), false, false, |s, out| {
+        show_saves(s.rep, out);
+        Ok(0)
+    }),
+    Sub { min: Some((2, "Missing <action>")), ..sub(&["action"], Some(2), false, false, |s, out| show_asset(s, "Actions", "Action", out)) },
+    sub(&["actions"], Some(1), false, true, |s, out| {
+        show_actions(s.rep, out);
+        Ok(0)
+    }),
+    Sub { min: Some((2, "Missing <macro>")), ..sub(&["macro"], Some(2), false, false, |s, out| show_asset(s, "Macros", "Macro", out)) },
+    sub(&["macros"], Some(1), false, true, |s, out| {
+        show_macros(s.cc, out);
+        Ok(0)
+    }),
+    sub(&["vardir"], Some(1), false, false, |s, out| {
+        out.line(&s.env.vardir.display().to_string());
+        Ok(0)
+    }),
+    sub(&["rc"], Some(2), false, false, |s, out| show_rc(s.env, s.rest.get(1).map(String::as_str), out).map(|()| 0)),
+    sub(&["config"], Some(1), false, false, |s, out| {
+        show_config(s.env, s.o.filemode, out);
+        Ok(0)
+    }),
+    sub(&["capabilities"], Some(1), true, false, show_capabilities),
+    sub(&[""], None, true, true, |s, out| {
+        show_table(s.rep, s.o.table.as_deref().unwrap_or("filter"), s.o.brief, out);
+        Ok(0)
+    }),
+    Sub { operand: true, ..sub(&["dynamic"], Some(2), true, false, |s, out| list_zone(s.rep, &s.rest[1], out).map(|()| 0)) },
+];
+
+/// `show filter|nat|raw|mangle`: `-t` must name the same table.
+fn check_table_option(s: &ShowCtx) -> Result<(), CliError> {
+    if let Some(t) = &s.o.table {
+        if t != s.what() {
+            return Err(CliError::usage(format!("\"{}\" is not allowed when \"-t {}\" is given", s.what(), t)));
         }
     }
+    Ok(())
+}
+
+/// `show tos`: only the mangle table.
+fn check_tos_table(s: &ShowCtx) -> Result<(), CliError> {
+    if s.o.table.as_deref().is_some_and(|t| t != "mangle") {
+        return Err(CliError::usage("\"show tos\" is only valid in the mangle table"));
+    }
+    Ok(())
+}
+
+/// `show log [<regex>]`.
+fn show_log(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let rep = s.rep;
+    let log = log::setup_logread(rep, s.o.log_file.as_deref())?;
+    s.pager(out);
+    out.line(&rep.header(&format!("Log ({})", log.name)));
+    out.line("");
+    rep.show_reset(out);
+    match s.rest.get(1) {
+        Some(re) => log::search_log(rep, &log, re, out),
+        None => log::packet_log(rep, &log, if s.cc.pager.is_some() { 100 } else { 20 }, out),
+    }
+    Ok(0)
+}
+
+/// `show tc [<device>]`.
+fn show_tc(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let rep = s.rep;
+    out.line(&rep.header("Traffic Control"));
+    out.line("");
+    let dev = s.rest.get(1).map(String::as_str);
+    if dev.is_none() {
+        let t = rep.stdout(rep.tool(), &["-t", "mangle", "-L", "-n", "-v"]);
+        out.text(&brief_if(s.o.brief, t));
+        out.line("");
+    }
+    show_tc1(rep, dev, out);
+    Ok(0)
+}
+
+/// `show classifiers` (deprecated).
+fn show_classifiers(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let rep = s.rep;
+    out.line(&rep.header("Classifiers"));
+    out.line("");
+    out.line("Warning: This command is deprecated in favor of the 'show tc' command");
+    out.line("");
+    for dev in link_names(&rep.stdout("ip", &["-o", "link", "list"])) {
+        if !rep.stdout("tc", &["qdisc", "list", "dev", &dev]).trim_end_matches('\n').is_empty() {
+            out.line(&format!("Device {}:", dev));
+            show_one_classifier(rep, &dev, out);
+        }
+    }
+    Ok(0)
+}
+
+/// `show zones`: the zones file in VARDIR.
+fn show_zones(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let f = s.env.vardir.join("zones");
+    let Ok(text) = s.sys.read_file(&f) else {
+        return Err(CliError::fatal(format!("{} does not exist", f.display())));
+    };
+    out.line(&s.rep.header("Zones"));
+    out.line("");
+    out.text(&zones_text(&text));
+    Ok(0)
+}
+
+/// `show ip`.
+fn show_ip(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let rep = s.rep;
+    out.line(&rep.header("IP"));
+    out.line("");
+    let fam = format!("-{}", rep.fam());
+    rep.cat(out, "ip", &[&fam, "addr", "list"]);
+    Ok(0)
+}
+
+/// `show chain [<chain> ...]`.
+fn show_chain(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let table = s.o.table.clone().unwrap_or_else(|| "filter".into());
+    if s.rest.len() > 1 {
+        show_chains(s.rep, &s.rest[1..], &table, s.o.brief, out);
+    } else {
+        show_table(s.rep, &table, s.o.brief, out);
+    }
+    Ok(0)
+}
+
+/// `show policies` and `show marks`: a file that `start` wrote to VARDIR,
+/// if there is one.
+fn show_vardir_file(s: &ShowCtx, title: &str, name: &str, out: &mut Output) -> Result<u8, CliError> {
+    out.line(&s.rep.header(title));
+    out.line("");
+    if let Ok(t) = s.sys.read_file(&s.env.vardir.join(name)) {
+        out.text(&t);
+    }
+    Ok(0)
+}
+
+/// `show arptables`.
+fn show_arptables(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let rep = s.rep;
+    match resolve_arptables(rep) {
+        Some(a) => {
+            s.pager(out);
+            out.line(&rep.header("arptables"));
+            out.line("");
+            rep.cat(out, &a, &["-L", "-n", "-v"]);
+        }
+        None => eprintln!("Cannot locate the arptables executable"),
+    }
+    Ok(0)
+}
+
+/// `show bl`: the blacklist ipset and chains.
+fn show_blacklists(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let rep = s.rep;
+    let set = setup_dbl(&s.cc.dynamic_blacklist, rep.which("conntrack").is_some())?;
+    s.pager(out);
+    out.line(&rep.header("blacklist chains"));
+    out.line("");
+    if let Some(set) = set {
+        out.text(&blacklist_members(&rep.stdout("ipset", &["-L", &set])));
+        out.line("");
+    }
+    let mut a = vec!["-L"];
+    a.extend(rep.ipt_options());
+    out.text(&blacklist_chains(&rep.stdout(rep.tool(), &a)));
+    Ok(0)
+}
+
+/// `show opens`: the connections `open` accepted.
+fn show_opens(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let rep = s.rep;
+    out.line(&rep.header("Temporarily opened connections"));
+    if rep.quiet(rep.tool(), &["-t", "filter", "-L", "dynamic", "-n"]) {
+        let mut a = vec!["-t", "filter", "-L", "dynamic"];
+        a.extend(rep.ipt_options());
+        a.push("--line-numbers");
+        let t = rep.stdout(rep.tool(), &a);
+        for l in t.lines().take(2) {
+            out.line(l);
+        }
+        let accepts: String = t.lines().filter(|l| l.contains("ACCEPT")).map(|l| format!("{}\n", l)).collect();
+        out.text(&brief_if(s.o.brief, accepts));
+    }
+    Ok(0)
+}
+
+/// `show action <action>` and `show macro <macro>`: the shipped file.
+fn show_asset(s: &ShowCtx, dir: &str, kind: &str, out: &mut Output) -> Result<u8, CliError> {
+    let name = &s.rest[1];
+    match find_asset(s.cc, dir, &format!("{}.{}", kind.to_lowercase(), name)) {
+        Some(f) => {
+            s.pager(out);
+            out.line(&s.rep.header(&format!("{} {}", kind, name)));
+            out.text(&shipped_text(s.env, &f));
+        }
+        None => eprintln!("   WARNING: {} {} not found", kind, name),
+    }
+    Ok(0)
+}
+
+/// `show capabilities [-f]`.
+fn show_capabilities(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    let caps = probe_capabilities(s.rep)?;
+    s.pager(out);
+    let text = if s.o.filemode { report_capabilities_file(s.env.family, &caps, &s.sys.localtime(s.sys.now()).ctime()) } else { report_capabilities(s.env.family, &caps) };
+    out.text(&text);
+    Ok(0)
+}
+
+/// `show <chain> ...`: chains of the `-t` table, or of the filter table
+/// if each one exists there.
+fn show_named_chains(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
+    s.root()?;
+    let rep = s.rep;
+    let table = match &s.o.table {
+        Some(t) => t.clone(),
+        None => {
+            for chain in s.rest {
+                let mut a = vec!["-t", "filter", "-L", chain.as_str()];
+                a.extend(rep.ipt_options());
+                if !rep.quiet(rep.tool(), &a) {
+                    eprintln!("   ERROR: Chain '{}' is not recognized by {}.", chain, rep.tool());
+                    return Ok(1);
+                }
+            }
+            "filter".to_string()
+        }
+    };
+    s.pager(out);
+    show_chains(rep, s.rest, &table, s.o.brief, out);
     Ok(0)
 }
 
@@ -484,7 +543,7 @@ fn show_connections(rep: &Rep, extra: &[String], out: &mut Output) -> Result<(),
         return Ok(());
     }
     if let Some(a) = extra.first() {
-        return Err(CliError::fatal(format!("Too many arguments: {}", a)));
+        return Err(CliError::usage(format!("Too many arguments: {}", a)));
     }
     let proc_ct = std::path::Path::new("/proc/net/nf_conntrack");
     if rep.v4() {
@@ -610,7 +669,7 @@ pub fn perip_accounting(rep: &Rep, out: &mut Output) {
 
 /// lib.cli show_nfacct.
 pub fn show_nfacct(rep: &Rep, out: &mut Output) {
-    let configured = rep.cc.conf.get("NFACCT").unwrap_or("");
+    let configured = rep.cc.nfacct.as_str();
     let nfacct = if !configured.is_empty() && !is_executable(std::path::Path::new(configured)) {
         eprintln!("   WARNING: NFACCT={} does not exist or is not executable", configured);
         None
@@ -625,11 +684,6 @@ pub fn show_nfacct(rep: &Rep, out: &mut Output) {
         rep.cat(out, &n, &["list"]);
         out.line("");
     }
-}
-
-fn is_executable(p: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
 /// lib.cli show_events: the xt_recent lists (all, or the named ones).
@@ -686,7 +740,7 @@ pub fn show_ipsec(rep: &Rep, out: &mut Output) {
 
 /// lib.cli resolve_arptables: ARPTABLES or `arptables` in PATH, if executable.
 pub fn resolve_arptables(rep: &Rep) -> Option<String> {
-    let a = rep.cc.conf.get("ARPTABLES").filter(|v| !v.is_empty()).unwrap_or("arptables");
+    let a = Some(rep.cc.arptables.as_str()).filter(|v| !v.is_empty()).unwrap_or("arptables");
     if a.contains('/') {
         is_executable(std::path::Path::new(a)).then(|| a.to_string())
     } else {
@@ -727,7 +781,7 @@ fn list_zone(rep: &Rep, zone: &str, out: &mut Output) -> Result<(), CliError> {
         s => s.to_string(),
     };
     let all = rep.stdout(&ipset, &["-L"]);
-    let re = regex_lite::Regex::new(&format!("^Name: {}(_.+)?$", regex_lite::escape(zone))).unwrap();
+    let re = valid_regex(&format!("^Name: {}(_.+)?$", regex_lite::escape(zone)));
     let sets: Vec<String> = all.lines().filter(|l| re.is_match(l)).filter_map(|l| l.split_whitespace().nth(1)).map(str::to_string).collect();
     for set in sets {
         out.line(&format!("{}:", set.strip_prefix(&format!("{}_", zone)).unwrap_or(&set)));
@@ -804,18 +858,22 @@ pub fn probe_capabilities(rep: &Rep) -> Result<Capabilities, CliError> {
     // bare tool names are found in the configuration's PATH, as the shell
     // CLI (which sets PATH itself) finds them
     let resolve = |t: &str| if t.contains('/') { t.to_string() } else { rep.which(t).unwrap_or_else(|| t.to_string()) };
-    let arptables = cc.conf.get("ARPTABLES").unwrap_or("").to_string();
-    let pe = ProbeEnv { family: rep.family(), iptables: cc.iptables.clone(), ipset: cc.ipset.clone(), tc: resolve(&cc.tc), ip: resolve(&cc.ip), arptables, sys: rep.sys };
-    let mut caps = probe::determine_capabilities(&pe)?;
-    // the compiler does not use WAIT_OPTION; the report shows it as
-    // lib.cli determine_capabilities probes it
-    if rep.quiet(rep.tool(), &["--wait", "-t", "filter", "-L", "INPUT", "-n", "-v"]) {
-        caps.set("WAIT_OPTION", "Yes");
-    }
-    Ok(caps)
+    let arptables = cc.arptables.clone();
+    let pe = ProbeEnv {
+        family: rep.family(),
+        iptables: cc.iptables.clone(),
+        ipset: cc.ipset.clone(),
+        tc: resolve(&cc.tc),
+        ip: resolve(&cc.ip),
+        arptables,
+        lock_wait: XtablesWait::DEFAULT,
+        sys: rep.sys,
+    };
+    // WAIT_OPTION is the probe's own detection of `-w`
+    Ok(probe::determine_capabilities(&pe)?)
 }
 
-/// `show rc [<directory>]`. No shorewallrc is installed (plan S6): this shows
+/// `show rc [<directory>]`. No shorewallrc is installed: this shows
 /// the `--rc` file if one was given, else the built-in paths in rc syntax.
 fn show_rc(env: &CliEnv, dir: Option<&str>, out: &mut Output) -> Result<(), CliError> {
     let file = match dir {
@@ -864,127 +922,120 @@ fn show_config(env: &CliEnv, filemode: bool, out: &mut Output) {
 
 /// `(description, capability, shown only if all these are available)`, as in
 /// lib.cli report_capabilities_unsorted. `{tool}` is iptables or ip6tables.
-const REPORT: &[(&str, &str, &[&str])] = &[
-    ("NAT (NAT_ENABLED)", "NAT_ENABLED", &[]),
-    ("Packet Mangling (MANGLE_ENABLED)", "MANGLE_ENABLED", &[]),
-    ("Multi-port Match (MULTIPORT)", "MULTIPORT", &[]),
-    ("Extended Multi-port Match (XMULIPORT)", "XMULTIPORT", &["MULTIPORT"]),
-    ("Enhanced Multi-port Match (EMULIPORT)", "EMULTIPORT", &["EMULTIPORT"]),
-    ("Connection Tracking Match (CONNTRACK_MATCH)", "CONNTRACK_MATCH", &[]),
-    ("Extended Connection Tracking Match Support (NEW_CONNTRACK_MATCH)", "NEW_CONNTRACK_MATCH", &["CONNTRACK_MATCH"]),
-    ("Old Connection Tracking Match Syntax (OLD_CONNTRACK_MATCH)", "OLD_CONNTRACK_MATCH", &["CONNTRACK_MATCH", "OLD_CONNTRACK_MATCH"]),
-    ("Policy Match (POLICY_MATCH)", "POLICY_MATCH", &[]),
-    ("Physdev Match (PHYSDEV_MATCH)", "PHYSDEV_MATCH", &[]),
-    ("Physdev-is-bridged Support (PHYSDEV_BRIDGE)", "PHYSDEV_BRIDGE", &[]),
-    ("Packet length Match (LENGTH_MATCH)", "LENGTH_MATCH", &[]),
-    ("IP range Match(IPRANGE_MATCH)", "IPRANGE_MATCH", &[]),
-    ("Recent Match (RECENT_MATCH)", "RECENT_MATCH", &[]),
-    ("Recent Match \"--reap\" option (REAP_OPTION)", "REAP_OPTION", &["RECENT_MATCH"]),
-    ("Owner Match (OWNER_MATCH)", "OWNER_MATCH", &[]),
-    ("Owner Name Match (OWNER_NAME_MATCH)", "OWNER_NAME_MATCH", &[]),
-    ("Ipset Match (IPSET_MATCH)", "IPSET_MATCH", &[]),
-    ("OLD_Ipset Match (OLD_IPSET_MATCH)", "OLD_IPSET_MATCH", &["IPSET_MATCH", "OLD_IPSET_MATCH"]),
-    ("Ipset Match Nomatch (IPSET_MATCH_NOMATCH)", "IPSET_MATCH_NOMATCH", &["IPSET_MATCH", "IPSET_MATCH_NOMATCH"]),
-    ("Ipset Match Counters (IPSET_MATCH_COUNTERS)", "IPSET_MATCH_COUNTERS", &["IPSET_MATCH", "IPSET_MATCH_NOMATCH"]),
-    ("CONNMARK Target (CONNMARK)", "CONNMARK", &[]),
-    ("Extended CONNMARK Target (XCONNMARK)", "XCONNMARK", &["CONNMARK"]),
-    ("Connmark Match (CONNMARK_MATCH)", "CONNMARK_MATCH", &[]),
-    ("Extended Connmark Match (XCONNMARK_MATCH)", "XCONNMARK_MATCH", &["CONNMARK_MATCH"]),
-    ("Raw Table (RAW_TABLE)", "RAW_TABLE", &[]),
-    ("IPP2P Match (IPP2P_MATCH)", "IPP2P_MATCH", &[]),
-    ("Old IPP2P Match Syntax (OLD_IPP2P_MATCH)", "OLD_IPP2P_MATCH", &["OLD_IPP2P_MATCH"]),
-    ("CLASSIFY Target (CLASSIFY_TARGET)", "CLASSIFY_TARGET", &[]),
-    ("Extended REJECT (ENHANCED_REJECT)", "ENHANCED_REJECT", &[]),
-    ("Repeat match (KLUDGEFREE)", "KLUDGEFREE", &[]),
-    ("MARK Target (MARK)", "MARK", &[]),
-    ("Extended MARK Target (XMARK)", "XMARK", &["MARK"]),
-    ("Extended MARK Target 2 (EXMARK)", "EXMARK", &["XMARK"]),
-    ("Mangle FORWARD Chain (MANGLE_FORWARD)", "MANGLE_FORWARD", &[]),
-    ("Comments (COMMENTS)", "COMMENTS", &[]),
-    ("Address Type Match (ADDRTYPE)", "ADDRTYPE", &[]),
-    ("TCPMSS Match (TCPMSS_MATCH)", "TCPMSS_MATCH", &[]),
-    ("Hashlimit Match (HASHLIMIT_MATCH)", "HASHLIMIT_MATCH", &[]),
-    ("Old Hashlimit Match (OLD_HL_MATCH)", "OLD_HL_MATCH", &["OLD_HL_MATCH"]),
-    ("NFQUEUE Target (NFQUEUE_TARGET)", "NFQUEUE_TARGET", &[]),
-    ("Realm Match (REALM_MATCH)", "REALM_MATCH", &[]),
-    ("Helper Match (HELPER_MATCH)", "HELPER_MATCH", &[]),
-    ("Connlimit Match (CONNLIMIT_MATCH)", "CONNLIMIT_MATCH", &[]),
-    ("Time Match (TIME_MATCH)", "TIME_MATCH", &[]),
-    ("Goto Support (GOTO_TARGET)", "GOTO_TARGET", &[]),
-    ("LOGMARK Target (LOGMARK_TARGET)", "LOGMARK_TARGET", &[]),
-    ("IPMARK Target (IPMARK_TARGET)", "IPMARK_TARGET", &[]),
-    ("LOG Target (LOG_TARGET)", "LOG_TARGET", &[]),
-    ("ULOG Target (ULOG_TARGET)", "ULOG_TARGET", &[]),
-    ("NFLOG Target (NFLOG_TARGET)", "NFLOG_TARGET", &[]),
-    ("Persistent SNAT (PERSISTENT_SNAT)", "PERSISTENT_SNAT", &[]),
-    ("TPROXY Target (TPROXY_TARGET)", "TPROXY_TARGET", &[]),
-    ("FLOW Classifier (FLOW_FILTER)", "FLOW_FILTER", &[]),
-    ("fwmark route mask (FWMARK_RT_MASK)", "FWMARK_RT_MASK", &[]),
-    ("Mark in the filter table (MARK_ANYWHERE)", "MARK_ANYWHERE", &[]),
-    ("Header Match (HEADER_MATCH)", "HEADER_MATCH", &[]),
-    ("ACCOUNT Target (ACCOUNT_TARGET)", "ACCOUNT_TARGET", &[]),
-    ("AUDIT Target (AUDIT_TARGET)", "AUDIT_TARGET", &[]),
-    ("ipset V5 (IPSET_V5)", "IPSET_V5", &[]),
-    ("Condition Match (CONDITION_MATCH)", "CONDITION_MATCH", &[]),
-    ("Statistic Match (STATISTIC_MATCH)", "STATISTIC_MATCH", &[]),
-    ("IMQ Target (IMQ_TARGET)", "IMQ_TARGET", &[]),
-    ("DSCP Match (DSCP_MATCH)", "DSCP_MATCH", &[]),
-    ("DSCP Target (DSCP_TARGET)", "DSCP_TARGET", &[]),
-    ("Geo IP Match (GEOIP_MATCH)", "GEOIP_MATCH", &[]),
-    ("RPFilter Match (RPFILTER_MATCH)", "RPFILTER_MATCH", &[]),
-    ("NFAcct Match", "NFACCT_MATCH", &[]),
-    ("Checksum Target (CHECKSUM_TARGET)", "CHECKSUM_TARGET", &[]),
-    ("Arptables JF (ARPTABLESJF)", "ARPTABLESJF", &[]),
-    ("MASQUERADE Target (MASQUERADE_TGT)", "MASQUERADE_TGT", &[]),
-    ("UDPLITE Port Redirection (UDPLITEREDIRECT)", "UDPLITEREDIRECT", &[]),
-    ("New tos Match (NEW_TOS_MATCH)", "NEW_TOS_MATCH", &[]),
-    ("TARPIT Target (TARPIT_TARGET)", "TARPIT_TARGET", &[]),
-    ("Iface Match (IFACE_MATCH)", "IFACE_MATCH", &[]),
-    ("TCPMSS Target (TCPMSS_TARGET)", "TCPMSS_TARGET", &[]),
-    ("Amanda Helper", "AMANDA_HELPER", &[]),
-    ("FTP Helper", "FTP_HELPER", &[]),
-    ("FTP-0 Helper", "FTP0_HELPER", &[]),
-    ("IRC Helper", "IRC_HELPER", &[]),
-    ("IRC-0 Helper", "IRC0_HELPER", &[]),
-    ("Netbios_ns Helper", "NETBIOS_NS_HELPER", &[]),
-    ("H323 Helper", "H323_HELPER", &[]),
-    ("PPTP Helper", "PPTP_HELPER", &[]),
-    ("SANE Helper", "SANE_HELPER", &[]),
-    ("SANE-0 Helper", "SANE0_HELPER", &[]),
-    ("SIP Helper", "SIP_HELPER", &[]),
-    ("SIP-0 Helper", "SIP0_HELPER", &[]),
-    ("SNMP Helper", "SNMP_HELPER", &[]),
-    ("TFTP Helper", "TFTP_HELPER", &[]),
-    ("TFTP-0 Helper", "TFTP0_HELPER", &[]),
-    ("{tool} -S (IPTABLES_S)", "IPTABLES_S", &[]),
-    ("{tool} --wait option (WAIT_OPTION)", "WAIT_OPTION", &[]),
-    ("{tool}-restore --wait option (RESTORE_WAIT_OPTION)", "RESTORE_WAIT_OPTION", &[]),
-    ("Basic Filter (BASIC_FILTER)", "BASIC_FILTER", &[]),
-    ("Basic Ematch (BASIC_EMATCH)", "BASIC_EMATCH", &[]),
-    ("CT Target (CT_TARGET)", "CT_TARGET", &[]),
-    ("NFQUEUE CPU Fanout (CPU_FANOUT)", "CPU_FANOUT", &[]),
-    ("NETMAP Target (NETMAP_TARGET)", "NETMAP_TARGET", &[]),
-    ("--nflog-size support (NFLOG_SIZE)", "NFLOG_SIZE", &[]),
-    ("INPUT chain in nat table (NAT_INPUT_CHAIN)", "NAT_INPUT_CHAIN", &[]),
-    ("TC connmark support (CONNMARK_ACTION)", "CONNMARK_ACTION", &[]),
+const REPORT: &[(&str, Cap, &[Cap])] = &[
+    ("NAT (NAT_ENABLED)", Cap::NatEnabled, &[]),
+    ("Packet Mangling (MANGLE_ENABLED)", Cap::MangleEnabled, &[]),
+    ("Multi-port Match (MULTIPORT)", Cap::Multiport, &[]),
+    ("Extended Multi-port Match (XMULTIPORT)", Cap::Xmultiport, &[Cap::Multiport]),
+    ("Enhanced Multi-port Match (EMULTIPORT)", Cap::Emultiport, &[Cap::Emultiport]),
+    ("Connection Tracking Match (CONNTRACK_MATCH)", Cap::ConntrackMatch, &[]),
+    ("Extended Connection Tracking Match Support (NEW_CONNTRACK_MATCH)", Cap::NewConntrackMatch, &[Cap::ConntrackMatch]),
+    ("Old Connection Tracking Match Syntax (OLD_CONNTRACK_MATCH)", Cap::OldConntrackMatch, &[Cap::ConntrackMatch, Cap::OldConntrackMatch]),
+    ("Policy Match (POLICY_MATCH)", Cap::PolicyMatch, &[]),
+    ("Physdev Match (PHYSDEV_MATCH)", Cap::PhysdevMatch, &[]),
+    ("Physdev-is-bridged Support (PHYSDEV_BRIDGE)", Cap::PhysdevBridge, &[]),
+    ("Packet length Match (LENGTH_MATCH)", Cap::LengthMatch, &[]),
+    ("IP range Match (IPRANGE_MATCH)", Cap::IprangeMatch, &[]),
+    ("Recent Match (RECENT_MATCH)", Cap::RecentMatch, &[]),
+    ("Recent Match \"--reap\" option (REAP_OPTION)", Cap::ReapOption, &[Cap::RecentMatch]),
+    ("Owner Match (OWNER_MATCH)", Cap::OwnerMatch, &[]),
+    ("Owner Name Match (OWNER_NAME_MATCH)", Cap::OwnerNameMatch, &[]),
+    ("Ipset Match (IPSET_MATCH)", Cap::IpsetMatch, &[]),
+    ("OLD_Ipset Match (OLD_IPSET_MATCH)", Cap::OldIpsetMatch, &[Cap::IpsetMatch, Cap::OldIpsetMatch]),
+    ("Ipset Match Nomatch (IPSET_MATCH_NOMATCH)", Cap::IpsetMatchNomatch, &[Cap::IpsetMatch, Cap::IpsetMatchNomatch]),
+    ("Ipset Match Counters (IPSET_MATCH_COUNTERS)", Cap::IpsetMatchCounters, &[Cap::IpsetMatch, Cap::IpsetMatchNomatch]),
+    ("CONNMARK Target (CONNMARK)", Cap::Connmark, &[]),
+    ("Extended CONNMARK Target (XCONNMARK)", Cap::Xconnmark, &[Cap::Connmark]),
+    ("Connmark Match (CONNMARK_MATCH)", Cap::ConnmarkMatch, &[]),
+    ("Extended Connmark Match (XCONNMARK_MATCH)", Cap::XconnmarkMatch, &[Cap::ConnmarkMatch]),
+    ("Raw Table (RAW_TABLE)", Cap::RawTable, &[]),
+    ("IPP2P Match (IPP2P_MATCH)", Cap::Ipp2pMatch, &[]),
+    ("Old IPP2P Match Syntax (OLD_IPP2P_MATCH)", Cap::OldIpp2pMatch, &[Cap::OldIpp2pMatch]),
+    ("CLASSIFY Target (CLASSIFY_TARGET)", Cap::ClassifyTarget, &[]),
+    ("Extended REJECT (ENHANCED_REJECT)", Cap::EnhancedReject, &[]),
+    ("Repeat match (KLUDGEFREE)", Cap::Kludgefree, &[]),
+    ("MARK Target (MARK)", Cap::Mark, &[]),
+    ("Extended MARK Target (XMARK)", Cap::Xmark, &[Cap::Mark]),
+    ("Extended MARK Target 2 (EXMARK)", Cap::Exmark, &[Cap::Xmark]),
+    ("Mangle FORWARD Chain (MANGLE_FORWARD)", Cap::MangleForward, &[]),
+    ("Comments (COMMENTS)", Cap::Comments, &[]),
+    ("Address Type Match (ADDRTYPE)", Cap::Addrtype, &[]),
+    ("TCPMSS Match (TCPMSS_MATCH)", Cap::TcpmssMatch, &[]),
+    ("Hashlimit Match (HASHLIMIT_MATCH)", Cap::HashlimitMatch, &[]),
+    ("Old Hashlimit Match (OLD_HL_MATCH)", Cap::OldHlMatch, &[Cap::OldHlMatch]),
+    ("NFQUEUE Target (NFQUEUE_TARGET)", Cap::NfqueueTarget, &[]),
+    ("Realm Match (REALM_MATCH)", Cap::RealmMatch, &[]),
+    ("Helper Match (HELPER_MATCH)", Cap::HelperMatch, &[]),
+    ("Connlimit Match (CONNLIMIT_MATCH)", Cap::ConnlimitMatch, &[]),
+    ("Time Match (TIME_MATCH)", Cap::TimeMatch, &[]),
+    ("Goto Support (GOTO_TARGET)", Cap::GotoTarget, &[]),
+    ("LOGMARK Target (LOGMARK_TARGET)", Cap::LogmarkTarget, &[]),
+    ("IPMARK Target (IPMARK_TARGET)", Cap::IpmarkTarget, &[]),
+    ("LOG Target (LOG_TARGET)", Cap::LogTarget, &[]),
+    ("ULOG Target (ULOG_TARGET)", Cap::UlogTarget, &[]),
+    ("NFLOG Target (NFLOG_TARGET)", Cap::NflogTarget, &[]),
+    ("Persistent SNAT (PERSISTENT_SNAT)", Cap::PersistentSnat, &[]),
+    ("TPROXY Target (TPROXY_TARGET)", Cap::TproxyTarget, &[]),
+    ("FLOW Classifier (FLOW_FILTER)", Cap::FlowFilter, &[]),
+    ("fwmark route mask (FWMARK_RT_MASK)", Cap::FwmarkRtMask, &[]),
+    ("Mark in the filter table (MARK_ANYWHERE)", Cap::MarkAnywhere, &[]),
+    ("Header Match (HEADER_MATCH)", Cap::HeaderMatch, &[]),
+    ("ACCOUNT Target (ACCOUNT_TARGET)", Cap::AccountTarget, &[]),
+    ("AUDIT Target (AUDIT_TARGET)", Cap::AuditTarget, &[]),
+    ("ipset V5 (IPSET_V5)", Cap::IpsetV5, &[]),
+    ("Condition Match (CONDITION_MATCH)", Cap::ConditionMatch, &[]),
+    ("Statistic Match (STATISTIC_MATCH)", Cap::StatisticMatch, &[]),
+    ("IMQ Target (IMQ_TARGET)", Cap::ImqTarget, &[]),
+    ("DSCP Match (DSCP_MATCH)", Cap::DscpMatch, &[]),
+    ("DSCP Target (DSCP_TARGET)", Cap::DscpTarget, &[]),
+    ("Geo IP Match (GEOIP_MATCH)", Cap::GeoipMatch, &[]),
+    ("RPFilter Match (RPFILTER_MATCH)", Cap::RpfilterMatch, &[]),
+    ("NFAcct Match (NFACCT_MATCH)", Cap::NfacctMatch, &[]),
+    ("Checksum Target (CHECKSUM_TARGET)", Cap::ChecksumTarget, &[]),
+    ("Arptables JF (ARPTABLESJF)", Cap::Arptablesjf, &[]),
+    ("MASQUERADE Target (MASQUERADE_TGT)", Cap::MasqueradeTgt, &[]),
+    ("UDPLITE Port Redirection (UDPLITEREDIRECT)", Cap::Udpliteredirect, &[]),
+    ("New tos Match (NEW_TOS_MATCH)", Cap::NewTosMatch, &[]),
+    ("TARPIT Target (TARPIT_TARGET)", Cap::TarpitTarget, &[]),
+    ("Iface Match (IFACE_MATCH)", Cap::IfaceMatch, &[]),
+    ("TCPMSS Target (TCPMSS_TARGET)", Cap::TcpmssTarget, &[]),
+    ("Amanda Helper", Cap::AmandaHelper, &[]),
+    ("FTP Helper", Cap::FtpHelper, &[]),
+    ("FTP-0 Helper", Cap::Ftp0Helper, &[]),
+    ("IRC Helper", Cap::IrcHelper, &[]),
+    ("IRC-0 Helper", Cap::Irc0Helper, &[]),
+    ("Netbios_ns Helper", Cap::NetbiosNsHelper, &[]),
+    ("H323 Helper", Cap::H323Helper, &[]),
+    ("PPTP Helper", Cap::PptpHelper, &[]),
+    ("SANE Helper", Cap::SaneHelper, &[]),
+    ("SANE-0 Helper", Cap::Sane0Helper, &[]),
+    ("SIP Helper", Cap::SipHelper, &[]),
+    ("SIP-0 Helper", Cap::Sip0Helper, &[]),
+    ("SNMP Helper", Cap::SnmpHelper, &[]),
+    ("TFTP Helper", Cap::TftpHelper, &[]),
+    ("TFTP-0 Helper", Cap::Tftp0Helper, &[]),
+    ("{tool} -S (IPTABLES_S)", Cap::IptablesS, &[]),
+    ("{tool} --wait option (WAIT_OPTION)", Cap::WaitOption, &[]),
+    ("{tool}-restore --wait option (RESTORE_WAIT_OPTION)", Cap::RestoreWaitOption, &[]),
+    ("Basic Filter (BASIC_FILTER)", Cap::BasicFilter, &[]),
+    ("Basic Ematch (BASIC_EMATCH)", Cap::BasicEmatch, &[]),
+    ("CT Target (CT_TARGET)", Cap::CtTarget, &[]),
+    ("NFQUEUE CPU Fanout (CPU_FANOUT)", Cap::CpuFanout, &[]),
+    ("NETMAP Target (NETMAP_TARGET)", Cap::NetmapTarget, &[]),
+    ("--nflog-size support (NFLOG_SIZE)", Cap::NflogSize, &[]),
+    ("INPUT chain in nat table (NAT_INPUT_CHAIN)", Cap::NatInputChain, &[]),
+    ("TC connmark support (CONNMARK_ACTION)", Cap::ConnmarkAction, &[]),
 ];
 
-/// The capabilities written by `show -f capabilities`, in lib.cli
-/// report_capabilities_unsorted1 order (the output is sorted anyway).
-const FILE_CAPS: &[&str] = &[
-    "NAT_ENABLED", "MANGLE_ENABLED", "MULTIPORT", "XMULTIPORT", "EMULTIPORT", "CONNTRACK_MATCH", "NEW_CONNTRACK_MATCH", "OLD_CONNTRACK_MATCH", "POLICY_MATCH", "PHYSDEV_MATCH", "PHYSDEV_BRIDGE",
-    "LENGTH_MATCH", "IPRANGE_MATCH", "RECENT_MATCH", "REAP_OPTION", "OWNER_MATCH", "OWNER_NAME_MATCH", "IPSET_MATCH", "OLD_IPSET_MATCH", "IPSET_MATCH_NOMATCH", "IPSET_MATCH_COUNTERS", "CONNMARK",
-    "XCONNMARK", "CONNMARK_MATCH", "XCONNMARK_MATCH", "RAW_TABLE", "IPP2P_MATCH", "OLD_IPP2P_MATCH", "CLASSIFY_TARGET", "ENHANCED_REJECT", "KLUDGEFREE", "MARK", "XMARK", "EXMARK",
-    "MANGLE_FORWARD", "COMMENTS", "ADDRTYPE", "TCPMSS_MATCH", "HASHLIMIT_MATCH", "OLD_HL_MATCH", "NFQUEUE_TARGET", "REALM_MATCH", "HELPER_MATCH", "CONNLIMIT_MATCH", "TIME_MATCH",
-    "GOTO_TARGET", "LOGMARK_TARGET", "IPMARK_TARGET", "LOG_TARGET", "ULOG_TARGET", "NFLOG_TARGET", "PERSISTENT_SNAT", "TPROXY_TARGET", "FLOW_FILTER", "FWMARK_RT_MASK", "MARK_ANYWHERE",
-    "HEADER_MATCH", "ACCOUNT_TARGET", "AUDIT_TARGET", "IPSET_V5", "CONDITION_MATCH", "IPTABLES_S", "BASIC_FILTER", "BASIC_EMATCH", "CT_TARGET", "STATISTIC_MATCH", "IMQ_TARGET", "DSCP_MATCH",
-    "DSCP_TARGET", "GEOIP_MATCH", "RPFILTER_MATCH", "NFACCT_MATCH", "CHECKSUM_TARGET", "ARPTABLESJF", "MASQUERADE_TGT", "UDPLITEREDIRECT", "NEW_TOS_MATCH", "TARPIT_TARGET", "IFACE_MATCH",
-    "TCPMSS_TARGET", "WAIT_OPTION", "CPU_FANOUT", "NETMAP_TARGET", "NFLOG_SIZE", "RESTORE_WAIT_OPTION", "NAT_INPUT_CHAIN", "CONNMARK_ACTION", "AMANDA_HELPER", "FTP_HELPER", "FTP0_HELPER",
-    "IRC_HELPER", "IRC0_HELPER", "NETBIOS_NS_HELPER", "H323_HELPER", "PPTP_HELPER", "SANE_HELPER", "SANE0_HELPER", "SIP_HELPER", "SIP0_HELPER", "SNMP_HELPER", "TFTP_HELPER", "TFTP0_HELPER",
-];
+/// Not in `show capabilities` or a capabilities file written by `show -f
+/// capabilities` as a flag: the two versions are written separately, and
+/// LOG_OPTIONS is the compiler's own.
+fn reported(cap: Cap) -> bool {
+    !matches!(cap, Cap::Capversion | Cap::Kernelversion | Cap::LogOptions)
+}
 
-fn available(caps: &Capabilities, name: &str) -> bool {
-    caps.value(name).is_some_and(|v| !v.is_empty() && v != "0")
+fn available(caps: &Capabilities, cap: Cap) -> bool {
+    caps.value(cap).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// `show capabilities`: a header and the sorted report lines.
@@ -993,11 +1044,11 @@ pub fn report_capabilities(family: Family, caps: &Capabilities) -> String {
     let tool = family.tool_name();
     let mut lines: Vec<String> = REPORT
         .iter()
-        .filter(|(_, _, cond)| cond.iter().all(|c| available(caps, c)))
-        .map(|(desc, name, _)| format!("   {}: {}", desc.replace("{tool}", tool), if available(caps, name) { "Available" } else { "Not available" }))
+        .filter(|(_, _, cond)| cond.iter().all(|&c| available(caps, c)))
+        .map(|&(desc, cap, _)| format!("   {}: {}", desc.replace("{tool}", tool), if available(caps, cap) { "Available" } else { "Not available" }))
         .collect();
-    lines.push(format!("   Kernel Version (KERNELVERSION): {}", caps.value("KERNELVERSION").unwrap_or("")));
-    lines.push(format!("   Capabilities Version (CAPVERSION): {}", caps.value("CAPVERSION").unwrap_or("")));
+    lines.push(format!("   Kernel Version (KERNELVERSION): {}", caps.value(Cap::Kernelversion).unwrap_or("")));
+    lines.push(format!("   Capabilities Version (CAPVERSION): {}", caps.value(Cap::Capversion).unwrap_or("")));
     lines.sort();
     format!("{} has detected the following iptables/netfilter capabilities:\n{}\n", super::env::display_product(family), lines.join("\n"))
 }
@@ -1005,9 +1056,10 @@ pub fn report_capabilities(family: Family, caps: &Capabilities) -> String {
 /// `show -f capabilities`: a capabilities file the compiler reads.
 // Perl/shell: lib.cli report_capabilities1
 pub fn report_capabilities_file(family: Family, caps: &Capabilities, date: &str) -> String {
-    let mut lines: Vec<String> = FILE_CAPS.iter().map(|n| format!("{}={}", n, if available(caps, n) { "Yes" } else { "" })).collect();
-    lines.push(format!("CAPVERSION={}", caps.value("CAPVERSION").unwrap_or(probe::CAPVERSION)));
-    lines.push(format!("KERNELVERSION={}", caps.value("KERNELVERSION").unwrap_or("")));
+    // sorted below, so the table order does not matter
+    let mut lines: Vec<String> = Cap::ALL.iter().filter(|&&c| reported(c)).map(|&c| format!("{}={}", c.name(), if available(caps, c) { "Yes" } else { "" })).collect();
+    lines.push(format!("CAPVERSION={}", caps.value(Cap::Capversion).unwrap_or(probe::CAPVERSION)));
+    lines.push(format!("KERNELVERSION={}", caps.value(Cap::Kernelversion).unwrap_or("")));
     lines.sort();
     format!(
         "#\n# {} {} detected the following iptables/netfilter capabilities - {}\n#\n{}\n",
@@ -1030,13 +1082,13 @@ mod tests {
     #[test]
     fn show_options() {
         let a: Vec<String> = ["-xf", "-t", "nat", "capabilities"].iter().map(|s| s.to_string()).collect();
-        let (o, rest) = parse_show_options(&a).unwrap();
+        let (o, rest) = ShowOptions::from_args(&a).unwrap();
         assert!(o.exact && o.filemode);
         assert_eq!(o.table.as_deref(), Some("nat"));
         assert_eq!(rest, vec!["capabilities".to_string()]);
-        assert!(parse_show_options(&["-t".to_string(), "bogus".to_string()]).is_err());
-        assert!(parse_show_options(&["-q".to_string()]).is_err());
-        assert!(parse_show_options(&["-t".to_string()]).is_err());
+        assert!(ShowOptions::from_args(&["-t".to_string(), "bogus".to_string()]).unwrap_err().msg.contains("Invalid table name (bogus)"));
+        assert!(ShowOptions::from_args(&["-q".to_string()]).is_err());
+        assert!(ShowOptions::from_args(&["-t".to_string()]).is_err());
     }
 
     #[test]
@@ -1047,10 +1099,12 @@ mod tests {
         let mut w = Vec::new();
         let back = Capabilities::parse(&text, "x", &mut w).unwrap();
         assert!(w.is_empty(), "{:?}", w);
-        for n in FILE_CAPS {
-            assert_eq!(available(&back, n), available(&c, n), "{}", n);
+        for &cap in Cap::ALL.iter().filter(|&&c| reported(c)) {
+            assert_eq!(available(&back, cap), available(&c, cap), "{}", cap.name());
+            assert_eq!(text.lines().filter(|l| l.split_once('=').is_some_and(|(n, _)| n == cap.name())).count(), 1, "{}", cap.name());
         }
-        assert_eq!(back.value("KERNELVERSION"), c.value("KERNELVERSION"));
+        assert_eq!(text.lines().skip(3).count(), Cap::COUNT - 1);
+        assert_eq!(back.value(Cap::Kernelversion), c.value(Cap::Kernelversion));
         let body: Vec<&str> = text.lines().skip(3).collect();
         let mut sorted = body.clone();
         sorted.sort();
@@ -1068,7 +1122,28 @@ mod tests {
         assert!(text.contains("   ip6tables -S (IPTABLES_S): "));
         assert!(text.contains("   Kernel Version (KERNELVERSION): "));
         // conditional lines follow their base capability
-        assert_eq!(text.contains("(XMULIPORT)"), available(&c, "MULTIPORT"));
+        assert_eq!(text.contains("(XMULTIPORT)"), available(&c, Cap::Multiport));
         assert!(!text.contains("OLD_CONNTRACK_MATCH"));
+    }
+
+    /// A label that names its capability names it correctly; only the
+    /// helpers and the two versions are shown without the name.
+    #[test]
+    fn capability_report_labels_name_their_capability() {
+        for &(desc, cap, _) in REPORT {
+            if cap.is_helper() {
+                assert!(!desc.contains('('), "{}", desc);
+            } else {
+                assert!(desc.ends_with(&format!(" ({})", cap.name())), "{}", desc);
+            }
+        }
+    }
+
+    #[test]
+    fn capability_report_covers_every_capability_once() {
+        for &cap in Cap::ALL {
+            let n = REPORT.iter().filter(|(_, c, _)| *c == cap).count();
+            assert_eq!(n, usize::from(reported(cap)), "{}", cap.name());
+        }
     }
 }

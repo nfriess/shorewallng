@@ -3,27 +3,34 @@
 //! Configuration file reader and preprocessor: continuation lines, comments,
 //! INCLUDE, `?IF/?ELSIF/?ELSE/?ENDIF`, `?SET/?RESET`, `?FORMAT`, `?COMMENT`,
 //! `?ERROR/?WARNING/?INFO`, `?REQUIRE`, `?SECTION` and embedded shell.
-//! Embedded Perl is a dropped feature (plan section 8).
+//! Embedded Perl is not supported (a `Dropped` error).
 
+use super::capabilities::Cap;
 use super::vars::{evaluate_expression, expand_variables, ExpandEnv};
-use crate::diag::{Diag, Error, ErrorKind, Location, Result};
+use crate::diag::{Diag, Error, ErrorKind, Frame, FrameKind, Location, Result};
 use crate::system::System;
 use regex_lite::Regex;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-/// `read_a_line` option bits.
-pub mod opt {
-    pub const PLAIN_READ: u32 = 0;
-    pub const EMBEDDED_ENABLED: u32 = 1;
-    pub const EXPAND_VARIABLES: u32 = 2;
-    pub const STRIP_COMMENTS: u32 = 4;
-    pub const SUPPRESS_WHITESPACE: u32 = 8;
-    pub const CHECK_GUNK: u32 = 16;
-    pub const CONFIG_CONTINUATION: u32 = 32;
-    pub const DO_INCLUDE: u32 = 64;
-    pub const DO_SECTION: u32 = 128;
-    pub const NORMAL_READ: u32 = 255;
+bitflags::bitflags! {
+    /// What `Reader::read` does to a line (Perl: Config.pm `read_a_line`
+    /// options). `PLAIN_READ` is none of them.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct ReadOpts: u32 {
+        const EMBEDDED_ENABLED = 1;
+        const EXPAND_VARIABLES = 2;
+        const STRIP_COMMENTS = 4;
+        const SUPPRESS_WHITESPACE = 8;
+        const CHECK_GUNK = 16;
+        const CONFIG_CONTINUATION = 32;
+        const DO_INCLUDE = 64;
+        const DO_SECTION = 128;
+        const NORMAL_READ = 255;
+    }
+}
+
+impl ReadOpts {
+    pub const PLAIN_READ: ReadOpts = ReadOpts::empty();
 }
 
 /// Maximum INCLUDE / shell nesting.
@@ -130,6 +137,28 @@ pub enum Item {
     Builtin(String),
 }
 
+/// The message for `?BUILTIN` in any file but an action file.
+pub const BUILTIN_ONLY_IN_ACTIONS: &str = "?BUILTIN is only allowed in action files";
+
+impl Item {
+    /// The line of an item read from a file that is not an action file,
+    /// such as `shorewallng.conf`, `zones` or a macro. `?BUILTIN` is refused,
+    /// at `at` (its line).
+    ///
+    /// Use it only for files read without sections: `?SECTION` reaches the
+    /// caller only while [`Reader::section_allowed`] is set (the rules and
+    /// accounting files, which handle every kind of item themselves);
+    /// anywhere else the reader refuses it.
+    pub fn into_line(self, at: Option<&Location>) -> Result<Line> {
+        match self {
+            Item::Line(l) => Ok(l),
+            Item::Builtin(_) => Err(Error::config(ErrorKind::Rejected, BUILTIN_ONLY_IN_ACTIONS, at.cloned())),
+            // invariant: see above; the file's own loop handles sections
+            Item::Section(name) => unreachable!("?SECTION {} in a file without sections", name),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Source {
     name: String,
@@ -138,8 +167,22 @@ struct Source {
     next: usize,
     /// physical line number of the last line read
     number: u32,
+    /// first physical line of the last logical line handed back
+    line_start: u32,
     /// `@ifstack` depth when the file was opened
     if_base: usize,
+}
+
+/// A file opened by [`Reader::push_open`] for a macro or an action.
+#[derive(Debug, Clone)]
+struct Open {
+    /// What opened the file.
+    kind: FrameKind,
+    /// The include stack it interrupted, the calling file last.
+    includes: Vec<Saved>,
+    /// [`Reader::section_allowed`] of the calling file: a macro or an
+    /// action file has no sections (Perl clears the section function).
+    section_allowed: bool,
 }
 
 /// Saved per-file state on the include stack.
@@ -162,10 +205,7 @@ struct IfEntry {
 }
 
 fn re_directive() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(r"(?i)^\s*\?(?:IF|ELSE|ELSIF|ENDIF|SET|RESET|FORMAT|COMMENT|ERROR|WARNING|INFO|REQUIRE)").expect("regex")
-    })
+    static_re!(r"(?i)^\s*\?(?:IF|ELSE|ELSIF|ENDIF|SET|RESET|FORMAT|COMMENT|ERROR|WARNING|INFO|REQUIRE)")
 }
 
 /// `?BUILTIN name` -> name
@@ -181,11 +221,7 @@ fn builtin_directive(line: &str) -> Option<String> {
 }
 
 fn re_directive_full() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(r"(?i)^\s*\?(IF\s+|ELSE|ELSIF\s+|ENDIF|SET\s+|RESET\s+|FORMAT\s+|COMMENT\s*|ERROR\s+|WARNING\s+|INFO\s+|WARNING!\s+|INFO!\s+|REQUIRE\s+)(.*)$")
-            .expect("regex")
-    })
+    static_re!(r"(?i)^\s*\?(IF\s+|ELSE|ELSIF\s+|ENDIF|SET\s+|RESET\s+|FORMAT\s+|COMMENT\s*|ERROR\s+|WARNING\s+|INFO\s+|WARNING!\s+|INFO!\s+|REQUIRE\s+)(.*)$")
 }
 
 /// The file reader and preprocessor state.
@@ -193,7 +229,9 @@ fn re_directive_full() -> &'static Regex {
 pub struct Reader {
     cur: Option<Source>,
     includes: Vec<Saved>,
-    opens: Vec<Vec<Saved>>,
+    /// For each `push_open`: what opened the file (a macro or an action)
+    /// and the include stack it interrupted, the calling file last.
+    opens: Vec<Open>,
     ifstack: Vec<IfEntry>,
     omitting: bool,
     pub file_format: u32,
@@ -206,7 +244,9 @@ pub struct Reader {
     pub sr_comment: bool,
     first_entry: Option<String>,
     warned_comments: bool,
-    /// Value of `[?]FORMAT`, readable by the caller (`file_format`).
+    /// The open file may have `?SECTION` lines (the rules and accounting
+    /// files, and the files they INCLUDE; not the macros and actions they
+    /// use). Elsewhere `?SECTION` is an error.
     pub section_allowed: bool,
 }
 
@@ -226,18 +266,36 @@ impl Reader {
         self.first_entry = Some(msg.into());
     }
 
-    /// The location of the line last read (including the include stack).
+    /// The location of the line last read, with the stack of INCLUDEs and
+    /// macro and action uses that led to it. An INCLUDE frame names the
+    /// INCLUDE line; a macro or action frame names the first line of the
+    /// entry that uses it.
     // Perl: Config.pm::currentlineinfo
     pub fn location(&self) -> Option<Location> {
         let cur = self.cur.as_ref()?;
         let mut loc = Location::new(cur.name.clone(), cur.number.max(1));
-        for s in self.includes.iter() {
-            loc.stack.push((s.src.name.clone(), s.src.number.max(1)));
-        }
-        for stack in self.opens.iter() {
-            for s in stack.iter() {
-                loc.stack.push((s.src.name.clone(), s.src.number.max(1)));
+        for Open { kind, includes: saved, .. } in self.opens.iter() {
+            for (i, s) in saved.iter().enumerate() {
+                if i + 1 == saved.len() {
+                    let line = if s.src.line_start > 0 { s.src.line_start } else { s.src.number.max(1) };
+                    loc.stack.push(Frame { kind: kind.clone(), file: s.src.name.clone(), line });
+                } else {
+                    loc.stack.push(Frame::include(s.src.name.clone(), s.src.number.max(1)));
+                }
             }
+        }
+        for s in self.includes.iter() {
+            loc.stack.push(Frame::include(s.src.name.clone(), s.src.number.max(1)));
+        }
+        Some(loc)
+    }
+
+    /// The location of the logical line last handed back by [`Reader::read`]
+    /// (its first physical line), with the stack.
+    pub fn line_location(&self) -> Option<Location> {
+        let mut loc = self.location()?;
+        if let Some(cur) = self.cur.as_ref().filter(|c| c.line_start > 0) {
+            loc.line = cur.line_start;
         }
         Some(loc)
     }
@@ -255,6 +313,12 @@ impl Reader {
 
     fn err(&self, kind: ErrorKind, msg: impl Into<String>) -> Error {
         Error::config(kind, msg, self.location())
+    }
+
+    /// `file:line`, with the stack when `file` is the current file.
+    fn at(&self, file: &str, line: u32) -> Location {
+        let stack = self.location().filter(|l| l.file == file).map(|l| l.stack).unwrap_or_default();
+        Location { file: file.to_string(), line, stack }
     }
 
     fn err_at(kind: ErrorKind, msg: impl Into<String>, file: &str, line: u32) -> Error {
@@ -293,13 +357,13 @@ impl Reader {
         self.max_format = if max_format != 0 { max_format } else { 1 };
         self.comments_allowed = comments_allowed;
         self.nocomment = false;
-        self.cur = Some(Source { name: name.to_string(), lines: split_lines(text), next: 0, number: 0, if_base: self.ifstack.len() });
+        self.cur = Some(Source { name: name.to_string(), lines: split_lines(text), next: 0, number: 0, line_start: 0, if_base: self.ifstack.len() });
     }
 
     fn do_open(&mut self, path: &Path) -> Result<()> {
         let bytes = std::fs::read(path).map_err(|e| Error::io(path.display().to_string(), e))?;
         let text = String::from_utf8_lossy(&bytes);
-        self.cur = Some(Source { name: path.display().to_string(), lines: split_lines(&text), next: 0, number: 0, if_base: self.ifstack.len() });
+        self.cur = Some(Source { name: path.display().to_string(), lines: split_lines(&text), next: 0, number: 0, line_start: 0, if_base: self.ifstack.len() });
         Ok(())
     }
 
@@ -353,20 +417,28 @@ impl Reader {
         Ok(())
     }
 
-    /// Open a file while another one is being read (action files, macros).
+    /// Open a file while another one is being read (action files, macros),
+    /// as every caller in Perl does: FORMAT 2 at most and by default,
+    /// comments allowed. `kind` says what the entry being processed uses
+    /// (for the locations).
     // Perl: Config.pm::push_open
-    pub fn push_open(&mut self, config_path: &ConfigPath, fname: &str, max_format: u32, comments_allowed: bool, nocomment: bool, default_format: u32) -> Result<bool> {
+    pub fn push_open(&mut self, kind: FrameKind, config_path: &ConfigPath, fname: &str, nocomment: bool) -> Result<bool> {
         self.push_include();
-        let saved: Vec<Saved> = std::mem::take(&mut self.includes);
-        self.opens.push(saved);
+        let includes: Vec<Saved> = std::mem::take(&mut self.includes);
+        let section_allowed = std::mem::take(&mut self.section_allowed);
+        self.opens.push(Open { kind, includes, section_allowed });
         self.sr_comment = false;
-        let ca = self.comments_allowed || comments_allowed;
-        self.open_file(config_path, fname, max_format, ca, nocomment, default_format)
+        self.open_file(config_path, fname, 2, true, nocomment, 2)
     }
 
     // Perl: Config.pm::pop_open
     pub fn pop_open(&mut self) -> Result<()> {
-        self.includes = self.opens.pop().unwrap_or_default();
+        if let Some(o) = self.opens.pop() {
+            self.includes = o.includes;
+            self.section_allowed = o.section_allowed;
+        } else {
+            self.includes = Vec::new();
+        }
         self.pop_include()
     }
 
@@ -379,13 +451,15 @@ impl Reader {
 
     /// Read the next logical line (or `?SECTION`).
     // Perl: Config.pm::read_a_line
-    pub fn read(&mut self, env: &mut ReadEnv, options: u32) -> Result<Option<Item>> {
-        use opt::*;
+    pub fn read(&mut self, env: &mut ReadEnv, options: ReadOpts) -> Result<Option<Item>> {
         'line: while self.cur.is_some() {
             let mut currentline = String::new();
             let mut linenumber: u32 = 0;
             loop {
                 let (text, number) = {
+                    // invariant: the outer loop runs only while a file is
+                    // open, and nothing in this loop closes it (an INCLUDE
+                    // or an embedded SHELL continues the outer loop)
                     let src = self.cur.as_mut().expect("open");
                     if src.next >= src.lines.len() {
                         break;
@@ -403,6 +477,7 @@ impl Reader {
                         continue;
                     }
                     self.handle_first_entry(env);
+                    self.set_line_start(number);
                     return Ok(Some(Item::Builtin(name)));
                 }
 
@@ -420,10 +495,10 @@ impl Reader {
                 if linenumber == 0 {
                     linenumber = number;
                 }
-                if !currentline.is_empty() && options & CONFIG_CONTINUATION != 0 && (currentline.ends_with(',') || currentline.ends_with(':')) {
+                if !currentline.is_empty() && options.contains(ReadOpts::CONFIG_CONTINUATION) && (currentline.ends_with(',') || currentline.ends_with(':')) {
                     l = l.trim_start().to_string();
                 }
-                if options & STRIP_COMMENTS != 0 && l.ends_with(|c: char| c != '\\') && has_continued_comment(&l) {
+                if options.contains(ReadOpts::STRIP_COMMENTS) && l.ends_with(|c: char| c != '\\') && has_continued_comment(&l) {
                     l = strip_comment(&l);
                 }
                 currentline.push_str(&l);
@@ -432,7 +507,7 @@ impl Reader {
                     continue;
                 }
 
-                if options & EMBEDDED_ENABLED != 0 {
+                if options.contains(ReadOpts::EMBEDDED_ENABLED) {
                     if let Some(rest) = embedded_perl(&currentline) {
                         let _ = rest;
                         self.handle_first_entry(env);
@@ -448,10 +523,10 @@ impl Reader {
                     }
                 }
 
-                if options & STRIP_COMMENTS != 0 {
+                if options.contains(ReadOpts::STRIP_COMMENTS) {
                     currentline = strip_comment(&currentline);
                 }
-                if options & SUPPRESS_WHITESPACE != 0 {
+                if options.contains(ReadOpts::SUPPRESS_WHITESPACE) {
                     if currentline.trim().is_empty() {
                         continue 'line;
                     }
@@ -459,15 +534,15 @@ impl Reader {
                 }
                 self.handle_first_entry(env);
                 let raw = currentline.clone();
-                if options & EXPAND_VARIABLES != 0 {
+                if options.contains(ReadOpts::EXPAND_VARIABLES) {
                     let loc = self.location().unwrap_or_default();
                     currentline = expand_variables(&currentline, &mut env.ex, &Location { line: linenumber, ..loc })?;
                 }
 
-                if options & DO_INCLUDE != 0 && is_include(&currentline) {
+                if options.contains(ReadOpts::DO_INCLUDE) && is_include(&currentline) {
                     self.include(env, &currentline)?;
                     continue 'line;
-                } else if options & DO_SECTION != 0 && starts_section(&currentline).is_some() {
+                } else if options.contains(ReadOpts::DO_SECTION) && starts_section(&currentline).is_some() {
                     let name = starts_section(&currentline).unwrap_or_default();
                     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
                         return Err(self.err(ErrorKind::Syntax, format!("invalid SECTION name ({})", name)));
@@ -475,12 +550,14 @@ impl Reader {
                     if !self.section_allowed {
                         return Err(self.err(ErrorKind::Syntax, "this file does not allow ?SECTION"));
                     }
+                    self.set_line_start(linenumber);
                     return Ok(Some(Item::Section(name)));
                 } else {
-                    if options != 0 && !currentline.chars().all(|c| c.is_whitespace() || (' '..='~').contains(&c)) {
+                    if !options.is_empty() && !currentline.chars().all(|c| c.is_whitespace() || (' '..='~').contains(&c)) {
                         return Err(self.err(ErrorKind::Syntax, "non-ASCII characters in file"));
                     }
                     let file = self.cur.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+                    self.set_line_start(linenumber);
                     return Ok(Some(Item::Line(Line { text: currentline, raw, number: linenumber, file })));
                 }
             }
@@ -488,6 +565,12 @@ impl Reader {
             self.close_file()?;
         }
         Ok(None)
+    }
+
+    fn set_line_start(&mut self, line: u32) {
+        if let Some(c) = self.cur.as_mut() {
+            c.line_start = line;
+        }
     }
 
     fn handle_first_entry(&mut self, env: &mut ReadEnv) {
@@ -538,6 +621,8 @@ impl Reader {
             // read raw lines until END SHELL
             loop {
                 let line = {
+                    // invariant: called from read() while a file is open;
+                    // the file is replaced only after this loop
                     let src = self.cur.as_mut().expect("open");
                     if src.next >= src.lines.len() {
                         break;
@@ -561,6 +646,8 @@ impl Reader {
                 return Err(self.err(ErrorKind::Syntax, "missing END SHELL"));
             }
         }
+        // the compiled script cannot record what the code read
+        env.ex.vars.environment().note_shell();
         let out = env
             .sys
             .run_sh(&command, &[])
@@ -574,6 +661,7 @@ impl Reader {
             lines: split_lines(&out.stdout),
             next: 0,
             number: 0,
+            line_start: 0,
             if_base: self.ifstack.len(),
         });
         Ok(())
@@ -598,88 +686,12 @@ impl Reader {
             }
             expression = expression.trim_end().to_string();
         }
-        let (last_keyword, prior_omit, included, last_line) = match self.ifstack.last() {
-            Some(e) => (e.keyword, e.prior_omit, e.included, e.line),
-            None => ("", false, false, 0),
-        };
-        let base = self.cur.as_ref().map(|c| c.if_base).unwrap_or(0);
-        let in_if = self.ifstack.len() > base && last_keyword.contains("IF");
 
         match keyword.as_str() {
-            "IF" => {
-                if expression.is_empty() {
-                    return Err(derr("missing IF expression".into()));
-                }
-                let next_omitting = self.omitting || !self.eval(env, &expression, file, lineno, false)?.truthy();
-                self.ifstack.push(IfEntry { keyword: "IF", prior_omit: self.omitting, included: !next_omitting, line: lineno });
-                self.omitting = next_omitting;
-            }
-            "ELSIF" => {
-                if !in_if {
-                    return Err(derr("?ELSIF has no matching ?IF".into()));
-                }
-                if expression.is_empty() {
-                    return Err(derr("missing IF expression".into()));
-                }
-                let mut inc = included;
-                if self.omitting && !included {
-                    self.omitting = prior_omit || !self.eval(env, &expression, file, lineno, false)?.truthy();
-                    inc = !self.omitting;
-                } else {
-                    self.omitting = true;
-                }
-                *self.ifstack.last_mut().expect("if") = IfEntry { keyword: "ELSIF", prior_omit, included: inc, line: last_line };
-            }
-            "ELSE" => {
-                if !expression.is_empty() {
-                    return Err(derr("invalid ?ELSE".into()));
-                }
-                if !in_if {
-                    return Err(derr("?ELSE has no matching ?IF".into()));
-                }
-                if !prior_omit {
-                    self.omitting = included || !self.omitting;
-                }
-                *self.ifstack.last_mut().expect("if") = IfEntry { keyword: "ELSE", prior_omit, included: true, line: last_line };
-            }
-            "ENDIF" => {
-                if !expression.is_empty() {
-                    return Err(derr("invalid ?ENDIF".into()));
-                }
-                if self.ifstack.len() <= base {
-                    return Err(derr("unexpected \"?ENDIF\" without matching ?IF or ?ELSE".into()));
-                }
-                self.omitting = prior_omit;
-                self.ifstack.pop();
-            }
+            "IF" | "ELSIF" | "ELSE" | "ENDIF" => self.conditional_directive(env, &keyword, &expression, file, lineno)?,
             "SET" => {
                 if !self.omitting {
-                    if expression.is_empty() {
-                        return Err(derr("missing SET variable".into()));
-                    }
-                    let (var, expr) = match expression.split_once(char::is_whitespace) {
-                        Some((v, e)) => (v.to_string(), e.trim_start().to_string()),
-                        None => (expression.clone(), String::new()),
-                    };
-                    let (sigil, name) = parse_set_var(&var).ok_or_else(|| derr(format!("invalid SET variable ({})", var)))?;
-                    if expr.is_empty() {
-                        return Err(derr("missing SET expression".into()));
-                    }
-                    if sigil == '@' {
-                        let mut name = name;
-                        if name.as_bytes()[0].is_ascii_digit() {
-                            name = name.parse::<u64>().map(|n| n.to_string()).unwrap_or(name);
-                        }
-                        if !env.ex.act.active {
-                            return Err(derr("Shorewall variables may only be SET in the body of an action".into()));
-                        }
-                        let v = self.eval(env, &expr, file, lineno, false)?.to_str();
-                        env.ex.act.set(&name, v);
-                        env.ex.act.modified = true;
-                    } else {
-                        let v = self.eval(env, &expr, file, lineno, false)?.to_str();
-                        env.ex.vars.set(&name, v);
-                    }
+                    self.set_directive(env, &expression, file, lineno)?;
                 }
             }
             "FORMAT" => {
@@ -699,51 +711,12 @@ impl Reader {
             }
             "RESET" => {
                 if !self.omitting {
-                    let var = expression.clone();
-                    if var.is_empty() {
-                        return Err(derr("missing RESET variable".into()));
-                    }
-                    let (sigil, name) = parse_set_var(&var).ok_or_else(|| derr(format!("invalid RESET variable ({})", var)))?;
-                    // Perl: `$var = $2 || 'chain'`
-                    let name = if sigil == '@' && name == "0" { "chain".to_string() } else { name };
-                    if sigil == '@' {
-                        if !env.ex.act.active {
-                            return Err(derr("Shorewall variables may only be RESET in the body of an action".into()));
-                        }
-                        if env.ex.act.contains(&name) {
-                            if matches!(name.as_str(), "loglevel" | "logtag" | "chain" | "disposition" | "caller" | "callfile" | "callline") {
-                                env.ex.act.set(&name, "");
-                            } else {
-                                env.ex.act.remove(&name);
-                            }
-                            if self.ifstack.len() > base {
-                                env.ex.act.modified = true;
-                            }
-                        } else {
-                            env.diag.warning(Some(&Location::new(file, lineno)), &format!("Shorewall variable {} does not exist", name));
-                        }
-                    } else if !env.ex.vars.remove(&name) {
-                        env.diag.warning(Some(&Location::new(file, lineno)), &format!("Shell variable {} does not exist", name));
-                    }
+                    self.reset_directive(env, &expression, file, lineno)?;
                 }
             }
             "COMMENT" => {
                 if !self.omitting {
-                    if self.comments_allowed {
-                        if !self.nocomment {
-                            if env.ex.caps.have("COMMENTS")? {
-                                let c = line.trim_start();
-                                let c = c[1..].trim_start_matches(|ch: char| ch.is_ascii_alphabetic()).trim().to_string();
-                                self.comment = c;
-                                self.sr_comment = false;
-                            } else if !self.warned_comments {
-                                self.warned_comments = true;
-                                env.diag.warning(Some(&Location::new(file, lineno)), "COMMENTs ignored -- require comment support in iptables/Netfilter");
-                            }
-                        }
-                    } else {
-                        return Err(derr("?COMMENT is not allowed in this file".into()));
-                    }
+                    self.comment_directive(env, line, file, lineno)?;
                 }
             }
             "ERROR" => {
@@ -758,42 +731,12 @@ impl Reader {
             }
             "WARNING" | "INFO" | "WARNING!" | "INFO!" => {
                 if !self.omitting {
-                    let verbose = env.ex.conf.flag("VERBOSE_MESSAGES");
-                    let located = if keyword.ends_with('!') { !verbose } else { verbose };
-                    let msg = self.eval(env, &expression, file, lineno, true)?.to_str();
-                    let loc = if located {
-                        if env.ex.act.active {
-                            Some(Location::new(env.ex.act.call_file.clone(), env.ex.act.call_line))
-                        } else {
-                            Some(Location::new(file, lineno))
-                        }
-                    } else {
-                        None
-                    };
-                    if keyword.starts_with("WARNING") {
-                        env.diag.warning(loc.as_ref(), &msg);
-                    } else {
-                        env.diag.info(loc.as_ref(), &msg);
-                    }
+                    self.message_directive(env, &keyword, &expression, file, lineno)?;
                 }
             }
             "REQUIRE" => {
                 if !self.omitting {
-                    if !env.ex.act.active {
-                        return Err(derr("?REQUIRE may only be used within action files".into()));
-                    }
-                    let Some(desc) = super::capabilities::Capabilities::description(&expression) else {
-                        return Err(derr(format!("unknown capability ({})", expression)));
-                    };
-                    if !env.ex.caps.have(&expression)? {
-                        let (f, l) = (env.ex.act.call_file.clone(), env.ex.act.call_line);
-                        return Err(Self::err_at(
-                            ErrorKind::Capability,
-                            format!("the {} action requires the {} capability", env.ex.act.action, desc),
-                            &f,
-                            l,
-                        ));
-                    }
+                    self.require_directive(env, &expression, file, lineno)?;
                 }
             }
             "BUILTIN" => unreachable!("handled by the action reader"),
@@ -802,19 +745,203 @@ impl Reader {
         Ok(())
     }
 
+    /// `?IF`, `?ELSIF`, `?ELSE` and `?ENDIF`.
+    fn conditional_directive(&mut self, env: &mut ReadEnv, keyword: &str, expression: &str, file: &str, lineno: u32) -> Result<()> {
+        let derr = |msg: String| Self::err_at(ErrorKind::Preprocessor, msg, file, lineno);
+        let (last_keyword, prior_omit, included, last_line) = match self.ifstack.last() {
+            Some(e) => (e.keyword, e.prior_omit, e.included, e.line),
+            None => ("", false, false, 0),
+        };
+        let base = self.cur.as_ref().map(|c| c.if_base).unwrap_or(0);
+        let in_if = self.ifstack.len() > base && last_keyword.contains("IF");
+
+        match keyword {
+            "IF" => {
+                if expression.is_empty() {
+                    return Err(derr("missing IF expression".into()));
+                }
+                let next_omitting = self.omitting || !self.eval(env, expression, file, lineno, false)?.truthy();
+                self.ifstack.push(IfEntry { keyword: "IF", prior_omit: self.omitting, included: !next_omitting, line: lineno });
+                self.omitting = next_omitting;
+            }
+            "ELSIF" => {
+                if !in_if {
+                    return Err(derr("?ELSIF has no matching ?IF".into()));
+                }
+                if expression.is_empty() {
+                    return Err(derr("missing IF expression".into()));
+                }
+                let mut inc = included;
+                if self.omitting && !included {
+                    self.omitting = prior_omit || !self.eval(env, expression, file, lineno, false)?.truthy();
+                    inc = !self.omitting;
+                } else {
+                    self.omitting = true;
+                }
+                // invariant: in_if implies a non-empty ifstack
+                *self.ifstack.last_mut().expect("if") = IfEntry { keyword: "ELSIF", prior_omit, included: inc, line: last_line };
+            }
+            "ELSE" => {
+                if !expression.is_empty() {
+                    return Err(derr("invalid ?ELSE".into()));
+                }
+                if !in_if {
+                    return Err(derr("?ELSE has no matching ?IF".into()));
+                }
+                if !prior_omit {
+                    self.omitting = included || !self.omitting;
+                }
+                // invariant: in_if implies a non-empty ifstack
+                *self.ifstack.last_mut().expect("if") = IfEntry { keyword: "ELSE", prior_omit, included: true, line: last_line };
+            }
+            "ENDIF" => {
+                if !expression.is_empty() {
+                    return Err(derr("invalid ?ENDIF".into()));
+                }
+                if self.ifstack.len() <= base {
+                    return Err(derr("unexpected \"?ENDIF\" without matching ?IF or ?ELSE".into()));
+                }
+                self.omitting = prior_omit;
+                self.ifstack.pop();
+            }
+            _ => unreachable!("not a conditional directive"),
+        }
+        Ok(())
+    }
+
+    /// `?SET`, outside an omitted block.
+    fn set_directive(&mut self, env: &mut ReadEnv, expression: &str, file: &str, lineno: u32) -> Result<()> {
+        let derr = |msg: String| Self::err_at(ErrorKind::Preprocessor, msg, file, lineno);
+        if expression.is_empty() {
+            return Err(derr("missing SET variable".into()));
+        }
+        let (var, expr) = match expression.split_once(char::is_whitespace) {
+            Some((v, e)) => (v.to_string(), e.trim_start().to_string()),
+            None => (expression.to_string(), String::new()),
+        };
+        let (sigil, name) = parse_set_var(&var).ok_or_else(|| derr(format!("invalid SET variable ({})", var)))?;
+        if expr.is_empty() {
+            return Err(derr("missing SET expression".into()));
+        }
+        if sigil == '@' {
+            let mut name = name;
+            if name.as_bytes()[0].is_ascii_digit() {
+                name = name.parse::<u64>().map(|n| n.to_string()).unwrap_or(name);
+            }
+            if !env.ex.act.active {
+                return Err(derr("Shorewall variables may only be SET in the body of an action".into()));
+            }
+            let v = self.eval(env, &expr, file, lineno, false)?.to_str();
+            env.ex.act.set(&name, v);
+            env.ex.act.modified = true;
+        } else {
+            let v = self.eval(env, &expr, file, lineno, false)?.to_str();
+            env.ex.vars.set(&name, v);
+        }
+        Ok(())
+    }
+
+    /// `?RESET`, outside an omitted block.
+    fn reset_directive(&mut self, env: &mut ReadEnv, expression: &str, file: &str, lineno: u32) -> Result<()> {
+        let derr = |msg: String| Self::err_at(ErrorKind::Preprocessor, msg, file, lineno);
+        let base = self.cur.as_ref().map(|c| c.if_base).unwrap_or(0);
+        let var = expression.to_string();
+        if var.is_empty() {
+            return Err(derr("missing RESET variable".into()));
+        }
+        let (sigil, name) = parse_set_var(&var).ok_or_else(|| derr(format!("invalid RESET variable ({})", var)))?;
+        // Perl: `$var = $2 || 'chain'`
+        let name = if sigil == '@' && name == "0" { "chain".to_string() } else { name };
+        if sigil == '@' {
+            if !env.ex.act.active {
+                return Err(derr("Shorewall variables may only be RESET in the body of an action".into()));
+            }
+            if env.ex.act.contains(&name) {
+                if matches!(name.as_str(), "loglevel" | "logtag" | "chain" | "disposition" | "caller" | "callfile" | "callline") {
+                    env.ex.act.set(&name, "");
+                } else {
+                    env.ex.act.remove(&name);
+                }
+                if self.ifstack.len() > base {
+                    env.ex.act.modified = true;
+                }
+            } else {
+                env.diag.warning(Some(&self.at(file, lineno)), &format!("Shorewall variable {} does not exist", name));
+            }
+        } else if !env.ex.vars.remove(&name) {
+            env.diag.warning(Some(&self.at(file, lineno)), &format!("Shell variable {} does not exist", name));
+        }
+        Ok(())
+    }
+
+    /// `?COMMENT`, outside an omitted block.
+    fn comment_directive(&mut self, env: &mut ReadEnv, line: &str, file: &str, lineno: u32) -> Result<()> {
+        let derr = |msg: String| Self::err_at(ErrorKind::Preprocessor, msg, file, lineno);
+        if self.comments_allowed {
+            if !self.nocomment {
+                if env.ex.caps.have_known(Cap::Comments)? {
+                    let c = line.trim_start();
+                    let c = c[1..].trim_start_matches(|ch: char| ch.is_ascii_alphabetic()).trim().to_string();
+                    self.comment = c;
+                    self.sr_comment = false;
+                } else if !self.warned_comments {
+                    self.warned_comments = true;
+                    env.diag.warning(Some(&self.at(file, lineno)), "COMMENTs ignored -- require comment support in iptables/Netfilter");
+                }
+            }
+        } else {
+            return Err(derr("?COMMENT is not allowed in this file".into()));
+        }
+        Ok(())
+    }
+
+    /// `?WARNING`, `?INFO`, `?WARNING!` and `?INFO!`, outside an omitted
+    /// block.
+    fn message_directive(&mut self, env: &mut ReadEnv, keyword: &str, expression: &str, file: &str, lineno: u32) -> Result<()> {
+        let verbose = env.ex.conf.verbose_messages();
+        let located = if keyword.ends_with('!') { !verbose } else { verbose };
+        let msg = self.eval(env, expression, file, lineno, true)?.to_str();
+        let loc = if located {
+            if env.ex.act.active {
+                Some(Location::new(env.ex.act.call_file.clone(), env.ex.act.call_line))
+            } else {
+                Some(self.at(file, lineno))
+            }
+        } else {
+            None
+        };
+        if keyword.starts_with("WARNING") {
+            env.diag.warning(loc.as_ref(), &msg);
+        } else {
+            env.diag.info(loc.as_ref(), &msg);
+        }
+        Ok(())
+    }
+
+    /// `?REQUIRE`, outside an omitted block.
+    fn require_directive(&mut self, env: &mut ReadEnv, expression: &str, file: &str, lineno: u32) -> Result<()> {
+        let derr = |msg: String| Self::err_at(ErrorKind::Preprocessor, msg, file, lineno);
+        if !env.ex.act.active {
+            return Err(derr("?REQUIRE may only be used within action files".into()));
+        }
+        let Some(cap) = Cap::from_name(expression) else {
+            return Err(derr(format!("unknown capability ({})", expression)));
+        };
+        if !env.ex.caps.have_known(cap)? {
+            let (f, l) = (env.ex.act.call_file.clone(), env.ex.act.call_line);
+            return Err(Self::err_at(
+                ErrorKind::Capability,
+                format!("the {} action requires the {} capability", env.ex.act.action, cap.description()),
+                &f,
+                l,
+            ));
+        }
+        Ok(())
+    }
+
     /// Is the reader currently skipping lines (inside a false `?IF`)?
     pub fn omitting(&self) -> bool {
         self.omitting
-    }
-
-    /// Reset conditional state (used between independent files in tests).
-    pub fn reset_state(&mut self) {
-        self.ifstack.clear();
-        self.omitting = false;
-        self.includes.clear();
-        self.opens.clear();
-        self.cur = None;
-        self.clear_comment();
     }
 }
 
@@ -859,19 +986,15 @@ fn starts_section(l: &str) -> Option<String> {
 
 /// `^\s*\??(BEGIN\s+)PERL\s*;?` or `^\s*\??PERL\s*` (case-insensitive).
 fn embedded_perl(l: &str) -> Option<bool> {
-    static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| Regex::new(r"(?i)^\s*\??(BEGIN\s+)?PERL(\s|;|$)").expect("regex"));
+    let r = static_re!(r"(?i)^\s*\??(BEGIN\s+)?PERL(\s|;|$)");
     r.captures(l).map(|c| c.get(1).is_some())
 }
 
 /// Recognise `[?]BEGIN SHELL`, `?SHELL` and `SHELL <cmd>`; returns (multiline, rest).
 fn embedded_shell(l: &str) -> Option<(bool, String)> {
-    static R1: OnceLock<Regex> = OnceLock::new();
-    static R2: OnceLock<Regex> = OnceLock::new();
-    static R3: OnceLock<Regex> = OnceLock::new();
-    let r1 = R1.get_or_init(|| Regex::new(r"(?i)^\s*\??BEGIN\s+SHELL\s*;?").expect("regex"));
-    let r2 = R2.get_or_init(|| Regex::new(r"(?i)^\s*\?SHELL\s*").expect("regex"));
-    let r3 = R3.get_or_init(|| Regex::new(r"^\s*SHELL\s+").expect("regex"));
+    let r1 = static_re!(r"(?i)^\s*\??BEGIN\s+SHELL\s*;?");
+    let r2 = static_re!(r"(?i)^\s*\?SHELL\s*");
+    let r3 = static_re!(r"^\s*SHELL\s+");
     if let Some(m) = r1.find(l) {
         return Some((true, l[m.end()..].to_string()));
     }
@@ -886,8 +1009,7 @@ fn embedded_shell(l: &str) -> Option<(bool, String)> {
 
 /// `^\s*\??END(\s+SHELL)?\s*(?:;\s*)?$` -> remaining text (empty on a match).
 fn end_shell(l: &str) -> Option<String> {
-    static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| Regex::new(r"(?i)^\s*\??END(\s+SHELL)?\s*(?:;\s*)?$").expect("regex"));
+    let r = static_re!(r"(?i)^\s*\??END(\s+SHELL)?\s*(?:;\s*)?$");
     if r.is_match(l) {
         Some(String::new())
     } else {
@@ -974,16 +1096,20 @@ mod tests {
             }
         }
 
-        fn read_all(&mut self, rd: &mut Reader, options: u32) -> Result<Vec<String>> {
+        fn read(&mut self, rd: &mut Reader, options: ReadOpts) -> Result<Option<Item>> {
+            let mut env = ReadEnv {
+                ex: ExpandEnv { family: Family::Ipv4, vars: &mut self.vars, act: &mut self.act, conf: &self.conf, caps: &self.caps },
+                diag: &mut self.diag,
+                sys: &self.sys,
+                config_path: &self.path,
+            };
+            rd.read(&mut env, options)
+        }
+
+        fn read_all(&mut self, rd: &mut Reader, options: ReadOpts) -> Result<Vec<String>> {
             let mut out = Vec::new();
             loop {
-                let mut env = ReadEnv {
-                    ex: ExpandEnv { family: Family::Ipv4, vars: &mut self.vars, act: &mut self.act, conf: &self.conf, caps: &self.caps },
-                    diag: &mut self.diag,
-                    sys: &self.sys,
-                    config_path: &self.path,
-                };
-                match rd.read(&mut env, options)? {
+                match self.read(rd, options)? {
                     Some(Item::Line(l)) => out.push(l.text),
                     Some(Item::Section(s)) => out.push(format!("SECTION:{}", s)),
                     Some(Item::Builtin(n)) => out.push(format!("BUILTIN:{}", n)),
@@ -993,14 +1119,14 @@ mod tests {
         }
     }
 
-    fn lines(text: &str, options: u32) -> Result<Vec<String>> {
+    fn lines(text: &str, options: ReadOpts) -> Result<Vec<String>> {
         let mut f = Fixture::new();
         let mut rd = Reader::new();
         rd.open_text("test", text, 2, true);
         f.read_all(&mut rd, options)
     }
 
-    const NORMAL: u32 = opt::STRIP_COMMENTS | opt::SUPPRESS_WHITESPACE | opt::CHECK_GUNK | opt::EXPAND_VARIABLES;
+    const NORMAL: ReadOpts = ReadOpts::STRIP_COMMENTS.union(ReadOpts::SUPPRESS_WHITESPACE).union(ReadOpts::CHECK_GUNK).union(ReadOpts::EXPAND_VARIABLES);
 
     #[test]
     fn comments_and_blank_lines() {
@@ -1010,7 +1136,7 @@ mod tests {
 
     #[test]
     fn plain_read_keeps_everything() {
-        let r = lines("# c\n\na b\n", opt::PLAIN_READ).unwrap();
+        let r = lines("# c\n\na b\n", ReadOpts::PLAIN_READ).unwrap();
         assert_eq!(r, ["# c", "", "a b"]);
     }
 
@@ -1025,10 +1151,10 @@ mod tests {
 
     #[test]
     fn config_continuation_strips_leading_blanks() {
-        let r = lines("a,\n   b,\n   c\n", NORMAL | opt::CONFIG_CONTINUATION).unwrap();
+        let r = lines("a,\n   b,\n   c\n", NORMAL | ReadOpts::CONFIG_CONTINUATION).unwrap();
         // without a backslash lines are separate records
         assert_eq!(r, ["a,", "   b,", "   c"]);
-        let r = lines("a,\\\n   b\n", NORMAL | opt::CONFIG_CONTINUATION).unwrap();
+        let r = lines("a,\\\n   b\n", NORMAL | ReadOpts::CONFIG_CONTINUATION).unwrap();
         assert_eq!(r, ["a,b"]);
     }
 
@@ -1062,8 +1188,12 @@ mod tests {
 
     #[test]
     fn set_reset_and_variables() {
-        let r = lines("?set X 'abc'\nvalue $X\n?reset X\nafter $X\n", NORMAL).unwrap();
-        assert_eq!(r, ["value abc", "after "]);
+        let r = lines("?set X 'abc'\nvalue $X\n?reset X\n?if ! $X\nafter\n?endif\n", NORMAL).unwrap();
+        assert_eq!(r, ["value abc", "after"]);
+        // once reset, the variable is undefined (IGNOREUNKNOWNVARIABLES=No)
+        let e = lines("?set X 'abc'\n?reset X\nafter $X\n", NORMAL).unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Undefined));
+        assert_eq!(e.location().map(|l| l.line), Some(3));
         let r = lines("?set N 40 + 2\n$N\n", NORMAL).unwrap();
         assert_eq!(r, ["42"]);
     }
@@ -1141,14 +1271,14 @@ mod tests {
         let mut rd = Reader::new();
         rd.section_allowed = true;
         rd.open_text("test", "?SECTION NEW\na\n", 2, true);
-        assert_eq!(f.read_all(&mut rd, NORMAL | opt::DO_SECTION).unwrap(), ["SECTION:NEW", "a"]);
+        assert_eq!(f.read_all(&mut rd, NORMAL | ReadOpts::DO_SECTION).unwrap(), ["SECTION:NEW", "a"]);
         let mut rd = Reader::new();
         rd.open_text("test", "?SECTION NEW\n", 2, true);
-        assert!(f.read_all(&mut rd, NORMAL | opt::DO_SECTION).is_err());
+        assert!(f.read_all(&mut rd, NORMAL | ReadOpts::DO_SECTION).is_err());
         let mut rd = Reader::new();
         rd.section_allowed = true;
         rd.open_text("test", "?SECTION bad name!\n", 2, true);
-        assert!(f.read_all(&mut rd, NORMAL | opt::DO_SECTION).is_err());
+        assert!(f.read_all(&mut rd, NORMAL | ReadOpts::DO_SECTION).is_err());
     }
 
     #[test]
@@ -1160,7 +1290,7 @@ mod tests {
     #[test]
     fn embedded_perl_is_dropped() {
         for text in ["?BEGIN PERL\n1;\n?END PERL\n", "BEGIN PERL\nx\n", "?PERL print 1\n", "PERL foo\n"] {
-            let e = lines(text, NORMAL | opt::EMBEDDED_ENABLED).unwrap_err();
+            let e = lines(text, NORMAL | ReadOpts::EMBEDDED_ENABLED).unwrap_err();
             assert_eq!(e.kind(), Some(ErrorKind::Dropped), "{}", text);
             assert!(e.to_string().contains("Perl"));
         }
@@ -1174,22 +1304,22 @@ mod tests {
         f.sys.shell.insert("echo hello world".into(), crate::system::CmdOutput { status: 0, stdout: "hello world\n".into(), stderr: String::new() });
         let mut rd = Reader::new();
         rd.open_text("test", "before\nSHELL echo hello world\nafter\n", 2, true);
-        let r = f.read_all(&mut rd, NORMAL | opt::EMBEDDED_ENABLED).unwrap();
+        let r = f.read_all(&mut rd, NORMAL | ReadOpts::EMBEDDED_ENABLED).unwrap();
         assert_eq!(r, ["before", "hello world", "after"]);
         let mut f2 = Fixture::new();
         f2.sys.shell.insert("echo a\necho b\n".into(), crate::system::CmdOutput { status: 0, stdout: "a\nb\n".into(), stderr: String::new() });
         let mut rd = Reader::new();
         rd.open_text("test", "?BEGIN SHELL\necho a\necho b\n?END SHELL\nz\n", 2, true);
-        assert_eq!(f2.read_all(&mut rd, NORMAL | opt::EMBEDDED_ENABLED).unwrap(), ["a", "b", "z"]);
+        assert_eq!(f2.read_all(&mut rd, NORMAL | ReadOpts::EMBEDDED_ENABLED).unwrap(), ["a", "b", "z"]);
         // failure
         let mut f3 = Fixture::new();
         f3.sys.shell.insert("false".into(), crate::system::CmdOutput { status: 1, stdout: String::new(), stderr: String::new() });
         let mut rd = Reader::new();
         rd.open_text("test", "SHELL false\n", 2, true);
-        assert!(f3.read_all(&mut rd, NORMAL | opt::EMBEDDED_ENABLED).is_err());
+        assert!(f3.read_all(&mut rd, NORMAL | ReadOpts::EMBEDDED_ENABLED).is_err());
         let mut rd = Reader::new();
         rd.open_text("test", "?BEGIN SHELL\necho a\n", 2, true);
-        assert!(f3.read_all(&mut rd, NORMAL | opt::EMBEDDED_ENABLED).is_err());
+        assert!(f3.read_all(&mut rd, NORMAL | ReadOpts::EMBEDDED_ENABLED).is_err());
     }
 
     #[test]
@@ -1201,13 +1331,48 @@ mod tests {
         f.path = ConfigPath::parse(&dir.path().to_string_lossy(), None, false);
         let mut rd = Reader::new();
         assert!(rd.open_file(&f.path.clone(), "main", 1, false, false, 1).unwrap());
-        let e = f.read_all(&mut rd, NORMAL | opt::DO_INCLUDE).unwrap_err();
+        let e = f.read_all(&mut rd, NORMAL | ReadOpts::DO_INCLUDE).unwrap_err();
         let loc = e.location().unwrap();
         assert!(loc.file.ends_with("inc"));
         assert_eq!(loc.line, 4);
         assert_eq!(loc.stack.len(), 1);
-        assert!(loc.stack[0].0.ends_with("main"));
-        assert_eq!(loc.stack[0].1, 2);
+        assert!(loc.stack[0].file.ends_with("main"));
+        assert_eq!(loc.stack[0].line, 2);
+        assert_eq!(loc.stack[0].kind, FrameKind::Include);
+    }
+
+    /// A file opened for a macro (or action) records the entry that uses
+    /// it (its first line), under the INCLUDEs that led to that entry; the
+    /// INCLUDEs inside the macro come last.
+    #[test]
+    fn push_open_frames_name_the_entry_that_uses_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main"), "a\nINCLUDE inc\n").unwrap();
+        std::fs::write(dir.path().join("inc"), "x\ny \\\n  z\n").unwrap();
+        std::fs::write(dir.path().join("macro.M"), "m1\nINCLUDE minc\n").unwrap();
+        std::fs::write(dir.path().join("minc"), "i1\n").unwrap();
+        let mut f = Fixture::new();
+        let path = ConfigPath::parse(&dir.path().to_string_lossy(), None, false);
+        f.path = path.clone();
+        let mut rd = Reader::new();
+        assert!(rd.open_file(&path, "main", 1, false, false, 1).unwrap());
+        let mut next = |rd: &mut Reader| match f.read(rd, NORMAL | ReadOpts::DO_INCLUDE).unwrap() {
+            Some(Item::Line(l)) => l.text,
+            other => panic!("{:?}", other),
+        };
+        assert_eq!(next(&mut rd), "a");
+        assert_eq!(next(&mut rd), "x");
+        assert!(next(&mut rd).starts_with('y'));
+        assert!(rd.push_open(FrameKind::Macro("M".into()), &path, "macro.M", false).unwrap());
+        assert_eq!(next(&mut rd), "m1");
+        assert_eq!(next(&mut rd), "i1");
+        let loc = rd.line_location().unwrap();
+        let shown = loc.to_string().replace(&format!("{}/", dir.path().display()), "");
+        assert_eq!(shown, "minc:1 (included from macro.M:2) (macro M used at inc:2) (included from main:2)");
+        rd.pop_include().unwrap();
+        rd.pop_open().unwrap();
+        // back in the caller, at the line that used the macro
+        assert_eq!(rd.line_location().unwrap().line, 2);
     }
 
     #[test]
@@ -1219,23 +1384,23 @@ mod tests {
         f.path = ConfigPath::parse(&dir.path().to_string_lossy(), None, false);
         let mut rd = Reader::new();
         rd.open_file(&f.path.clone(), "main", 1, false, false, 1).unwrap();
-        assert_eq!(f.read_all(&mut rd, NORMAL | opt::DO_INCLUDE).unwrap(), ["a", "x", "y", "b"]);
+        assert_eq!(f.read_all(&mut rd, NORMAL | ReadOpts::DO_INCLUDE).unwrap(), ["a", "x", "y", "b"]);
         // missing include
         std::fs::write(dir.path().join("bad"), "INCLUDE nothere\n").unwrap();
         let mut rd = Reader::new();
         rd.open_file(&f.path.clone(), "bad", 1, false, false, 1).unwrap();
-        assert_eq!(f.read_all(&mut rd, NORMAL | opt::DO_INCLUDE).unwrap_err().kind(), Some(ErrorKind::File));
+        assert_eq!(f.read_all(&mut rd, NORMAL | ReadOpts::DO_INCLUDE).unwrap_err().kind(), Some(ErrorKind::File));
         // directory include
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("dir"), "INCLUDE sub\n").unwrap();
         let mut rd = Reader::new();
         rd.open_file(&f.path.clone(), "dir", 1, false, false, 1).unwrap();
-        assert!(f.read_all(&mut rd, NORMAL | opt::DO_INCLUDE).is_err());
+        assert!(f.read_all(&mut rd, NORMAL | ReadOpts::DO_INCLUDE).is_err());
         // bad syntax
         std::fs::write(dir.path().join("syn"), "INCLUDE a b\n").unwrap();
         let mut rd = Reader::new();
         rd.open_file(&f.path.clone(), "syn", 1, false, false, 1).unwrap();
-        assert_eq!(f.read_all(&mut rd, NORMAL | opt::DO_INCLUDE).unwrap_err().kind(), Some(ErrorKind::Syntax));
+        assert_eq!(f.read_all(&mut rd, NORMAL | ReadOpts::DO_INCLUDE).unwrap_err().kind(), Some(ErrorKind::Syntax));
     }
 
     #[test]
@@ -1246,7 +1411,7 @@ mod tests {
         f.path = ConfigPath::parse(&dir.path().to_string_lossy(), None, false);
         let mut rd = Reader::new();
         rd.open_file(&f.path.clone(), "loop", 1, false, false, 1).unwrap();
-        let e = f.read_all(&mut rd, NORMAL | opt::DO_INCLUDE).unwrap_err();
+        let e = f.read_all(&mut rd, NORMAL | ReadOpts::DO_INCLUDE).unwrap_err();
         assert!(e.to_string().contains("nested too deeply"));
     }
 

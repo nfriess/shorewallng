@@ -1,28 +1,38 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Cross-check of the man pages (plan phase 14) against the code: the
+//! Cross-check of the man pages against the code: the
 //! options documented in shorewallng.conf(5) against the conf reader, and
-//! the commands documented in shorewallng(8) against the CLI command table.
+//! the commands and command-line options documented in shorewallng(8)
+//! against the CLI command table and option table.
 //! The DocBook sources in docs/man are parsed directly (no xsltproc).
 //!
 //! shorewallng.conf.xml layout relied on here:
 //! - the OPTIONS refsect1 holds one `<term>NAME=...</term>` per supported
 //!   option;
 //! - the OPTIONS NOT SUPPORTED refsect1 (id="dropped") holds a
-//!   `<variablelist role="rejected">` (names the reader rejects) and a
-//!   `<variablelist role="ignored">` (names it accepts and ignores) and a
-//!   `<variablelist role="limited">` (names it accepts with one setting
-//!   only).
+//!   `<variablelist role="rejected">` (names the reader rejects: the removed
+//!   options) and a `<variablelist role="limited">` (names it accepts with
+//!   one setting only).
 //!
 //! shorewallng.xml layout: the Commands refsect1 has one top-level
 //! `<term>` per command, starting with the command name (aliases separated
 //! by ", "); the dropped commands appear as `<command>name</command>` in the
 //! NOT SUPPORTED refsect1 (id="notsupported").
+//!
+//! The command-line options in shorewallng.xml: the Global Options refsect1
+//! has one top-level `<term>` per global option (`<option>` elements); the
+//! `check` entry of Commands has a nested `<variablelist>` with the
+//! compile/check options; each `<cmdsynopsis>` of the synopsis lists a
+//! command's own options as `<arg>-x ...</arg>`; options a command accepts
+//! and ignores are named (`<option>`) in the text of its Commands entry,
+//! which ends at the first `</varlistentry>` indented by six spaces.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use shorewallng::config::conf::Conf;
+use shorewallng::cli::args::{Opt, Scope, OPTIONS};
+use shorewallng::config::conf::{Opt as ConfOpt, RawConf, REMOVED_OPTIONS};
 use shorewallng::family::Family;
+use shorewallng::diag::ErrorKind;
 
 /// Accepted option names that need no entry of their own, with the reason.
 const UNDOCUMENTED_OK: &[(&str, &str)] = &[];
@@ -121,20 +131,22 @@ fn names_in(s: &str) -> BTreeSet<String> {
 }
 
 /// (accepted, rejected): the option names the conf reader accepts (in
-/// either family) and those it rejects outright.
+/// either family) and those it rejects outright, from the option table and
+/// the candidates.
 fn reader_names(candidates: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut accepted = BTreeSet::new();
     let mut rejected = BTreeSet::new();
     for family in [Family::Ipv4, Family::Ipv6] {
-        let conf = Conf::new(family);
-        let mut all: BTreeSet<String> = conf.iter().map(|(k, _)| k.to_string()).collect();
+        let conf = RawConf::new(family);
+        let mut all: BTreeSet<String> = ConfOpt::ALL.iter().map(|o| o.name().to_string()).collect();
         all.extend(candidates.iter().cloned());
         for name in all {
             match conf.check_option_name(&name) {
-                Ok(Some(n)) => {
-                    accepted.insert(n);
+                Ok(o) => {
+                    accepted.insert(o.name().to_string());
                 }
-                Ok(None) => {}
+                // not an option (of this family)
+                Err(e) if e.kind() == Some(ErrorKind::Undefined) => {}
                 Err(_) => {
                     rejected.insert(name);
                 }
@@ -150,14 +162,14 @@ fn conf_options_match_the_reader() {
     let documented = names_in(refsect1(&doc, "OPTIONS"));
     let dropped = refsect1(&doc, "OPTIONS NOT SUPPORTED");
     let doc_rejected = names_in(variablelist(dropped, "rejected"));
-    let doc_ignored = names_in(variablelist(dropped, "ignored"));
     let doc_limited = names_in(variablelist(dropped, "limited"));
+    assert!(!dropped.contains("<variablelist role=\"ignored\">"), "no option is accepted and ignored any more");
 
     assert!(documented.len() > 100, "only {} options found: has the page layout changed?", documented.len());
     let mut candidates = documented.clone();
     candidates.extend(doc_rejected.iter().cloned());
-    candidates.extend(doc_ignored.iter().cloned());
     candidates.extend(doc_limited.iter().cloned());
+    candidates.extend(REMOVED_OPTIONS.iter().map(|r| r.name.to_string()));
     let (accepted, rejected) = reader_names(&candidates);
     let ok: BTreeSet<String> = UNDOCUMENTED_OK.iter().map(|(n, _)| n.to_string()).collect();
 
@@ -167,19 +179,11 @@ fn conf_options_match_the_reader() {
             errors.push(format!("{} is documented in OPTIONS but the conf reader does not accept it", n));
         }
     }
-    for n in &doc_ignored {
-        if !accepted.contains(n) {
-            errors.push(format!("{} is documented as accepted and ignored but the conf reader does not accept it", n));
-        }
-        if documented.contains(n) {
-            errors.push(format!("{} is documented both as an option and as ignored", n));
-        }
-    }
     for n in &doc_limited {
         if !accepted.contains(n) {
             errors.push(format!("{} is documented as accepted with one setting but the conf reader does not accept it", n));
         }
-        if documented.contains(n) || doc_ignored.contains(n) {
+        if documented.contains(n) {
             errors.push(format!("{} is documented twice", n));
         }
     }
@@ -189,7 +193,7 @@ fn conf_options_match_the_reader() {
         }
     }
     for n in &accepted {
-        if !documented.contains(n) && !doc_ignored.contains(n) && !doc_limited.contains(n) && !ok.contains(n) {
+        if !documented.contains(n) && !doc_limited.contains(n) && !ok.contains(n) {
             errors.push(format!("{} is accepted by the conf reader but not documented", n));
         }
     }
@@ -201,6 +205,12 @@ fn conf_options_match_the_reader() {
     for n in &ok {
         if !accepted.contains(n) {
             errors.push(format!("{} is in UNDOCUMENTED_OK but the conf reader does not accept it", n));
+        }
+    }
+    // the table of removed options
+    for r in REMOVED_OPTIONS {
+        if !doc_rejected.contains(r.name) {
+            errors.push(format!("{} is a removed option but not documented as rejected", r.name));
         }
     }
     assert!(errors.is_empty(), "shorewallng.conf(5) is out of step with the conf reader:\n{}", errors.join("\n"));
@@ -275,6 +285,144 @@ fn commands_match_the_cli() {
     assert!(errors.is_empty(), "shorewallng(8) is out of step with the CLI:\n{}", errors.join("\n"));
 }
 
+/// The EXIT STATUS section of shorewallng(8) has a table with one row per
+/// group of commands: the first `<entry>` of a row names them
+/// (`<command>name</command>`). Every command of the CLI is in it once.
+#[test]
+fn exit_status_table_covers_every_command() {
+    let doc = read("shorewallng.xml");
+    let section = refsect1(&doc, "EXIT STATUS");
+    let table = section.split("<informaltable>").nth(1).expect("no table in EXIT STATUS").split("</informaltable>").next().unwrap();
+    let mut listed = Vec::new();
+    for row in table.split("<row>").skip(2) {
+        let first = row.split("<entry>").nth(1).unwrap().split("</entry>").next().unwrap();
+        for part in first.split("<command>").skip(1) {
+            listed.push(part.split("</command>").next().unwrap().to_string());
+        }
+    }
+    let dropped: BTreeSet<String> = shorewallng::cli::dropped_command_names().iter().map(|s| s.to_string()).collect();
+    let mut errors = Vec::new();
+    for c in shorewallng::cli::command_names() {
+        // `blacklist!` is a form of blacklist
+        if dropped.contains(c) || c == "blacklist!" {
+            continue;
+        }
+        match listed.iter().filter(|l| *l == c).count() {
+            1 => {}
+            n => errors.push(format!("command {} is in the exit-status table {} times", c, n)),
+        }
+    }
+    for l in &listed {
+        if !shorewallng::cli::command_names().contains(&l.as_str()) {
+            errors.push(format!("{} in the exit-status table is not a command", l));
+        }
+    }
+    assert!(errors.is_empty(), "shorewallng(8) EXIT STATUS:\n{}", errors.join("\n"));
+}
+
+/// The option names in `<option>` elements: "-x", "--family" (without
+/// "=..."); words that are not options (`from`, `nolock`) are left out.
+fn option_tokens(s: &str) -> BTreeSet<String> {
+    s.split("<option>")
+        .skip(1)
+        .map(|p| text(p.split("</option>").next().unwrap()))
+        .filter(|t| t.starts_with('-') && t.len() > 1)
+        .map(|t| t.split('=').next().unwrap().to_string())
+        .collect()
+}
+
+/// The names of a table row ("-N", "--nolock").
+fn row_names(o: &Opt) -> Vec<String> {
+    o.short.map(|c| format!("-{}", c)).into_iter().chain(o.long.map(|l| format!("--{}", l))).collect()
+}
+
+fn names_of(rows: impl Iterator<Item = &'static Opt>) -> BTreeSet<String> {
+    rows.flat_map(row_names).collect()
+}
+
+/// Compare the documented and the parsed options of one place.
+fn compare(what: &str, documented: &BTreeSet<String>, parsed: &BTreeSet<String>, errors: &mut Vec<String>) {
+    for n in documented.difference(parsed) {
+        errors.push(format!("{}: {} is documented but not in the option table", what, n));
+    }
+    for n in parsed.difference(documented) {
+        errors.push(format!("{}: {} is in the option table but not documented", what, n));
+    }
+}
+
+/// The text of a command's top-level entry under Commands.
+fn command_entry<'a>(commands: &'a str, command: &str) -> &'a str {
+    let start = commands.find(&format!("<term><emphasis role=\"bold\">{}</emphasis>", command)).unwrap_or_else(|| panic!("no Commands entry for {}", command));
+    let rest = &commands[start..];
+    &rest[..rest.find("\n      </varlistentry>").expect("unterminated entry")]
+}
+
+#[test]
+fn options_match_the_parser() {
+    let doc = read("shorewallng.xml");
+    let mut errors = Vec::new();
+    // the global options
+    let global_doc: BTreeSet<String> = terms(refsect1(&doc, "Global Options")).iter().filter(|(d, _)| *d == 1).flat_map(|(_, t)| option_tokens_text(t)).collect();
+    let global = names_of(OPTIONS.iter().filter(|o| matches!(o.scope, Scope::Global | Scope::GlobalAll | Scope::Shared)));
+    assert!(global.len() > 15, "{:?}", global);
+    compare("global options", &global_doc, &global, &mut errors);
+    // the compile/check options: the nested list of the check entry
+    let commands = refsect1(&doc, "Commands");
+    let check = command_entry(commands, "check");
+    let compiler_doc: BTreeSet<String> = terms(check).iter().filter(|(d, _)| *d == 1).flat_map(|(_, t)| option_tokens_text(t)).collect();
+    let compiler = names_of(OPTIONS.iter().filter(|o| matches!(o.scope, Scope::Shared | Scope::Compiler)));
+    compare("compile/check options", &compiler_doc, &compiler, &mut errors);
+    // each command's options: the synopsis
+    let synopsis = doc.split("<refsynopsisdiv>").nth(1).unwrap().split("</refsynopsisdiv>").next().unwrap();
+    let mut seen = BTreeSet::new();
+    for syn in synopsis.split("<cmdsynopsis>").skip(1) {
+        let syn = syn.split("</cmdsynopsis>").next().unwrap();
+        let Some(cmd) = syn.split("<command>").nth(1).map(|c| c.split("</command>").next().unwrap()) else { continue };
+        if cmd.starts_with("shorewallng") {
+            continue;
+        }
+        let documented: BTreeSet<String> = syn
+            .split("<arg")
+            .skip(1)
+            .map(|a| text(&a[a.find('>').unwrap() + 1..a.find("</arg>").unwrap_or(a.len())]))
+            .filter_map(|t| t.split_whitespace().next().filter(|w| w.starts_with('-')).map(str::to_string))
+            .collect();
+        for c in cmd.split('|').map(|c| c.trim_end_matches("[!]")) {
+            seen.insert(c.to_string());
+            if c == "compile" || c == "check" {
+                continue;
+            }
+            let parsed = names_of(OPTIONS.iter().filter(|o| !o.ignored && matches!(o.scope, Scope::Command(cs) if cs.contains(&c))));
+            compare(&format!("{} (synopsis)", c), &documented, &parsed, &mut errors);
+        }
+    }
+    // every command with options has a synopsis; the ignored options are named in an entry
+    for o in OPTIONS {
+        let Scope::Command(cs) = o.scope else { continue };
+        for c in cs {
+            if !seen.contains(*c) {
+                errors.push(format!("{} has options but no synopsis", c));
+            }
+        }
+        if o.ignored {
+            let named = cs.iter().any(|c| option_tokens(command_entry(commands, c)).iter().any(|n| row_names(o).contains(n)));
+            if !named {
+                errors.push(format!("{:?} is accepted and ignored by {:?} but not named in their entries", row_names(o), cs));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "shorewallng(8) is out of step with the option table:\n{}", errors.join("\n"));
+}
+
+/// [`option_tokens`] of a term already reduced to text by [`terms`]: the
+/// words that start with a dash, up to an "=".
+fn option_tokens_text(term: &str) -> Vec<String> {
+    term.split(|c: char| c.is_whitespace() || c == ',' || c == '{' || c == '}' || c == '[' || c == ']')
+        .filter(|w| w.starts_with('-') && w.len() > 1)
+        .map(|w| w.split('=').next().unwrap().to_string())
+        .collect()
+}
+
 #[test]
 fn parser_helpers() {
     assert_eq!(option_names("ADMINISABSENTMINDED=[Yes|No]"), vec!["ADMINISABSENTMINDED"]);
@@ -283,6 +431,8 @@ fn parser_helpers() {
     assert_eq!(command_words("list, ls"), vec!["list", "ls"]);
     assert_eq!(command_words("blacklist[!] address"), vec!["blacklist", "blacklist!"]);
     assert_eq!(command_words("check [-r]"), vec!["check"]);
+    assert_eq!(option_tokens("<option>-c</option> x, <option>--rc=</option>f <option>from</option>"), ["-c", "--rc"].iter().map(|s| s.to_string()).collect());
+    assert_eq!(option_tokens_text("-4, -6, --family={4|6}"), vec!["-4", "-6", "--family"]);
     assert_eq!(text("<emphasis>a</emphasis>\n  &lt;b&gt;"), "a <b>");
     let t = terms("<variablelist><term>a</term><variablelist><term>b</term></variablelist></variablelist>");
     assert_eq!(t, vec![(1, "a".to_string()), (2, "b".to_string())]);

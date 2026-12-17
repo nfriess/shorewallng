@@ -55,7 +55,9 @@
 
       <arg>-q</arg>
 
-      <arg>-v[-1|0|1|2]</arg>
+            <arg>-v</arg>
+
+      <arg>--verbosity=<replaceable>n</replaceable></arg>
 
       <arg>-t</arg>
 
@@ -63,7 +65,7 @@
 
       <arg>-D</arg>
 
-      <arg>-N</arg>
+            <arg>-N | --nolock</arg>
 
       <arg>-x</arg>
 
@@ -117,7 +119,7 @@
     </cmdsynopsis>
 
     <cmdsynopsis>
-      <command>check|ck</command>
+            <command>check</command>
 
       <arg>-r</arg>
 
@@ -137,7 +139,7 @@
     </cmdsynopsis>
 
     <cmdsynopsis>
-      <command>compile|co</command>
+            <command>compile</command>
 
       <arg rep="repeat"><replaceable>compiler-option</replaceable></arg>
 
@@ -176,6 +178,8 @@
       <arg>-m</arg>
 
       <arg>-c</arg>
+
+      <arg>--log-file <replaceable>path</replaceable></arg>
     </cmdsynopsis>
 
     <cmdsynopsis>
@@ -198,6 +202,8 @@
       <command>hits</command>
 
       <arg>-t</arg>
+
+      <arg>--log-file <replaceable>path</replaceable></arg>
     </cmdsynopsis>
 
     <cmdsynopsis>
@@ -248,6 +254,8 @@
       <arg>-v</arg>
 
       <arg>-q</arg>
+
+      <arg>--log-file <replaceable>path</replaceable></arg>
 
       <arg><replaceable>refresh-interval</replaceable></arg>
     </cmdsynopsis>
@@ -363,9 +371,25 @@
     </cmdsynopsis>
 
     <cmdsynopsis>
-      <command>show|list|ls</command>
+            <command>show|list|ls</command>
 
-      <arg rep="repeat"><replaceable>show-option</replaceable></arg>
+      <arg>-b</arg>
+
+      <arg>-x</arg>
+
+      <arg>-l</arg>
+
+      <arg>-m</arg>
+
+      <arg>-f</arg>
+
+      <arg>-c</arg>
+
+      <arg rep="repeat">-v</arg>
+
+      <arg>-t <replaceable>table</replaceable></arg>
+
+      <arg>--log-file <replaceable>path</replaceable></arg>
 
       <arg><replaceable>what</replaceable> <arg rep="repeat"><replaceable>argument</replaceable></arg></arg>
     </cmdsynopsis>
@@ -458,8 +482,10 @@
       </listitem>
     </itemizedlist>
 
-    <para>The shared data (actions, macros, the runtime library) is in
-    <filename>/usr/share/shorewallng</filename> for both families. Version
+    <para>The shared data (actions, macros, helpers) is in
+    <filename>/usr/share/shorewallng</filename> for both families. The shell
+    runtime library that Shorewall installs there (lib.common, lib.runtime)
+    is built into <command>shorewallng</command> and is not installed. Version
     notes in the shorewallng pages, such as "Added in Shorewall 4.6.0", refer
     to the Shorewall release that introduced a feature; shorewallng has
     every feature of Shorewall 5.2.9 except those listed under <link
@@ -469,11 +495,18 @@
   <refsect1>
     <title>Global Options</title>
 
-    <para>Global options come before the command. Single-letter options may
-    be combined (for example <option>-vvT</option>). <option>-</option> or
-    <option>--</option> ends the global options. For compatibility, a first
-    argument <option>nolock</option> is the same as
-    <option>-N</option>.</para>
+        <para>Global options come before the command. Single-letter options may
+    be combined (for example <option>-vvT</option>), and the value of an
+    option may follow it in the same argument (<option>-c</option><replaceable>directory</replaceable>
+    or <option>-c=</option><replaceable>directory</replaceable>); a long
+    option's value follows an = or comes as the next argument.
+    <option>--</option> ends the global options. <option>-t</option>,
+    <option>-T</option>, <option>-D</option>, <option>-N</option>,
+    <option>-x</option>, <option>-n</option>, <option>-f</option> and
+    <option>-p</option> have no effect on <command>compile</command> and
+    <command>check</command> and are usage errors with them. Some forms
+    that Shorewall accepted were replaced; see <link
+    linkend="replaced">REPLACED COMMAND-LINE FORMS</link>.</para>
 
     <variablelist>
       <varlistentry>
@@ -498,14 +531,23 @@
       </varlistentry>
 
       <varlistentry>
-        <term><option>-v</option>[<replaceable>verbosity</replaceable>]</term>
+                <term><option>-v</option></term>
 
         <listitem>
-          <para>Without a <replaceable>verbosity</replaceable>, each
-          instance adds 1 to the effective verbosity. With a
-          <replaceable>verbosity</replaceable> (-1, 0, 1 or 2, with no
-          white-space after <option>-v</option>), the command runs at that
-          VERBOSITY.</para>
+          <para>Each instance adds 1 to the effective verbosity.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--verbosity=</option><replaceable>n</replaceable></term>
+
+        <listitem>
+          <para>The command runs at VERBOSITY <replaceable>n</replaceable>
+          (-1, 0, 1 or 2) whatever <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          says; a later <option>-v</option> cancels it. It applies to
+          <command>compile</command> and <command>check</command> too.
+          Shorewall's form was <option>-v</option><replaceable>n</replaceable>
+          (for example <option>-v0</option>).</para>
         </listitem>
       </varlistentry>
 
@@ -513,7 +555,10 @@
         <term><option>-t</option></term>
 
         <listitem>
-          <para>Timestamp all progress messages.</para>
+                    <para>Timestamp all progress messages. The compiler does not
+          timestamp its messages, so <option>-t</option> is a usage error
+          with <command>compile</command> and
+          <command>check</command>.</para>
         </listitem>
       </varlistentry>
 
@@ -538,13 +583,19 @@
       </varlistentry>
 
       <varlistentry>
-        <term><option>-N</option></term>
+                <term><option>-N</option>, <option>--nolock</option></term>
 
         <listitem>
           <para>Do not take the lock (LOCKFILE, MUTEX_TIMEOUT). The command
           line interface and the generated script share one lock,
           <filename>$VARDIR/lock</filename> by default, with the protocol of
-          Shorewall 5.2.</para>
+          Shorewall 5.2. Without this option, a command that cannot take the
+          lock within MUTEX_TIMEOUT seconds fails with "Can't lock
+          <replaceable>file</replaceable>" (exit status 1). A command run
+          from the <filename>postcompile</filename> user exit needs this
+          option: <command>start</command>, <command>restart</command>,
+          <command>reload</command>, <command>try</command> and
+          <command>safe-*</command> compile while they hold the lock.</para>
         </listitem>
       </varlistentry>
 
@@ -583,10 +634,9 @@
         <listitem>
           <para>Do not send the output through a pager. Otherwise the
           commands that page their output (tables, chains, logs,
-          connections, <command>dump</command>, ...) use PAGER from
-          <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
-          (or DEFAULT_PAGER from an <option>--rc</option> file), and only
-          when standard output is a terminal.</para>
+          connections, <command>dump</command>, ...) use the PAGER
+          environment variable (see ENVIRONMENT), and only when standard
+          output is a terminal.</para>
         </listitem>
       </varlistentry>
 
@@ -596,8 +646,10 @@
         <listitem>
           <para>Look in <replaceable>directory</replaceable> first for the
           configuration files, as when a <replaceable>directory</replaceable>
-          is given to <command>start</command> or <command>check</command>.
-          The directory must exist.</para>
+                    is given to <command>start</command> or <command>check</command>.
+          The directory must exist. For <command>compile</command> and
+          <command>check</command>, <option>-c</option> may also follow the
+          command.</para>
         </listitem>
       </varlistentry>
 
@@ -607,7 +659,8 @@
         <listitem>
           <para>Read the installation paths from
           <replaceable>file</replaceable>, in the syntax of Shorewall's
-          shorewallrc (CONFDIR, SHAREDIR, VARLIB or VARDIR, DEFAULT_PAGER).
+          shorewallrc (CONFDIR, SHAREDIR, VARLIB or VARDIR; other settings,
+          such as DEFAULT_PAGER, are ignored).
           No shorewallrc file is installed or read otherwise; the paths are
           built into the program.</para>
         </listitem>
@@ -635,8 +688,11 @@
         <term><option>-V</option>, <option>--version</option></term>
 
         <listitem>
-          <para>Print the program's version. (In Shorewall, -V was
-          another spelling of -v.)</para>
+          <para>Print the program's version, as the
+          <command>version</command> command does (the bare version
+          number). <option>-V</option> is an error inside a cluster of
+          options such as <option>-qV</option> (in Shorewall, -V was another
+          spelling of -v).</para>
         </listitem>
       </varlistentry>
     </variablelist>
@@ -726,6 +782,9 @@
           with <command>conntrack</command>; if the effective verbosity is
           &gt; 0, a message gives the number of flows deleted, and if it is
           &gt; 1 the deleted entries are also shown.</para>
+
+          <para>The exit status is 1 if <command>ipset</command> cannot add
+          the address.</para>
         </listitem>
       </varlistentry>
 
@@ -741,23 +800,51 @@
           <replaceable>parameter</replaceable>s. (Shorewall first looked for
           a function of its own command line libraries; shorewallng has
           none.)</para>
+
+          <para>The exit status is the function's own. If the script has no
+          such function, it reports an error and the status is the
+          script's; if <filename>$VARDIR/firewall</filename> does not exist,
+          it is 1.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term><emphasis role="bold">check</emphasis>, <emphasis
-        role="bold">ck</emphasis> [<option>-r</option>]
+                <term><emphasis role="bold">check</emphasis> [<option>-r</option>]
         [ <replaceable>compiler-option</replaceable> ... ] [
         <replaceable>directory</replaceable> ]</term>
 
         <listitem>
-          <para>Compiles the configuration and discards the result. The
+          <para>Compiles the configuration, including the whole firewall
+          script, and discards the result. The
           configuration directory is <replaceable>directory</replaceable>
-          (also <option>-d</option> <replaceable>directory</replaceable>),
-          else the one given with the global <option>-c</option>, else
+                    (also <option>-c</option> <replaceable>directory</replaceable>),
+          else
           <filename>/etc/shorewallng[6]</filename>. With
           <option>-r</option> (or <option>--preview</option>), the
           generated ruleset is printed to standard output.</para>
+
+          <para><command>check</command> and <command>compile</command>
+          check the syntax of the generated script with
+          <option>-n</option> of the shell named by SHOREWALL_SHELL in
+          <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          (<filename>/bin/sh</filename> when that is not set or not
+          executable). A syntax error, such as one in a user exit
+          (<filename>init</filename>, <filename>started</filename>, ...), is
+          an error that names the line of the script and, where it comes
+          from a user exit, an INCLUDEd file or
+          <filename>lib.private</filename>, that file; the command fails
+          (exit status 1) and <command>compile</command> writes no
+          script.</para>
+
+          <para><command>check</command> is not read-only:
+          <command>check</command> and <command>compile</command> run shell
+          code from the configuration (a params file that is not a list of
+          simple assignments, <literal>?BEGIN SHELL</literal> blocks,
+          <literal>SHELL</literal> lines), and the configuration can use
+          environment variables, so the result can depend on the
+          environment of the caller. See "Where variables come from" and
+          "Shell code and the environment" in
+          <citerefentry><refentrytitle>shorewallng-params</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
           <para>The <replaceable>compiler-option</replaceable>s of
           <command>check</command> and <command>compile</command>
@@ -774,10 +861,11 @@
             </varlistentry>
 
             <varlistentry>
-              <term><option>-d</option>, <option>--directory=</option><replaceable>directory</replaceable></term>
+                            <term><option>-c</option> <replaceable>directory</replaceable></term>
 
               <listitem>
-                <para>The configuration directory.</para>
+                <para>The configuration directory, which must exist (the
+                global <option>-c</option>).</para>
               </listitem>
             </varlistentry>
 
@@ -785,27 +873,9 @@
               <term><option>-v</option>, <option>--verbose</option>,
               <option>-q</option>, <option>--quiet</option></term>
 
-              <listitem>
-                <para>More or less output.</para>
-              </listitem>
-            </varlistentry>
-
-            <varlistentry>
-              <term><option>-t</option>, <option>--timestamp</option></term>
-
-              <listitem>
-                <para>Timestamp the progress messages.</para>
-              </listitem>
-            </varlistentry>
-
-            <varlistentry>
-              <term><option>-l</option>, <option>--log=</option><replaceable>file</replaceable>,
-              <option>--log-verbosity=</option><replaceable>n</replaceable></term>
-
-              <listitem>
-                <para>Also write the progress messages to
-                <replaceable>file</replaceable>, at verbosity
-                <replaceable>n</replaceable>.</para>
+                            <listitem>
+                <para>More or less output. The global
+                <option>--verbosity</option> applies too.</para>
               </listitem>
             </varlistentry>
 
@@ -827,7 +897,14 @@
                 instead of a <filename>capabilities</filename> file in the
                 configuration directory. Without either, the compiler probes
                 the running kernel, which needs root (it creates and removes
-                two scratch chains).</para>
+                scratch chains, a scratch ipset and a scratch nfacct
+                object). A capability that the file does not list is probed
+                when the configuration first needs it, if the compiler runs
+                as root; otherwise it is absent. Probe commands wait up to 10
+                seconds for the xtables lock (with <option>-w 10</option>
+                when iptables accepts it); if the lock is still held, the
+                compile fails. SIGINT, SIGTERM and SIGHUP wait until the
+                scratch objects are removed.</para>
               </listitem>
             </varlistentry>
 
@@ -844,19 +921,45 @@
               <term><option>--rc=</option><replaceable>file</replaceable>,
               <option>--share-dir=</option><replaceable>directory</replaceable></term>
 
-              <listitem>
+                            <listitem>
                 <para>As the global options.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-r</option>, <option>--preview</option></term>
+
+              <listitem>
+                <para>(<command>check</command> only) Print the generated
+                ruleset.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>-h</option>, <option>--help</option>,
+              <option>-V</option>, <option>--version</option></term>
+
+              <listitem>
+                <para>The <command>compile</command> and
+                <command>check</command> section of the usage text; the
+                program's version, as <command>version</command> prints
+                it.</para>
               </listitem>
             </varlistentry>
           </variablelist>
 
+          <para>These options may come anywhere after the command, and also
+          before it.</para>
+
           <para>The Perl compiler's <option>-e</option> (compile for
           export), <option>-d</option> (Perl debugger),
           <option>-p</option> (profiler), <option>-T</option> (Perl stack
-          traces), <option>-i</option> and <option>-D</option> options of
+                    traces), <option>-i</option> and <option>-D</option> options of
           <command>check</command> and <command>compile</command> do not
-          exist; <option>-d</option> names the directory and
-          <option>-e</option>/<option>--export</option> is an error.</para>
+          exist; <option>-e</option>/<option>--export</option> is an error.
+          <option>-d</option> and <option>--directory=</option><replaceable>directory</replaceable>,
+          which named the directory in earlier shorewallng versions, are
+          errors: use <option>-c</option>.</para>
         </listitem>
       </varlistentry>
 
@@ -868,7 +971,8 @@
           firewall is then wide open and unprotected. Existing connections
           are untouched. Clear is often used to see if the firewall is
           causing connection problems. The command is carried out by
-          <filename>$VARDIR/firewall</filename>; the exit status is 0.</para>
+          <filename>$VARDIR/firewall</filename>; the exit status is 1 if it
+          fails.</para>
         </listitem>
       </varlistentry>
 
@@ -890,13 +994,12 @@
 
           <para>Requires a running firewall with the dynamic chain
           (DYNAMIC_BLACKLIST in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
-          The exit status is 2 on failure.</para>
+          The exit status is 1 on failure.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term><emphasis role="bold">compile</emphasis>, <emphasis
-        role="bold">co</emphasis> [
+                <term><emphasis role="bold">compile</emphasis> [
         <replaceable>compiler-option</replaceable> ... ] [
         <replaceable>directory</replaceable> ] [
         <replaceable>pathname</replaceable> ]</term>
@@ -906,10 +1009,20 @@
           <replaceable>pathname</replaceable>; without one, into
           <filename>$VARDIR/firewall</filename>. A
           <replaceable>pathname</replaceable> of '-' sends the script to
-          standard output (use <option>-v-1</option> or <option>-q</option>
-          to suppress the progress messages). The
+                    standard output (use <option>--verbosity=-1</option> or
+          <option>-q</option> to suppress the progress messages). The
           <replaceable>compiler-option</replaceable>s are those of
           <command>check</command>.</para>
+
+          <para>The script is written to a new temporary file in the same
+          directory, readable only by its owner, which is then renamed to
+          <replaceable>pathname</replaceable> (mode 0700). An existing
+          <replaceable>pathname</replaceable> is replaced only if it is an
+          executable file that starts with '#!' and has the "Compiled
+          firewall script generated by Shorewall" header (as written by
+          Shorewall and by this command) in its first five lines; any other
+          file, a directory or a symbolic link is left alone and compile
+          fails with exit status 1.</para>
         </listitem>
       </varlistentry>
 
@@ -955,15 +1068,16 @@
           (<replaceable>a</replaceable>-<replaceable>b</replaceable>).
           Requires a running firewall compiled with DYNAMIC_BLACKLIST=Yes
           (or an ipset form, which also creates the dynamic chain) in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
-          As in Shorewall, the exit status is 0 even when a rule could not
-          be changed (the tool's message is shown).</para>
+          If a rule cannot be added, the tool's message is shown, the
+          remaining addresses are skipped and the exit status is 1.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
         <term><emphasis role="bold">dump</emphasis> [<option>-x</option>]
         [<option>-l</option>] [<option>-m</option>]
-        [<option>-c</option>]</term>
+        [<option>-c</option>] [<option>--log-file</option>
+        <replaceable>path</replaceable>]</term>
 
         <listitem>
           <para>Produces a verbose report about the firewall configuration
@@ -973,7 +1087,11 @@
           <para><option>-x</option> shows exact packet and byte counts;
           <option>-m</option> shows the MAC addresses in log messages;
           <option>-l</option> shows the rule number of each rule;
-          <option>-c</option> also dumps the route cache.</para>
+          <option>-c</option> also dumps the route cache. The report
+          includes the latest shorewallng messages of the packet log (see
+          <link linkend="packetlog">PACKET LOG</link> below), and its heading
+          names where they were read; <option>--log-file</option> reads them
+          from <replaceable>path</replaceable>.</para>
         </listitem>
       </varlistentry>
 
@@ -1012,19 +1130,27 @@
         <term><emphasis role="bold">help</emphasis></term>
 
         <listitem>
-          <para>Displays a syntax summary.</para>
+          <para>Displays a syntax summary: the global options, the
+          commands, and the options of <command>compile</command> and
+          <command>check</command> (the part that <command>compile
+          --help</command> prints), on standard output. Without a command,
+          the summary is printed on standard error and the exit status is
+          2.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
         <term><emphasis role="bold">hits</emphasis>
-        [<option>-t</option>]</term>
+        [<option>-t</option>] [<option>--log-file</option>
+        <replaceable>path</replaceable>]</term>
 
         <listitem>
           <para>Generates several reports (by address, port and date) from
-          the shorewallng log messages in the log (see LOGFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
-          With <option>-t</option>, only today's messages are counted. IPv4
-          only.</para>
+          the shorewallng messages in the packet log (see <link
+          linkend="packetlog">PACKET LOG</link> below), and names where it
+          read them in its heading. With <option>-t</option>, only today's
+          messages are counted; <option>--log-file</option> reads
+          <replaceable>path</replaceable>. IPv4 only.</para>
         </listitem>
       </varlistentry>
 
@@ -1075,8 +1201,8 @@
           or more matches that may appear in both the raw table OUTPUT and
           raw table PREROUTING chains. The log message destination is
           determined by the currently selected logging backend (see <citerefentry><refentrytitle>shorewallng-logging</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
-          Requires a running firewall; the exit status is that of
-          ip[6]tables.</para>
+          Requires a running firewall; the exit status is that of the first
+          ip[6]tables run that fails, or 0.</para>
         </listitem>
       </varlistentry>
 
@@ -1111,7 +1237,8 @@
 
       <varlistentry>
         <term><emphasis role="bold">logwatch</emphasis> [<option>-m</option>]
-        [<option>-v</option>] [<option>-q</option>] [
+        [<option>-v</option>] [<option>-q</option>]
+        [<option>--log-file</option> <replaceable>path</replaceable>] [
         <replaceable>refresh-interval</replaceable> ]</term>
 
         <listitem>
@@ -1120,11 +1247,15 @@
           screen, refreshed every <replaceable>refresh-interval</replaceable>
           seconds (default 30). <option>-m</option> shows the MAC address of
           each packet source if available; <option>-v</option> and
-          <option>-q</option> change the verbosity. You can enter a negative
-          interval by preceding the number with "--" (e.g.,
+          <option>-q</option> change the verbosity;
+          <option>--log-file</option> reads <replaceable>path</replaceable>
+          instead of the packet log that is found (see <link
+          linkend="packetlog">PACKET LOG</link> below). You can enter a negative
+                    interval by preceding the number with "--" (e.g.,
           <command>shorewallng logwatch -- -30</command>); then, when a
           packet count changes, you are prompted to hit a key to resume
-          refreshing.</para>
+          refreshing. Without "--", <option>-30</option> is an invalid
+          option.</para>
         </listitem>
       </varlistentry>
 
@@ -1169,7 +1300,7 @@
           <programlisting>    shorewallng open all 192.168.1.1 tcp 22
     shorewallng close all 192.168.1.1 tcp 22</programlisting>
 
-          <para>The exit status is 2 on failure.</para>
+          <para>The exit status is 1 on failure.</para>
         </listitem>
       </varlistentry>
 
@@ -1209,7 +1340,7 @@
           <filename>$VARDIR/firewall</filename>. If a
           <replaceable>directory</replaceable> is given, shorewallng looks
           in that directory first for configuration files (and always
-          compiles). Requires STARTUP_ENABLED=Yes.</para>
+          compiles).</para>
 
           <variablelist>
             <varlistentry>
@@ -1280,7 +1411,8 @@
           as <replaceable>table</replaceable>:<replaceable>chain</replaceable>
           (e.g., mangle:PREROUTING); chain names after it without a table
           name are in the same table. The default table is filter. The exit
-          status is 0.</para>
+          status is 1 if the firewall is not running or a
+          <replaceable>chain</replaceable> does not exist.</para>
         </listitem>
       </varlistentry>
 
@@ -1311,8 +1443,7 @@
           maintained. The <replaceable>filename</replaceable> names a
           restore file in VARDIR; without one, RESTOREFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
           (default <filename>restore</filename>) is used. The exit status is
-          2 if the file does not exist. Unlike <command>start</command>,
-          <command>restore</command> works with STARTUP_ENABLED=No.</para>
+          1 if the file does not exist.</para>
 
           <caution>
             <para>If your ruleset depends on variables that are detected at
@@ -1344,6 +1475,11 @@
           $COMMAND = 'run'. If files in the CONFIG_PATH were modified after
           <filename>$VARDIR/firewall</filename> was generated, a warning
           says that it is not up to date.</para>
+
+          <para>The exit status is that of the
+          <replaceable>command</replaceable>; if
+          <filename>$VARDIR/firewall</filename> does not exist, it is
+          1.</para>
         </listitem>
       </varlistentry>
 
@@ -1363,7 +1499,7 @@
           within the timeout (such as when the new configuration has
           disabled communication with your terminal), the saved
           configuration is restored (or the firewall is stopped) and the
-          exit status is 2. If a <replaceable>directory</replaceable> is
+          exit status is 1. If a <replaceable>directory</replaceable> is
           given, shorewallng looks in that directory first for configuration
           files.</para>
 
@@ -1371,8 +1507,8 @@
           may be followed by an <option>s</option>, <option>m</option> or
           <option>h</option> suffix (e.g., 5m) for seconds, minutes or
           hours. <option>-n</option> is as for <command>reload</command>.
-          If the compile fails, the exit status is the compiler's
-          (Shorewall exits 0 there).</para>
+          If the compile or the generated script fails, the exit status is
+          1 (Shorewall exits 0 there).</para>
         </listitem>
       </varlistentry>
 
@@ -1386,7 +1522,7 @@
           <para>The firewall is started normally; then you are asked whether
           everything went all right. If you answer anything but "y", or do
           not answer within the timeout, the firewall is stopped and the
-          exit status is 2. If the firewall is already running, nothing is
+          exit status is 1. If the firewall is already running, nothing is
           done. Options are as for <command>safe-restart</command>.</para>
         </listitem>
       </varlistentry>
@@ -1435,9 +1571,10 @@
           <replaceable>table</replaceable>, <option>-m</option> (MAC
           addresses), <option>-f</option> (capabilities file format),
           <option>-c</option> (route cache) and <option>-v</option> (more
-          output); each applies to the forms below that mention it. The
-          forms marked "no root" may be used by any user; the others need
-          root.</para>
+                    output); each applies to the forms below that mention it. The
+          table may follow <option>-t</option> in the same argument
+          (<option>-tnat</option>). The forms marked "no root" may be used
+          by any user; the others need root.</para>
 
           <variablelist>
             <varlistentry>
@@ -1618,18 +1755,20 @@
             </varlistentry>
 
             <varlistentry>
-              <term>[<option>-m</option>] <emphasis
+              <term>[<option>-m</option>] [<option>--log-file</option>
+              <replaceable>path</replaceable>] <emphasis
               role="bold">log</emphasis> [ <replaceable>regex</replaceable>
               ]</term>
 
               <listitem>
-                <para>Displays the last 20 shorewallng messages from the log
-                (LOGFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>:
-                a file, <option>systemd</option> for the journal, or
-                BusyBox's <command>logread</command> when syslogd keeps a
-                circular buffer); with a <replaceable>regex</replaceable>,
-                all the messages that match it. <option>-m</option> shows
-                the MAC address of each packet source if available.</para>
+                <para>Displays the last 20 shorewallng messages from the
+                packet log (see <link linkend="packetlog">PACKET LOG</link>
+                below; the heading names where they were read); with a
+                <replaceable>regex</replaceable>, all the messages that
+                match it. <option>-m</option> shows the MAC address of each
+                packet source if available. <option>--log-file</option>
+                reads <replaceable>path</replaceable> instead; it is valid
+                with <emphasis role="bold">log</emphasis> only.</para>
               </listitem>
             </varlistentry>
 
@@ -1779,8 +1918,21 @@
           and that script is run. If a <replaceable>directory</replaceable>
           is given, shorewallng looks in that directory first for
           configuration files (and always compiles). If the firewall is
-          already running, nothing is done (exit status 0). STARTUP_ENABLED
-          must be Yes (exit status 6 otherwise).</para>
+          already running, nothing is done (exit status 0). Whether the
+          firewall is started at boot is decided by the init system: enable
+          the service (for example <command>systemctl enable
+          shorewallng</command>) once the configuration is checked.</para>
+
+          <para>The output of <command>start</command>,
+          <command>restart</command> and <command>reload</command> goes to
+          standard output and standard error only; under systemd, the
+          journal keeps it (<command>journalctl -u shorewallng</command>).
+          When standard error is neither a terminal nor the journal (the
+          SysV init script, OpenWrt's init and hotplug scripts), the errors
+          of these three commands also go to the system log, at
+          daemon.err with the tag shorewallng (shorewallng6 for IPv6),
+          through <citerefentry><refentrytitle>logger</refentrytitle><manvolnum>1</manvolnum></citerefentry>:
+          the compiler's errors and those of the generated script.</para>
 
           <para><option>-f</option>: use <filename>$VARDIR/firewall</filename>
           if it is up to date, as AUTOMAKE would (in Shorewall-lite,
@@ -1818,7 +1970,8 @@
           or by the ADMINISABSENTMINDED option in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
           are taken down. The only new traffic permitted is that allowed by
           <citerefentry><refentrytitle>shorewallng-stoppedrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>
-          or by ADMINISABSENTMINDED. The exit status is 0.</para>
+          or by ADMINISABSENTMINDED. The exit status is 1 if
+          <filename>$VARDIR/firewall</filename> fails.</para>
         </listitem>
       </varlistentry>
 
@@ -1838,8 +1991,8 @@
           restored (or the firewall is cleared) after
           <replaceable>timeout</replaceable>. The timeout may have an
           <option>s</option>, <option>m</option> or <option>h</option>
-          suffix. The exit status is 0, except that a failed compile exits
-          with the compiler's status.</para>
+          suffix. The exit status is 0, or 1 when the compile or the
+          generated script fails (Shorewall exits 0 then too).</para>
         </listitem>
       </varlistentry>
 
@@ -1848,9 +2001,116 @@
         [<option>-a</option>]</term>
 
         <listitem>
-          <para>Displays the shorewallng version. With <option>-a</option>,
+          <para>Displays the shorewallng version, the bare version number
+          (<option>--version</option> and <option>-V</option> print the
+          same). With <option>-a</option>,
           also the Shorewall version it is derived from and, for root, how
           <filename>$VARDIR/firewall</filename> was compiled.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1 id="replaced">
+    <title>REPLACED COMMAND-LINE FORMS</title>
+
+    <para>The command line is read by one parser with the usual rules for
+    options. A few forms that Shorewall 5.2.9 (and earlier shorewallng
+    versions) accepted do not fit those rules; each is now a usage error
+    (exit status 2) whose message names the new form. Check
+    <filename>/etc/default/shorewallng</filename>,
+    <filename>/etc/default/shorewallng6</filename> (OPTIONS, STARTOPTIONS,
+    RESTARTOPTIONS, RELOADOPTIONS) and modified init scripts for them.</para>
+
+    <variablelist>
+      <varlistentry>
+        <term><option>-v</option><replaceable>n</replaceable>,
+        <option>-V</option><replaceable>n</replaceable>, also in a cluster
+        (<option>-v0</option>, <option>-v-1</option>,
+        <option>-qv2</option>)</term>
+
+        <listitem>
+          <para>Use <option>--verbosity=</option><replaceable>n</replaceable>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-V</option> as a verbosity step in a cluster
+        (<option>-qV</option>, <option>-VV</option>)</term>
+
+        <listitem>
+          <para>Use <option>-v</option>; <option>-V</option> is
+          <option>--version</option>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>nolock</option> as the first argument</term>
+
+        <listitem>
+          <para>Use <option>--nolock</option> or <option>-N</option>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><command>co</command>, <command>ck</command></term>
+
+        <listitem>
+          <para>Use <command>compile</command>,
+          <command>check</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-</option> alone, ending the global options or a
+        command's options</term>
+
+        <listitem>
+          <para>Use <option>--</option>, or nothing.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-</option> inside a cluster (<option>-q-x</option>,
+        <command>show</command> <option>-x-</option>)</term>
+
+        <listitem>
+          <para>Give only the letters that are meant, then
+          <option>--</option> if the options must end there.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-c</option> followed by more letters
+        (<option>-cq</option> <replaceable>directory</replaceable>)</term>
+
+        <listitem>
+          <para>Use <option>-qc</option> <replaceable>directory</replaceable>
+          or <option>-q -c</option> <replaceable>directory</replaceable>.
+          The rest of the cluster after <option>-c</option> is now its
+          value.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><command>logwatch</command> <option>-30</option> (a negative
+        interval without <option>--</option>)</term>
+
+        <listitem>
+          <para>Use <command>logwatch -- -30</command>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-d</option> <replaceable>directory</replaceable>,
+        <option>--directory=</option><replaceable>directory</replaceable>
+        (earlier shorewallng versions)</term>
+
+        <listitem>
+          <para>Use <option>-c</option>
+          <replaceable>directory</replaceable>, which works for every
+          command, <command>compile</command> and <command>check</command>
+          included.</para>
         </listitem>
       </varlistentry>
     </variablelist>
@@ -1866,7 +2126,7 @@
         <para>Shorewall-lite and compiling for export: the
         <command>export</command> command and <option>-e</option> (global,
         or of <command>compile</command> and <command>check</command>) are
-        errors with exit status 2. Install shorewallng on the target system
+        usage errors (exit status 2). Install shorewallng on the target system
         and compile there. The <option>-l</option> global option (lite) does
         not exist.</para>
       </listitem>
@@ -1877,8 +2137,8 @@
         <command>remote-reload</command>,
         <command>remote-getrc</command> and
         <command>remote-getcaps</command>: error "not supported in
-        shorewallng; run shorewallng on the target system", exit status
-        2.</para>
+        shorewallng; run shorewallng on the target system", a usage error
+        (exit status 2).</para>
       </listitem>
 
       <listitem>
@@ -1907,21 +2167,85 @@
     </itemizedlist>
 
     <para>See also the README of shorewallng for the full list of dropped
-    features and of intentional differences from Shorewall 5.2.9.</para>
+    features, DIFFERENCES.md for the intentional differences from Shorewall
+    5.2.9, and MIGRATION.md for moving a Shorewall configuration to
+    shorewallng (with the Debian package, all three are in
+    <filename>/usr/share/doc/shorewallng</filename>).</para>
+  </refsect1>
+
+  <refsect1 id="packetlog">
+    <title>PACKET LOG</title>
+
+    <para><command>show log</command>, <command>dump</command>,
+    <command>hits</command> and <command>logwatch</command> read the
+    messages of the firewall's logging rules from the first of these that
+    is available:</para>
+
+    <orderedlist>
+      <listitem>
+        <para>the systemd journal (<command>journalctl -k</command>, the
+        kernel messages of the current boot), when
+        <filename>/run/systemd/journal</filename> exists and
+        <command>journalctl</command> is installed;</para>
+      </listitem>
+
+      <listitem>
+        <para><command>logread</command> (BusyBox, OpenWrt), when it is
+        installed and a syslogd with a circular buffer
+        (<command>syslogd -C</command>) or OpenWrt's
+        <command>logd</command> runs;</para>
+      </listitem>
+
+      <listitem>
+        <para>the first readable file of
+        <filename>/var/log/kern.log</filename>,
+        <filename>/var/log/messages</filename> and
+        <filename>/var/log/syslog</filename>;</para>
+      </listitem>
+
+      <listitem>
+        <para><command>logread</command>, when it is installed.</para>
+      </listitem>
+    </orderedlist>
+
+    <para>Each command names the source in its heading. When the messages
+    are elsewhere (ulogd with NFLOG, or a syslog daemon that writes the
+    kernel messages to another file), give the file with
+    <option>--log-file</option> <replaceable>path</replaceable> (or
+    <option>--log-file=</option><replaceable>path</replaceable>); the
+    file must be readable. When nothing is found, the command fails and
+    its message names <option>--log-file</option>. This replaces the
+    LOGFILE option of Shorewall's shorewall.conf.</para>
   </refsect1>
 
   <refsect1>
     <title>EXIT STATUS</title>
 
-    <para>In general, when a command succeeds, status 0 is returned; when
-    the command fails, a non-zero status is returned:</para>
+    <para>The exit statuses follow the GNU convention. They differ from
+    Shorewall's, which used 2 for most errors and 1 when no command was
+    given.</para>
 
     <variablelist>
+      <varlistentry>
+        <term>0</term>
+
+        <listitem>
+          <para>Success.</para>
+        </listitem>
+      </varlistentry>
+
       <varlistentry>
         <term>1</term>
 
         <listitem>
-          <para>No command was given (the usage is printed); a compile
+          <para>The command failed: a compile error; a failed compile or
+          generated script inside any command but <command>run</command>
+          and <command>call</command>; a
+          <command>safe-*</command> whose new configuration was not
+          accepted; a lock that cannot be taken; a file or directory that
+          does not exist (also the directory of <option>-c</option>); a
+          command that must be run by root; an invalid setting in
+          <filename>shorewallng.conf</filename>; any other run-time
           error.</para>
         </listitem>
       </varlistentry>
@@ -1930,38 +2254,220 @@
         <term>2</term>
 
         <listitem>
-          <para>An error (invalid command or option, missing tool, ...); a
-          rejected or timed-out <command>safe-*</command>.</para>
+          <para>A usage error: the command line is wrong. No command; an
+          invalid command or option; a missing or invalid option value
+          (such as <option>--family=5</option>); a missing, extra or
+          malformed argument; options that may not be combined (such as the
+          global <option>-t</option> with <command>compile</command> or
+          <command>check</command>); a removed or replaced form (see
+          REPLACED COMMAND-LINE FORMS). The command line is checked before
+          the root check, so a usage error gives status 2 whoever runs the
+          command.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term>6</term>
+        <term>70</term>
 
         <listitem>
-          <para>STARTUP_ENABLED=No stopped a start, restart or
-          reload.</para>
+          <para>Internal error, a bug in shorewallng
+          (<literal>EX_SOFTWARE</literal> in
+          <filename>sysexits.h</filename>). The command prints "ERROR:
+          internal error: <replaceable>message</replaceable> at
+          <replaceable>file</replaceable>:<replaceable>line</replaceable>
+          (please report)", removes the PID lock file it holds and the
+          capability probe's scratch objects, and exits. Please report the
+          message.</para>
         </listitem>
       </varlistentry>
     </variablelist>
 
-    <para>The <command>status</command> command returns 0 if the firewall
-    is started, 3 if it is stopped or cleared, and 4 for an unknown state
-    (usually: the firewall has never been started). The commands that run
-    the generated script return its exit status, except where noted
-    above.</para>
+    <para>Each command, besides 2 for a usage error and 70 for an internal
+    error:</para>
+
+    <informaltable>
+      <tgroup cols="2">
+        <tbody>
+          <row>
+            <entry><emphasis role="bold">Command</emphasis></entry>
+
+            <entry><emphasis role="bold">Exit status</emphasis></entry>
+          </row>
+
+          <row>
+            <entry><command>compile</command>, <command>check</command></entry>
+
+            <entry>0: the configuration compiles (<command>compile</command>: and the script is written). 1: a compile error, a configuration directory that does not exist, an output file that <command>compile</command> may not replace.</entry>
+          </row>
+
+          <row>
+            <entry><command>start</command>, <command>restart</command>, <command>reload</command></entry>
+
+            <entry>0: done (<command>start</command>: also when the firewall is already running). 1: the compile, the generated script or a user exit fails; the lock cannot be taken; <command>restart -f</command> without <filename>$VARDIR/firewall</filename>.</entry>
+          </row>
+
+          <row>
+            <entry><command>stop</command>, <command>clear</command></entry>
+
+            <entry>0: done. 1: the firewall has never been started (there is no <filename>$VARDIR/firewall</filename>), or the generated script fails. Shorewall returned 0 whatever the script returned.</entry>
+          </row>
+
+          <row>
+            <entry><command>reset</command></entry>
+
+            <entry>0: the counters are reset. 1: the firewall has never been started or is not running, a <replaceable>chain</replaceable> does not exist. Shorewall returned 0 in these cases.</entry>
+          </row>
+
+          <row>
+            <entry><command>restore</command></entry>
+
+            <entry>0: restored. 1: the restore file does not exist, or it fails.</entry>
+          </row>
+
+          <row>
+            <entry><command>save</command></entry>
+
+            <entry>0: saved. 1: the firewall is not started, the file exists and is not a saved configuration, a reserved file name, the rules could not be saved.</entry>
+          </row>
+
+          <row>
+            <entry><command>forget</command></entry>
+
+            <entry>0, also when there is nothing to remove.</entry>
+          </row>
+
+          <row>
+            <entry><command>savesets</command></entry>
+
+            <entry>0: the ipsets are saved. 1: the generated script cannot save ipsets, or fails.</entry>
+          </row>
+
+          <row>
+            <entry><command>enable</command>, <command>disable</command>, <command>reenable</command></entry>
+
+            <entry>0: done. 1: the firewall is not running, or the generated script fails (for example: the interface is not optional).</entry>
+          </row>
+
+          <row>
+            <entry><command>run</command>, <command>call</command></entry>
+
+            <entry>The status of the <replaceable>command</replaceable> or <replaceable>function</replaceable>, whatever it is (2 does not mean a usage error here); for an unknown function, the status of the generated script's error. 1: <filename>$VARDIR/firewall</filename> does not exist. Shorewall returned the status of the command too.</entry>
+          </row>
+
+          <row>
+            <entry><command>status</command></entry>
+
+            <entry>0: the firewall is started. 3: it is stopped or cleared. 4: the state is unknown (usually: the firewall has never been started).</entry>
+          </row>
+
+          <row>
+            <entry><command>try</command></entry>
+
+            <entry>0: the configuration in <replaceable>directory</replaceable> was started (also when the <replaceable>timeout</replaceable> then brought the old one back). 1: the compile or the generated script fails.</entry>
+          </row>
+
+          <row>
+            <entry><command>safe-start</command>, <command>safe-restart</command>, <command>safe-reload</command></entry>
+
+            <entry>0: the new configuration was accepted (<command>safe-start</command>: also when the firewall is already running). 1: the compile or the generated script fails, or the new configuration was not accepted.</entry>
+          </row>
+
+          <row>
+            <entry><command>drop</command>, <command>logdrop</command>, <command>reject</command>, <command>logreject</command></entry>
+
+            <entry>0: every address was added. 1: the firewall is not running, it has no dynamic chain, a rule cannot be added. Shorewall returned 0 when a rule could not be added.</entry>
+          </row>
+
+          <row>
+            <entry><command>blacklist</command></entry>
+
+            <entry>0: the address was added to the set. 1: DYNAMIC_BLACKLIST has no ipset form, <command>ipset</command> fails. Shorewall returned 0 when <command>ipset</command> failed.</entry>
+          </row>
+
+          <row>
+            <entry><command>allow</command></entry>
+
+            <entry>0, also when an address was not blacklisted (a warning). 1: the firewall is not running, dynamic blacklisting is not enabled.</entry>
+          </row>
+
+          <row>
+            <entry><command>open</command>, <command>close</command></entry>
+
+            <entry>0: done. 1: the firewall is not running, it has no dynamic chain, the rule cannot be added, the open to be closed does not exist.</entry>
+          </row>
+
+          <row>
+            <entry><command>add</command>, <command>delete</command></entry>
+
+            <entry>0: done (<command>delete</command>: also when a host could not be deleted, a warning). 1: the firewall is not started, the zone is not dynamic, a host cannot be added.</entry>
+          </row>
+
+          <row>
+            <entry><command>iptrace</command>, <command>noiptrace</command></entry>
+
+            <entry>The status of the first ip[6]tables run that fails, or 0. 1: the firewall is not running.</entry>
+          </row>
+
+          <row>
+            <entry><command>show</command>, <command>list</command>, <command>ls</command>, <command>dump</command>, <command>hits</command>, <command>logwatch</command></entry>
+
+            <entry>0: done. 1: a run-time failure (not run by root where root is needed, a chain that is not known, no packet log).</entry>
+          </row>
+
+          <row>
+            <entry><command>version</command>, <command>help</command>, <command>ipcalc</command>, <command>iprange</command>, <command>ipdecimal</command></entry>
+
+            <entry>0. An invalid address or range is a usage error (2).</entry>
+          </row>
+        </tbody>
+      </tgroup>
+    </informaltable>
+
+    <para>The other statuses of <command>status</command> (as LSB init
+    scripts use them) and of <command>run</command>, <command>call</command>,
+    <command>iptrace</command> and <command>noiptrace</command> (passed on
+    from the command, the function or ip[6]tables) do not have the meanings
+    of the list above: 2 there is not a usage error. A usage error prints its message, and where it helps the
+    usage text, on standard error; <command>help</command>,
+    <option>--help</option> and <option>-h</option> print the usage text on
+    standard output.</para>
   </refsect1>
 
   <refsect1>
     <title>ENVIRONMENT</title>
 
+    <para>The configuration files can use the variables of the environment,
+    apart from those named like an option, a capability or a built-in
+    variable; see "Where variables come from" in
+    <citerefentry><refentrytitle>shorewallng-params</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
+    The generated script and the user exits run with the environment of the
+    command. The programs whose output shorewallng reads (ip, iptables,
+    ipset, conntrack, tc and the like) run with LC_ALL=C.</para>
+
     <variablelist>
       <varlistentry>
-        <term>SHOREWALL_INIT_SCRIPT</term>
+        <term>PAGER</term>
 
         <listitem>
-          <para>When set to 1, the generated script redirects its standard
-          output to the file specified in the STARTUP_LOG option in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+          <para>The pager for the commands that page their output, used
+          only when standard output is a terminal and <option>-p</option>
+          is not given. The value is split on white space into the program
+          and its arguments (<literal>PAGER="less -R"</literal>); quotes are
+          not interpreted. A program name without a slash is looked up in
+          PATH. Without PAGER, no pager is used.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>JOURNAL_STREAM</term>
+
+        <listitem>
+          <para>Set by systemd when standard output or standard error is
+          connected to the journal. When it names the device and inode of
+          standard error, <command>start</command>,
+          <command>restart</command> and <command>reload</command> leave
+          their errors to the journal and do not also send them to the
+          system log (see <command>start</command>).</para>
         </listitem>
       </varlistentry>
 

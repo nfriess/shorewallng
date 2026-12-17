@@ -1,0 +1,6 @@
+# Golden-only case: basic tcfilters (BASIC_FILTERS=Yes): TOS, LENGTH and
+# PROTO together, a list of source port ranges, destination ports with one
+# source port, one ICMP type, SCTP ports, repeated and listed ipset flags (with
+# an ipset-flag warning) and a degenerate filter (a warning).
+family = 4
+capabilities = "full"

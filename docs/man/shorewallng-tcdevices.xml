@@ -151,6 +151,12 @@
           interface 1, the second is interface 2 and so on) You can explicitly
           specify the interface number by prefixing the interface name with
           the number and a colon (":"). Example: 1:eth0.</para>
+
+          <para>The name, also of a device that is not in <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          (such as an IFB device), may contain only letters, digits, '.', '_'
+          and '-', may not be '.' or '..', and may be at most 15 bytes long;
+          any other name is an error at its line (Shorewall 5.2.9 accepted
+          it).</para>
         </listitem>
       </varlistentry>
 

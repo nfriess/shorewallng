@@ -1,0 +1,142 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:eth0_masq - [0:0]
+-A POSTROUTING -o eth0 -j eth0_masq
+-A eth0_masq -s 2001:db8:2::/48 -m policy --pol ipsec --dir out --mode tunnel --tunnel-dst 2001:db8:3::/48 -j MASQUERADE
+-A eth0_masq -s 2001:db8:4::/48 -m policy --pol ipsec --dir out --tunnel-src ::2:3:4:5:6:7:8 ! --tunnel-dst 64:ff9b::198.51.100.9 -j SNAT --to-source 2001:db8::7
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A INPUT -j tcin
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:accountfwd - [0:0]
+:accountin - [0:0]
+:all-all - [0:0]
+:dynamic - [0:0]
+:eth0_fwd - [0:0]
+:eth0_in - [0:0]
+:eth0_out - [0:0]
+:fw-all - [0:0]
+:loc-net - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logreject - [0:0]
+:nat_frwd - [0:0]
+:net-all - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter1 - [0:0]
+:tcpflags - [0:0]
+:vpn_frwd - [0:0]
+-A INPUT -j accountin
+-A INPUT -i eth0 -j eth0_in
+-A INPUT -i eth1 -m policy --dir in --pol none -j all-all
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -g reject
+-A FORWARD -j accountfwd
+-A FORWARD -i eth0 -j eth0_fwd
+-A FORWARD -i eth1 -m policy --dir in --pol none -j loc_frwd
+-A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j eth0_out
+-A OUTPUT -o eth1 -m policy --dir out --pol none -j fw-all
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+-A accountfwd -m policy --pol ipsec --dir in --tunnel-src 64:ff9b::198.51.100.9 -i eth0
+-A accountin -m policy --pol ipsec --dir in --tunnel-src 2001:db8:5::/48 -i eth0
+-A all-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m policy --pol none --dir in -j dynamic
+-A all-all -p tcp -m policy --pol none --dir in -j tcpflags
+-A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -g reject
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A eth0_fwd -o eth0 -m policy --pol none --dir in -j sfilter1
+-A eth0_fwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m policy --pol none --dir in -j dynamic
+-A eth0_fwd -p tcp -m policy --pol none --dir in -j tcpflags
+-A eth0_fwd -s 2001:db8:8::/48 -m policy --dir in --pol ipsec --mode tunnel  --tunnel-src 2001:db8::1 -g vpn_frwd
+-A eth0_fwd -s 2001:db8:9::/48 -m policy --dir in --pol ipsec --mode tunnel  --tunnel-src 64:ff9b::192.0.2.1 -g nat_frwd
+-A eth0_fwd -m policy --dir in --pol none -j net_frwd
+-A eth0_in -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m policy --pol none --dir in -j dynamic
+-A eth0_in -p tcp -m policy --pol none --dir in -j tcpflags
+-A eth0_in -m policy --dir in --pol none -j net-all
+-A eth0_in -s 2001:db8:8::/48 -m policy --dir in --pol ipsec --mode tunnel  --tunnel-src 2001:db8::1 -j all-all
+-A eth0_in -s 2001:db8:9::/48 -m policy --dir in --pol ipsec --mode tunnel  --tunnel-src 64:ff9b::192.0.2.1 -j all-all
+-A eth0_out -m policy --dir out --pol none -j fw-all
+-A eth0_out -d 2001:db8:8::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst 2001:DB8:1::/48 -j fw-all
+-A eth0_out -d 2001:db8:9::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst ::ffff:192.0.2.0/120 -j fw-all
+-A fw-all -j ACCEPT
+-A loc-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-net -j ACCEPT
+-A loc_frwd -o eth1 -m policy --pol none --dir in -j sfilter1
+-A loc_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m policy --pol none --dir in -j dynamic
+-A loc_frwd -p tcp -m policy --pol none --dir in -j tcpflags
+-A loc_frwd -o eth0 -m policy --dir out --pol none -j loc-net
+-A loc_frwd -o eth0 -d 2001:db8:8::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst 2001:DB8:1::/48 -j all-all
+-A loc_frwd -o eth0 -d 2001:db8:9::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst ::ffff:192.0.2.0/120 -j all-all
+-A logdrop -j DROP
+-A logreject -j reject
+-A nat_frwd -o eth0 -m policy --dir out --pol none -j all-all
+-A nat_frwd -o eth1 -m policy --dir out --pol none -j all-all
+-A nat_frwd -o eth0 -d 2001:db8:8::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst 2001:DB8:1::/48 -j all-all
+-A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j DROP
+-A net_frwd -o eth1 -m policy --dir out --pol none -j net-all
+-A net_frwd -o eth0 -d 2001:db8:8::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst 2001:DB8:1::/48 -j net-all
+-A net_frwd -o eth0 -d 2001:db8:9::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst ::ffff:192.0.2.0/120 -j net-all
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s ff00::/8 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 58 -j REJECT --reject-with icmp6-addr-unreachable
+-A reject -j REJECT --reject-with icmp6-adm-prohibited
+-A sfilter1 -m policy --pol ipsec --dir out -j RETURN
+-A sfilter1 -j LOG --log-level 6 --log-prefix "Shorewall:sfilter1:DROP:"
+-A sfilter1 -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
+-A tcpflags -p tcp --tcp-flags ALL NONE -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -j DROP
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -j DROP
+-A tcpflags -p tcp --syn --sport 0 -j DROP
+-A vpn_frwd -o eth0 -m policy --dir out --pol none -j all-all
+-A vpn_frwd -o eth1 -m policy --dir out --pol none -j all-all
+-A vpn_frwd -o eth0 -d 2001:db8:9::/48 -m policy --dir out --pol ipsec --mode tunnel  --tunnel-dst ::ffff:192.0.2.0/120 -j all-all
+COMMIT
+__EOF__
+
+

@@ -215,6 +215,27 @@
   </refsect1>
 
   <refsect1>
+    <title>Where the Log Commands Read the Messages</title>
+
+    <para>The <command>show log</command>, <command>dump</command>,
+    <command>hits</command> and <command>logwatch</command> commands of
+    <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>
+    find the packet log themselves: the systemd journal
+    (<command>journalctl -k</command>) when it runs; otherwise
+    <command>logread</command> when BusyBox's or OpenWrt's syslog keeps a
+    circular buffer; otherwise the first readable file of
+    <filename>/var/log/kern.log</filename>,
+    <filename>/var/log/messages</filename> and
+    <filename>/var/log/syslog</filename>; otherwise
+    <command>logread</command> if it is installed. Their heading names the
+    source. When the messages go elsewhere (a separate file in
+    <filename>/etc/syslog.conf</filename>, or ulogd as below), name the
+    file with <option>--log-file=</option><replaceable>path</replaceable>,
+    for example <command>shorewallng show --log-file=/var/log/ulogd.syslogemu
+    log</command>.</para>
+  </refsect1>
+
+  <refsect1>
     <title>Configuring a Separate Log for shorewallng Messages (ulogd)</title>
 
     <para>There are a couple of limitations to syslogd-based logging:</para>
@@ -258,6 +279,9 @@
     shorewallng.conf files. If you initially installed using Shorewall 5.1.2 or
     later, you can simply change the setting of LOG_LEVEL in
     shorewallng.conf.</para>
+
+    <para>The log commands do not find ulogd's file by themselves: give it
+    to them with <option>--log-file</option> (see above).</para>
   </refsect1>
 
   <refsect1>
@@ -286,8 +310,8 @@ REJECT(icmp-proto-unreachable):notice:IPv6 loc             net            41    
     <para>This rule generates the following warning at compile time:</para>
 
     <simplelist>
-      <member>WARNING: Log Prefix shortened to "Shorewall:IPv6:REJECT(icmp-p "
-      /etc/shorewallng/rules (line 212)</member>
+      <member>WARNING: /etc/shorewallng/rules:212: Log Prefix shortened to
+      "Shorewall:IPv6:REJECT(icmp-p "</member>
     </simplelist>
 
     <para>and produces the rather ugly prefix "Shorewall:IPv6:REJECT(icmp-p

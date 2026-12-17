@@ -9,6 +9,139 @@ iptables-only.
 Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Licensed under
 GPL-2.0-or-later (see COPYING).
 
+Documentation:
+
+* this README: a quick start, what happens when a start fails, upgrading,
+  and reference material (commands, paths, dropped features, exit
+  statuses, building and packaging);
+* [docs/MIGRATION.md](docs/MIGRATION.md): moving a Shorewall configuration
+  to shorewallng;
+* [docs/DIFFERENCES.md](docs/DIFFERENCES.md): every difference from
+  Shorewall 5.2.9, and the changes from earlier shorewallng versions;
+* the man pages in `docs/man` (`make man` renders them): shorewallng(8)
+  for the commands, shorewallng.conf(5) for the options, and
+  shorewallng-files(5) for the list of configuration files;
+* for developers: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (the code)
+  and [docs/TESTING.md](docs/TESTING.md) (the tests).
+
+The Debian package installs this README, MIGRATION.md and DIFFERENCES.md
+(compressed) in `/usr/share/doc/shorewallng/`.
+
+## Quick start
+
+Coming from Shorewall? Read [docs/MIGRATION.md](docs/MIGRATION.md) instead
+of steps 2 and 3.
+
+1. **Install.** On Debian or Ubuntu, build the packages (`make deb`, see
+   "Debian packages" below) and install `shorewallng` (and `shorewallng6`
+   for IPv6). Elsewhere, run `make install` (see "Installing"); for
+   OpenWrt, see "OpenWrt packages". The firewall service is installed but
+   neither enabled nor started.
+2. **Copy a sample.** The samples are `one-interface` (a single host),
+   `two-interfaces` (a router for a local network), `three-interfaces` (a
+   router with a DMZ) and `Universal`. With the Debian package they are in
+   `/usr/share/doc/shorewallng/examples/ipv4/` (IPv6:
+   `/usr/share/doc/shorewallng6/examples/ipv6/`), with `make install` in
+   `/usr/share/shorewallng/Samples/`:
+
+       cp /usr/share/doc/shorewallng/examples/ipv4/two-interfaces/* /etc/shorewallng/
+
+3. **Edit it.** In `/etc/shorewallng/interfaces`, set each `physical=` to
+   the name of your interface (`ip link` lists them). Read the comments in
+   the sample's files (`rules`, `policy`, `stoppedrules` where there is
+   one); in the Universal sample, replace the example address that may use
+   SSH.
+4. **Check it:**
+
+       shorewallng check
+
+5. **Start it**, from the console, or over SSH with `safe-start`, which
+   stops the firewall again unless you confirm within 60 seconds:
+
+       shorewallng safe-start
+
+6. **Enable the service**, so that the firewall starts at boot:
+
+       systemctl enable --now shorewallng        # systemd
+       update-rc.d shorewallng enable            # SysV init
+       /etc/init.d/shorewallng enable            # OpenWrt
+
+For IPv6, do the same with `shorewallng6` in `/etc/shorewallng6`. Read the
+next section before you rely on the firewall.
+
+## When a start fails
+
+shorewallng **fails open**: until a start has succeeded, the host is not
+filtered at all.
+
+* At boot the service starts once the network is up (after
+  `network-online.target` under systemd). Until the start has finished,
+  traffic passes unfiltered.
+* If the configuration does not compile (a mistake in a file, a typo in an
+  option name, an option that a new version has removed), nothing is
+  loaded. At boot the host then **stays unfiltered** until the
+  configuration is fixed and the firewall is started. The init system
+  shows the service as failed; the error is in the journal (`journalctl -u
+  shorewallng`) or, under the SysV init script and OpenWrt, in the system
+  log.
+* If the configuration compiles but the generated script fails while it
+  loads the rules, the script restores the configuration saved with
+  `shorewallng save`, if there is one, and otherwise puts the firewall into
+  its stopped state (`stoppedrules`).
+* A `restart` or `reload` whose compile fails leaves the running firewall
+  as it is.
+
+This is deliberate: a remote machine that reboots with a broken
+configuration stays reachable instead of locking its administrators out.
+To protect a machine:
+
+* Run `shorewallng check` before every change takes effect, and after
+  every upgrade (next section).
+* Make changes over the network with `shorewallng safe-restart` (or
+  `shorewallng try <directory> <timeout>`): unless you confirm, the old
+  configuration comes back.
+* Keep a copy of the last configuration that worked.
+* Consider allowing management access in `stoppedrules`, so that the
+  stopped state (after `shorewallng stop`, `systemctl stop`, or a script
+  that failed with nothing to restore) still lets you in. For example, SSH
+  from 192.0.2.10 on `eth0` (the interface as named in the interfaces
+  file):
+
+      #ACTION   SOURCE              DEST                PROTO   DPORT   SPORT
+      ACCEPT    eth0:192.0.2.10     $FW                 tcp     22
+      ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22
+
+  The second line lets the host answer. It is needed with
+  `ADMINISABSENTMINDED=No`, where a stopped firewall accepts nothing that
+  the host itself sends except loopback, DHCP and what `stoppedrules`
+  allows; with `ADMINISABSENTMINDED=Yes` (the templates' and samples'
+  setting) the host may send anything. See shorewallng-stoppedrules(5)
+  and ADMINISABSENTMINDED in shorewallng.conf(5).
+
+## Upgrading
+
+A new version can remove options or make values stricter, and an option
+that is no longer accepted is an error that stops the firewall from
+starting (see the previous section). After every package upgrade, and
+before the next reboot or restart:
+
+1. Run `shorewallng check` (and `shorewallng6 check`).
+2. Fix what it reports. A removed option's message says what replaces it;
+   delete the line. An unknown option's message suggests the option you
+   probably meant.
+3. Read the changes in [docs/DIFFERENCES.md](docs/DIFFERENCES.md) that
+   concern your configuration.
+
+Commands that do not compile (`stop`, `clear`, `status`, `show`, ...)
+only warn about removed and unknown options, so a removed or misspelled
+option does not keep you from stopping or clearing the firewall.
+
+## Migrating from Shorewall
+
+See [docs/MIGRATION.md](docs/MIGRATION.md).
+
+# Reference
+
 ## Usage
 
     shorewallng [global-options] <command> [command-options] [arguments]
@@ -19,16 +152,17 @@ The man pages (`docs/man`, built with `make man`) describe the commands
 (shorewallng.conf(5)) and each configuration file (shorewallng-<file>(5),
 for example shorewallng-rules(5)); shorewallng-files(5) lists them all.
 
-The command-line front end of Shorewall 5.2 (`shorewall help`) is being ported
-in stages (docs/secondconversion.html, phases 10-13). Available now (phases
-10-13):
+The commands are those of the Shorewall 5.2 command-line front end
+(`shorewall help`), except for the dropped forms listed under "Dropped
+features" below and the changed ones in "Command-line changes" of
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md):
 
 | Command | What it does |
 |---------|--------------|
-| `compile` / `co` `[options] [[directory] output-file]` | Compile a configuration (below) |
-| `check` / `ck` `[options] [-r\|--preview] [directory]` | Check a configuration; `-r` prints the ruleset |
-| `version [-a]` | The version; `-a` also says how `$VARDIR/firewall` was compiled (root only) |
-| `help` | The command summary |
+| `compile` `[options] [[directory] output-file]` | Compile a configuration (below) |
+| `check` `[options] [-r\|--preview] [directory]` | Check a configuration; `-r` prints the ruleset |
+| `version [-a]` | The version (`--version` and `-V` print the same); `-a` also says how `$VARDIR/firewall` was compiled (root only) |
+| `help` | The command summary, rendered from the option table: the global options, the commands, and the `compile`/`check` options (`compile --help` prints that part) |
 | `ipcalc { address/vlsm \| address netmask }` | IPv4 netmask, network and broadcast addresses |
 | `iprange address-address` | The networks that make up an IPv4 address range |
 | `ipdecimal { address \| integer }` | Convert between dotted-quad and decimal |
@@ -48,7 +182,7 @@ in stages (docs/secondconversion.html, phases 10-13). Available now (phases
 | `enable`, `disable`, `reenable` `<interface>` | Enable or disable an optional interface or provider |
 | `run <command> [args]`, `call <function> [args]` | Run a command or a function of the generated script |
 | `try <directory> [timeout]` | Start or reload with another configuration; with a timeout (`10s`, `5m`, `1h`) go back to the old one afterwards |
-| `safe-start`, `safe-restart`, `safe-reload` `[-t timeout] [directory]` | Start/restart/reload, then ask for confirmation (default 60 s); without a `y` the old configuration comes back (exit status 2) |
+| `safe-start`, `safe-restart`, `safe-reload` `[-t timeout] [directory]` | Start/restart/reload, then ask for confirmation (default 60 s); without a `y` the old configuration comes back (exit status 1) |
 | `show [-x] [-t table] [-b] [-l] [chain ...]` | List a table (default filter) or chains; `-b` only the used rules, `-l` rule numbers |
 | `show [-x] {filter\|nat\|mangle\|raw}`, `show [-t table] chain <chain> ...` | One table; named chains |
 | `show actions`, `show action <name>`, `show macros`, `show macro <name>` | The actions (actions.std and actions) and macros, or one of their files |
@@ -76,10 +210,13 @@ environment as Shorewall's `run_it` (`$SHOREWALL_SHELL <script> -[ntpc]V
 PATH); a script that has started the firewall copies itself to
 `$VARDIR/firewall`, as in Shorewall. AUTOMAKE (Yes, a depth 1-99 or Recursive)
 skips the compile when no file in the configuration directories is newer than
-`$VARDIR/firewall`. They take the lock unless `-N` is given; STARTUP_ENABLED
-must be Yes for start, restart and reload (exit status 6 otherwise).
-`-p` (purge the conntrack table) needs the `conntrack` utility. The exit
-statuses are the shell CLI's (see "Other changes" for the exceptions).
+`$VARDIR/firewall` and every environment variable that its compile read still
+has the same value (never when the configuration runs shell code at compile
+time). They take the lock unless `-N` is given. Whether the
+firewall starts at boot is decided by the init system alone (the service is
+installed but not enabled); there is no STARTUP_ENABLED option.
+`-p` (purge the conntrack table) needs the `conntrack` utility. For the exit
+statuses see "Exit statuses" below.
 
 The reporting commands run the same system tools as Shorewall (iptables,
 `ip`, `tc`, `ipset`, `conntrack`, `arptables`, `nfacct`, `iptaccount`, `ss`
@@ -87,12 +224,22 @@ or `netstat`, `lsmod`, ...), found in the configuration's PATH; a form whose
 tool is missing says so and shows nothing else. As in Shorewall, they need
 root except `show` ip, routing, saves, actions, action, macros, macro, vardir,
 rc and config.
-The log commands (`show log`, `dump`, `hits`, `logwatch`) read LOGFILE (default
-`/var/log/messages`), the journal (`LOGFILE=systemd`, via `journalctl`), or
-BusyBox's `logread` when syslogd runs with a circular buffer (`-C`).
-Output goes through PAGER (or DEFAULT_PAGER) only when standard output is a
-terminal and `-p` is not given, for the forms Shorewall pages (tables, chains,
-log, connections, dump, ...).
+The log commands (`show log`, `dump`, `hits`, `logwatch`) find the packet
+log themselves and name it in their heading: the systemd journal
+(`journalctl -k`) when `/run/systemd/journal` exists and `journalctl` is
+installed; otherwise `logread` (BusyBox, OpenWrt) when syslogd keeps a
+circular buffer (`syslogd -C`, OpenWrt's `logd`); otherwise the first
+readable file of `/var/log/kern.log`, `/var/log/messages` and
+`/var/log/syslog`; otherwise `logread` if it is installed. `--log-file=PATH`
+reads another file instead, such as ulogd's with NFLOG; when nothing is
+found, the error names that option.
+Output goes through the pager named by the PAGER environment variable only
+when PAGER is set, standard output is a terminal and `-p` is not given, for
+the forms Shorewall pages (tables, chains, log, connections, dump, ...).
+PAGER is split on whitespace (`PAGER="less -R"`; quotes are not
+interpreted) and the program is looked up in PATH. Without PAGER there is no
+pager. shorewallng.conf has no PAGER option, and DEFAULT_PAGER in an `--rc`
+file is not read.
 
 The dynamic commands need root and take the lock (unless `-N`). drop,
 logdrop, reject and logreject need a running firewall compiled with
@@ -102,34 +249,51 @@ blacklist needs the ipset form of DYNAMIC_BLACKLIST and honours its
 open and close need a running firewall with the `dynamic` chain; add and
 delete need a running firewall and `ipset`. A missing `ipset` or `conntrack`
 is a clear error ("The ipset utility cannot be located", "The 'disconnect'
-option requires that the conntrack utility be installed"). As in Shorewall,
-drop, logdrop, reject, logreject, allow and blacklist exit 0 even when a
-rule could not be changed (the tool's message is shown), open/close exit 2
-on failure, and iptrace/noiptrace exit with iptables' status.
+option requires that the conntrack utility be installed"). drop, logdrop,
+reject, logreject and blacklist exit 1 when a rule or set member cannot be
+added (the tool's message is shown), and so do open and close on failure;
+allow exits 0 when an address was not blacklisted (a warning);
+iptrace/noiptrace exit with the status of the first ip[6]tables run that
+fails (see "Exit statuses").
 `ipcalc`, `iprange` and `ipdecimal` are IPv4 only, as in Shorewall; they
 produce the same output as the shell versions (tests/addr_golden.rs).
 
 Global options come before the command, single-letter ones may be clustered
-(`-vvT`): `-4`, `-6`, `--family=4|6`, `-q`, `-v` (`-v-1`, `-v0`, `-v1`, `-v2`
-set the verbosity), `-t` (timestamps), `-T` (trace the generated script),
-`-D` (debug iptables commands), `-N` (don't take the lock), `-x` (exact
+(`-vvT`), and an option's value may be attached (`-c/etc/fw`, `-c=/etc/fw`,
+`--rc=FILE`) or be the next argument; `--` ends the options: `-4`, `-6`,
+`--family=4|6`, `-q`, `-v`, `--verbosity=N` (run at VERBOSITY N: -1, 0, 1
+or 2), `-t` (timestamps), `-T` (trace the generated script), `-D` (debug
+iptables commands), `-N`/`--nolock` (don't take the lock), `-x` (exact
 counters), `-n` (no routing changes), `-f` (fast restore), `-p` (no pager),
 `-c <directory>` (configuration directory), `--rc=FILE` and
 `--share-dir=DIR`. `-h`/`--help` and `-V`/`--version` are kept from the
-first version (in Shorewall, `-V` was another spelling of `-v`).
+first version (in Shorewall, `-V` was another spelling of `-v`); `-V` and
+`--version` print the bare version, as the `version` command does.
+`-t`, `-T`, `-D`, `-N`, `-x`, `-n`, `-f` and `-p` do nothing for `compile`
+and `check` and are usage errors with them. Several forms that Shorewall
+accepted were replaced; see "Command-line changes" in
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
-`compile` and `check` options: `-4`/`-6`/`--family=4|6`, `-d`/`--directory=DIR`,
-`-v`/`--verbose`, `-q`/`--quiet`, `-t`/`--timestamp`, `-l`/`--log=FILE`,
-`--log-verbosity=N`, `--config-path=PATH`, `--test` (deterministic output, no
-timestamps or versions), `--rc=FILE`, `--share-dir=DIR`, `--capabilities=FILE`,
-and (check) `-r`/`--preview`. They may also be given before the command.
+`compile` and `check` options: `-4`/`-6`/`--family=4|6`, `-c DIR`,
+`-v`/`--verbose`, `-q`/`--quiet`, `--config-path=PATH`, `--test`
+(deterministic output, no timestamps or versions), `--rc=FILE`,
+`--share-dir=DIR`, `--capabilities=FILE`, and (check) `-r`/`--preview`. They may also be given before the command.
+`-d DIR`/`--directory=DIR`, which earlier shorewallng versions accepted for
+`compile` and `check`, are removed: use `-c DIR` (the same option as for the
+other commands).
 Without an output file, `compile` writes `$VARDIR/firewall`, as Shorewall's
 `compile` does; `check` only verifies the configuration.
 
 Without a capabilities file (in the configuration directory or given with
 `--capabilities`), the compiler probes the running kernel with the same
 iptables commands as Shorewall 5.2. Probing needs root (it creates and removes
-two scratch chains named `fooX<pid>`); otherwise supply a capabilities file.
+scratch chains named `fooX<pid>` and `foo1X<pid>`, and a scratch ipset and
+nfacct object `fooX<pid>`); otherwise supply a capabilities file. A
+capability that a capabilities file does not list (one written by an older
+version) is probed the same way when the configuration first needs it, if
+the compiler runs as root; otherwise it is taken as absent. Probing waits up
+to 10 seconds for the xtables lock (see "Capability probing" in
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md)).
 
 The family defaults to IPv6 when the binary is invoked as `shorewallng6` (the
 basename of argv[0]); an explicit `-4`/`-6` always wins.
@@ -145,12 +309,13 @@ basename of argv[0]); an explicit `-4`/`-6` always wins.
 | systemd unit | shorewallng.service | shorewallng6.service |
 | SysV init script | /etc/init.d/shorewallng | /etc/init.d/shorewallng6 |
 | Service options | /etc/default/shorewallng | /etc/default/shorewallng6 |
-| Start-up log (STARTUP_LOG) | /var/log/shorewallng-init.log | /var/log/shorewallng6-init.log |
+| Start-up output | the journal (`journalctl -u shorewallng`) | the journal (`journalctl -u shorewallng6`) |
 
 With the cargo feature `openwrt` the state directories are
 `/lib/shorewallng` and `/lib/shorewallng6`. No shorewallrc file is installed
 or read by default; `--rc FILE` (a file in shorewallrc syntax: `CONFDIR`,
-`SHAREDIR`, `VARLIB` or `VARDIR`, `DEFAULT_PAGER`) overrides these paths. A
+`SHAREDIR`, `VARLIB` or `VARDIR`; other settings are ignored) overrides
+these paths. A
 `vardir` file in the configuration directory (`VARDIR=/tmp/state/shorewallng`,
 as the OpenWrt package installs) moves the state directory; as in Shorewall,
 it wins over VARLIB or VARDIR in an `--rc` file (it may refer to them as
@@ -159,126 +324,87 @@ it wins over VARLIB or VARDIR in an `--rc` file (it may refer to them as
 The CLI and the generated script share a lock, `$VARDIR/lock` (LOCKFILE,
 MUTEX_TIMEOUT), with the same protocol as Shorewall 5.2's lib.common: a PID
 file, or flock(2) where `lock` in PATH is a busybox symbolic link (OpenWrt).
+`start`, `restart`, `reload`, `try` and `safe-*` take it before they compile
+into `$VARDIR` and hold it until the script has run. If the lock cannot be
+taken within MUTEX_TIMEOUT seconds, the command fails with "Can't lock
+<file>" (exit status 1). The generated script takes the lock itself for
+`enable`, `disable`, `reenable`, `up` and `down`; when it cannot, it fails
+(exit status 2, which the CLI reports as 1), logs "Can't lock <file>" to
+the system log and leaves the firewall as it is. A command killed by SIGINT, SIGTERM or SIGHUP, or
+stopped by an internal error (exit status 70), removes the PID lock file
+it holds, and only if it is still its own.
 
-## Migrating from Shorewall
+The `postcompile` user exit runs during the compile, so with these
+commands it runs while the lock is held. A `postcompile` that runs a
+`shorewallng` command that takes the lock waits for MUTEX_TIMEOUT seconds
+and then fails with "Can't lock <file>". Give that command `-N`
+(`--nolock`).
 
-Configurations in `/etc/shorewall` and `/etc/shorewall6` are not read. Copy
-them to `/etc/shorewallng` and `/etc/shorewallng6` and rename
-`shorewall.conf` to `shorewallng.conf` and `shorewall6.conf` to
-`shorewallng6.conf`. If your configuration still uses legacy files or options
-(below), convert it with Shorewall 5.2 (`shorewall update`) first.
+## Dropped features
 
-## Differences from Shorewall 5.2 and dropped features
+These features of Shorewall 5.2 are not in shorewallng. The other
+differences from Shorewall 5.2.9 are in
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
 Each dropped feature stops the compile with an error that names the feature.
+A removed `shorewallng.conf` option is an error, with what replaces it, for
+the commands that compile (`check`, `compile`, `start`, `restart`,
+`reload`, `try`, `safe-*`); the other commands (`stop`, `clear`, `status`,
+`show`, `dump`, `logwatch`, ...) show it as a warning and go on. The same
+holds for a name that is not an option at all (see "Unknown names in
+shorewallng.conf are errors" in [docs/DIFFERENCES.md](docs/DIFFERENCES.md)).
 
 | Feature | New behaviour | What to do instead |
 |---------|---------------|--------------------|
-| Embedded Perl (`?BEGIN PERL`, `?PERL`, the Perl `compile` and `initdone` user exits) | Error: embedded Perl is no longer supported | Use shell (`?BEGIN SHELL`), or rewrite as plain configuration. Preprocessor expressions are limited to the grammar below. |
+| Embedded Perl (`?BEGIN PERL`, `?PERL`, the Perl `compile` and `initdone` user exits) | Error: embedded Perl is no longer supported | Use shell (`?BEGIN SHELL`), or rewrite as plain configuration. Preprocessor expressions are limited to the grammar in "Preprocessor expressions" of docs/DIFFERENCES.md. |
 | `--update` and all conversions | Error | Convert with Shorewall 5.2 first |
 | Legacy files `masq`, `tcrules`, `blacklist`, `routestopped`, `notrack`, `tos` | Error if present | Convert with Shorewall 5.2 first (`snat`, `mangle`, `blrules`, `stoppedrules`, `conntrack`) |
-| Eliminated options `LOGRATE`, `LOGBURST`, `EXPORTPARAMS`, `LEGACY_FASTSTART`, `IPSECFILE`, `WIDE_TC_MARKS`, `HIGH_ROUTE_MARKS`, `BLACKLISTNEWONLY`, `CHAIN_SCRIPTS`, `MODULE_SUFFIX`, `MAPOLDACTIONS`, `INLINE_MATCHES`, `LOAD_HELPERS_ONLY` | Error naming the option | Remove the option |
-| Deprecated option `LEGACY_RESTART` | Error | Remove the option |
-| Renamed-option aliases | Error naming the new option | Use the new name |
+| Eliminated options `LOGRATE`, `LOGBURST`, `EXPORTPARAMS`, `LEGACY_FASTSTART`, `IPSECFILE`, `WIDE_TC_MARKS`, `HIGH_ROUTE_MARKS`, `BLACKLISTNEWONLY`, `CHAIN_SCRIPTS`, `MODULE_SUFFIX`, `MAPOLDACTIONS`, `INLINE_MATCHES`, `LOAD_HELPERS_ONLY` | Error naming the option and what replaces it | Remove the option (LOGRATE and LOGBURST: LOGLIMIT; WIDE_TC_MARKS and HIGH_ROUTE_MARKS: TC_BITS, MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET; BLACKLISTNEWONLY: BLACKLIST) |
+| Deprecated option `LEGACY_RESTART` | Error | `RESTART=restart` or `RESTART=reload` |
+| Renamed-option aliases `AUTO_COMMENT`, `BLACKLIST_LOGLEVEL` | Error naming the new option | Use the new name (`AUTOCOMMENT`, `BLACKLIST_LOG_LEVEL`) |
+| `STARTUP_ENABLED` | Error | Delete the line. The init system decides whether the firewall starts at boot (`systemctl enable shorewallng`, `update-rc.d shorewallng enable`, `/etc/init.d/shorewallng enable` on OpenWrt); the packages install the service without enabling it |
+| `PAGER` | Error | Delete the line; set PAGER in the environment |
+| `PERL`, `PERL_HASH_SEED`, `SHOREWALL_COMPILER` | Error | Delete the line: shorewallng does not use Perl and has one compiler |
+| `RSH_COMMAND`, `RCP_COMMAND`, `FIREWALL` | Error | Delete the line: the remote commands are not supported |
+| `PKTTYPE`, `FAST_STOP` | Error | Delete the line (Shorewall 5.2.9 ignored them too) |
+| `LOGFILE` | Error | Delete the line. The log commands find the packet log themselves (the journal, `logread`, or `/var/log/kern.log`, `messages` or `syslog`); give `--log-file=PATH` for another file |
+| `STARTUP_LOG`, `LOG_VERBOSITY` | Error | Delete the lines. The init system keeps the start-up output (`journalctl -u shorewallng`); when standard error is neither a terminal nor the journal, the errors of `start`, `restart` and `reload` also go to the system log |
 | ULOG logging | Error | Use NFLOG |
 | `RFC1918_LOG_LEVEL` / `norfc1918` | Error | Use `rfc1918` handling in the interface or blrules |
 | Old-kernel / old-iptables workarounds (`OLD_CONNTRACK_MATCH`, `OLD_IPSET_MATCH`, `OLD_HL_MATCH`, `OLD_IPP2P_MATCH`, non-KLUDGEFREE paths, pre-3.x kernel branches) | Capabilities ignored; only the modern syntax is emitted | Nothing |
 | `deprecated/` directory in `CONFIG_PATH` | Removed | Nothing |
-| Compiling for export (`-e`/`--export`, Shorewall-lite), the `export` command, `-e` as a global option | Error: export is not supported in shorewallng (exit status 2 for the CLI forms) | Install shorewallng on the target system and compile there |
-| `remote-start`, `remote-restart`, `remote-reload`, `remote-getrc`, `remote-getcaps` | Error: "not supported in shorewallng; run shorewallng on the target system" (exit status 2) | Run shorewallng on the target system |
-| `-l` (Shorewall Lite) as a global option | Not a global option; before `compile`/`check` it is the compiler's `-l FILE` (log) | Nothing |
-| A shorewallrc file | Not installed or read by default (plan S6) | `--rc FILE` if the paths must change |
+| Compiling for export (`-e`/`--export`, Shorewall-lite), the `export` command, `-e` as a global option | Error: export is not supported in shorewallng (a usage error, exit status 2) | Install shorewallng on the target system and compile there |
+| `remote-start`, `remote-restart`, `remote-reload`, `remote-getrc`, `remote-getcaps` | Error: "not supported in shorewallng; run shorewallng on the target system" (a usage error, exit status 2) | Run shorewallng on the target system |
+| `-l` (Shorewall Lite) as a global option | Not an option: an error, before any command | Nothing |
+| A shorewallrc file | Not installed or read by default | `--rc FILE` if the paths must change |
 
-### Preprocessor expressions
+## Exit statuses
 
-`?IF`, `?ELSIF` and `?SET` expressions are evaluated by a small built-in
-parser (no Perl). It supports literals, `$var`, `__CAPABILITY`, `__IPV4`,
-`__IPV6`, `@n`, `!`, `&&`, `||`, `and`, `or`, `not`, numeric and string
-comparisons, `=~` and `!~` (regex-lite syntax) and parentheses, with Perl-style
-truthiness. Anything else is an error that names the expression.
+The CLI's exit statuses follow the GNU convention. **They differ from
+Shorewall's**, which used 2 for most errors (also run-time failures) and 1
+when no command was given. A script that tests for a specific status may
+need a change; one that only tests for success (0) does not. The changes
+are listed under "Exit statuses" in
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
-### Other changes
+| Status | Meaning |
+|--------|---------|
+| 0 | Success |
+| 1 | The command failed: a compile error; a failed compile or generated script inside any command but `run` and `call`; a `safe-*` whose new configuration was not accepted; a lock that cannot be taken; a file or directory that does not exist (also the `-c` directory); a command that must be run by root; an invalid `shorewallng.conf` setting; any other run-time error |
+| 2 | Usage error: no command; an invalid command or option; a missing or invalid option value (`--family=5`, `show -t bogus`, `safe-start -t 10`); a missing, extra or malformed argument; options that may not be combined (the global `-t` with `compile`/`check`); the removed and replaced forms (see "Command-line changes" in docs/DIFFERENCES.md) |
+| 70 | Internal error, a bug in shorewallng (`EX_SOFTWARE` in `sysexits.h`): the CLI or the compiler prints "ERROR: internal error: <message> at <source file>:<line> (please report)", removes the PID lock file it holds and the capability probe's scratch objects (the chains `fooX<pid>` and `foo1X<pid>`, the ipset and the nfacct object `fooX<pid>`), and exits. Please report it with that message |
 
-* The nine shipped actions that used embedded Perl (Broadcast, Multicast,
-  DropSmurfs, Limit, AutoBL, forwardUPnP, IfEvent, SetEvent, ResetEvent) are
-  built in; their action files use `?BUILTIN <name>`.
-* Error and warning messages are new. They always carry file and line.
-* The shipped data lives in one merged tree (`share/`): per-family differences
-  use `?if __IPV4` / `?if __IPV6`, and IPv6-only macros are in `share/ipv6/Macros`.
-* The runtime library's default MODULESDIR also searches `/lib/modules/$(uname -r)`
-  itself (as OpenWrt's Shorewall package patches it), on every platform. This is
-  the only line in which generated scripts differ from Shorewall 5.2.9's
-  (share/runtime/CHANGES).
-* CLI messages are new; exit statuses follow the shell CLI (2 for errors, 6
-  when STARTUP_ENABLED=No stops a start, 1 for usage). As in the shell,
-  `stop`, `clear` and `reset` exit 0 whatever the script returns, and `try`
-  exits 0. Exception: when the compiler fails, `try` and `safe-*` exit with the
-  compiler's status (the shell exits 0 there because of an `if ! ...; then
-  status=$?` slip).
-* `call <function>` always calls a function of the generated script (Shorewall
-  first looked for a function of its own CLI libraries).
-* `-N` works as documented (Shorewall 5.2.9's option loop never consumes the
-  `N`, so `shorewall -N <command>` loops forever; the legacy first argument
-  `nolock` still works in both).
-* safe-* read the answer themselves, with the timeout in seconds or with an
-  `s`, `m` or `h` suffix (with dash as /bin/sh, Shorewall hands the read to
-  bash, which rejects a suffixed timeout at once and accepts only a lower-case
-  `y`).
-* `start -f` and `restart -f` follow Shorewall 5.2's standard CLI: `-f`
-  means "reuse `$VARDIR/firewall` if it is up to date" (start) or "run
-  `$VARDIR/firewall` without compiling" (restart/reload). The fast restore
-  from RESTOREFILE belonged to Shorewall-lite and is not provided. `ipcalc` and `ipdecimal`
-  read octets and VLSMs as decimal (the shell's arithmetic reads `08` as bad
-  octal), and `ipdecimal` rejects arguments that are not numbers.
+These are not errors and are passed on as they are: `status` exits 0
+(running), 3 (stopped or cleared) or 4 (unknown); `run` and `call` exit
+with the status of the command or function (1 when `$VARDIR/firewall` does
+not exist); `iptrace`/`noiptrace` exit with the status of the first
+ip[6]tables run that fails. shorewallng(8) has the statuses of each
+command under EXIT STATUS.
 
-### Intentional differences from Shorewall 5.2.9
-
-These are deliberate fixes where the Perl compiler or the shell CLI is wrong,
-or where its behaviour depends on chance.
-
-* **IPv6 rtrules with an `interface:network` SOURCE** (for example
-  `eth2:[2001:db8::]/64`, `eth2:[2001:db8::1]` or `eth2:<2001:db8::/64>`).
-  Shorewall6 5.2.9 writes the raw column into the rule (`ip -6 rule add
-  eth2:[2001:db8::]/64 ...`), which fails when the firewall starts.
-  shorewallng writes `ip -6 rule add iif eth2 from 2001:db8::/64 ...`, as
-  Shorewall does for IPv4, with the interface's physical name. The matching
-  delete and stop (undo) commands use the same form.
-* **Providers with `load=` but no `track` providers.** Shorewall 5.2.9
-  crashes while compiling this configuration ("Can't use an undefined value as
-  an ARRAY reference"). shorewallng compiles it.
-* **`?SET @<digits>` in an action body** (for example `?SET @1 ...`).
-  Shorewall 5.2.9 sets `@chain` instead of the numbered parameter: a regular
-  expression match without groups resets Perl's `$2` before it is used.
-  shorewallng sets the numbered parameter, as the statement intends.
-* **The order of a zone's interfaces.** Perl orders them by hash order, which
-  changes from one run to the next (except with `--test`, which sorts).
-  shorewallng keeps the order of the interfaces file, so the same
-  configuration always compiles to the same script.
-* **Reporting commands.** `show chain <chain>` without `-t` lists the filter
-  table's chain (5.2.9 runs `iptables -t  -L` and fails); `show log <regex>`
-  shows the matching messages (5.2.9 ignores the regex) and IPv6 searches use
-  the IPv6 pattern; `show ipsec` exits 0 (5.2.9 exits 1 when the SAD is
-  empty, the status of its final `egrep -v`); `dump extra` exits 2 like other
-  usage errors (5.2.9 exits 0, the dumpfilter's status); IPv6 `show
-  connections` without `conntrack` shows the kernel's table (5.2.9 tests a
-  file that does not exist and prints nothing); `show event` without a name is
-  "Missing argument"; only the log commands require a readable LOGFILE (5.2.9
-  requires it for every `show` run as root).
-
-* **Dynamic commands.** `open`/`close` with protocol `1` (IPv4) take an
-  ICMP type as the fourth argument; Shorewall 5.2.9 tests for protocol `6`
-  there, so `open all all 6 22` (TCP) failed with an `--icmp-type` error.
-  `blacklist` without a `timeout=` in DYNAMIC_BLACKLIST leaves the set's
-  default timeout (5.2.9 passed a bare `timeout`, an ipset syntax error).
-  `delete <iface>:<host> <zone>` uses the same ipset name as `add` (5.2.9
-  turned every character of the name into `_`, so it always failed), and
-  its messages name the host and zone (5.2.9: "Unable to delete host  to
-  zone", "deleted from to zone"). `close <number>` reads `iptables -L -n`
-  (no name lookups; 5.2.9 resolves every address in the dynamic chain).
-  `add`, `delete` and the listing of a dynamic zone's sets do not run
-  5.2.9's ipset version probe (creating and destroying a scratch set
-  `fooX<pid>` to choose between `ipset` and `ipset -n`); the ipset 6+
-  form is used.
+A usage error prints its message, and where it helps the usage text, on
+standard error; `help`, `--help` and `-h` print the usage text on standard
+output. The SysV init script (`/etc/init.d/shorewallng`) exits 2 for a
+command it does not know, and otherwise with the status of the CLI.
 
 ## Building and installing
 
@@ -287,28 +413,8 @@ The Makefile uses Ubuntu 24.04's versioned Rust toolchain (packages
 Use `make CARGO=cargo` to build with another toolchain (MSRV 1.85).
 
     make build      # cargo build
-    make test       # unit and semantic tests (no Perl needed); also compares
-                    # largetest/shorewall with largetest/perl* when present,
-                    # and ipcalc/iprange/ipdecimal with the Shorewall 5.2.9
-                    # shell functions in ../old/shorewall when present
-    make perl-ref   # regenerate tests/cases/*/perl from the Perl compiler
-    make test-kernel  # opt-in: compile, start and stop sample firewalls (and a
-                      # providers + traffic-shaping configuration), probe
-                      # capabilities with `show capabilities`, and check that
-                      # the CLI's lock and lib.common's mutex_on exclude each
-                      # other, all inside an unprivileged user+network+mount
-                      # namespace (unshare -rnm)
-    make test-cli   # opt-in: stage a sandbox install of the original
-                    # Shorewall 5.2.9 (shell CLI and Perl compiler) from
-                    # ../old/shorewall (read only), run the same lifecycle
-                    # command sequences (lifecycle, try/safe-*, reporting and
-                    # dynamic commands) with both CLIs, each in its own
-                    # unshare -rnm namespace, and compare exit statuses,
-                    # kernel state, VARDIR files and (reporting, dynamic)
-                    # normalised output. CLI_SIDE_SEQ=<sequence> runs one
-                    # sequence; each step is killed after
-                    # CLI_SIDE_STEP_TIMEOUT s (60), each case after
-                    # CLI_SIDE_CASE_TIMEOUT s (1800)
+    make test       # the test suites that need no root (docs/TESTING.md)
+    make golden     # only the golden test (docs/TESTING.md)
     make clippy     # lints (rust-1.91-clippy); must exit 0
     make man        # render the man pages (docs/man/*.xml, DocBook) into
                     # target/man with xsltproc and the docbook-xsl manpages
@@ -322,6 +428,11 @@ Use `make CARGO=cargo` to build with another toolchain (MSRV 1.85).
                     # (see "Debian packages" below)
     make openwrt    # build the OpenWrt .apk packages (see "OpenWrt packages"
                     # below)
+
+The tests, their tiers and the opt-in targets (`make test-kernel`, `make
+test-cli`, `make golden-update`, `make perl-ref`) are described in
+[docs/TESTING.md](docs/TESTING.md); the code in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Installing
 
@@ -337,21 +448,20 @@ variable is empty, which is the default:
 | SERVICEDIR | /usr/lib/systemd/system | shorewallng.service and shorewallng6.service (pkg/) |
 | INITDIR | /etc/init.d | the SysV init scripts shorewallng and shorewallng6, both from pkg/init.sh |
 | SYSCONFDIR | /etc/default | the defaults files shorewallng and shorewallng6 (pkg/default: OPTIONS, STARTOPTIONS, RESTARTOPTIONS, RELOADOPTIONS, STOPOPTIONS), only if they do not exist yet |
-| LOGROTATEDIR | /etc/logrotate.d | pkg/logrotate as shorewallng (the STARTUP_LOG files) |
 
 The units and init scripts are written with SBINDIR and the defaults
 directory (SYSCONFDIR, or /etc/default) substituted. A Debian-style install:
 
     make install MANDIR=/usr/share/man SERVICEDIR=/usr/lib/systemd/system \
-        INITDIR=/etc/init.d SYSCONFDIR=/etc/default LOGROTATEDIR=/etc/logrotate.d
+        INITDIR=/etc/init.d SYSCONFDIR=/etc/default
 
 `make install` never enables or starts anything. Configure the firewall,
-set `STARTUP_ENABLED=Yes` in shorewallng.conf, check it with
-`shorewallng check`, and then enable the service
+check it with `shorewallng check`, and then enable the service
 (`systemctl enable --now shorewallng`).
 
 `make uninstall` with the same variables removes the binary, the symbolic
-link, the shared tree, the man pages, units, init scripts and logrotate file.
+link, the shared tree, the man pages, units and init scripts (and, given
+LOGROTATEDIR, the logrotate file that earlier versions installed).
 It keeps the configuration directories, the defaults files and
 /var/lib/shorewallng[6]. Stop and disable the services first.
 
@@ -397,21 +507,22 @@ DESTDIR=debian/tmp` and the Debian paths above. Check the result with
 
 | Package | Contents |
 |---------|----------|
-| shorewallng (arch) | /usr/sbin/shorewallng, /usr/share/shorewallng, /etc/shorewallng, /etc/default/shorewallng, /etc/init.d/shorewallng, /etc/logrotate.d/shorewallng, shorewallng.service, all the man pages except the shorewallng6(8) link, README.md, README.Debian and the IPv4 samples in /usr/share/doc/shorewallng/examples. Depends on iptables and iproute2; recommends ipset and conntrack; suggests arptables and ebtables. |
+| shorewallng (arch) | /usr/sbin/shorewallng, /usr/share/shorewallng, /etc/shorewallng, /etc/default/shorewallng, /etc/init.d/shorewallng, shorewallng.service, all the man pages except the shorewallng6(8) link, README.md, MIGRATION.md, DIFFERENCES.md, README.Debian and the IPv4 samples in /usr/share/doc/shorewallng/examples. Depends on iptables and iproute2; recommends ipset and conntrack; suggests arptables and ebtables. |
 | shorewallng6 (all) | the /usr/sbin/shorewallng6 and shorewallng6(8) links, /etc/shorewallng6, /etc/default/shorewallng6, /etc/init.d/shorewallng6, shorewallng6.service and the IPv6 samples. Depends on shorewallng of the same version. |
 
 The services are installed but neither enabled nor started
 (`dh_installsystemd --no-enable --no-start`, `dh_installinit --no-enable
 --no-start`), so a sample or empty configuration cannot lock you out;
 README.Debian explains how to configure and enable them. Removing the
-package does not stop the firewall; purging removes /var/lib/shorewallng[6]
-and the start-up logs. shorewallng does not conflict with the shorewall
+package does not stop the firewall; purging removes /var/lib/shorewallng[6].
+shorewallng does not conflict with the shorewall
 packages (different names and paths), but do not run both at once.
 
 ### OpenWrt packages
 
-The OpenWrt package is in `../openwrt/package/shorewallng/` (an OpenWrt SDK
-next to this repository; it will later move to `pkg/openwrt/`). One Makefile
+The OpenWrt package is in `pkg/openwrt/`. An OpenWrt SDK next to this
+repository (`../openwrt`) builds it through a symbolic link,
+`package/shorewallng` -> `../../shorewallng/pkg/openwrt`. One Makefile
 builds two packages from this source tree with `USE_SOURCE_DIR`, using the
 SDK's own Rust toolchain and the cargo feature `openwrt`:
 
@@ -433,17 +544,23 @@ Differences from the feed's shorewall/shorewall6 packages:
 * `/etc/shorewallng[6]` are conffiles. Their `shorewallng[6].conf` has the
   feed's changes: `LOG_LEVEL="warn"`, `SUBSYSLOCK=/var/lock/shorewallng[6]`
   and `PATH="/usr/sbin:/usr/bin:/sbin:/bin"`. They are applied at package
-  time by `files/openwrt-conf.sed`, not as patches.
+  time with sed (`files/openwrt-conf.sed`, and the SUBSYSLOCK edit in the
+  package Makefile), not as patches.
 * VARDIR is on tmpfs and separate per family: the `vardir` files set
   `/tmp/state/shorewallng` and `/tmp/state/shorewallng6`. (Without them the
   `openwrt` build would use `/lib/shorewallng[6]`.)
-* The hotplug scripts run `shorewallng[6] start` when `lan` comes up and
-  `shorewallng[6] enable|disable "$DEVICE"` for `wan*` interfaces.
+* The hotplug scripts run `shorewallng[6] start` when `lan` comes up, if
+  the service is enabled, and `shorewallng[6] enable|disable "$DEVICE"` for
+  `wan*` interfaces.
+* The packages install the services disabled: OpenWrt enables and starts a
+  new package's service, so the post-install script disables it again on a
+  fresh installation on the router (an upgrade keeps its state).
 * The init scripts accept OPTIONS, STARTOPTIONS, STOPOPTIONS and
   RESTARTOPTIONS like the feed's.
 
-The templates have `STARTUP_ENABLED=No`, so configure the firewall, check
-it with `shorewallng check`, and then set `STARTUP_ENABLED=Yes`. VARDIR is
+Configure the firewall, check it with `shorewallng check`, and then enable
+the service (`/etc/init.d/shorewallng enable`, and the same for
+`shorewallng6`); it then starts at boot and when `lan` comes up. VARDIR is
 on tmpfs, so the first start after each boot compiles. Without a
 `capabilities` file, that compile also probes the kernel. To make boot
 faster, write one with `shorewallng show -f capabilities >
@@ -451,9 +568,8 @@ faster, write one with `shorewallng show -f capabilities >
 and regenerate it after kernel or iptables upgrades.
 
 The Makefile refers only to its `files/` directory and `USE_SOURCE_DIR`,
-which defaults to a path relative to the Makefile's real location: `../..`
-when it is in `pkg/openwrt`, otherwise `../../../shorewallng`. To move the
-package into this repository, copy it to `pkg/openwrt/` and replace
-`package/shorewallng` in the SDK with a symbolic link to it, for example
-`ln -s ../../shorewallng/pkg/openwrt package/shorewallng`. Override the
-source with `make package/shorewallng/compile USE_SOURCE_DIR=/path`.
+which defaults to a path relative to the Makefile's real location (`../..`
+from `pkg/openwrt`). To build with another SDK, link its
+`package/shorewallng` to `pkg/openwrt` (for example `ln -s
+../../shorewallng/pkg/openwrt package/shorewallng`). Override the source
+with `make package/shorewallng/compile USE_SOURCE_DIR=/path`.

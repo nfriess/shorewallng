@@ -1,0 +1,8 @@
+# an inline action: its body is merged like a macro's
+ACCEPT	-	-	tcp	3201
+ACCEPT	SOURCE	DEST	tcp	3202
+ACCEPT	SOURCE:1.2.3.4	DEST:192.168.1.9	tcp	3203
+ACCEPT	-	-	-	3204
+ACCEPT	-	-	tcp,-	3205
+$1	-	-	tcp	3206
+DROP	-	-	tcp	3207	-	-	-	-	0x2

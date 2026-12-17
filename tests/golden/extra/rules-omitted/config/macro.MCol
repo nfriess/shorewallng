@@ -1,0 +1,10 @@
+# the other columns of a macro body merged with the invocation's
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME
+PARAM	-	-	tcp,-	3011
+PARAM	-	-	-	3012
+PARAM	-	-	tcp	-
+PARAM	-	-	tcp	3013	1024
+PARAM	-	-	tcp	3014	-	-	3/sec
+PARAM	-	-	tcp	3015	-	-	-	-	0x1
+PARAM	-	-	tcp	3016	-	-	-	-	-	4:24
+PARAM	-	-	tcp	3017 ; sport="" rate="" mark=""

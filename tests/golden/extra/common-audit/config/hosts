@@ -1,0 +1,3 @@
+#ZONE	HOSTS				OPTIONS
+nb	NET_IF:10.0.0.1,10.0.0.2	nodbl
+vpn	LOC_IF:10.8.0.0/16

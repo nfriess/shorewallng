@@ -1,0 +1,11 @@
+#ZONE	TYPE		OPTIONS		IN_OPTIONS	OUT_OPTIONS
+fw	firewall
+net	ipv4		nomark
+loc	ip
+sec:loc	ipsec
+dmz	ipv4		blacklist	blacklist
+dmz2	-		-		blacklist
+lz	loopback
+dyn	ipv4		dynamic_shared
+dyn2	ipv4
+road	ipv4

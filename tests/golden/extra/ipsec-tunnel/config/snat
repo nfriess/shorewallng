@@ -1,0 +1,3 @@
+#ACTION			SOURCE			DEST		PROTO	PORT	IPSEC
+MASQUERADE		192.168.1.0/24		NET_IF		-	-	mode=tunnel,tunnel-dst=198.51.100.0/24
+SNAT(10.0.0.1)		192.168.2.0/24		NET_IF		-	-	tunnel-src=203.0.113.7,tunnel-dst!=198.51.100.9

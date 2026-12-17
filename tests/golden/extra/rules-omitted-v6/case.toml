@@ -1,0 +1,4 @@
+# Golden-only case: omitted (`-`) and empty (`column=""`) columns in IPv6
+# rules and in the bodies of macros, actions and inline actions.
+family = 6
+capabilities = "full6"

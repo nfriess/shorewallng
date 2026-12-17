@@ -1,0 +1,1 @@
+@CFG@/rules:51: Invalid iptables text (-m comment --comment $(id)): '$(' is not allowed; only $NAME and ${NAME} may be used

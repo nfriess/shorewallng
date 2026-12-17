@@ -1,0 +1,589 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:AHelp - [0:0]
+:loc_notrack - [0:0]
+:net_notrack - [0:0]
+-A PREROUTING -i eth0 -j net_notrack
+-A PREROUTING -i eth1 -s 192.168.2.0/24 -j RETURN
+-A PREROUTING -i br0 -m physdev --physdev-in eth3 -j RETURN
+-A PREROUTING -i eth1 -j loc_notrack
+-A PREROUTING -i br0 -j loc_notrack
+-A AHelp -p 6 --syn --dport 21 -j CT --helper ftp-0
+-A AHelp -p 6 --syn --dport 2121 -j CT --helper ftp-0
+-A loc_notrack -j AHelp
+-A net_notrack -p 6 --syn --dport 3042 -j CT --helper ftp-0 -m comment --comment "MNat"
+-A net_notrack -p 6 --syn --dport 3042 -j CT --helper ftp-0 -m comment --comment "MNat"
+-A net_notrack -p 6 --syn --dport 21 -j CT --helper ftp-0
+-A net_notrack -p 6 --syn --dport 2121 -j CT --helper ftp-0
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:AHelp - [0:0]
+:ANat - [0:0]
+:ARedir - [0:0]
+:loc_dnat - [0:0]
+:net_dnat - [0:0]
+-A PREROUTING -i eth0 -j net_dnat
+-A PREROUTING -i eth1 -s 192.168.2.0/24 -j RETURN
+-A PREROUTING -i br0 -m physdev --physdev-in eth3 -j RETURN
+-A PREROUTING -i eth1 -j loc_dnat
+-A PREROUTING -i br0 -j loc_dnat
+-A ANat -p 6 --dport 3110 -j DNAT --to-destination 192.168.1.21:3111
+-A ANat -p 6 --dport 3112 -j DNAT --to-destination :3113
+-A ANat -j DNAT --to-destination 192.168.1.20
+-A ARedir -p 6 --dport 3122 -j REDIRECT --to-port 3121
+-A ARedir -p 6 --dport 3123 -j REDIRECT
+-A loc_dnat -p 6 --dport 3041 -j REDIRECT --to-port 3130 -m comment --comment "MNat"
+-A loc_dnat -p 6 --dport 3042 -j REDIRECT --to-port 3130 -m comment --comment "MNat"
+-A loc_dnat -j ARedir
+-A loc_dnat -j AHelp
+-A loc_dnat -p 6 --dport 3303 -j REDIRECT --to-port 3302
+-A loc_dnat -d 1.2.3.0/24 -j ACCEPT
+-A net_dnat -p 6 --dport 3041 -j DNAT --to-destination 192.168.1.30 -m comment --comment "MNat"
+-A net_dnat -p 6 --dport 3042 -j DNAT --to-destination 192.168.1.30 -m comment --comment "MNat"
+-A net_dnat -p 6 --dport 3041 -j DNAT --to-destination 192.168.1.31 -m comment --comment "MNat"
+-A net_dnat -p 6 --dport 3042 -j DNAT --to-destination 192.168.1.31 -m comment --comment "MNat"
+-A net_dnat -p 6 -g ANat
+-A net_dnat -p 6 --dport 3114 -g ANat
+-A net_dnat -p 6 --dport 2121 -j DNAT --to-destination 192.168.1.51
+-A net_dnat -p 6 --dport 3301 -j DNAT --to-destination 192.168.1.52
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A INPUT -j tcin
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:%ADef - [0:0]
+:%ADef1 - [0:0]
+:ADash - [0:0]
+:ADef - [0:0]
+:AHelp - [0:0]
+:ANat - [0:0]
+:AProto - [0:0]
+:ARedir - [0:0]
+:LOC_IF_fwd - [0:0]
+:LOC_IF_in - [0:0]
+:LOC_IF_out - [0:0]
+:br-dmz - [0:0]
+:br-dst - [0:0]
+:br-fw - [0:0]
+:br-loc - [0:0]
+:br-net - [0:0]
+:br-sub - [0:0]
+:br0_fwd - [0:0]
+:br0_in - [0:0]
+:br0_out - [0:0]
+:br_frwd - [0:0]
+:dmz-dst - [0:0]
+:dmz-fw - [0:0]
+:dmz-loc - [0:0]
+:dmz-net - [0:0]
+:dmz-sub - [0:0]
+:dmz_frwd - [0:0]
+:dynamic - [0:0]
+:fw-dmz - [0:0]
+:fw-dst - [0:0]
+:fw-loc - [0:0]
+:fw-net - [0:0]
+:fw-sub - [0:0]
+:loc-dmz - [0:0]
+:loc-dst - [0:0]
+:loc-fw - [0:0]
+:loc-net - [0:0]
+:loc-sub - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logflags - [0:0]
+:logreject - [0:0]
+:net-dmz - [0:0]
+:net-dst - [0:0]
+:net-fw - [0:0]
+:net-loc - [0:0]
+:net-sub - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:smurflog - [0:0]
+:smurfs - [0:0]
+:sub-dmz - [0:0]
+:sub-dst - [0:0]
+:sub-fw - [0:0]
+:sub-loc - [0:0]
+:sub-net - [0:0]
+:sub_frwd - [0:0]
+:tcpflags - [0:0]
+:~log0 - [0:0]
+:~log1 - [0:0]
+:~log2 - [0:0]
+:~log3 - [0:0]
+:~log4 - [0:0]
+:~log5 - [0:0]
+:~log6 - [0:0]
+:~log7 - [0:0]
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j LOC_IF_in
+-A INPUT -i br0 -j br0_in
+-A INPUT -i eth2 -j dmz-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+-A INPUT -g reject
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j LOC_IF_fwd
+-A FORWARD -i br0 -j br0_fwd
+-A FORWARD -i eth2 -j dmz_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o eth1 -j LOC_IF_out
+-A OUTPUT -o br0 -j br0_out
+-A OUTPUT -o eth2 -j fw-dmz
+-A OUTPUT -o eth5 -j fw-dst
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+-A %ADef -p 6 --dport 3101 -j ACCEPT
+-A %ADef -p 6 --dport 3102 -g reject
+-A %ADef1 -p 6 --dport 3101 -g ~log5
+-A %ADef1 -p 6 --dport 3102 -g ~log5
+-A ADash -p 6 --dport 3103 -j ACCEPT
+-A ADash -p 6 --dport 3108 -m owner --uid-owner 0 -j ACCEPT
+-A ADash -p 6 --dport 3108 -j ACCEPT
+-A ADash -s 1.2.3.4 -p 6 --dport 3105 -j ACCEPT
+-A ADash -p 6 --dport 3106 -j ACCEPT
+-A ADash -p 6 -j ACCEPT
+-A ADash -j ACCEPT
+-A ADef -p 6 --dport 3101 -j ACCEPT
+-A ADef -p 6 --dport 3102 -j DROP
+-A AHelp -p 6 --dport 21 -j ACCEPT
+-A AHelp -p 6 --dport 3131 -j ACCEPT
+-A ANat -d 192.168.1.21 -p 6 --dport 3111 -m conntrack --ctorigdstport 3110 -j ACCEPT
+-A ANat -p 6 --dport 3113 -m conntrack --ctorigdstport 3112 -j ACCEPT
+-A ANat -d 192.168.1.20 -j ACCEPT
+-A AProto -j ACCEPT
+-A ARedir -p 6 --dport 3121 -m conntrack --ctorigdstport 3122 -j ACCEPT
+-A ARedir -p 6 --dport 3123 -j ACCEPT
+-A LOC_IF_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A LOC_IF_fwd -p tcp -j tcpflags
+-A LOC_IF_fwd -s 192.168.2.0/24 -j sub_frwd
+-A LOC_IF_fwd -j loc_frwd
+-A LOC_IF_in -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A LOC_IF_in -p tcp -j tcpflags
+-A LOC_IF_in -s 192.168.2.0/24 -j sub-fw
+-A LOC_IF_in -j loc-fw
+-A LOC_IF_out -d 192.168.2.0/24 -j fw-sub
+-A LOC_IF_out -j fw-loc
+-A br-dmz -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A br-dmz -m addrtype --dst-type BROADCAST -j DROP
+-A br-dmz -m addrtype --dst-type ANYCAST -j DROP
+-A br-dmz -m addrtype --dst-type MULTICAST -j DROP
+-A br-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-dmz REJECT "
+-A br-dmz -g reject
+-A br-dst -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A br-dst -m addrtype --dst-type BROADCAST -j DROP
+-A br-dst -m addrtype --dst-type ANYCAST -j DROP
+-A br-dst -m addrtype --dst-type MULTICAST -j DROP
+-A br-dst -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-dst REJECT "
+-A br-dst -g reject
+-A br-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A br-fw -p tcp -j tcpflags
+-A br-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A br-fw -m addrtype --dst-type BROADCAST -j DROP
+-A br-fw -m addrtype --dst-type ANYCAST -j DROP
+-A br-fw -m addrtype --dst-type MULTICAST -j DROP
+-A br-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-fw REJECT "
+-A br-fw -g reject
+-A br-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A br-loc -m addrtype --dst-type BROADCAST -j DROP
+-A br-loc -m addrtype --dst-type ANYCAST -j DROP
+-A br-loc -m addrtype --dst-type MULTICAST -j DROP
+-A br-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-loc REJECT "
+-A br-loc -g reject
+-A br-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A br-net -m addrtype --dst-type BROADCAST -j DROP
+-A br-net -m addrtype --dst-type ANYCAST -j DROP
+-A br-net -m addrtype --dst-type MULTICAST -j DROP
+-A br-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-net REJECT "
+-A br-net -g reject
+-A br-sub -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A br-sub -m addrtype --dst-type BROADCAST -j DROP
+-A br-sub -m addrtype --dst-type ANYCAST -j DROP
+-A br-sub -m addrtype --dst-type MULTICAST -j DROP
+-A br-sub -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-sub REJECT "
+-A br-sub -g reject
+-A br0_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A br0_fwd -p tcp -j tcpflags
+-A br0_fwd -m physdev --physdev-in eth3 -j br_frwd
+-A br0_fwd -j loc_frwd
+-A br0_in -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A br0_in -p tcp -j tcpflags
+-A br0_in -m physdev --physdev-in eth3 -j br-fw
+-A br0_in -j loc-fw
+-A br0_out -j fw-loc
+-A br_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A br_frwd -p tcp -j tcpflags
+-A br_frwd -o eth0 -j br-net
+-A br_frwd -o eth1 -d 192.168.2.0/24 -j br-sub
+-A br_frwd -o eth1 -j br-loc
+-A br_frwd -o br0 -j br-loc
+-A br_frwd -o eth2 -j br-dmz
+-A br_frwd -o eth5 -j br-dst
+-A dmz-dst -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A dmz-dst -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-dst -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-dst -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-dst -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-dst REJECT "
+-A dmz-dst -g reject
+-A dmz-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A dmz-fw -p tcp -j tcpflags
+-A dmz-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A dmz-fw -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-fw -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-fw -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-fw REJECT "
+-A dmz-fw -g reject
+-A dmz-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A dmz-loc -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-loc -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-loc -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-loc REJECT "
+-A dmz-loc -g reject
+-A dmz-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A dmz-net -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-net -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-net -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-net REJECT "
+-A dmz-net -g reject
+-A dmz-sub -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A dmz-sub -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-sub -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-sub -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-sub -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-sub REJECT "
+-A dmz-sub -g reject
+-A dmz_frwd -o eth2 -g sfilter
+-A dmz_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A dmz_frwd -p tcp -j tcpflags
+-A dmz_frwd -o eth0 -j dmz-net
+-A dmz_frwd -o eth1 -d 192.168.2.0/24 -j dmz-sub
+-A dmz_frwd -o eth1 -j dmz-loc
+-A dmz_frwd -o br0 -j dmz-loc
+-A dmz_frwd -o eth5 -j dmz-dst
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A fw-dmz -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-dmz -j ACCEPT
+-A fw-dst -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-dst -j ACCEPT
+-A fw-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-loc -p 6 --dport 3003 -j DROP -m comment --comment "MSD"
+-A fw-loc -p 6 --dport 3007 -j DROP -m comment --comment "MSD"
+-A fw-loc -j ACCEPT
+-A fw-net -p udp --dport 67:68 -j ACCEPT
+-A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-net -p 6 --dport 3001 -g ~log0 -m comment --comment "MSD"
+-A fw-net -p 6 --dport 3002 -g ~log0 -m comment --comment "MSD"
+-A fw-net -s 1.2.3.4 -d 192.168.1.8 -p 6 --dport 3004 -g ~log0 -m comment --comment "MSD"
+-A fw-net -s 1.2.3.4 -p 6 --dport 3005 -g ~log0 -m comment --comment "MSD"
+-A fw-net -d 192.168.1.8 -p 6 --dport 3006 -g ~log0 -m comment --comment "MSD"
+-A fw-net -p 6 --dport 3008 -g ~log0 -m comment --comment "MSD"
+-A fw-net -p 6 --dport 3031 -m owner --uid-owner 0 -j ACCEPT -m comment --comment "MUser"
+-A fw-net -p 6 --dport 3031 -j ACCEPT -m comment --comment "MUser"
+-A fw-net -p 6 --dport 3032 -j ACCEPT -m comment --comment "MUser"
+-A fw-net -p 6 --dport 3031 -m owner --gid-owner 0 -j ACCEPT -m comment --comment "MUser"
+-A fw-net -p 6 --dport 3031 -m owner --gid-owner 0 -j ACCEPT -m comment --comment "MUser"
+-A fw-net -p 6 --dport 3032 -m owner --gid-owner 0 -j ACCEPT -m comment --comment "MUser"
+-A fw-net -g ADash
+-A fw-sub -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-sub -j ACCEPT
+-A loc-dmz -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-dmz -m addrtype --dst-type BROADCAST -j DROP
+-A loc-dmz -m addrtype --dst-type ANYCAST -j DROP
+-A loc-dmz -m addrtype --dst-type MULTICAST -j DROP
+-A loc-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-dmz REJECT "
+-A loc-dmz -g reject
+-A loc-dst -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-dst -m addrtype --dst-type BROADCAST -j DROP
+-A loc-dst -m addrtype --dst-type ANYCAST -j DROP
+-A loc-dst -m addrtype --dst-type MULTICAST -j DROP
+-A loc-dst -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-dst REJECT "
+-A loc-dst -g reject
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 6 --dport 3001 -j DROP -m comment --comment "MSD"
+-A loc-fw -p 6 --dport 3002 -j DROP -m comment --comment "MSD"
+-A loc-fw -s 1.2.3.4 -d 192.168.1.8 -p 6 --dport 3004 -j DROP -m comment --comment "MSD"
+-A loc-fw -s 1.2.3.4 -p 6 --dport 3005 -j DROP -m comment --comment "MSD"
+-A loc-fw -d 192.168.1.8 -p 6 --dport 3006 -j DROP -m comment --comment "MSD"
+-A loc-fw -p 6 --dport 3008 -j DROP -m comment --comment "MSD"
+-A loc-fw -p 6 --dport 3021 -g ~log2 -m comment --comment "MDef"
+-A loc-fw -p 17 --dport 3022 -j ACCEPT -m comment --comment "MDef"
+-A loc-fw -p 6 --dport 3130 -m conntrack --ctorigdstport 3041 -j ACCEPT -m comment --comment "MNat"
+-A loc-fw -p 6 --dport 3130 -m conntrack --ctorigdstport 3042 -j ACCEPT -m comment --comment "MNat"
+-A loc-fw -j ARedir
+-A loc-fw -p 6 --dport 3211 -j ACCEPT
+-A loc-fw -p 6 --dport 3212 -g reject
+-A loc-fw -p 6 --dport 3302 -m conntrack --ctorigdstport 3303 -j ACCEPT
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+-A loc-fw -g reject
+-A loc-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-net -p 6 --dport 3003 -j ACCEPT -m comment --comment "MSD"
+-A loc-net -p 6 --dport 3007 -j ACCEPT -m comment --comment "MSD"
+-A loc-net -p 6 --dport 3021 -g ~log4 -m comment --comment "MDef"
+-A loc-net -p 17 --dport 3022 -j ACCEPT -m comment --comment "MDef"
+-A loc-net -p 6 --dport 3021 -g ~log4 -m comment --comment "MNest"
+-A loc-net -p 17 --dport 3022 -j ACCEPT -m comment --comment "MNest"
+-A loc-net -p 6 --dport 3001 -j ACCEPT -m comment --comment "MNest"
+-A loc-net -p 6 --dport 3002 -j ACCEPT -m comment --comment "MNest"
+-A loc-net -s 1.2.3.4 -d 192.168.1.8 -p 6 --dport 3004 -j ACCEPT -m comment --comment "MNest"
+-A loc-net -s 1.2.3.4 -p 6 --dport 3005 -j ACCEPT -m comment --comment "MNest"
+-A loc-net -d 192.168.1.8 -p 6 --dport 3006 -j ACCEPT -m comment --comment "MNest"
+-A loc-net -p 6 --dport 3008 -j ACCEPT -m comment --comment "MNest"
+-A loc-net -j %ADef1
+-A loc-net -j AHelp
+-A loc-net -p 6 --dport 3299 -g ~log4
+-A loc-net -p 6 --dport 3299 -g ~log4
+-A loc-net -s 1.2.3.4 -d 192.168.1.9 -p 6 --dport 3299 -g ~log4
+-A loc-net -p 6 --dport 3299 -g ~log4
+-A loc-net -p 6 --dport 3299 -g ~log4
+-A loc-net -p 6 --dport 3299 -g ~log4
+-A loc-net -p 6 --dport 3299 -g ~log6
+-A loc-net -p 6 --dport 3299 -m mark --mark 0x2/0xff -g ~log7
+-A loc-net -p 6 --dport 3211 -j ACCEPT
+-A loc-net -p 6 --dport 3212 -g reject
+-A loc-net -p 6 --dport 3211 -j ACCEPT
+-A loc-net -p 6 --dport 3212 -g reject
+-A loc-net -j ACCEPT
+-A loc-sub -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-sub -m addrtype --dst-type BROADCAST -j DROP
+-A loc-sub -m addrtype --dst-type ANYCAST -j DROP
+-A loc-sub -m addrtype --dst-type MULTICAST -j DROP
+-A loc-sub -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-sub REJECT "
+-A loc-sub -g reject
+-A loc_frwd -o eth0 -j loc-net
+-A loc_frwd -o eth1 -d 192.168.2.0/24 -j loc-sub
+-A loc_frwd -o eth1 -j ACCEPT
+-A loc_frwd -o br0 -j ACCEPT
+-A loc_frwd -o eth2 -j loc-dmz
+-A loc_frwd -o eth5 -j loc-dst
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
+-A logflags -j DROP
+-A logreject -j reject
+-A net-dmz -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-dmz -p 6 --dport 3221 -j DROP
+-A net-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-dmz LOG "
+-A net-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-dmz DROP "
+-A net-dmz -j DROP
+-A net-dst -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-dst -p 6 --dport 3221 -j DROP
+-A net-dst -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-dst LOG "
+-A net-dst -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-dst DROP "
+-A net-dst -j DROP
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net-fw -p udp --dport 67:68 -j ACCEPT
+-A net-fw -p tcp -j tcpflags
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -p 6 --dport 3003 -g ~log1 -m comment --comment "MSD"
+-A net-fw -p 6 --dport 3007 -g ~log1 -m comment --comment "MSD"
+-A net-fw -p 6 --dport 3011 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3011 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3012 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3013 --sport 1024 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3014 -m limit --limit 3/sec -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3015 -m mark --mark 0x1/0xff -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3016 -m connlimit ! --connlimit-above 4 --connlimit-mask 24 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3017 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 17 --dport 53 --sport 1023 -m limit --limit 5/min -m mark --mark 0x3/0xff -m connlimit ! --connlimit-above 2 --connlimit-mask 16 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3011 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3011 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3012 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3013 --sport 1024 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3014 -m limit --limit 3/sec -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3015 -m mark --mark 0x1/0xff -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3016 -m connlimit ! --connlimit-above 4 --connlimit-mask 24 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3017 -j ACCEPT -m comment --comment "MCol"
+-A net-fw -p 6 --dport 3021 -g ~log3 -m comment --comment "MDef"
+-A net-fw -p 17 --dport 3022 -j DROP -m comment --comment "MDef"
+-A net-fw -j ADef
+-A net-fw -j %ADef
+-A net-fw -p 6 --dport 3120 -g AProto
+-A net-fw -p 6 --dport 3120 -g AProto
+-A net-fw -p 6 --dport 3120 -g AProto
+-A net-fw -p 17 --dport 3201 -j ACCEPT
+-A net-fw -p 17 --dport 3202 -j ACCEPT
+-A net-fw -s 1.2.3.4 -d 192.168.1.9 -p 17 --dport 3203 -j ACCEPT
+-A net-fw -p 17 --dport 3204 -j ACCEPT
+-A net-fw -p 17 --dport 3205 -j ACCEPT
+-A net-fw -p 17 --dport 3205 -j ACCEPT
+-A net-fw -p 17 --dport 3206 -j DROP
+-A net-fw -p 17 --dport 3207 -m mark --mark 0x2/0xff -j DROP
+-A net-fw -m conntrack --ctstate NEW -p 6 --dport 3307 -j ACCEPT
+-A net-fw -j ACCEPT
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -p 6 --dport 3001 -j ACCEPT -m comment --comment "MSD"
+-A net-loc -p 6 --dport 3002 -j ACCEPT -m comment --comment "MSD"
+-A net-loc -s 1.2.3.4 -d 192.168.1.8 -p 6 --dport 3004 -j ACCEPT -m comment --comment "MSD"
+-A net-loc -s 1.2.3.4 -p 6 --dport 3005 -j ACCEPT -m comment --comment "MSD"
+-A net-loc -d 192.168.1.8 -p 6 --dport 3006 -j ACCEPT -m comment --comment "MSD"
+-A net-loc -p 6 --dport 3008 -j ACCEPT -m comment --comment "MSD"
+-A net-loc -p 6 --dport 3003 -j ACCEPT -m comment --comment "MNest"
+-A net-loc -p 6 --dport 3007 -j ACCEPT -m comment --comment "MNest"
+-A net-loc -d 192.168.1.30 -p 6 --dport 3041 -j ACCEPT -m comment --comment "MNat"
+-A net-loc -d 192.168.1.30 -p 6 --dport 3042 -j ACCEPT -m comment --comment "MNat"
+-A net-loc -p 6 -j ANat
+-A net-loc -d 192.168.1.40 -p 6 --dport 3114 -j ANat
+-A net-loc -p 6 --dport 3201 -j ACCEPT
+-A net-loc -p 6 --dport 3202 -j ACCEPT
+-A net-loc -s 1.2.3.4 -d 192.168.1.9 -p 6 --dport 3203 -j ACCEPT
+-A net-loc -p 6 --dport 3204 -j ACCEPT
+-A net-loc -p 6 --dport 3205 -j ACCEPT
+-A net-loc -p 6 --dport 3205 -j ACCEPT
+-A net-loc -p 6 --dport 3206 -j ACCEPT
+-A net-loc -p 6 --dport 3207 -m mark --mark 0x2/0xff -j DROP
+-A net-loc -d 192.168.1.50 -p 6 --dport 21 -j ACCEPT
+-A net-loc -d 192.168.1.51 -p 6 --dport 2121 -j ACCEPT
+-A net-loc -d 192.168.1.52 -p 6 --dport 3301 -j ACCEPT
+-A net-loc -s 1.2.3.6 -d 192.168.1.53 -p 6 --dport 3305 -j ACCEPT
+-A net-loc -s 1.2.3.6 -d 192.168.1.54 -p 6 --dport 3305 -j ACCEPT
+-A net-loc -s 1.2.3.7 -d 192.168.1.53 -p 6 --dport 3305 -j ACCEPT
+-A net-loc -s 1.2.3.7 -d 192.168.1.54 -p 6 --dport 3305 -j ACCEPT
+-A net-loc -p 6 --dport 3221 -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc LOG "
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
+-A net-loc -j DROP
+-A net-sub -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-sub -p 6 --dport 3221 -j DROP
+-A net-sub -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-sub LOG "
+-A net-sub -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-sub DROP "
+-A net-sub -j DROP
+-A net_frwd -o eth0 -g sfilter
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -d 192.168.2.0/24 -j net-sub
+-A net_frwd -o eth1 -j net-loc
+-A net_frwd -o br0 -j net-loc
+-A net_frwd -o eth2 -j net-dmz
+-A net_frwd -o eth5 -j net-dst
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sfilter DROP "
+-A sfilter -j DROP
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "smurfs DROP "
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A sub-dmz -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A sub-dmz -m addrtype --dst-type BROADCAST -j DROP
+-A sub-dmz -m addrtype --dst-type ANYCAST -j DROP
+-A sub-dmz -m addrtype --dst-type MULTICAST -j DROP
+-A sub-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sub-dmz REJECT "
+-A sub-dmz -g reject
+-A sub-dst -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A sub-dst -m addrtype --dst-type BROADCAST -j DROP
+-A sub-dst -m addrtype --dst-type ANYCAST -j DROP
+-A sub-dst -m addrtype --dst-type MULTICAST -j DROP
+-A sub-dst -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sub-dst REJECT "
+-A sub-dst -g reject
+-A sub-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A sub-fw -m addrtype --dst-type BROADCAST -j DROP
+-A sub-fw -m addrtype --dst-type ANYCAST -j DROP
+-A sub-fw -m addrtype --dst-type MULTICAST -j DROP
+-A sub-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sub-fw REJECT "
+-A sub-fw -g reject
+-A sub-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A sub-loc -m addrtype --dst-type BROADCAST -j DROP
+-A sub-loc -m addrtype --dst-type ANYCAST -j DROP
+-A sub-loc -m addrtype --dst-type MULTICAST -j DROP
+-A sub-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sub-loc REJECT "
+-A sub-loc -g reject
+-A sub-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A sub-net -m addrtype --dst-type BROADCAST -j DROP
+-A sub-net -m addrtype --dst-type ANYCAST -j DROP
+-A sub-net -m addrtype --dst-type MULTICAST -j DROP
+-A sub-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sub-net REJECT "
+-A sub-net -g reject
+-A sub_frwd -o eth0 -j sub-net
+-A sub_frwd -o eth1 -j sub-loc
+-A sub_frwd -o br0 -j sub-loc
+-A sub_frwd -o eth2 -j sub-dmz
+-A sub_frwd -o eth5 -j sub-dst
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+-A ~log0 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-net ACCEPT " -m comment --comment "MSD"
+-A ~log0 -j ACCEPT -m comment --comment "MSD"
+-A ~log1 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw ACCEPT " -m comment --comment "MSD"
+-A ~log1 -j ACCEPT -m comment --comment "MSD"
+-A ~log2 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw ACCEPT " -m comment --comment "MDef"
+-A ~log2 -j ACCEPT -m comment --comment "MDef"
+-A ~log3 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP " -m comment --comment "MDef"
+-A ~log3 -j DROP -m comment --comment "MDef"
+-A ~log4 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-net ACCEPT " -m comment --comment "MDef"
+-A ~log4 -j ACCEPT -m comment --comment "MDef"
+-A ~log5 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "ADef1 DROP "
+-A ~log5 -j DROP
+-A ~log6 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-net REJECT "
+-A ~log6 -j reject
+-A ~log7 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-net DROP "
+-A ~log7 -j DROP
+COMMIT
+__EOF__
+
+

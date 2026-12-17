@@ -1,0 +1,6 @@
+# Golden-only case: a physical interface name outside the allowed set
+# (letters, digits, '.', '_', '-', a trailing '+', at most 15 bytes) is an
+# error at its line of the interfaces file. Here physical=eth$(id), which
+# would otherwise reach /proc paths and ip commands in the script.
+family = 4
+capabilities = "ipv4"

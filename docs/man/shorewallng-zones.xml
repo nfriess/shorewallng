@@ -281,9 +281,34 @@ c:a,b     ip</programlisting>
                   </listitem>
                 </itemizedlist>
 
-                <para>Rules to/from the <emphasis
+                <para>$FW -&gt; $FW rules are ignored with a warning when
+                there is a <emphasis role="bold">loopback</emphasis>
+                zone.</para>
+
+                <para>The policies between the <emphasis
                 role="bold">loopback</emphasis> zone and any zone other than
-                the firewall zone are ignored with a warning.</para>
+                the firewall zone and the other loopback zones are NONE, so
+                rules to or from those zones are an error ("Rules may not
+                override a NONE policy"); rules with <emphasis
+                role="bold">all</emphasis> skip them.</para>
+
+                <para>The zone's hosts are matched by their source address
+                in local -&gt; $FW rules and by their destination address in
+                $FW -&gt; local rules. DNAT, REDIRECT and conntrack rules
+                with the <emphasis role="bold">loopback</emphasis> zone as
+                SOURCE are applied in the OUTPUT chains of the nat and raw
+                tables, where the firewall sets up the connection; Shorewall
+                5.2.9 applied them in PREROUTING, where they never
+                matched.</para>
+
+                <para>Example (zones, then interfaces):</para>
+
+                <programlisting>#ZONE   TYPE
+fw      firewall
+local   loopback
+
+#ZONE   INTERFACE       OPTIONS
+local   lo              -</programlisting>
 
                 <para><emphasis role="bold">loopback</emphasis> zones may be
                 nested within other <emphasis role="bold">loopback</emphasis>
@@ -390,7 +415,11 @@ c:a,b     ip</programlisting>
               role="bold">tunnel-src=</emphasis><emphasis>address</emphasis>[/<emphasis>mask</emphasis>]</term>
 
               <listitem>
-                <para>only available with mode=tunnel</para>
+                <para>only available with mode=tunnel. The
+                <emphasis>address</emphasis> is an IP address of the
+                configuration's family, written without brackets (not a host
+                name), and <emphasis>mask</emphasis> is a VLSM (0-32 for
+                IPv4, 0-128 for IPv6). Any other value is an error.</para>
               </listitem>
             </varlistentry>
 
@@ -399,7 +428,11 @@ c:a,b     ip</programlisting>
               role="bold">tunnel-dst=</emphasis><emphasis>address</emphasis>[/<emphasis>mask</emphasis>]</term>
 
               <listitem>
-                <para>only available with mode=tunnel</para>
+                <para>only available with mode=tunnel. The
+                <emphasis>address</emphasis> is an IP address of the
+                configuration's family, written without brackets (not a host
+                name), and <emphasis>mask</emphasis> is a VLSM (0-32 for
+                IPv4, 0-128 for IPv6). Any other value is an error.</para>
               </listitem>
             </varlistentry>
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Errors, warnings and progress messages (plan 7.3).
+//! Errors, warnings and progress messages.
 
 use std::fmt;
 use std::io::Write;
@@ -18,9 +18,14 @@ pub enum ErrorKind {
     Duplicate,
     /// Reference to something that is not defined.
     Undefined,
-    /// Feature removed in shorewallng (plan section 8).
+    /// Feature of Shorewall 5.2.9 that shorewallng no longer has (embedded
+    /// Perl).
     Dropped,
-    /// Feature not ported yet.
+    /// Input that is refused on purpose: Shorewall 5.2.9 refuses it too, or
+    /// shorewallng does by design. Nothing is missing.
+    Rejected,
+    /// Something shorewallng does not implement (yet) although the input is
+    /// valid: the message names it ([`Error::Unsupported`]).
     Unsupported,
     /// Capability needed by the configuration is not available.
     Capability,
@@ -32,14 +37,53 @@ pub enum ErrorKind {
     Usage,
 }
 
-/// A position in the configuration: file, line, and the stack of INCLUDEs /
-/// action expansions that led there.
+/// How an outer position led to the file of the next inner one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameKind {
+    /// An `INCLUDE` (or `?INCLUDE`) line.
+    Include,
+    /// A rule that uses the macro of that name.
+    Macro(String),
+    /// A rule (or a policy) that uses the action of that name.
+    Action(String),
+    /// A rule that uses the inline action of that name.
+    Inline(String),
+}
+
+/// One outer position of a [`Location`]: the file and line whose
+/// `INCLUDE`, macro or action led to the next inner file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub kind: FrameKind,
+    pub file: String,
+    pub line: u32,
+}
+
+impl Frame {
+    pub fn include(file: impl Into<String>, line: u32) -> Frame {
+        Frame { kind: FrameKind::Include, file: file.into(), line }
+    }
+}
+
+impl fmt::Display for Frame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.kind {
+            FrameKind::Include => write!(f, "included from {}:{}", self.file, self.line),
+            FrameKind::Macro(n) => write!(f, "macro {} used at {}:{}", n, self.file, self.line),
+            FrameKind::Action(n) => write!(f, "action {} used at {}:{}", n, self.file, self.line),
+            FrameKind::Inline(n) => write!(f, "inline action {} used at {}:{}", n, self.file, self.line),
+        }
+    }
+}
+
+/// A position in the configuration: file, line, and the stack of INCLUDEs
+/// and macro and action uses that led there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Location {
     pub file: String,
     pub line: u32,
-    /// Outer positions (innermost last), for INCLUDE and action expansion.
-    pub stack: Vec<(String, u32)>,
+    /// Outer positions, outermost first.
+    pub stack: Vec<Frame>,
 }
 
 impl Location {
@@ -48,11 +92,13 @@ impl Location {
     }
 }
 
+/// `file:line`, then each outer position, innermost first:
+/// `macro.SSH:9 (macro SSH used at rules:48)`.
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.file, self.line)?;
-        for (file, line) in self.stack.iter().rev() {
-            write!(f, " (included from {}:{})", file, line)?;
+        for frame in self.stack.iter().rev() {
+            write!(f, " ({})", frame)?;
         }
         Ok(())
     }
@@ -63,8 +109,9 @@ impl fmt::Display for Location {
 pub enum Error {
     #[error("{}{msg}", location_prefix(.location))]
     Config { kind: ErrorKind, msg: String, location: Option<Location> },
-    #[error("{feature} is not supported yet{}", hint_suffix(.hint))]
-    Unsupported { feature: String, hint: String },
+    /// Valid input that needs something shorewallng does not implement.
+    #[error("{}{feature} is not supported yet{}", location_prefix(.location), hint_suffix(.hint))]
+    Unsupported { feature: String, hint: String, location: Option<Location> },
     #[error("{path}: {source}")]
     Io { path: String, #[source] source: std::io::Error },
     #[error("internal error: {0}")]
@@ -91,8 +138,9 @@ impl Error {
         Error::Config { kind, msg: msg.into(), location }
     }
 
+    /// A feature that is not implemented; `locate` adds the position.
     pub fn unsupported(feature: impl Into<String>) -> Error {
-        Error::Unsupported { feature: feature.into(), hint: String::new() }
+        Error::Unsupported { feature: feature.into(), hint: String::new(), location: None }
     }
 
     pub fn io(path: impl Into<String>, source: std::io::Error) -> Error {
@@ -110,16 +158,19 @@ impl Error {
     }
 
     /// Attach `loc` to a configuration error that has no location yet.
+    /// The stages do this once for every error that leaves them
+    /// (`Ctx::locate`), so helpers just return their errors.
     pub fn locate(self, loc: Option<&Location>) -> Error {
         match self {
             Error::Config { kind, msg, location: None } => Error::Config { kind, msg, location: loc.cloned() },
+            Error::Unsupported { feature, hint, location: None } => Error::Unsupported { feature, hint, location: loc.cloned() },
             other => other,
         }
     }
 
     pub fn location(&self) -> Option<&Location> {
         match self {
-            Error::Config { location, .. } => location.as_ref(),
+            Error::Config { location, .. } | Error::Unsupported { location, .. } => location.as_ref(),
             _ => None,
         }
     }
@@ -127,13 +178,56 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// One warning and where it was raised.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warning {
+    pub location: Option<Location>,
+    pub message: String,
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.location {
+            Some(l) => write!(f, "   WARNING: {}: {}", l, self.message),
+            None => write!(f, "   WARNING: {}", self.message),
+        }
+    }
+}
+
+/// The warnings of a run, in the order they were shown. Every warning is
+/// shown when its cause is read, at its location ([`Diag::warning`]).
+#[derive(Debug, Default)]
+pub struct Warnings {
+    shown: Vec<Warning>,
+}
+
+impl Warnings {
+    /// The warnings shown so far.
+    pub fn iter(&self) -> impl Iterator<Item = &Warning> {
+        self.shown.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    /// The shown warnings as printed (`   WARNING: file:line: msg`).
+    pub fn lines(&self) -> Vec<String> {
+        self.shown.iter().map(Warning::to_string).collect()
+    }
+}
+
 /// Where warnings and progress messages go.
 #[derive(Debug)]
 pub struct Diag {
     /// 0 quiet, 1 normal, 2 verbose progress, ...
     pub verbosity: i32,
-    pub timestamp: bool,
-    pub warnings: Vec<String>,
+    /// Every warning of the run goes through this sink.
+    pub warnings: Warnings,
     sink: Sink,
 }
 
@@ -153,12 +247,12 @@ impl fmt::Debug for Sink {
 
 impl Diag {
     pub fn new(verbosity: i32) -> Diag {
-        Diag { verbosity, timestamp: false, warnings: Vec::new(), sink: Sink::Stderr }
+        Diag { verbosity, warnings: Warnings::default(), sink: Sink::Stderr }
     }
 
     /// A diagnostic sink that keeps everything in memory (tests).
     pub fn buffered(verbosity: i32) -> Diag {
-        Diag { verbosity, timestamp: false, warnings: Vec::new(), sink: Sink::Buffer(Vec::new()) }
+        Diag { verbosity, warnings: Warnings::default(), sink: Sink::Buffer(Vec::new()) }
     }
 
     /// Text captured by a buffered sink.
@@ -180,13 +274,23 @@ impl Diag {
         }
     }
 
+    /// Show a warning now.
     // Perl: Config.pm::warning_message
     pub fn warning(&mut self, loc: Option<&Location>, msg: &str) {
-        let line = match loc {
-            Some(l) => format!("   WARNING: {}: {}", l, msg),
-            None => format!("   WARNING: {}", msg),
-        };
-        self.warnings.push(line.clone());
+        self.show(Warning { location: loc.cloned(), message: msg.to_string() });
+    }
+
+    /// Show a warning unless the same one was already shown at the same
+    /// place: a line that is expanded into several rules warns once.
+    pub fn warning_once(&mut self, loc: Option<&Location>, msg: &str) {
+        if !self.warnings.shown.iter().any(|w| w.location.as_ref() == loc && w.message == msg) {
+            self.warning(loc, msg);
+        }
+    }
+
+    fn show(&mut self, w: Warning) {
+        let line = w.to_string();
+        self.warnings.shown.push(w);
         if self.verbosity >= 0 {
             self.write_line(&line);
         }
@@ -225,6 +329,20 @@ impl Diag {
     }
 }
 
+/// The diagnostics and the position being processed, for code that has no
+/// position of its own (the chain table's logging).
+pub struct Here<'a> {
+    pub diag: &'a mut Diag,
+    pub location: Option<&'a Location>,
+}
+
+impl Here<'_> {
+    /// Show a warning raised here ([`Diag::warning`]).
+    pub fn warn(&mut self, msg: &str) {
+        self.diag.warning(self.location, msg);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,8 +350,20 @@ mod tests {
     #[test]
     fn location_display_with_includes() {
         let mut l = Location::new("rules", 7);
-        l.stack.push(("rules".into(), 3));
+        l.stack.push(Frame::include("rules", 3));
         assert_eq!(l.to_string(), "rules:7 (included from rules:3)");
+    }
+
+    /// Outer positions are listed innermost first, each saying what it is.
+    #[test]
+    fn location_display_with_macros_and_actions() {
+        let mut l = Location::new("macro.SSH", 9);
+        l.stack.push(Frame::include("rules", 48));
+        l.stack.push(Frame { kind: FrameKind::Action("A".into()), file: "rules.inc".into(), line: 2 });
+        l.stack.push(Frame { kind: FrameKind::Macro("SSH".into()), file: "action.A".into(), line: 5 });
+        assert_eq!(l.to_string(), "macro.SSH:9 (macro SSH used at action.A:5) (action A used at rules.inc:2) (included from rules:48)");
+        l.stack = vec![Frame { kind: FrameKind::Inline("I".into()), file: "rules".into(), line: 4 }];
+        assert_eq!(l.to_string(), "macro.SSH:9 (inline action I used at rules:4)");
     }
 
     #[test]
@@ -242,9 +372,23 @@ mod tests {
         assert_eq!(e.to_string(), "zones:4: bad column");
         assert_eq!(e.kind(), Some(ErrorKind::Syntax));
         assert_eq!(e.location().map(|l| l.line), Some(4));
-        let u = Error::Unsupported { feature: "tc".into(), hint: "phase 8".into() };
-        assert_eq!(u.to_string(), "tc is not supported yet (phase 8)");
+        let u = Error::Unsupported { feature: "tc".into(), hint: "supply a capabilities file".into(), location: None };
+        assert_eq!(u.to_string(), "tc is not supported yet (supply a capabilities file)");
         assert_eq!(u.kind(), Some(ErrorKind::Unsupported));
+    }
+
+    /// `locate` fills a missing location only, for both kinds of
+    /// configuration error.
+    #[test]
+    fn locate_fills_only_a_missing_location() {
+        let here = Location::new("rules", 5);
+        let u = Error::unsupported("x").locate(Some(&here));
+        assert_eq!(u.to_string(), "rules:5: x is not supported yet");
+        assert_eq!(u.location(), Some(&here));
+        let e = Error::config(ErrorKind::Rejected, "no", Some(Location::new("zones", 1))).locate(Some(&here));
+        assert_eq!(e.to_string(), "zones:1: no");
+        assert_eq!(e.kind(), Some(ErrorKind::Rejected));
+        assert!(Error::Internal("i".into()).locate(Some(&here)).location().is_none());
     }
 
     #[test]
@@ -255,5 +399,20 @@ mod tests {
         d.progress2("shown");
         assert_eq!(d.warnings.len(), 1);
         assert_eq!(d.captured(), "   WARNING: rules:2: odd\nshown\n");
+    }
+
+    /// Warnings are shown at once, in the order raised, each at its
+    /// location; `Here` shows at the position it carries.
+    #[test]
+    fn warnings_are_shown_when_raised() {
+        let mut d = Diag::buffered(1);
+        let at = Location::new("policy", 2);
+        Here { diag: &mut d, location: Some(&at) }.warn("table");
+        assert_eq!(d.captured(), "   WARNING: policy:2: table\n");
+        d.warning(None, "now");
+        d.warning(Some(&Location::new("rules", 5)), "raised");
+        assert_eq!(d.warnings.lines(), ["   WARNING: policy:2: table", "   WARNING: now", "   WARNING: rules:5: raised"]);
+        assert_eq!(d.warnings.iter().nth(2).and_then(|w| w.location.as_ref()).map(|l| l.line), Some(5));
+        assert_eq!(d.captured(), "   WARNING: policy:2: table\n   WARNING: now\n   WARNING: rules:5: raised\n");
     }
 }

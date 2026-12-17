@@ -1,0 +1,6 @@
+# Golden-only case: a device of the tcdevices file that is not in the
+# interfaces file (here an IFB device) follows the rule for physical
+# interface names of the interfaces file (letters, digits, '.', '_', '-', a
+# trailing '+', at most 15 bytes); the name reaches tc commands in the script.
+family = 4
+capabilities = "ipv4"

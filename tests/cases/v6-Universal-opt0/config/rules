@@ -17,5 +17,9 @@
 ?SECTION NEW
 
 Invalid(DROP)	net		$FW		tcp
-SSH(ACCEPT)	net		$FW
+# SSH to the firewall only from the administrator's address. Replace
+# 2001:db8::1234 with the address (or network, such as [2001:db8::]/64) you
+# manage this host from before you start the firewall, or you lose SSH access
+# to a remote host.
+SSH(ACCEPT)	net:[2001:db8::1234]	$FW
 Ping(ACCEPT)	net		$FW

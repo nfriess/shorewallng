@@ -9,18 +9,6 @@ fn syn(msg: impl Into<String>) -> Error {
     Error::config(ErrorKind::Syntax, msg, None)
 }
 
-/// Is a value supplied (defined and non-empty)?
-// Perl: Config.pm::supplied
-pub fn supplied(v: &str) -> bool {
-    !v.is_empty()
-}
-
-/// Was an action argument passed (supplied and not `-`)?
-// Perl: Config.pm::passed
-pub fn passed(v: &str) -> bool {
-    !v.is_empty() && v != "-"
-}
-
 fn bad_list(list: &str) -> bool {
     list.starts_with(',') || list.ends_with(',') || list.contains(",,") || list.contains("!,") || list.ends_with(",!") || list.contains(",!,")
 }
@@ -301,12 +289,89 @@ pub struct SplitOpts<'a> {
 /// Result of splitting a line.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Split {
+    /// The columns as written, padded with `-` to the full number of
+    /// columns. The typed line structs of the files take them apart with
+    /// [`Split::take`].
     pub columns: Vec<String>,
     /// Text after `;;` (raw iptables input).
     pub inline_matches: String,
     /// A `comment=` pair applies to this rule only.
     pub comment: Option<String>,
     pub warnings: Vec<String>,
+}
+
+/// A column value: `None` when the column is `-`. A column that was
+/// omitted is `-` too (`split_line` pads with it), so the two mean the
+/// same. An empty value (only possible from a column/value pair such as
+/// `dest=""`) is `Some("")`.
+pub fn given(value: &str) -> Option<&str> {
+    (value != "-").then_some(value)
+}
+
+/// [`given`] for an owned value.
+pub fn given_owned(value: String) -> Option<String> {
+    (value != "-").then_some(value)
+}
+
+/// The elements of a list column such as PROTO ([`split_list`]), each
+/// `None` when it is `-`. A column that is not given is one `None` element.
+pub fn split_column_list(column: Option<&str>, kind: &str) -> Result<Vec<Option<String>>> {
+    match column {
+        Some(c) => Ok(split_list(c, kind)?.into_iter().map(given_owned).collect()),
+        None => Ok(vec![None]),
+    }
+}
+
+impl Split {
+    /// The first `N` columns, each `None` when omitted or `-` ([`given`]).
+    /// A line has at least `N` columns unless it is one of the
+    /// [`SplitOpts::nopad`] entries; missing ones are `None` too.
+    pub fn take<const N: usize>(&mut self) -> [Option<String>; N] {
+        let mut it = std::mem::take(&mut self.columns).into_iter();
+        std::array::from_fn(|_| it.next().and_then(given_owned))
+    }
+}
+
+/// Raw iptables text (the text after `;;`, and the text of
+/// `IPTABLES(...)`/`IP6TABLES(...)`) goes into the ruleset as written, inside
+/// an unquoted here-document of the script. Check that the shell cannot run
+/// or break anything in it: `$(` and back-quotes are refused, quotes must be
+/// balanced (inside double quotes a backslash escapes the next character)
+/// and the text may not end with a backslash. The check sees the line after
+/// the reader has replaced `$NAME` and `${NAME}` (as Shorewall 5.2.9 does);
+/// any other `$` form without `(`, such as `${NAME:-default}`, is left for the
+/// shell, as before.
+pub fn check_raw_iptables(text: &str) -> Result<()> {
+    let reason = if text.contains("$(") {
+        "'$(' is not allowed; only $NAME and ${NAME} may be used"
+    } else if text.contains('`') {
+        "back-quotes are not allowed"
+    } else if !quotes_balanced(text) {
+        "unbalanced quotes"
+    } else if text.trim_end().ends_with('\\') {
+        "a backslash at the end is not allowed"
+    } else {
+        return Ok(());
+    };
+    Err(Error::config(ErrorKind::InvalidValue, format!("Invalid iptables text ({}): {}", text.trim(), reason), None))
+}
+
+/// Every `"` or `'` that opens a quoted part is closed by the same quote.
+fn quotes_balanced(text: &str) -> bool {
+    let mut quote = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None => {}
+            Some('"') if c == '\\' => {
+                chars.next();
+            }
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+        }
+    }
+    quote.is_none()
 }
 
 fn all_printable(s: &str) -> bool {
@@ -329,6 +394,7 @@ pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts
                 return Err(syn("only one set of double semicolons (';;') allowed on a line"));
             }
             result.inline_matches = parts[1].to_string();
+            check_raw_iptables(&result.inline_matches)?;
             currline = parts[0].trim_end().to_string();
             inline = false;
         }
@@ -363,6 +429,12 @@ pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts
     }
 
     let mut cols = split_columns(&cols_str)?;
+    if iptables_form {
+        // the other columns of such a line may also have quotes and backslashes
+        for c in &cols {
+            check_raw_iptables(c)?;
+        }
+    }
     let first = cols.first().map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("-");
     if let Some((_, n)) = o.nopad.iter().find(|(k, _)| *k == first) {
         if *n != 0 && cols.len() != *n {
@@ -482,6 +554,95 @@ mod tests {
         split_line(line, "rules", COLS, &SplitOpts { comments_allowed: true, have_comments: true, inline: true, ..Default::default() })
     }
 
+    /// Raw iptables text: `$(`, back-quotes, unbalanced quotes and a
+    /// backslash at the end are refused; everything else is as written.
+    #[test]
+    fn raw_iptables_text() {
+        for ok in [
+            "",
+            " -m length --length 0:100 -j MARK --set-mark 12",
+            "-m comment --comment \"it's\"",
+            "-m comment --comment 'a \"b\" c'",
+            "-m comment --comment \"a\\\"b\"",
+            "-m comment --comment \"a\\\\\"",
+            "-m set --match-set $SET src -m comment --comment ${NAME}",
+            "-m comment --comment ${NAME:-default}",
+            "-m u32 --u32 \"0>>22&0x3C@8&0xffff=0x0100 && 0>>22&0x3C@12&0xffff0000=0x00010000\"",
+            "-m string --string US$ --algo bm",
+            "ACCEPT \\ -m foo",
+        ] {
+            assert!(check_raw_iptables(ok).is_ok(), "{}", ok);
+        }
+        for (bad, reason) in [
+            ("-m comment --comment $(id)", "'$(' is not allowed"),
+            ("-m comment --comment $((1+1))", "'$(' is not allowed"),
+            ("-m comment --comment \"$(id)\"", "'$(' is not allowed"),
+            ("-m comment --comment `id`", "back-quotes are not allowed"),
+            ("-m comment --comment 'x`'", "back-quotes are not allowed"),
+            ("-m comment --comment \"abc", "unbalanced quotes"),
+            ("-m comment --comment 'abc", "unbalanced quotes"),
+            ("-m comment --comment \"abc\\\"", "unbalanced quotes"),
+            ("-m comment --comment \"a\" b'", "unbalanced quotes"),
+            ("ACCEPT \\", "a backslash at the end is not allowed"),
+            ("ACCEPT \\  ", "a backslash at the end is not allowed"),
+        ] {
+            let e = check_raw_iptables(bad).unwrap_err().to_string();
+            assert!(e.contains(&format!("Invalid iptables text ({}): {}", bad.trim(), reason)), "{}: {}", bad, e);
+        }
+    }
+
+    /// The text after `;;` and the columns of an `IPTABLES(...)` line are
+    /// checked when the line is split; other lines keep their own rule.
+    #[test]
+    fn raw_iptables_text_in_lines() {
+        assert_eq!(sl("ACCEPT net fw ;; -m comment --comment \"x y\"").unwrap().inline_matches, " -m comment --comment \"x y\"");
+        assert!(sl("IPTABLES(ACCEPT -m comment --comment \"x y\") net fw").is_ok());
+        for (bad, text) in [
+            ("ACCEPT net fw ;; -m comment --comment $(id)", "-m comment --comment $(id)"),
+            ("ACCEPT net fw ;;+ -m comment --comment \"x", "+ -m comment --comment \"x"),
+            ("IPTABLES(ACCEPT -m comment --comment `id`) net fw", "IPTABLES(ACCEPT -m comment --comment `id`)"),
+            ("IP6TABLES(ACCEPT) net fw tcp \"22", "\"22"),
+        ] {
+            let e = sl(bad).unwrap_err().to_string();
+            assert!(e.contains(&format!("Invalid iptables text ({})", text)), "{}: {}", bad, e);
+        }
+        // `$(` in an ordinary column is not raw iptables text
+        assert!(sl("ACCEPT net:$(x) fw").is_ok());
+        assert!(sl("ACCEPT net fw tcp \"22").is_err());
+    }
+
+    /// The errors name the file and line, in every file with raw iptables
+    /// text, also in the `IPTABLES(...)` target of a mangle or conntrack
+    /// entry and of a rule from a macro.
+    #[test]
+    fn raw_iptables_text_in_configuration() {
+        use crate::compiler::tests_support::case_error;
+        for (case, file, line, text) in [
+            ("v4-rules", "rules", "ACCEPT\tloc\t$FW\ttcp\t8003 ;; -m comment --comment $(id)", "-m comment --comment $(id)"),
+            ("v4-rules", "rules", "IPTABLES(ACCEPT -m comment --comment \"x)\tloc\t$FW\ttcp\t8004", "IPTABLES(ACCEPT -m comment --comment \"x)"),
+            ("v4-rules", "rules", "IPTABLES(ACCEPT \\)\tloc\t$FW\ttcp\t8004", "ACCEPT \\"),
+            ("v4-rules", "conntrack", "IPTABLES(NOTRACK -m comment --comment `id`):P\tNET_IF\t-\tudp\t124", "IPTABLES(NOTRACK -m comment --comment `id`):P"),
+            ("v4-mangle", "mangle", "IPTABLES(MARK --set-mark 14 \\)\teth1\t-\tudp", "MARK --set-mark 14 \\"),
+            ("v4-mangle", "mangle", "INLINE\teth1\t-\ttcp\t;; -m comment --comment $(id) -j MARK --set-mark 12", "-m comment --comment $(id) -j MARK --set-mark 12"),
+            ("v4-snat", "snat", "SNAT(10.0.0.18)\t192.168.28.0/24\teth0\t;; -m comment --comment \"x", "-m comment --comment \"x"),
+            ("v4-accounting", "accounting", "INLINE\t-\t-\t-\t;; -m comment --comment `id`", "-m comment --comment `id`"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(case).join("config").join(file);
+            let mut text_of_file = std::fs::read_to_string(&path).unwrap();
+            if !text_of_file.ends_with('\n') {
+                text_of_file.push('\n');
+            }
+            text_of_file.push_str(line);
+            text_of_file.push('\n');
+            let n = text_of_file.lines().count();
+            let e = case_error(case, &[(file, &text_of_file)]);
+            assert!(e.contains(&format!("Invalid iptables text ({})", text)) && e.contains(&format!("/{}:{}:", file, n)), "{} {}: {}", case, line, e);
+        }
+        // in an action body: the action file and line, and where it is used
+        let e = case_error("v4-zones", &[("action.myreject", "INLINE\t-\t-\ttcp\t;; -j REJECT --reject-with `id`\n")]);
+        assert!(e.contains("Invalid iptables text (-j REJECT --reject-with `id`)") && e.contains("/action.myreject:1"), "{}", e);
+    }
+
     #[test]
     fn pads_trailing_columns() {
         let s = sl("ACCEPT net fw").unwrap();
@@ -589,11 +750,5 @@ mod tests {
         assert_eq!(split_list4("a b  c").unwrap(), ["a", "b", "c"]);
         assert_eq!(split_list4("a=\"x y\" b").unwrap(), ["a=\"x y\"", "b"]);
         assert!(split_list4("a=\"x y b").is_err());
-    }
-
-    #[test]
-    fn supplied_and_passed() {
-        assert!(supplied("x") && !supplied(""));
-        assert!(passed("x") && !passed("-") && !passed(""));
     }
 }

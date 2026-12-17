@@ -1,0 +1,11 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	USER	TEST	LENGTH	TOS	CONNBYTES	HELPER	PROBABILITY	DSCP	SWITCH
+MARK(1)		eth1	-	tcp	22	-	-	0x2	100:200	0x10	1000:2000:O:P	ftp	0.5	AF11	NEW,RELATED	timestart=01:00	sw7 ;; -m mark --mark 0x3
+MARK(4)		eth1	-	udp	53	-	-	!0x5/0xff	:100	Minimize-Delay	!10:	-	.25	!EF	-	-	!sw8 ;;+ -m conntrack --ctstate NEW
+CONNMARK(6)	$FW	eth0	tcp	-	1024:	!0:0	-	-	-	-	-	-	- ;; -m set --match-set s9 dst
+SAVE		-	eth0	-	-	-	-	0x7:C
+RESTORE		eth1	-	all
+TOS(0x10/0x3f)	eth1	-	tcp	25 ;; -m length --length 0:64
+DSCP(EF)	-	eth0	udp	5060
+MARK(0x21)	-	10.0.0.1	tcp	80 ;; -m connbytes --connbytes 0:100 --connbytes-dir both --connbytes-mode bytes
+TTL(+1)		eth1	-
+TCPMSS(1400)	-	eth0	tcp	-	-	-	0x9

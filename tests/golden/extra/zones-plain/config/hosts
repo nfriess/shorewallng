@@ -1,0 +1,2 @@
+#ZONE	HOSTS			OPTIONS
+loc	eth0:192.168.1.0/24	-

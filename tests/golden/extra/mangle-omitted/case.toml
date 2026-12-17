@@ -1,0 +1,7 @@
+# Golden-only case: omitted (`-`) and empty columns in the mangle, secmarks
+# and ecn files: SOURCE/DEST/PROTO of an inline action body taken from the
+# invocation, the other columns merged, PROTO lists with `-` elements,
+# ECN and TCPMSS without PROTO, CLASSIFY without DEST, `$FW:-`, DEFAULTS `-`,
+# and an ecn entry without HOSTS.
+family = 4
+capabilities = "full"

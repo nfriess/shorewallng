@@ -1,0 +1,6 @@
+# Golden-only case: the IPv6 loopback zone on the loopback interface, with
+# a nested loopback zone for ::1 from the hosts file, policies and rules
+# between the loopback zones and the firewall, and a REDIRECT rule from the
+# loopback zone.
+family = 6
+capabilities = "full6"

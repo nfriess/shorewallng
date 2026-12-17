@@ -1,0 +1,8 @@
+# Golden-only case: rule comments and log prefixes with ", $(...), $VAR,
+# back-quotes, backslashes and a run of spaces (?COMMENT in rules and snat,
+# LOGFORMAT). The script gives iptables-restore each of them exactly as
+# written: in the here-documents and in the printf lines of the run-time
+# loops (tests/golden.rs reads them back through the shells; tests/kernel.rs
+# loads them and reads them back with iptables-save).
+family = 4
+capabilities = "ipv4"

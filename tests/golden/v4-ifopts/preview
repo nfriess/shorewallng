@@ -1,0 +1,653 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:MINIUPNPD-POSTROUTING - [0:0]
+:UPnP - [0:0]
+-A PREROUTING -i eth0 -j UPnP
+-A POSTROUTING -o eth0 -j MINIUPNPD-POSTROUTING
+__EOF__
+
+    [ -s /${VARDIR}/.UPnP ] && cat ${VARDIR}/.UPnP >&3
+    [ -s /${VARDIR}/.MINIUPNPD-POSTROUTING ] && cat ${VARDIR}/.MINIUPNPD-POSTROUTING >&3
+
+    cat << __EOF__ >&3
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:rpfilter - [0:0]
+:rplog - [0:0]
+-A PREROUTING -i eth0 -j rpfilter
+-A FORWARD -j MARK --set-mark 0/0xff
+-A rpfilter -s 0.0.0.0 -p 17 --dport 67 --sport 68 -j RETURN
+-A rpfilter -m rpfilter --validmark --invert -m conntrack --ctstate NEW,RELATED,INVALID -j rplog
+-A rplog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "rplog DROP "
+-A rplog -j DROP
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:+dmz-fw - [0:0]
+:+dmz-loc - [0:0]
+:+dmz-nb - [0:0]
+:+dmz-net - [0:0]
+:+dmz-wan - [0:0]
+:+fw-loc - [0:0]
+:+fw-net - [0:0]
+:+loc-dmz - [0:0]
+:+loc-fw - [0:0]
+:+loc-loc - [0:0]
+:+loc-nb - [0:0]
+:+loc-net - [0:0]
+:+loc-wan - [0:0]
+:+nb-dmz - [0:0]
+:+nb-loc - [0:0]
+:+nb-net - [0:0]
+:+nb-wan - [0:0]
+:+net-dmz - [0:0]
+:+net-fw - [0:0]
+:+net-loc - [0:0]
+:+net-nb - [0:0]
+:+net-wan - [0:0]
+:+wan-dmz - [0:0]
+:+wan-fw - [0:0]
+:+wan-loc - [0:0]
+:+wan-nb - [0:0]
+:+wan-net - [0:0]
+:NET_IF_fop - [0:0]
+:NET_IF_fwd - [0:0]
+:NET_IF_iop - [0:0]
+:_dmz-fw - [0:0]
+:_dmz-loc - [0:0]
+:_dmz-nb - [0:0]
+:_dmz-net - [0:0]
+:_dmz-wan - [0:0]
+:_fw-loc - [0:0]
+:_fw-net - [0:0]
+:_loc-dmz - [0:0]
+:_loc-fw - [0:0]
+:_loc-loc - [0:0]
+:_loc-nb - [0:0]
+:_loc-net - [0:0]
+:_loc-wan - [0:0]
+:_nb-dmz - [0:0]
+:_nb-loc - [0:0]
+:_nb-net - [0:0]
+:_nb-wan - [0:0]
+:_net-dmz - [0:0]
+:_net-fw - [0:0]
+:_net-loc - [0:0]
+:_net-nb - [0:0]
+:_net-wan - [0:0]
+:_wan-dmz - [0:0]
+:_wan-fw - [0:0]
+:_wan-loc - [0:0]
+:_wan-nb - [0:0]
+:_wan-net - [0:0]
+:dbl_dst - [0:0]
+:dbl_src - [0:0]
+:dmz-fw - [0:0]
+:dmz-loc - [0:0]
+:dmz-nb - [0:0]
+:dmz-net - [0:0]
+:dmz-wan - [0:0]
+:dmz_frwd - [0:0]
+:fw-loc - [0:0]
+:fw-net - [0:0]
+:loc-dmz - [0:0]
+:loc-fw - [0:0]
+:loc-loc - [0:0]
+:loc-nb - [0:0]
+:loc-net - [0:0]
+:loc-wan - [0:0]
+:loc_frwd - [0:0]
+:logflags - [0:0]
+:nb-dmz - [0:0]
+:nb-loc - [0:0]
+:nb-net - [0:0]
+:nb-wan - [0:0]
+:nb_frwd - [0:0]
+:net-dmz - [0:0]
+:net-fw - [0:0]
+:net-loc - [0:0]
+:net-nb - [0:0]
+:net-wan - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:settcpmss - [0:0]
+:sfilter - [0:0]
+:smurflog - [0:0]
+:smurfs - [0:0]
+:tcpflags - [0:0]
+:wan-dmz - [0:0]
+:wan-fw - [0:0]
+:wan-loc - [0:0]
+:wan-nb - [0:0]
+:wan-net - [0:0]
+:wan_frwd - [0:0]
+:~blacklist0 - [0:0]
+:~log0 - [0:0]
+:~log1 - [0:0]
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i br0 -j loc-fw
+-A INPUT -i eth2 -j dmz-fw
+-A INPUT -i ppp+ -j wan-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+-A INPUT -g reject
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -j settcpmss
+-A FORWARD -i eth0 -j NET_IF_fwd
+-A FORWARD -i br0 -j loc_frwd
+-A FORWARD -i eth2 -j dmz_frwd
+-A FORWARD -i ppp+ -j wan_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o br0 -j fw-loc
+-A OUTPUT -j ACCEPT
+-A +dmz-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+dmz-fw REJECT "
+-A +dmz-fw -g reject
+-A +dmz-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+dmz-loc REJECT "
+-A +dmz-loc -g reject
+-A +dmz-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+dmz-nb REJECT "
+-A +dmz-nb -g reject
+-A +dmz-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+dmz-net REJECT "
+-A +dmz-net -g reject
+-A +dmz-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+dmz-wan REJECT "
+-A +dmz-wan -g reject
+-A +fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+fw-loc REJECT "
+-A +fw-loc -g reject
+-A +fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+fw-net REJECT "
+-A +fw-net -g reject
+-A +loc-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-dmz REJECT "
+-A +loc-dmz -g reject
+-A +loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-fw REJECT "
+-A +loc-fw -g reject
+-A +loc-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-loc REJECT "
+-A +loc-loc -g reject
+-A +loc-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-nb REJECT "
+-A +loc-nb -g reject
+-A +loc-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-net REJECT "
+-A +loc-net -g reject
+-A +loc-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-wan REJECT "
+-A +loc-wan -g reject
+-A +nb-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+nb-dmz REJECT "
+-A +nb-dmz -g reject
+-A +nb-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+nb-loc REJECT "
+-A +nb-loc -g reject
+-A +nb-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+nb-net REJECT "
+-A +nb-net -g reject
+-A +nb-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+nb-wan REJECT "
+-A +nb-wan -g reject
+-A +net-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+net-dmz REJECT "
+-A +net-dmz -g reject
+-A +net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+net-fw REJECT "
+-A +net-fw -g reject
+-A +net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+net-loc REJECT "
+-A +net-loc -g reject
+-A +net-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+net-nb REJECT "
+-A +net-nb -g reject
+-A +net-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+net-wan REJECT "
+-A +net-wan -g reject
+-A +wan-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+wan-dmz REJECT "
+-A +wan-dmz -g reject
+-A +wan-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+wan-fw REJECT "
+-A +wan-fw -g reject
+-A +wan-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+wan-loc REJECT "
+-A +wan-loc -g reject
+-A +wan-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+wan-nb REJECT "
+-A +wan-nb -g reject
+-A +wan-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+wan-net REJECT "
+-A +wan-net -g reject
+-A NET_IF_fop ! -s 10.0.0.1 -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A NET_IF_fop ! -d 10.0.0.1 -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
+-A NET_IF_fop -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A NET_IF_fop -p tcp -j tcpflags
+-A NET_IF_fwd -j net_frwd
+-A NET_IF_fwd -s 10.0.0.1 -j nb_frwd
+-A NET_IF_iop ! -s 10.0.0.1 -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A NET_IF_iop -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A NET_IF_iop -p udp --dport 67:68 -j ACCEPT
+-A NET_IF_iop -p tcp -j tcpflags
+-A _dmz-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_dmz-fw A_DROP "
+-A _dmz-fw -j AUDIT --type drop
+-A _dmz-fw -j DROP
+-A _dmz-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_dmz-loc A_DROP "
+-A _dmz-loc -j AUDIT --type drop
+-A _dmz-loc -j DROP
+-A _dmz-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_dmz-nb A_DROP "
+-A _dmz-nb -j AUDIT --type drop
+-A _dmz-nb -j DROP
+-A _dmz-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_dmz-net A_DROP "
+-A _dmz-net -j AUDIT --type drop
+-A _dmz-net -j DROP
+-A _dmz-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_dmz-wan A_DROP "
+-A _dmz-wan -j AUDIT --type drop
+-A _dmz-wan -j DROP
+-A _fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_fw-loc A_DROP "
+-A _fw-loc -j AUDIT --type drop
+-A _fw-loc -j DROP
+-A _fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_fw-net A_DROP "
+-A _fw-net -j AUDIT --type drop
+-A _fw-net -j DROP
+-A _loc-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_loc-dmz A_DROP "
+-A _loc-dmz -j AUDIT --type drop
+-A _loc-dmz -j DROP
+-A _loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_loc-fw A_DROP "
+-A _loc-fw -j AUDIT --type drop
+-A _loc-fw -j DROP
+-A _loc-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_loc-loc A_DROP "
+-A _loc-loc -j AUDIT --type drop
+-A _loc-loc -j DROP
+-A _loc-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_loc-nb A_DROP "
+-A _loc-nb -j AUDIT --type drop
+-A _loc-nb -j DROP
+-A _loc-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_loc-net A_DROP "
+-A _loc-net -j AUDIT --type drop
+-A _loc-net -j DROP
+-A _loc-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_loc-wan A_DROP "
+-A _loc-wan -j AUDIT --type drop
+-A _loc-wan -j DROP
+-A _nb-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_nb-dmz A_DROP "
+-A _nb-dmz -j AUDIT --type drop
+-A _nb-dmz -j DROP
+-A _nb-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_nb-loc A_DROP "
+-A _nb-loc -j AUDIT --type drop
+-A _nb-loc -j DROP
+-A _nb-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_nb-net A_DROP "
+-A _nb-net -j AUDIT --type drop
+-A _nb-net -j DROP
+-A _nb-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_nb-wan A_DROP "
+-A _nb-wan -j AUDIT --type drop
+-A _nb-wan -j DROP
+-A _net-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_net-dmz A_DROP "
+-A _net-dmz -j AUDIT --type drop
+-A _net-dmz -j DROP
+-A _net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_net-fw A_DROP "
+-A _net-fw -j AUDIT --type drop
+-A _net-fw -j DROP
+-A _net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_net-loc A_DROP "
+-A _net-loc -j AUDIT --type drop
+-A _net-loc -j DROP
+-A _net-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_net-nb A_DROP "
+-A _net-nb -j AUDIT --type drop
+-A _net-nb -j DROP
+-A _net-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_net-wan A_DROP "
+-A _net-wan -j AUDIT --type drop
+-A _net-wan -j DROP
+-A _wan-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_wan-dmz A_DROP "
+-A _wan-dmz -j AUDIT --type drop
+-A _wan-dmz -j DROP
+-A _wan-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_wan-fw A_DROP "
+-A _wan-fw -j AUDIT --type drop
+-A _wan-fw -j DROP
+-A _wan-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_wan-loc A_DROP "
+-A _wan-loc -j AUDIT --type drop
+-A _wan-loc -j DROP
+-A _wan-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_wan-nb A_DROP "
+-A _wan-nb -j AUDIT --type drop
+-A _wan-nb -j DROP
+-A _wan-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_wan-net A_DROP "
+-A _wan-net -j AUDIT --type drop
+-A _wan-net -j DROP
+-A dbl_dst -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dbl_log DROP "
+-A dbl_dst -j SET --add-set SW_DBL4 dst --exist --timeout 3600
+-A dbl_dst -j DROP
+-A dbl_src -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dbl_log DROP "
+-A dbl_src -j SET --add-set SW_DBL4 src --exist --timeout 3600
+-A dbl_src -j DROP
+-A dmz-fw -s 10.1.0.0/16 -g sfilter
+-A dmz-fw -s 10.2.0.0/16 -g sfilter
+-A dmz-fw -p tcp -j tcpflags
+__EOF__
+
+    if [ -n "SW_$ETH2_IS_USABLE" -a -n "$SW_ETH2_GATEWAY" ]; then
+	echo "-A dmz-fw -i eth2 -s $SW_ETH2_GATEWAY -p udp -j ACCEPT" >&3
+    fi
+
+    cat << __EOF__ >&3
+-A dmz-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A dmz-fw -m conntrack --ctstate RELATED -j +dmz-fw
+-A dmz-fw -m conntrack --ctstate INVALID -j _dmz-fw
+-A dmz-fw -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-fw -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-fw -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-fw REJECT "
+-A dmz-fw -g reject
+-A dmz-loc -s 10.1.0.0/16 -g sfilter
+-A dmz-loc -s 10.2.0.0/16 -g sfilter
+-A dmz-loc -p tcp -j tcpflags
+-A dmz-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A dmz-loc -m conntrack --ctstate RELATED -j +dmz-loc
+-A dmz-loc -m conntrack --ctstate INVALID -j _dmz-loc
+-A dmz-loc -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-loc -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-loc -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-loc REJECT "
+-A dmz-loc -g reject
+-A dmz-nb -s 10.1.0.0/16 -g sfilter
+-A dmz-nb -s 10.2.0.0/16 -g sfilter
+-A dmz-nb -p tcp -j tcpflags
+-A dmz-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A dmz-nb -m conntrack --ctstate RELATED -j +dmz-nb
+-A dmz-nb -m conntrack --ctstate INVALID -j _dmz-nb
+-A dmz-nb -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-nb -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-nb -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-nb REJECT "
+-A dmz-nb -g reject
+-A dmz-net -s 10.1.0.0/16 -g sfilter
+-A dmz-net -s 10.2.0.0/16 -g sfilter
+-A dmz-net -p tcp -j tcpflags
+-A dmz-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A dmz-net -m conntrack --ctstate RELATED -j +dmz-net
+-A dmz-net -m conntrack --ctstate INVALID -j _dmz-net
+-A dmz-net -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-net -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-net -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-net REJECT "
+-A dmz-net -g reject
+-A dmz-wan -s 10.1.0.0/16 -g sfilter
+-A dmz-wan -s 10.2.0.0/16 -g sfilter
+-A dmz-wan -p tcp -j tcpflags
+-A dmz-wan -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A dmz-wan -m conntrack --ctstate RELATED -j +dmz-wan
+-A dmz-wan -m conntrack --ctstate INVALID -j _dmz-wan
+-A dmz-wan -m addrtype --dst-type BROADCAST -j DROP
+-A dmz-wan -m addrtype --dst-type ANYCAST -j DROP
+-A dmz-wan -m addrtype --dst-type MULTICAST -j DROP
+-A dmz-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dmz-wan REJECT "
+-A dmz-wan -g reject
+-A dmz_frwd -o eth0 -j dmz-net
+-A dmz_frwd -o br0 -j dmz-loc
+-A dmz_frwd -o ppp+ -j dmz-wan
+-A dmz_frwd -o eth0 -d 10.0.0.1 -j dmz-nb
+-A fw-loc -p udp --dport 67:68 -j ACCEPT
+-A fw-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-loc -m conntrack --ctstate RELATED -j +fw-loc
+-A fw-loc -m conntrack --ctstate INVALID -j _fw-loc
+-A fw-loc -j ACCEPT
+-A fw-net ! -d 10.0.0.1 -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
+-A fw-net -p udp --dport 67:68 -j ACCEPT
+-A fw-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-net -m conntrack --ctstate RELATED -j +fw-net
+-A fw-net -m conntrack --ctstate INVALID -j _fw-net
+-A fw-net -j ACCEPT
+-A loc-dmz -s 192.168.1.0/24 -g sfilter
+-A loc-dmz -p udp --dport 67:68 -o br0 -j ACCEPT
+-A loc-dmz -p tcp -j tcpflags
+-A loc-dmz -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-dmz -m conntrack --ctstate RELATED -j +loc-dmz
+-A loc-dmz -m conntrack --ctstate INVALID -j _loc-dmz
+-A loc-dmz -m addrtype --dst-type BROADCAST -j DROP
+-A loc-dmz -m addrtype --dst-type ANYCAST -j DROP
+-A loc-dmz -m addrtype --dst-type MULTICAST -j DROP
+-A loc-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-dmz REJECT "
+-A loc-dmz -g reject
+-A loc-fw -s 192.168.1.0/24 -g sfilter
+-A loc-fw -p udp --dport 67:68 -j ACCEPT
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -i br0 -s ${SW_BR0_GATEWAY:-0.0.0.0} -p udp -j ACCEPT
+-A loc-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-fw -m conntrack --ctstate RELATED -j +loc-fw
+-A loc-fw -m conntrack --ctstate INVALID -j _loc-fw
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+-A loc-fw -g reject
+-A loc-loc -s 192.168.1.0/24 -g sfilter
+-A loc-loc -p udp --dport 67:68 -o br0 -j ACCEPT
+-A loc-loc -p tcp -j tcpflags
+-A loc-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-loc -m conntrack --ctstate RELATED -j +loc-loc
+-A loc-loc -m conntrack --ctstate INVALID -j _loc-loc
+-A loc-loc -j ACCEPT
+-A loc-nb -s 192.168.1.0/24 -g sfilter
+-A loc-nb -p udp --dport 67:68 -o br0 -j ACCEPT
+-A loc-nb -p tcp -j tcpflags
+-A loc-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-nb -m conntrack --ctstate RELATED -j +loc-nb
+-A loc-nb -m conntrack --ctstate INVALID -j _loc-nb
+-A loc-nb -m addrtype --dst-type BROADCAST -j DROP
+-A loc-nb -m addrtype --dst-type ANYCAST -j DROP
+-A loc-nb -m addrtype --dst-type MULTICAST -j DROP
+-A loc-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-nb REJECT "
+-A loc-nb -g reject
+-A loc-net -s 192.168.1.0/24 -g sfilter
+-A loc-net -p udp --dport 67:68 -o br0 -j ACCEPT
+-A loc-net -p tcp -j tcpflags
+-A loc-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-net -m conntrack --ctstate RELATED -j +loc-net
+-A loc-net -m conntrack --ctstate INVALID -j _loc-net
+-A loc-net -j ACCEPT
+-A loc-wan -s 192.168.1.0/24 -g sfilter
+-A loc-wan -p udp --dport 67:68 -o br0 -j ACCEPT
+-A loc-wan -p tcp -j tcpflags
+-A loc-wan -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A loc-wan -m conntrack --ctstate RELATED -j +loc-wan
+-A loc-wan -m conntrack --ctstate INVALID -j _loc-wan
+-A loc-wan -m addrtype --dst-type BROADCAST -j DROP
+-A loc-wan -m addrtype --dst-type ANYCAST -j DROP
+-A loc-wan -m addrtype --dst-type MULTICAST -j DROP
+-A loc-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-wan REJECT "
+-A loc-wan -g reject
+-A loc_frwd -o eth0 -j loc-net
+-A loc_frwd -o br0 -j loc-loc
+-A loc_frwd -o eth2 -j loc-dmz
+-A loc_frwd -o ppp+ -j loc-wan
+-A loc_frwd -o eth0 -d 10.0.0.1 -j loc-nb
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
+-A logflags -j DROP
+-A nb-dmz -j NET_IF_fop
+-A nb-dmz -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-dmz -m conntrack --ctstate RELATED -j +nb-dmz
+-A nb-dmz -m conntrack --ctstate INVALID -j _nb-dmz
+-A nb-dmz -m addrtype --dst-type BROADCAST -j DROP
+-A nb-dmz -m addrtype --dst-type ANYCAST -j DROP
+-A nb-dmz -m addrtype --dst-type MULTICAST -j DROP
+-A nb-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "nb-dmz REJECT "
+-A nb-dmz -g reject
+-A nb-loc -j NET_IF_fop
+-A nb-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-loc -m conntrack --ctstate RELATED -j +nb-loc
+-A nb-loc -m conntrack --ctstate INVALID -j _nb-loc
+-A nb-loc -m addrtype --dst-type BROADCAST -j DROP
+-A nb-loc -m addrtype --dst-type ANYCAST -j DROP
+-A nb-loc -m addrtype --dst-type MULTICAST -j DROP
+-A nb-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "nb-loc REJECT "
+-A nb-loc -g reject
+-A nb-net -j NET_IF_fop
+-A nb-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-net -m conntrack --ctstate RELATED -j +nb-net
+-A nb-net -m conntrack --ctstate INVALID -j _nb-net
+-A nb-net -m addrtype --dst-type BROADCAST -j DROP
+-A nb-net -m addrtype --dst-type ANYCAST -j DROP
+-A nb-net -m addrtype --dst-type MULTICAST -j DROP
+-A nb-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "nb-net REJECT "
+-A nb-net -g reject
+-A nb-wan -j NET_IF_fop
+-A nb-wan -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A nb-wan -m conntrack --ctstate RELATED -j +nb-wan
+-A nb-wan -m conntrack --ctstate INVALID -j _nb-wan
+-A nb-wan -m addrtype --dst-type BROADCAST -j DROP
+-A nb-wan -m addrtype --dst-type ANYCAST -j DROP
+-A nb-wan -m addrtype --dst-type MULTICAST -j DROP
+-A nb-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "nb-wan REJECT "
+-A nb-wan -g reject
+-A nb_frwd -o eth0 -j nb-net
+-A nb_frwd -o br0 -j nb-loc
+-A nb_frwd -o eth2 -j nb-dmz
+-A nb_frwd -o ppp+ -j nb-wan
+-A net-dmz -m conntrack --ctstate NEW,INVALID,UNTRACKED -j ~blacklist0
+-A net-dmz -j NET_IF_fop
+-A net-dmz -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-dmz -m conntrack --ctstate RELATED -j +net-dmz
+-A net-dmz -m conntrack --ctstate INVALID -j _net-dmz
+-A net-dmz -p 6 --dport 80 -j ACCEPT
+-A net-dmz -m addrtype --dst-type BROADCAST -j DROP
+-A net-dmz -m addrtype --dst-type ANYCAST -j DROP
+-A net-dmz -m addrtype --dst-type MULTICAST -j DROP
+-A net-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-dmz DROP "
+-A net-dmz -j DROP
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j ~blacklist0
+-A net-fw -j NET_IF_iop
+-A net-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-fw -m conntrack --ctstate RELATED -j +net-fw
+-A net-fw -m conntrack --ctstate INVALID -j _net-fw
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP "
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -j ~blacklist0
+-A net-loc -j NET_IF_fop
+-A net-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-loc -m conntrack --ctstate RELATED -j +net-loc
+-A net-loc -m conntrack --ctstate INVALID -j _net-loc
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -p 6 ! --syn -j ~log0
+-A net-loc -p 17 --sport 53 -g ~log1
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc BLACKLIST "
+-A net-loc -j SET --add-set SW_DBL4 src --exist --timeout 3600
+-A net-loc -j DROP
+-A net-nb -m conntrack --ctstate NEW,INVALID,UNTRACKED -j ~blacklist0
+-A net-nb -j NET_IF_fop
+-A net-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-nb -m conntrack --ctstate RELATED -j +net-nb
+-A net-nb -m conntrack --ctstate INVALID -j _net-nb
+-A net-nb -m addrtype --dst-type BROADCAST -j DROP
+-A net-nb -m addrtype --dst-type ANYCAST -j DROP
+-A net-nb -m addrtype --dst-type MULTICAST -j DROP
+-A net-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-nb DROP "
+-A net-nb -j DROP
+-A net-wan -m conntrack --ctstate NEW,INVALID,UNTRACKED -j ~blacklist0
+-A net-wan -j NET_IF_fop
+-A net-wan -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A net-wan -m conntrack --ctstate RELATED -j +net-wan
+-A net-wan -m conntrack --ctstate INVALID -j _net-wan
+-A net-wan -m addrtype --dst-type BROADCAST -j DROP
+-A net-wan -m addrtype --dst-type ANYCAST -j DROP
+-A net-wan -m addrtype --dst-type MULTICAST -j DROP
+-A net-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-wan DROP "
+-A net-wan -j DROP
+-A net_frwd -o br0 -j net-loc
+-A net_frwd -o eth2 -j net-dmz
+-A net_frwd -o ppp+ -j net-wan
+-A net_frwd -o eth0 -d 10.0.0.1 -j net-nb
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A settcpmss -o br0 -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1400: -j TCPMSS --set-mss 1400
+-A settcpmss -o br0 -j RETURN
+-A settcpmss -i br0 -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1400: -j TCPMSS --set-mss 1400
+-A settcpmss -i br0 -j RETURN
+-A settcpmss -o ppp+ -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1452: -j TCPMSS --set-mss 1452
+-A settcpmss -o ppp+ -j RETURN
+-A settcpmss -i ppp+ -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1452: -j TCPMSS --set-mss 1452
+-A settcpmss -i ppp+ -j RETURN
+-A settcpmss -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sfilter DROP "
+-A sfilter -j DROP
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "smurfs DROP "
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+-A wan-dmz -o ppp+ -g sfilter
+-A wan-dmz -p tcp -j tcpflags
+-A wan-dmz -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A wan-dmz -m conntrack --ctstate RELATED -j +wan-dmz
+-A wan-dmz -m conntrack --ctstate INVALID -j _wan-dmz
+-A wan-dmz -m addrtype --dst-type BROADCAST -j DROP
+-A wan-dmz -m addrtype --dst-type ANYCAST -j DROP
+-A wan-dmz -m addrtype --dst-type MULTICAST -j DROP
+-A wan-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-dmz REJECT "
+-A wan-dmz -g reject
+-A wan-fw -p tcp -j tcpflags
+-A wan-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A wan-fw -m conntrack --ctstate RELATED -j +wan-fw
+-A wan-fw -m conntrack --ctstate INVALID -j _wan-fw
+-A wan-fw -m addrtype --dst-type BROADCAST -j DROP
+-A wan-fw -m addrtype --dst-type ANYCAST -j DROP
+-A wan-fw -m addrtype --dst-type MULTICAST -j DROP
+-A wan-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-fw REJECT "
+-A wan-fw -g reject
+-A wan-loc -o ppp+ -g sfilter
+-A wan-loc -p tcp -j tcpflags
+-A wan-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A wan-loc -m conntrack --ctstate RELATED -j +wan-loc
+-A wan-loc -m conntrack --ctstate INVALID -j _wan-loc
+-A wan-loc -m addrtype --dst-type BROADCAST -j DROP
+-A wan-loc -m addrtype --dst-type ANYCAST -j DROP
+-A wan-loc -m addrtype --dst-type MULTICAST -j DROP
+-A wan-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-loc REJECT "
+-A wan-loc -g reject
+-A wan-nb -o ppp+ -g sfilter
+-A wan-nb -p tcp -j tcpflags
+-A wan-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A wan-nb -m conntrack --ctstate RELATED -j +wan-nb
+-A wan-nb -m conntrack --ctstate INVALID -j _wan-nb
+-A wan-nb -m addrtype --dst-type BROADCAST -j DROP
+-A wan-nb -m addrtype --dst-type ANYCAST -j DROP
+-A wan-nb -m addrtype --dst-type MULTICAST -j DROP
+-A wan-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-nb REJECT "
+-A wan-nb -g reject
+-A wan-net -o ppp+ -g sfilter
+-A wan-net -p tcp -j tcpflags
+-A wan-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A wan-net -m conntrack --ctstate RELATED -j +wan-net
+-A wan-net -m conntrack --ctstate INVALID -j _wan-net
+-A wan-net -m addrtype --dst-type BROADCAST -j DROP
+-A wan-net -m addrtype --dst-type ANYCAST -j DROP
+-A wan-net -m addrtype --dst-type MULTICAST -j DROP
+-A wan-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-net REJECT "
+-A wan-net -g reject
+-A wan_frwd -o eth0 -j wan-net
+-A wan_frwd -o br0 -j wan-loc
+-A wan_frwd -o eth2 -j wan-dmz
+-A wan_frwd -o eth0 -d 10.0.0.1 -j wan-nb
+-A ~blacklist0 -m conntrack --ctstate INVALID -j DROP
+-A ~blacklist0 -s 10.9.9.9 -j RETURN
+-A ~blacklist0 -s 10.0.0.0/8 -j DROP
+-A ~log0 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "dropNotSyn DROP "
+-A ~log0 -j DROP
+-A ~log1 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
+-A ~log1 -j DROP
+COMMIT
+__EOF__
+
+

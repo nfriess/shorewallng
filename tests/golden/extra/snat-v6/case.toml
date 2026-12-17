@@ -1,0 +1,5 @@
+# Golden-only case: IPv6 forms no feature case reaches: an SNAT address
+# range without brackets, RETAIN_ALIASES and DOCKER_BRIDGE (both ignored with
+# a warning) and LOG_BACKEND=LOG.
+family = 6
+capabilities = "full6"

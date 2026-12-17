@@ -1,0 +1,4 @@
+# Golden-only case: no providers file; an optional interface (a
+# pseudo-provider) and NULL_ROUTE_RFC1918 without any routes.
+family = 4
+capabilities = "full"

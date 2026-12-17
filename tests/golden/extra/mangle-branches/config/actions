@@ -1,0 +1,3 @@
+myinline	mangle,inline
+pmark		mangle,proto=tcp,dport=25
+outer		mangle

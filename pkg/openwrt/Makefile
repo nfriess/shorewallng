@@ -1,11 +1,11 @@
 #
-# OpenWrt packages shorewallng and shorewallng6 (plan section 9), built
+# OpenWrt packages shorewallng and shorewallng6, built
 # directly from a local Rust source tree with USE_SOURCE_DIR: $(PKG_BUILD_DIR)
 # becomes a symlink to the tree.
 #
-# This Makefile refers only to ./files and $(USE_SOURCE_DIR), so the
-# directory can move to pkg/openwrt/ in the shorewallng repository and
-# package/shorewallng in the SDK can become a symlink to it, unchanged.
+# This Makefile refers only to ./files and $(USE_SOURCE_DIR), so it works
+# from pkg/openwrt/ in the shorewallng repository and through a symlink to
+# that directory at package/shorewallng in the SDK.
 # USE_SOURCE_DIR defaults to a path relative to this Makefile's real location
 # (symlinks resolved):
 #   .../pkg/openwrt/Makefile           -> ../..  (the repository itself)
@@ -15,9 +15,9 @@
 #   make package/shorewallng/compile USE_SOURCE_DIR=/path/to/shorewallng
 #
 # The feed's config patches (LOG_LEVEL, SUBSYSLOCK, PATH) are applied with
-# files/openwrt-conf.sed to the staged configuration in Package/*/install,
-# not with quilt: with USE_SOURCE_DIR, patches would edit the source tree
-# through the symlink.
+# sed (files/openwrt-conf.sed, and SUBSYSLOCK per product in InstallConf) to
+# the staged configuration in Package/*/install, not with quilt: with
+# USE_SOURCE_DIR, patches would edit the source tree through the symlink.
 #
 
 PKG_DIR_REAL:=$(realpath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -94,7 +94,7 @@ endef
 # triple into $(PKG_INSTALL_DIR)).
 
 # $(1): staged configuration file, $(2): product. Fails the build when an
-# edit of openwrt-conf.sed did not apply (the template changed).
+# edit of InstallConf's sed did not apply (the template changed).
 define CheckConf
 	grep -qx 'LOG_LEVEL="warn"' $(1) && \
 	grep -qx 'SUBSYSLOCK=/var/lock/$(2)' $(1) && \
@@ -107,22 +107,23 @@ define InstallConf
 	$(INSTALL_DIR) $(1)/etc/$(2)
 	chmod 0700 $(1)/etc/$(2)
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/share/configfiles/$(3)/* $(1)/etc/$(2)/
-	sed -f ./files/openwrt-conf.sed $(PKG_BUILD_DIR)/share/configfiles/$(3)/$(2).conf \
-		> $(1)/etc/$(2)/$(2).conf
+	sed -f ./files/openwrt-conf.sed -e 's|^SUBSYSLOCK=|SUBSYSLOCK=/var/lock/$(2)|' \
+		$(PKG_BUILD_DIR)/share/configfiles/$(3)/$(2).conf > $(1)/etc/$(2)/$(2).conf
 	$(call CheckConf,$(1)/etc/$(2)/$(2).conf,$(2))
 	$(INSTALL_CONF) ./files/$(4) $(1)/etc/$(2)/vardir
 endef
 
-# The share tree without Samples and the configuration templates (S9: no
-# documentation on OpenWrt). wait4ifup (from the share tree) is made executable.
+# The share tree without Samples and the configuration templates (no
+# documentation on OpenWrt), and without runtime/ (built into the binary).
+# wait4ifup (from the share tree) is made executable.
 define Package/shorewallng/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/bin/shorewallng $(1)/usr/sbin/
 	$(INSTALL_DIR) $(1)/usr/share/shorewallng
 	cd $(PKG_BUILD_DIR)/share && find . -type d ! -path './Samples*' ! -path './configfiles*' \
-		-exec $(INSTALL_DIR) $(1)/usr/share/shorewallng/{} \;
+		! -path './runtime*' -exec $(INSTALL_DIR) $(1)/usr/share/shorewallng/{} \;
 	cd $(PKG_BUILD_DIR)/share && find . -type f ! -path './Samples/*' ! -path './configfiles/*' \
-		-exec $(INSTALL_DATA) {} $(1)/usr/share/shorewallng/{} \;
+		! -path './runtime/*' -exec $(INSTALL_DATA) {} $(1)/usr/share/shorewallng/{} \;
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/share/wait4ifup $(1)/usr/share/shorewallng/
 	$(call InstallConf,$(1),shorewallng,ipv4,vardir)
 	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/hotplug.d/iface
@@ -137,6 +138,24 @@ define Package/shorewallng6/install
 	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/shorewallng6.init $(1)/etc/init.d/shorewallng6
 	$(INSTALL_BIN) ./files/hotplug_iface6 $(1)/etc/hotplug.d/iface/05-shorewallng6
+endef
+
+# Installed but not enabled, as on the other platforms: OpenWrt's default
+# post-install script enables and starts every new service (the start fails
+# with the templates, which define no zones). On a fresh installation on the
+# router the service is disabled again; enable it with
+# '/etc/init.d/shorewallng[6] enable' once the configuration is checked. An
+# upgrade keeps the service's state; an image build keeps OpenWrt's default.
+define Package/shorewallng/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || [ "$${PKG_UPGRADE}" = 1 ] || /etc/init.d/shorewallng disable
+exit 0
+endef
+
+define Package/shorewallng6/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || [ "$${PKG_UPGRADE}" = 1 ] || /etc/init.d/shorewallng6 disable
+exit 0
 endef
 
 $(eval $(call BuildPackage,shorewallng))

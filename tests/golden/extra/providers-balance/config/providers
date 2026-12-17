@@ -1,0 +1,9 @@
+#NAME	NUMBER	MARK	DUPLICATE	INTERFACE	GATEWAY		OPTIONS			COPY
+ISP1	1	1	-		eth0		-		balance
+ISP2	2	2	-		eth1		10.1.0.254	balance=3
+ISP3	3	-	-		eth5		detect		fallback,persistent
+ISP4	4	-	-		ppp0		-		tproxy,optional
+ISP6	6	6	-		eth6		10.6.0.254	fallback=2
+ISP7	7	7	-		eth7		-		fallback=1
+ISP8	8	8	-		eth8		-		fallback,persistent
+ISP9	9	9	-		eth9		-		local

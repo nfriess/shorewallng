@@ -1,0 +1,4 @@
+# Golden-only case: the configuration of matches-mixed with OPTIMIZE=All, so
+# that the optimizer compares and combines rules with many kinds of match.
+family = 4
+capabilities = "full"

@@ -119,6 +119,28 @@ loc     eth2            -</programlisting>
           If the <option>physical</option> option is not specified, then the
           logical name is also the name of the actual interface.</para>
 
+          <para>The name of the actual interface (the
+          <option>physical</option> name, or the logical name when there is
+          no <option>physical</option> option) may contain only letters,
+          digits, '.', '_' and '-', with '+' only as its last character (a
+          wildcard), may not be '.' or '..', and may be at most 15 bytes
+          long (the kernel's limit, counting the '+'). Any other name is an error at its line of this
+          file; Shorewall 5.2.9 accepted it. A logical name used with
+          <option>physical</option> keeps the wider set of characters that
+          Shorewall allows.</para>
+
+          <para>The same rule applies to interface names in the other
+          configuration files (for example the INTERFACE column of
+          <citerefentry><refentrytitle>shorewallng-tcdevices</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+          <citerefentry><refentrytitle>shorewallng-providers</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          and
+          <citerefentry><refentrytitle>shorewallng-proxyarp</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+          and interfaces in SOURCE and DEST columns). A name defined in this
+          file is accepted there as it is; a name matched by a wildcard entry
+          (ppp0 for ppp+) is checked by the actual name it stands for, and any
+          other name (such as an IFB device in tcdevices) as it is
+          written.</para>
+
           <para>You may use wildcards here by specifying a prefix followed by
           the plus sign ("+"). For example, if you want to make an entry that
           applies to all PPP interfaces, use 'ppp+'; that would match ppp0,
@@ -135,7 +157,13 @@ loc     eth2            -</programlisting>
           below).</para>
 
           <para>There is no need to define the loopback interface (lo) in this
-          file.</para>
+          file, unless a <emphasis role="bold">loopback</emphasis> zone (see
+          <citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+          is assigned to it. Only a loopback zone may be assigned to the
+          loopback interface, and its OPTIONS may not include arp_filter,
+          arp_ignore, bridge, detectnets, dhcp, maclist, logmartians,
+          norfc1918, nosmurfs, proxyarp, routeback, routefilter, rpfilter,
+          sfilter, sourceroute, upnp, upnpclient or mss.</para>
 
           <para>If a <replaceable>port</replaceable> is given, then the
           <replaceable>interface</replaceable> must have been defined
@@ -774,6 +802,12 @@ loc     eth2            -</programlisting>
                 <para>If <option>physical</option> is not specified, then it's
                 value defaults to the <emphasis>interface</emphasis>
                 name.</para>
+
+                <para>The <replaceable>name</replaceable> may contain only
+                letters, digits, '.', '_' and '-', with '+' only as its last
+                character, may not be '.' or '..', and may be at most 15
+                bytes long (see INTERFACE
+                above).</para>
               </listitem>
             </varlistentry>
 

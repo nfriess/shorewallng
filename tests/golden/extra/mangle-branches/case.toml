@@ -1,0 +1,8 @@
+# Golden-only case: the mangle branches no feature case reaches: the NI, NO
+# and NT designators, SOURCE $FW with a designator, $FW:address in SOURCE and
+# DEST, early inline matches, actions with a protocol and port (reused), an
+# inline action and a USER inside an action, CLASSIFY with a DEST address,
+# DIVERT twice, DIVERTHA, ECN with PROTO, IPMARK with masks, RESTORE and SAVE
+# with a mask, and the TCPMSS forms.
+family = 4
+capabilities = "full"

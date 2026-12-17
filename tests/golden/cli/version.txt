@@ -1,0 +1,5 @@
+$ shorewallng @RC@ version
+status: 0
+--- stdout
+@VERSION@
+--- stderr

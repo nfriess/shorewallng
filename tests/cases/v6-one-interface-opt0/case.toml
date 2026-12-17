@@ -1,6 +1,6 @@
-# Semantic differential test case (plan 11.4)
+# Semantic differential test case
 family = 6
 capabilities = "ipv6"
 # expect = "script": the preview and the whole generated script must equal the Perl
-# reference (plan 11.3: functions compared after normalization, rulesets structurally).
+# reference (functions compared after normalization, rulesets structurally).
 expect = "script"

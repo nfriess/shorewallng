@@ -1,0 +1,5 @@
+#SOURCE	DEST	POLICY	LOGLEVEL	RATE	CONNLIMIT
+$FW	all	ACCEPT
+loc	net	ACCEPT		-		10/sec:20	5:24
+net	all	DROP		info		s:3/min:5
+all	all	REJECT		info

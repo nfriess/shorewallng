@@ -2,3 +2,6 @@
 family = 4
 capabilities = "full"
 expect = "script"
+# A params value reaches the script exactly as written: Perl wrote the '"' of
+# QUOTED as '\"' inside single quotes, so the script's value had a backslash.
+accepted_command = QUOTED='it\"s' ==> QUOTED='it"s'

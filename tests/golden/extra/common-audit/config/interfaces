@@ -1,0 +1,5 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+net	NET_IF		dhcp,tcpflags,nosmurfs,rpfilter,dbl=src-dst,physical=eth0
+loc	LOC_IF		physical=eth1
+-	eth9		dhcp

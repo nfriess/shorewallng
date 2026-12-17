@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! Running a generated script (`$VARDIR/firewall`, `.start`, a saved
-//! restore file, ...) the way lib.common `run_it` does (plan 5.1, 5.5):
+//! restore file, ...) the way lib.common `run_it` does:
 //!
 //! ```text
 //! $SHOREWALL_SHELL <script> -[D|T][n][t][p][r][c]V <VERBOSITY> [-R <RESTOREFILE>] <command> ...
@@ -47,6 +47,10 @@ pub struct Runner {
     pub flags: RunFlags,
     /// RESTOREFILE; passed as `-R` when not empty.
     pub restorefile: String,
+    /// The script also sends its errors to the system log
+    /// ([`super::syslog::SCRIPT_VARIABLE`] set; otherwise it is removed
+    /// from the environment).
+    pub syslog_errors: bool,
 }
 
 /// Exit status of a finished child, as the shell reports it (128 + signal).
@@ -85,8 +89,20 @@ impl Runner {
     /// The command line, ready to run.
     pub fn command(&self, script: &Path, args: &[&str]) -> Command {
         let mut c = Command::new(&self.shell);
-        c.arg(script).args(self.options()).args(args).env("VARDIR", &self.vardir).env("PATH", &self.path);
+        c.arg(script).args(self.options()).args(args);
+        self.environment(&mut c);
         c
+    }
+
+    /// VARDIR, PATH and [`super::syslog::SCRIPT_VARIABLE`] for the script
+    /// and the user exits.
+    fn environment(&self, c: &mut Command) {
+        c.env("VARDIR", &self.vardir).env("PATH", &self.path);
+        if self.syslog_errors {
+            c.env(super::syslog::SCRIPT_VARIABLE, "Yes");
+        } else {
+            c.env_remove(super::syslog::SCRIPT_VARIABLE);
+        }
     }
 
     /// Run the script with the CLI's standard streams; returns its exit status.
@@ -122,7 +138,8 @@ impl Runner {
         use std::io::Write;
         let _ = std::io::stdout().flush();
         let mut c = Command::new(&self.shell);
-        c.arg("-c").arg("f=$1; shift; . \"$f\"").arg("sh").arg(file).args(args).env("VARDIR", &self.vardir).env("PATH", &self.path);
+        c.arg("-c").arg("f=$1; shift; . \"$f\"").arg("sh").arg(file).args(args);
+        self.environment(&mut c);
         match c.status() {
             Ok(st) => status_code(st),
             Err(e) => {
@@ -138,7 +155,7 @@ mod tests {
     use super::*;
 
     fn runner() -> Runner {
-        Runner { shell: "/bin/sh".into(), vardir: PathBuf::from("/v"), path: DEFAULT_PATH.into(), verbosity: 1, flags: RunFlags::default(), restorefile: "restore".into() }
+        Runner { shell: "/bin/sh".into(), vardir: PathBuf::from("/v"), path: DEFAULT_PATH.into(), verbosity: 1, flags: RunFlags::default(), restorefile: "restore".into(), syslog_errors: false }
     }
 
     #[test]
@@ -170,5 +187,25 @@ mod tests {
         r.vardir = d.path().to_path_buf();
         assert_eq!(r.source(&u, &["arg"]), 4);
         assert_eq!(std::fs::read_to_string(d.path().join("out")).unwrap(), "sourced arg\n");
+    }
+
+    /// The script sees SW_SYSLOG_ERRORS only when the runner asks for it:
+    /// otherwise it is removed from the environment the CLI passes on.
+    #[test]
+    fn syslog_errors_variable() {
+        use crate::cli::syslog::SCRIPT_VARIABLE;
+        let d = tempfile::tempdir().unwrap();
+        let s = d.path().join("fw");
+        std::fs::write(&s, "echo \"[${SW_SYSLOG_ERRORS-unset}]\"\n").unwrap();
+        let mut r = runner();
+        let setting = |r: &Runner| -> Vec<Option<String>> {
+            let c = r.command(&s, &[]);
+            c.get_envs().filter(|(k, _)| *k == SCRIPT_VARIABLE).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())).collect()
+        };
+        assert_eq!(setting(&r), [None]);
+        assert_eq!(r.capture(&s, &[], true), (0, "[unset]\n".to_string()));
+        r.syslog_errors = true;
+        assert_eq!(setting(&r), [Some("Yes".to_string())]);
+        assert_eq!(r.capture(&s, &[], true), (0, "[Yes]\n".to_string()));
     }
 }

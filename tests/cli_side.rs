@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Opt-in side-by-side tests of the lifecycle commands (plan 13.1, phase 11):
+//! Opt-in side-by-side tests of the lifecycle commands:
 //! the original Shorewall 5.2.9 shell CLI with its Perl compiler, staged into
 //! a scratch directory by tests/tools/stage-old-shorewall.sh (the old tree is
 //! only read), and shorewallng run the same command sequences against the
@@ -22,6 +22,10 @@
 //! process group is killed. The namespaces resolve names from files only
 //! (the host's nameserver is unreachable there).
 
+#[path = "support/cases.rs"]
+mod cases;
+
+use cases::{cases_dir, root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,6 +54,8 @@ fn run_driver(script: &Path, deadline: Instant) -> Result<String, String> {
     let mut child = Command::new("unshare")
         .args(["-rnm", "sh"])
         .arg(script)
+        .env_clear()
+        .envs(cases::test_environment(&[]))
         .stdin(std::process::Stdio::null())
         .stdout(err.try_clone().unwrap())
         .stderr(err)
@@ -72,10 +78,6 @@ fn run_driver(script: &Path, deadline: Instant) -> Result<String, String> {
             None => std::thread::sleep(Duration::from_millis(200)),
         }
     }
-}
-
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn netns_usable() -> bool {
@@ -176,7 +178,7 @@ const NET6_PROVIDERS: &str = "printf '1 ISP1\\n2 ISP2\\n3 ISP3\\n250 balance\\n'
 
 fn case_files(case: &str) -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
-    for e in std::fs::read_dir(root().join("tests/cases").join(case).join("config")).unwrap() {
+    for e in std::fs::read_dir(cases_dir().join(case).join("config")).unwrap() {
         let e = e.unwrap();
         let n = e.file_name().to_string_lossy().into_owned();
         if n != "capabilities" && n != "README.txt" {
@@ -186,7 +188,9 @@ fn case_files(case: &str) -> BTreeMap<String, String> {
     m
 }
 
-/// STARTUP_ENABLED=Yes and the other edits every case needs.
+/// STARTUP_ENABLED=Yes, which the original CLI needs to start the
+/// firewall. shorewallng has no such option: its side gets the
+/// configuration without it ([`write_config`]).
 fn enable_startup(conf: &str) -> String {
     let mut s: String = conf
         .lines()
@@ -212,9 +216,9 @@ fn cases() -> Vec<Case> {
     {
         let mut files = BTreeMap::new();
         for f in ["zones", "policy", "rules"] {
-            files.insert(f.to_string(), std::fs::read_to_string(root().join("tests/cases/v4-tc-script/config").join(f)).unwrap());
+            files.insert(f.to_string(), std::fs::read_to_string(cases_dir().join("v4-tc-script/config").join(f)).unwrap());
         }
-        let conf = std::fs::read_to_string(root().join("tests/cases/v4-tc-htb/config/shorewallng.conf")).unwrap();
+        let conf = std::fs::read_to_string(cases_dir().join("v4-tc-htb/config/shorewallng.conf")).unwrap();
         let conf = conf.replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No").replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=");
         files.insert("shorewallng.conf".into(), enable_startup(&conf));
         for (n, t) in [
@@ -272,23 +276,171 @@ struct Step {
     stdout: bool,
     /// Compare the normalised standard error too (the dynamic commands).
     stderr: bool,
+    /// The new side runs `new_syntax(old)` (see [`syntax`]).
+    translated: bool,
 }
 
 fn same(label: &str, cmd: &str) -> Step {
-    Step { label: label.into(), old: cmd.into(), new: cmd.into(), stdout: false, stderr: false }
+    Step { label: label.into(), old: cmd.into(), new: cmd.into(), stdout: false, stderr: false, translated: false }
 }
 
 fn pair(label: &str, old: &str, new: &str) -> Step {
-    Step { label: label.into(), old: old.into(), new: new.into(), stdout: false, stderr: false }
+    Step { label: label.into(), old: old.into(), new: new.into(), stdout: false, stderr: false, translated: false }
 }
 
 /// A reporting step: the same command, standard output compared.
 fn rep(cmd: &str) -> Step {
-    Step { label: cmd.replace("$CLI ", ""), old: cmd.into(), new: cmd.into(), stdout: true, stderr: false }
+    Step { label: cmd.replace("$CLI ", ""), old: cmd.into(), new: cmd.into(), stdout: true, stderr: false, translated: false }
 }
 
 fn rep_pair(label: &str, old: &str, new: &str) -> Step {
-    Step { label: label.into(), old: old.into(), new: new.into(), stdout: true, stderr: false }
+    Step { label: label.into(), old: old.into(), new: new.into(), stdout: true, stderr: false, translated: false }
+}
+
+/// A step in a command-line form of Shorewall's that shorewallng replaced:
+/// the original CLI runs `cmd`, shorewallng its new form. Reason: the
+/// command-line syntax changes (docs/DIFFERENCES.md, "Command-line
+/// changes"). Status, kernel state, VARDIR and standard output are all
+/// compared.
+fn syntax(label: &str, cmd: &str) -> Step {
+    Step { label: label.into(), old: cmd.into(), new: new_syntax(cmd), stdout: true, stderr: false, translated: true }
+}
+
+/// The commands that read options of their own, and the letters among
+/// them that take a value.
+fn command_value_letters(command: &str) -> Option<&'static str> {
+    match command {
+        "show" | "list" | "ls" | "safe-start" | "safe-restart" | "safe-reload" => Some("t"),
+        "dump" | "hits" | "logwatch" | "version" | "status" | "start" | "restart" | "reload" | "restore" | "save" | "try" => Some(""),
+        _ => None,
+    }
+}
+
+/// Rewrite the command-line forms that shorewallng replaced, after each
+/// `$CLI` of a shell fragment, into their new forms, and nothing else:
+/// `-vN`/`-VN` (also inside a cluster) -> `--verbosity=N`, `-V` inside a
+/// cluster -> `-v`, `nolock` -> `--nolock`, `co`/`ck` -> `compile`/`check`,
+/// a lone `-` -> `--`, a `-` inside a cluster -> the letters before it (and,
+/// among a command's options, `--`), `-c` with more letters -> `-c`, and
+/// `logwatch -N` -> `logwatch -- -N`.
+fn new_syntax(cmd: &str) -> String {
+    // split on single spaces, so that joining gives the fragment back
+    let words: Vec<&str> = cmd.split(' ').collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i];
+        out.push(w.to_string());
+        i += 1;
+        if w != "$CLI" {
+            continue;
+        }
+        // the global options
+        if words.get(i) == Some(&"nolock") {
+            out.push("--nolock".into());
+            i += 1;
+        }
+        while let Some(&w) = words.get(i) {
+            if w == "-" || w == "--" {
+                out.push("--".into());
+                i += 1;
+                break;
+            }
+            if let Some(long) = w.strip_prefix("--") {
+                out.push(w.into());
+                i += 1;
+                if matches!(long, "family" | "rc" | "share-dir" | "verbosity") {
+                    if let Some(v) = words.get(i) {
+                        out.push(v.to_string());
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            let Some(cluster) = w.strip_prefix('-').filter(|c| !c.is_empty()) else { break };
+            i += 1;
+            let mut letters = String::new();
+            let mut extra: Vec<String> = Vec::new();
+            let mut rest = cluster;
+            let mut takes_value = false;
+            while let Some(c) = rest.chars().next() {
+                rest = &rest[c.len_utf8()..];
+                match c {
+                    'v' | 'V' => {
+                        if let Some(r) = rest.strip_prefix("-1") {
+                            extra.push("--verbosity=-1".into());
+                            rest = r;
+                        } else if let Some(d) = rest.chars().next().filter(|d| ('0'..='2').contains(d)) {
+                            extra.push(format!("--verbosity={}", d));
+                            rest = &rest[1..];
+                        } else {
+                            letters.push('v');
+                        }
+                    }
+                    'c' => {
+                        // the rest of the cluster was ignored
+                        letters.push('c');
+                        takes_value = true;
+                        break;
+                    }
+                    '-' => break,
+                    other => letters.push(other),
+                }
+            }
+            if !letters.is_empty() {
+                out.push(format!("-{}", letters));
+            }
+            out.extend(extra);
+            if takes_value {
+                if let Some(v) = words.get(i) {
+                    out.push(v.to_string());
+                    i += 1;
+                }
+            }
+        }
+        // the command word
+        let Some(&command) = words.get(i) else { continue };
+        out.push(match command {
+            "co" => "compile".into(),
+            "ck" => "check".into(),
+            other => other.into(),
+        });
+        i += 1;
+        // the command's options
+        let Some(valued) = command_value_letters(command) else { continue };
+        while let Some(&w) = words.get(i) {
+            if w == "--" || w == "-" {
+                out.push("--".into());
+                i += 1;
+                break;
+            }
+            if command == "logwatch" && w.strip_prefix('-').is_some_and(|n| n.parse::<u64>().is_ok()) {
+                out.push("--".into());
+                break;
+            }
+            let Some(cluster) = w.strip_prefix('-').filter(|c| !c.is_empty()) else { break };
+            i += 1;
+            match cluster.split_once('-') {
+                Some((before, _)) => {
+                    if !before.is_empty() {
+                        out.push(format!("-{}", before));
+                    }
+                    out.push("--".into());
+                    break;
+                }
+                None => {
+                    out.push(w.into());
+                    if cluster.ends_with(|c: char| valued.contains(c)) {
+                        if let Some(v) = words.get(i) {
+                            out.push(v.to_string());
+                            i += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.join(" ")
 }
 
 /// The lifecycle sequence every case runs.
@@ -320,15 +472,31 @@ fn lifecycle_steps(case: &Case, notes: &mut Vec<String>) -> Vec<Step> {
         same("call", "$CLI call info_command"),
         same("savesets", "$CLI savesets"),
         // the shell CLI loops forever on -N (its option loop never consumes
-        // the N); its legacy first argument `nolock` is the same flag
+        // the N); its legacy first argument `nolock` (shorewallng:
+        // `--nolock`) is the same flag
         pair("restart without the lock", "$CLI nolock restart", "$CLI -N restart"),
+        // the replaced forms on the original CLI, their new forms on shorewallng
+        syntax("restart without the lock (nolock)", "$CLI nolock restart"),
+        syntax("restart at VERBOSITY 0 (-v0)", "$CLI -v0 restart"),
+        syntax("status at VERBOSITY -1 (-v-1)", "$CLI -v-1 status"),
         same("start -f when running", "$CLI start -f"),
         same("stop", "$CLI stop"),
         same("start -f (AUTOMAKE, up to date)", "$CLI start -f"),
         same("touch the configuration, then restart (recompile)", "sleep 1; touch $CFG/rules; $CLI restart"),
         same("forget", "$CLI forget"),
-        same("STARTUP_ENABLED=No: start refused", "$CLI stop >/dev/null; sed -i 's/^STARTUP_ENABLED=Yes/STARTUP_ENABLED=No/' $CONF; $CLI start; st=$?; sed -i 's/^STARTUP_ENABLED=No/STARTUP_ENABLED=Yes/' $CONF; exit $st"),
-        same("STARTUP_ENABLED=No: restore still works", "sed -i 's/^STARTUP_ENABLED=Yes/STARTUP_ENABLED=No/' $CONF; $CLI save >/dev/null 2>&1; $CLI restore; st=$?; sed -i 's/^STARTUP_ENABLED=No/STARTUP_ENABLED=Yes/' $CONF; exit $st"),
+        // STARTUP_ENABLED=No: the original CLI refuses to start (status 6);
+        // shorewallng has removed the option, so the setting fails start
+        // (status 1) and is only a warning for save and restore
+        pair(
+            "STARTUP_ENABLED=No: start refused",
+            "$CLI stop >/dev/null; sed -i 's/^STARTUP_ENABLED=Yes/STARTUP_ENABLED=No/' $CONF; $CLI start; st=$?; sed -i 's/^STARTUP_ENABLED=No/STARTUP_ENABLED=Yes/' $CONF; exit $st",
+            "$CLI stop >/dev/null; echo STARTUP_ENABLED=No >> $CONF; $CLI start; st=$?; sed -i '/^STARTUP_ENABLED=/d' $CONF; exit $st",
+        ),
+        pair(
+            "STARTUP_ENABLED=No: restore still works",
+            "sed -i 's/^STARTUP_ENABLED=Yes/STARTUP_ENABLED=No/' $CONF; $CLI save >/dev/null 2>&1; $CLI restore; st=$?; sed -i 's/^STARTUP_ENABLED=No/STARTUP_ENABLED=Yes/' $CONF; exit $st",
+            "echo STARTUP_ENABLED=No >> $CONF; $CLI save >/dev/null 2>&1; $CLI restore; st=$?; sed -i '/^STARTUP_ENABLED=/d' $CONF; exit $st",
+        ),
         same("start with a directory", "$CLI stop >/dev/null; $CLI start $TRY"),
         same("restart with a directory", "$CLI restart $CFG"),
         same("bad option", "$CLI restart -z"),
@@ -400,13 +568,19 @@ fn try_safe_steps() -> Vec<Step> {
     ]
 }
 
-/// The reporting commands (phase 12), after `start`: every show sub-form,
-/// dump, hits and logwatch, with the synthetic log as LOGFILE.
+/// The reporting commands, after `start`: every show sub-form,
+/// dump, hits and logwatch, reading the synthetic log
+/// (`/var/log/messages`): the original through LOGFILE, shorewallng by
+/// finding it (no journal and no logread run in the namespace).
 fn report_steps(case: &Case, notes: &mut Vec<String>) -> Vec<Step> {
     let v4 = case.family == 4;
     let (ipt, lo) = if v4 { ("iptables", "127.0.0.1") } else { ("ip6tables", "::1") };
     let mut s = vec![
-        same("set LOGFILE, start", "sed -i 's|^LOGFILE=.*|LOGFILE=/var/log/messages|' $CONF; grep -q '^LOGFILE=' $CONF || echo LOGFILE=/var/log/messages >> $CONF; $CLI start"),
+        pair(
+            "set LOGFILE (original), start",
+            "sed -i 's|^LOGFILE=.*|LOGFILE=/var/log/messages|' $CONF; grep -q '^LOGFILE=' $CONF || echo LOGFILE=/var/log/messages >> $CONF; $CLI start",
+            "sed -i '/^LOGFILE=/d' $CONF; $CLI start",
+        ),
         rep("$CLI show"),
         rep("$CLI show filter"),
         rep("$CLI -x show nat"),
@@ -471,6 +645,11 @@ fn report_steps(case: &Case, notes: &mut Vec<String>) -> Vec<Step> {
             "timeout 3 $CLI logwatch 5 < /dev/null; [ $? = 124 ]",
             "SHOREWALLNG_TEST_ITERATIONS=1 SHOREWALLNG_TEST_CLOCK=instant $CLI logwatch 5",
         ),
+        rep_pair(
+            "logwatch with a negative interval (first screen)",
+            "timeout 3 $CLI logwatch -- -30 < /dev/null; [ $? = 124 ]",
+            "SHOREWALLNG_TEST_ITERATIONS=1 SHOREWALLNG_TEST_CLOCK=instant $CLI logwatch -- -30",
+        ),
         rep("$CLI show -z"),
         rep("$CLI show -t bogus nat"),
         rep("$CLI dump extra"),
@@ -496,7 +675,7 @@ fn report_steps(case: &Case, notes: &mut Vec<String>) -> Vec<Step> {
 /// A dynamic-command step: the same command, standard output and
 /// standard error compared.
 fn dy(cmd: &str) -> Step {
-    Step { label: cmd.replace("$CLI ", ""), old: cmd.into(), new: cmd.into(), stdout: true, stderr: true }
+    Step { label: cmd.replace("$CLI ", ""), old: cmd.into(), new: cmd.into(), stdout: true, stderr: true, translated: false }
 }
 
 /// A dynamic-command step run with DYNAMIC_BLACKLIST temporarily set to
@@ -504,10 +683,10 @@ fn dy(cmd: &str) -> Step {
 /// recompiled).
 fn dy_dbl(value: &str, cmd: &str) -> Step {
     let c = format!("sed -i 's/^DYNAMIC_BLACKLIST=.*/DYNAMIC_BLACKLIST={value}/' $CONF; {cmd}; st=$?; sed -i 's/^DYNAMIC_BLACKLIST=.*/DYNAMIC_BLACKLIST=Yes/' $CONF; exit $st");
-    Step { label: format!("[DYNAMIC_BLACKLIST={}] {}", value, cmd.replace("$CLI ", "")), old: c.clone(), new: c, stdout: true, stderr: true }
+    Step { label: format!("[DYNAMIC_BLACKLIST={}] {}", value, cmd.replace("$CLI ", "")), old: c.clone(), new: c, stdout: true, stderr: true, translated: false }
 }
 
-/// The dynamic commands (phase 13): drop, logdrop, reject, logreject,
+/// The dynamic commands: drop, logdrop, reject, logreject,
 /// allow and blacklist with DYNAMIC_BLACKLIST in its chain form, open and
 /// close, iptrace and noiptrace, before and after start, across restart,
 /// save/restore and reload, with DYNAMIC_BLACKLIST=No, and the errors of
@@ -602,7 +781,8 @@ fn dynamic_steps(case: &Case, notes: &mut Vec<String>) -> Vec<Step> {
         d("$CLI show bl"),
         d("$CLI close 1"),
         // 5.2.9 loops forever on -N (its option loop never consumes the
-        // N); its legacy first argument `nolock` is the same flag
+        // N); its legacy first argument `nolock` (shorewallng: `--nolock`)
+        // is the same flag
         {
             let mut st = dy(&f("$CLI -N drop A3"));
             st.old = f("$CLI nolock drop A3");
@@ -612,7 +792,9 @@ fn dynamic_steps(case: &Case, notes: &mut Vec<String>) -> Vec<Step> {
         // DYNAMIC_BLACKLIST settings the commands read from the configuration
         dy_dbl("bogus", &f("$CLI drop A1")),
         dy_dbl("bogus", &f("$CLI logreject A1")),
-        dy_dbl("ipset:blk:info,", &f("$CLI allow A1")),
+        // an invalid ipset form (lib.cli also rejected `ipset:blk:info,`,
+        // which the compiler's grammar, now read by both, accepts)
+        dy_dbl("ipset:1blk", &f("$CLI allow A1")),
         dy_dbl("ipset-only,timeout=60", "$CLI blacklist"),
     ];
     if have("ipset") {
@@ -681,6 +863,9 @@ fn write_config(dir: &Path, files: &BTreeMap<String, String>, caps: &str, old: b
             let name = n.replace("shorewallng", "shorewall");
             let text = t.replace("${SHAREDIR}/shorewallng/ipv6", "${SHAREDIR}/shorewall6").replace("/shorewallng6", "/shorewall6").replace("/shorewallng", "/shorewall");
             (name, text)
+        } else if n.starts_with("shorewallng") && n.ends_with(".conf") {
+            // shorewallng refuses the options it has removed
+            (n.clone(), cases::drop_removed_options(t))
         } else {
             (n.clone(), t.clone())
         };
@@ -697,6 +882,8 @@ fn driver(case: &Case, side: &Side, steps: &[Step], old: bool) -> String {
     let mut s = format!(
         "set -u\nexport LC_ALL=C\nOUT={out}\nCLI=\"{cli}\"\nCFG={cfg}\nCONF={conf}\nTRY={try_}\nVARDIR={vardir}\n\
          mount -t tmpfs tmpfs /var/log; mount -t tmpfs tmpfs /run; ip link set lo up\n\
+         # the stand-in logger: neither side writes to the host's system log\n\
+         {stub}\n\
          [ -f {log} ] && cp {log} /var/log/messages\n\
          # a private, writable /etc/iproute2 (USE_RT_NAMES writes rt_tables)\n\
          rt=$(mktemp -d); cp -r /etc/iproute2/. \"$rt\"; mount -t tmpfs tmpfs /etc/iproute2; cp -r \"$rt\"/. /etc/iproute2; rm -rf \"$rt\"\n\
@@ -724,6 +911,7 @@ fn driver(case: &Case, side: &Side, steps: &[Step], old: bool) -> String {
         try_ = q(&side.try_dir),
         vardir = q(&side.vardir),
         mounts = side.mounts,
+        stub = cases::stub_logger_mounts(),
         net = case.network,
         log = q(&side.out.with_file_name("messages")),
     );
@@ -851,8 +1039,15 @@ fn strip_counters(l: &str) -> String {
 }
 
 /// tc output: drop the per-namespace parts that are not configuration.
+/// `direct_packets_stat` counts packets an HTB qdisc sent without
+/// classifying them; a stray packet in the namespace (an IPv6 router
+/// solicitation, say) changes it between runs.
 fn normalize_tc(text: &str) -> String {
-    text.lines().map(|l| format!("{}\n", l.trim_end())).collect()
+    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex_lite::Regex::new(r"direct_packets_stat [0-9]+").unwrap());
+    text.lines()
+        .map(|l| format!("{}\n", re.replace_all(l.trim_end(), "direct_packets_stat N")))
+        .collect()
 }
 
 /// A side's paths as placeholders, and dates out of the state file.
@@ -1017,7 +1212,7 @@ fn side_by_side(case: &Case, seq: &str, steps: &[Step], deadline: Instant) -> Ve
             }
         }
         let (sa, sb) = (read(&old.out.join(format!("{}.status", n))), read(&new.out.join(format!("{}.status", n))));
-        if sa != sb && !(step.stdout && accepted_status(&step.label, sa.trim(), sb.trim())) {
+        if sa != sb && !(step.stdout && accepted_status(&step.label, sa.trim(), sb.trim())) && !gnu_status(&step.label, sa.trim(), sb.trim()) {
             diffs.push(format!("exit status {} vs {}", sa.trim(), sb.trim()));
         }
         for f in ["iptables", "ip6tables"] {
@@ -1120,7 +1315,7 @@ fn synthetic_log() -> String {
 }
 
 /// Standard output of a reporting command with the parts that may
-/// legitimately differ replaced (plan 13.2): install paths, product names
+/// legitimately differ replaced: install paths, product names
 /// and versions, the host name, dates, packet and byte counters.
 fn normalize_stdout(t: &str, n: &Norm) -> String {
     static RES: OnceLock<Vec<(regex_lite::Regex, &'static str)>> = OnceLock::new();
@@ -1131,6 +1326,8 @@ fn normalize_stdout(t: &str, n: &Norm) -> String {
             (r"\bShorewall(?:ng)?6? [0-9][0-9A-Za-z.\-]*\b", "<PRODUCT> <VERSION>"),
             (r"by Shorewall(?:ng)?6? version [^ )]+", "by <PRODUCT> version <VERSION>"),
             (r"\bShorewall(?:ng)?6? (is|has|configuration)", "<PRODUCT> $1"),
+            // the generated script's progress lines (the translated lifecycle steps)
+            (r"\b(Starting|Stopping|Restarting|Reloading|Clearing) Shorewall(?:ng)?6?\b", "$1 <PRODUCT>"),
             // lsmod's use counts are host-wide and change while other
             // namespaces run (module name, size, count)
             (r"(?m)^([A-Za-z0-9_]+ +[0-9]+ +)[0-9]+", "${1}<USED>"),
@@ -1154,7 +1351,7 @@ fn normalize_stdout(t: &str, n: &Norm) -> String {
         .map(|(r, s)| (regex_lite::Regex::new(r).unwrap(), *s))
         .collect()
     });
-    let mut t = n.apply(t);
+    let mut t = drop_loaded_modules(&n.apply(t));
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let host = host.trim();
     if !host.is_empty() {
@@ -1165,6 +1362,29 @@ fn normalize_stdout(t: &str, n: &Norm) -> String {
         t = re.replace_all(&t, *s).into_owned();
     }
     t
+}
+
+/// `dump`'s list of loaded modules (the lines between its "Modules" heading
+/// and the next empty line) replaced by `<modules>`. lsmod lists the host's
+/// modules, not the namespace's, so a case running in parallel can load one
+/// (xt_TRACE, for example) between the two halves of a comparison.
+fn drop_loaded_modules(t: &str) -> String {
+    let lines: Vec<&str> = t.split_inclusive('\n').collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < lines.len() {
+        out.push_str(lines[i]);
+        let heading = lines[i] == "Modules\n" && i > 0 && lines[i - 1] == "\n" && lines.get(i + 1) == Some(&"\n");
+        i += 1;
+        if heading {
+            out.push_str("\n<modules>\n");
+            i += 1;
+            while i < lines.len() && lines[i] != "\n" {
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Standard error of a dynamic command: paths and product names replaced.
@@ -1197,8 +1417,34 @@ fn accepted_stdout(label: &str, _family: u32, a: String, b: String) -> (String, 
             let a: String = a.lines().filter(|l| !is_packet(l) || l.contains("203.0.113")).map(|l| format!("{}\n", l)).collect();
             (a, b)
         }
+        // `show capabilities` and the same report in every form of `dump`:
+        // Shorewall 5.2.9 misspells four labels (two capability names, a
+        // missing space, a missing name); shorewallng spells them correctly.
+        // Accepted: the old output with those labels corrected.
+        l if l == "show capabilities" || l.split_whitespace().any(|w| w == "dump") => (corrected_capability_labels(&a), b),
         _ => (a, b),
     }
+}
+
+/// The capability report in `t` with Shorewall 5.2.9's misspelt labels
+/// corrected, its lines sorted again as the report sorts them.
+fn corrected_capability_labels(t: &str) -> String {
+    let fixed = t
+        .replace("(XMULIPORT):", "(XMULTIPORT):")
+        .replace("(EMULIPORT):", "(EMULTIPORT):")
+        .replace("IP range Match(IPRANGE_MATCH):", "IP range Match (IPRANGE_MATCH):")
+        .replace("NFAcct Match:", "NFAcct Match (NFACCT_MATCH):");
+    let mut lines: Vec<&str> = fixed.lines().collect();
+    if let Some(h) = lines.iter().position(|l| l.ends_with("has detected the following iptables/netfilter capabilities:")) {
+        let body = h + 1;
+        let end = lines[body..].iter().position(|l| !l.starts_with("   ")).map_or(lines.len(), |p| body + p);
+        lines[body..end].sort_unstable();
+    }
+    let mut out: String = lines.iter().map(|l| format!("{}\n", l)).collect();
+    if !fixed.ends_with('\n') {
+        out.pop();
+    }
+    out
 }
 
 /// Accepted differences in the exit status of reporting steps.
@@ -1213,6 +1459,49 @@ fn accepted_status(label: &str, old: &str, new: &str) -> bool {
         // command exits with the filter's status 0. shorewallng exits 2,
         // as for every other usage error.
         "dump extra" => old == "0" && new == "2",
+        _ => false,
+    }
+}
+
+/// Accepted differences in the exit status, from the GNU-style exit
+/// statuses (docs/DIFFERENCES.md, "Exit statuses"): a run-time failure
+/// exits 1 where the shell CLI exited 2, or 0 when it went on after a
+/// failed rule or set member; and a generated script that fails makes the
+/// command exit 1 whatever it returned (the shell CLI passed on its
+/// status, 143 when the script's fatal error ends it with SIGTERM), except
+/// in run and call, which pass it on as the shell CLI did. Narrow: the
+/// command of the step and the status pair.
+fn gnu_status(label: &str, old: &str, new: &str) -> bool {
+    // a dynamic step's label is its command line, after any
+    // `[DYNAMIC_BLACKLIST=...] ` prefix
+    let command_line = label.rsplit("] ").next().unwrap_or(label);
+    let command = command_line.split(' ').next().unwrap_or("");
+    match (old, new) {
+        // the dynamic commands: not running, no dynamic chain, an ipset
+        // form without ipset, an iptables failure, an invalid
+        // DYNAMIC_BLACKLIST, a close of an open that does not exist
+        ("2", "1") if matches!(command, "drop" | "logdrop" | "reject" | "logreject" | "allow" | "blacklist" | "blacklist!" | "open" | "close" | "add" | "delete" | "iptrace" | "noiptrace") => true,
+        // never started; a restore file that does not exist; a safe-*
+        // whose new configuration was not accepted
+        ("2", "1") => matches!(
+            label,
+            "stop before start"
+                | "restore keep (forgotten)"
+                | "STARTUP_ENABLED=No: restore still works"
+                | "safe-reload of the try directory, timed out"
+                | "safe-restart of the try directory, real timeout"
+                | "safe-restart when stopped, refused"
+                | "safe-start, timed out"
+        ),
+        // drop ... logreject when ip[6]tables cannot add a rule (an
+        // invalid address), blacklist when ipset cannot add the address:
+        // the shell CLI went on and exited 0
+        ("0", "1") => matches!(command, "drop" | "logdrop" | "reject" | "logreject" | "blacklist" | "blacklist!"),
+        // the generated script's fatal error (an interface that is not
+        // optional)
+        ("143", "1") => label == "enable (not optional)",
+        // STARTUP_ENABLED: "not configured" there, a removed option here
+        ("6", "1") => label == "STARTUP_ENABLED=No: start refused",
         _ => false,
     }
 }
@@ -1288,6 +1577,76 @@ fn normalisation() {
     assert_ne!(normalize_iptables(a), normalize_iptables(&b.replace("-A a -j DROP", "-A a -j ACCEPT")));
     assert_eq!(strip_dates("Restored Sat 12 Dec 2026 12:34:00 PM CST from /v/restore Sat Dec 12 12:34:07 CST 2026\n"), "Restored <date> from /v/restore <date>\n");
     assert_eq!(diff("f", "a\nb\nc\n", "a\nc\nd\n"), "f differs (- original, + shorewallng):\n- b\n+ d\n");
+    let modules = |m: &str| format!("Neighbors\n\nx\n\nModules\n\n{}\n<PRODUCT> has detected\nModules\nkept\n", m);
+    let want = modules("<modules>\n");
+    assert_eq!(drop_loaded_modules(&modules("nf_conntrack 1 2\nxt_TRACE 3 0\n")), want);
+    assert_eq!(drop_loaded_modules(&modules("nf_conntrack 1 2\n")), want);
+    assert_eq!(drop_loaded_modules(&modules("")), want);
+}
+
+#[test]
+fn gnu_status_differences_are_narrow() {
+    assert!(gnu_status("drop 203.0.113.1", "2", "1"));
+    assert!(gnu_status("[DYNAMIC_BLACKLIST=bogus] drop 203.0.113.1", "2", "1"));
+    assert!(gnu_status("safe-start, timed out", "2", "1"));
+    assert!(gnu_status("enable (not optional)", "143", "1"));
+    assert!(gnu_status("drop 203.0.113.2 999.1.1.1 203.0.113.6", "0", "1"));
+    assert!(gnu_status("[DYNAMIC_BLACKLIST=ipset] blacklist 203.0.113.1", "0", "1"));
+    // run and call pass the status on, as the shell CLI does
+    assert!(!gnu_status("call", "143", "1"));
+    assert!(!gnu_status("run", "0", "1"));
+    assert!(!gnu_status("allow 203.0.113.1", "0", "1"));
+    assert!(!gnu_status("stop", "0", "1"));
+    assert!(gnu_status("STARTUP_ENABLED=No: start refused", "6", "1"));
+    assert!(!gnu_status("start", "6", "1"));
+    // other pairs, and other commands, are still differences
+    assert!(!gnu_status("drop 203.0.113.1", "1", "0"));
+    assert!(!gnu_status("open all all", "0", "1"));
+    assert!(!gnu_status("drop 203.0.113.1", "1", "2"));
+    assert!(!gnu_status("start", "2", "1"));
+    assert!(!gnu_status("show zones", "2", "1"));
+    assert!(!gnu_status("run", "143", "1"));
+}
+
+#[test]
+fn new_syntax_rewrites_only_the_replaced_forms() {
+    for (old, new) in [
+        ("$CLI -v0 restart", "$CLI --verbosity=0 restart"),
+        ("$CLI -v-1 status", "$CLI --verbosity=-1 status"),
+        ("$CLI -qv2x -VV -qV show", "$CLI -qx --verbosity=2 -vv -qv show"),
+        ("$CLI nolock restart", "$CLI --nolock restart"),
+        ("$CLI - status", "$CLI -- status"),
+        ("$CLI -q-x status", "$CLI -q status"),
+        ("$CLI -cq $CFG status", "$CLI -c $CFG status"),
+        ("$CLI co $CFG out", "$CLI compile $CFG out"),
+        ("$CLI ck -r", "$CLI check -r"),
+        ("$CLI logwatch -30", "$CLI logwatch -- -30"),
+        ("$CLI logwatch -m -30", "$CLI logwatch -m -- -30"),
+        ("$CLI show -x- log", "$CLI show -x -- log"),
+        ("$CLI restart -n- $CFG", "$CLI restart -n -- $CFG"),
+        ("$CLI start - $CFG", "$CLI start -- $CFG"),
+        ("sleep 3 | $CLI safe-restart -t 1s $TRY; $CLI -v2 status", "sleep 3 | $CLI safe-restart -t 1s $TRY; $CLI --verbosity=2 status"),
+    ] {
+        assert_eq!(new_syntax(old), new, "{}", old);
+        assert_eq!(new_syntax(new), new, "{}", new);
+    }
+    // no other step reaches shorewallng in a replaced form, or is changed
+    let mut notes = Vec::new();
+    let mut n = 0;
+    for case in cases() {
+        let mut steps = lifecycle_steps(&case, &mut notes);
+        steps.extend(try_safe_steps());
+        steps.extend(report_steps(&case, &mut notes));
+        steps.extend(dynamic_steps(&case, &mut notes));
+        for st in &steps {
+            assert_eq!(new_syntax(&st.new), st.new, "{}: {}", case.name, st.label);
+            if st.translated {
+                assert_ne!(st.old, st.new, "{}", st.label);
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 0);
 }
 
 /// A driver that does not finish is killed at the deadline, with the

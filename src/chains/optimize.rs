@@ -8,32 +8,36 @@
 //! visited in name order (what Perl does under `--test`), so the output is deterministic.
 
 use super::*;
+use crate::config::values::Optimize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What the optimizer needs to know about the configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct OptConfig {
-    /// The `OPTIMIZE` bit mask.
-    pub optimize: u32,
+    /// The `OPTIMIZE` categories.
+    pub optimize: Optimize,
     /// The `CONNTRACK_MATCH` capability.
     pub conntrack_match: bool,
     /// The `RENAME_COMBINED` option.
     pub rename_combined: bool,
 }
 
-const UNIQUE_ORDER: [&str; 9] = ["p", "dport", "sport", "icmp-type", "icmpv6-type", "s", "d", "i", "o"];
-
-/// Option names that Perl's `%opttype` knows; every other match is a plain module match.
-fn is_known_opt(name: &str) -> bool {
-    UNIQUE_ORDER.contains(&name) || matches!(name, "policy" | "state" | "conntrack --ctstate" | "nfacct" | "recent" | "set" | "geoip" | "conntrack")
+/// Options that Perl's `%opttype` knows; every other match is a plain module match.
+fn is_known_opt(m: &Match) -> bool {
+    match m {
+        Match::Header { .. } => true,
+        Match::Conntrack { option, invert, .. } => option == "--ctstate" && !invert,
+        Match::Module { module, .. } => matches!(module.as_str(), "policy" | "state" | "nfacct" | "recent" | "set" | "geoip" | "conntrack"),
+    }
 }
 
-fn is_expensive(name: &str) -> bool {
-    matches!(name, "set" | "geoip")
+/// The state match: `-m conntrack --ctstate` or `-m state`.
+fn is_state(m: &Match) -> bool {
+    matches!(m, Match::Conntrack { option, invert: false, .. } if option == "--ctstate") || m.module_name() == Some("state")
 }
 
 fn values_of(r: &Rule, name: &str) -> Vec<String> {
-    r.matches.iter().filter(|m| m.name == name).map(|m| m.value.clone()).collect()
+    r.matches.iter().filter(|m| m.key() == name).map(|m| m.value_text()).collect()
 }
 
 /// Perl: Chains.pm::port_count
@@ -46,11 +50,11 @@ fn key_view(r: &Rule, skip: &[&str]) -> BTreeMap<String, Vec<String>> {
     let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut dup = false;
     for mt in &r.matches {
-        let e = m.entry(mt.name.clone()).or_default();
+        let e = m.entry(mt.key()).or_default();
         dup |= !e.is_empty();
-        e.push(mt.value.clone());
+        e.push(mt.value_text());
     }
-    m.insert("matches".into(), r.matches.iter().map(|x| x.name.clone()).collect());
+    m.insert("matches".into(), r.matches.iter().map(|x| x.key()).collect());
     m.insert("target".into(), vec![r.target.clone()]);
     if let Some(j) = r.jump {
         m.insert("jump".into(), vec![if j == Jump::G { "g".into() } else { "j".into() }]);
@@ -87,12 +91,13 @@ fn rule_string(r: &Rule, with_comment: bool) -> String {
     }
     let mut s = String::new();
     for m in &r.matches {
-        if matches!(m.name.as_str(), "t") {
+        if m.is_control() {
             continue;
         }
-        s.push_str(&m.name);
+        let key = m.key();
+        s.push_str(&key);
         s.push('=');
-        s.push_str(&values_of_all(r, &m.name));
+        s.push_str(&values_of_all(r, &key));
         s.push(' ');
     }
     if !r.target.is_empty() {
@@ -115,8 +120,8 @@ fn values_of_all(r: &Rule, name: &str) -> String {
 
 /// Perl: Chains.pm::compatible
 fn compatible(r1: &Rule, r2: &Rule) -> bool {
-    for o in UNIQUE_ORDER {
-        if let (Some(v1), Some(v2)) = (r1.get(o), r2.get(o)) {
+    for o in Header::ALL {
+        if let (Some(v1), Some(v2)) = (r1.header(o), r2.header(o)) {
             if v1 != v2 {
                 let a: Vec<&str> = v1.split_whitespace().collect();
                 let b: Vec<&str> = v2.split_whitespace().collect();
@@ -131,71 +136,69 @@ fn compatible(r1: &Rule, r2: &Rule) -> bool {
             }
         }
     }
-    let p1 = r1.get("policy").unwrap_or("");
-    let p2 = r2.get("policy").unwrap_or("");
+    let p1 = r1.module("policy").unwrap_or("");
+    let p2 = r2.module("policy").unwrap_or("");
     if !p1.is_empty() && !p2.is_empty() && p1 != p2 {
         return false;
     }
-    let ports2 = r2.has_match("dport") || r2.has_match("sport") || r2.has_match("multiport");
-    let ports1 = r1.has_match("dport") || r1.has_match("sport");
-    !((r1.has_match("multiport") && ports2) || (r2.has_match("multiport") && ports1))
+    let ports = |r: &Rule| r.header(Header::Dport).is_some() || r.header(Header::Sport).is_some();
+    let ports2 = ports(r2) || r2.module("multiport").is_some();
+    let ports1 = ports(r1);
+    !((r1.module("multiport").is_some() && ports2) || (r2.module("multiport").is_some() && ports1))
 }
 
 /// Perl: Chains.pm::set_rule_option (the KLUDGEFREE form)
-fn set_rule_option(r: &mut Rule, name: &str, value: &str, kludgefree: bool) {
-    if name == "state" || name == "conntrack --ctstate" {
-        if let Some(m) = r.matches.iter_mut().find(|m| m.name == name) {
-            m.value.push(',');
-            m.value.push_str(value);
+fn set_rule_option(r: &mut Rule, m: &Match, kludgefree: bool) {
+    if is_state(m) {
+        if let Some(x) = r.matches.iter_mut().find(|x| x.same_option(m)) {
+            x.append(',', m);
             return;
         }
-    } else if r.has_match(name) {
+    } else if r.matches.iter().any(|x| x.same_option(m)) {
         if kludgefree {
-            if r.matches.iter().any(|m| m.name == name && m.value == value) {
+            if r.matches.iter().any(|x| x.same_option(m) && x.value_text() == m.value_text()) {
                 return;
             }
         } else {
             // Without KLUDGEFREE an option can appear once only: values are concatenated.
-            if let Some(m) = r.matches.iter_mut().find(|m| m.name == name) {
-                if m.value != value {
-                    m.value = format!("{} {}", m.value, value);
+            if let Some(x) = r.matches.iter_mut().find(|x| x.same_option(m)) {
+                if x.value_text() != m.value_text() {
+                    x.append(' ', m);
                 }
             }
             return;
         }
     }
-    r.matches.push(Match::new(name, value));
+    r.matches.push(m.clone());
 }
 
 /// Merge `from` into `to`. Returns the target of the merged rule.
 // Perl: Chains.pm::merge_rules
 fn merge_rules(to: &mut Rule, from: &Rule, kludgefree: bool) {
-    for o in UNIQUE_ORDER {
-        if let Some(v) = from.get(o) {
-            let v = v.to_string();
-            match to.matches.iter_mut().find(|m| m.name == o) {
-                Some(m) => m.value = v,
-                None => to.matches.push(Match::new(o, v)),
+    for o in Header::ALL {
+        if let Some(fm) = from.matches.iter().find(|m| m.header_opt() == Some(o)) {
+            match to.matches.iter_mut().find(|m| m.header_opt() == Some(o)) {
+                Some(m) => *m = fm.clone(),
+                None => to.matches.push(fm.clone()),
             }
         }
     }
-    let generic: Vec<Match> = from.matches.iter().filter(|m| !is_known_opt(&m.name) || m.name == "nfacct" || m.name == "recent").cloned().collect();
+    let generic: Vec<Match> = from.matches.iter().filter(|m| !is_known_opt(m) || matches!(m.module_name(), Some("nfacct" | "recent"))).cloned().collect();
     for m in &generic {
-        set_rule_option(to, &m.name, &m.value, kludgefree);
+        set_rule_option(to, m, kludgefree);
     }
-    for n in ["state", "conntrack --ctstate"] {
-        if !to.has_match(n) {
-            if let Some(v) = from.get(n) {
-                let v = v.to_string();
-                set_rule_option(to, n, &v, kludgefree);
+    for state in [Match::module("state", ""), Match::state("")] {
+        if !to.matches.iter().any(|m| m.same_option(&state)) {
+            if let Some(fm) = from.matches.iter().find(|m| m.same_option(&state)) {
+                set_rule_option(to, &fm.clone(), kludgefree);
             }
         }
     }
-    for m in from.matches.iter().filter(|m| m.name == "policy") {
-        set_rule_option(to, "policy", &m.value, kludgefree);
+    for m in from.matches.iter().filter(|m| m.module_name() == Some("policy")) {
+        set_rule_option(to, m, kludgefree);
     }
-    for m in from.matches.iter().filter(|m| is_expensive(&m.name)) {
-        set_rule_option(to, &m.name, &m.value, kludgefree);
+    for m in from.matches.iter().filter(|m| m.is_expensive()) {
+        set_rule_option(to, m, kludgefree);
     }
     if to.comment.is_empty() {
         to.comment = from.comment.clone();
@@ -205,6 +208,7 @@ fn merge_rules(to: &mut Rule, from: &Rule, kludgefree: bool) {
     }
     to.target = from.target.clone();
     to.targetopts = from.targetopts.clone();
+    to.logprefix = from.logprefix;
     if to.jump.is_none() {
         to.jump = Some(Jump::J);
     }
@@ -214,7 +218,10 @@ fn merge_rules(to: &mut Rule, from: &Rule, kludgefree: bool) {
 // Level 16 helpers
 // ---------------------------------------------------------------------------
 
-const BAD_MATCH: [&str; 7] = ["conntrack --ctstate", "dscp", "ecn", "mark", "set", "tos", "u32"];
+/// Rules with these matches are not deleted as duplicates unless adjacent.
+fn bad_match(m: &Match) -> bool {
+    is_state(m) && m.module_name().is_none() || matches!(m.module_name(), Some("dscp" | "ecn" | "mark" | "set" | "tos" | "u32"))
+}
 
 /// Delete duplicate rules from a chain.
 // Perl: Chains.pm::delete_duplicates
@@ -226,7 +233,7 @@ fn delete_duplicates(rules: Vec<Rule>) -> Vec<Rule> {
         if !is_cat_mode(b) || b.target.is_empty() {
             continue;
         }
-        let bad_key = b.matches.iter().any(|m| BAD_MATCH.contains(&m.name.as_str()));
+        let bad_key = b.matches.iter().any(bad_match);
         let mut adjacent: i64 = 1;
         let mut duplicate = false;
         let mut n = base;
@@ -253,9 +260,9 @@ fn delete_duplicates(rules: Vec<Rule>) -> Vec<Rule> {
 }
 
 fn get_dports(r: &Rule) -> String {
-    if let Some(p) = r.get("dport") {
+    if let Some(p) = r.header(Header::Dport) {
         if !p.is_empty() {
-            return p.to_string();
+            return p;
         }
     }
     let mut ports = String::new();
@@ -325,7 +332,7 @@ fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
         let mut carry: Option<Rule> = None;
         let ports1 = get_dports(&base);
         if !ports1.is_empty() {
-            let proto = base.get("p").unwrap_or("").to_string();
+            let proto = base.header(Header::Proto).unwrap_or_default();
             let keys1 = key_view(&base, &["dport", "comment", "origin", "digest"]);
             let mut ports: Vec<String> = ports1.split(',').map(str::to_string).collect();
             let mut count = port_count(&ports1);
@@ -341,7 +348,7 @@ fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
                     break;
                 }
                 let ports2 = get_dports(&rule);
-                if ports2.is_empty() || rule.get("p").unwrap_or("") != proto {
+                if ports2.is_empty() || rule.header(Header::Proto).unwrap_or_default() != proto {
                     carry = Some(rule);
                     break;
                 }
@@ -403,18 +410,19 @@ fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
                 ports.extend(ports2.split(',').map(str::to_string));
             }
             if ports.len() > origports {
-                let pos = base.matches.iter().position(|m| m.name == "dport" || m.name == "multiport").unwrap_or(base.matches.len());
+                let is_ports = |m: &Match| m.header_opt() == Some(Header::Dport) || m.module_name() == Some("multiport");
+                let pos = base.matches.iter().position(is_ports).unwrap_or(base.matches.len());
                 let mut newm: Vec<Match> = Vec::new();
                 if !multi_sports.is_empty() {
-                    newm.push(Match::new("multiport", format!("--sports {}", multi_sports)));
+                    newm.push(Match::module("multiport", format!("--sports {}", multi_sports)));
                 }
-                newm.push(Match::new("multiport", format!("--dports {}", ports.join(","))));
+                newm.push(Match::module("multiport", format!("--dports {}", ports.join(","))));
                 let mut matches: Vec<Match> = Vec::new();
                 for (i, m) in base.matches.iter().enumerate() {
                     if i == pos {
                         matches.extend(newm.iter().cloned());
                     }
-                    if m.name != "dport" && m.name != "multiport" {
+                    if !is_ports(m) {
                         matches.push(m.clone());
                     }
                 }
@@ -440,7 +448,7 @@ fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
 }
 
 fn get_conntrack(r: &Rule) -> String {
-    r.get("conntrack --ctstate").unwrap_or("").to_string()
+    r.ctstate().unwrap_or_default()
 }
 
 /// Combine adjacent rules that differ only in their connection states.
@@ -486,8 +494,8 @@ fn combine_states(rules: Vec<Rule>) -> Vec<Rule> {
                 }
             }
             if states.len() > origstates {
-                if let Some(m) = base.matches.iter_mut().find(|m| m.name == "conntrack --ctstate") {
-                    m.value = states.join(",");
+                if let Some(Match::Conntrack { value, .. }) = base.matches.iter_mut().find(|m| is_state(m) && m.module_name().is_none()) {
+                    *value = states.join(",");
                 }
                 if !comment.is_empty() {
                     base.comment = comment;
@@ -506,8 +514,7 @@ fn combine_states(rules: Vec<Rule>) -> Vec<Rule> {
 impl Chains {
     /// The chains that jump to `id`, in the order of its reference table.
     fn referrers(&self, id: ChainId) -> Vec<ChainId> {
-        let t = self.arena[id].table;
-        self.arena[id].references.keys().filter_map(|n| self.find(t, n)).collect()
+        self.arena[id].references.keys().copied().collect()
     }
 
     fn chain_digest(&self, id: ChainId) -> String {
@@ -525,8 +532,7 @@ impl Chains {
     // Perl: Chains.pm::delete_jumps
     pub fn delete_jumps(&mut self, from: ChainId, to: ChainId) {
         let toname = self.arena[to].name.clone();
-        let fromname = self.arena[from].name.clone();
-        let mut refs = self.arena[to].references.get(&fromname).copied().unwrap_or(0);
+        let mut refs = self.arena[to].references.get(&from).copied().unwrap_or(0);
         if self.arena[from].referenced {
             let rules = &mut self.arena[from].rules;
             let mut i = 0;
@@ -542,7 +548,7 @@ impl Chains {
                 i += 1;
             }
         }
-        self.arena[to].references.shift_remove(&fromname);
+        self.arena[to].references.shift_remove(&from);
         if self.arena[to].rules.is_empty() {
             self.arena[to].referenced = false;
         }
@@ -559,7 +565,6 @@ impl Chains {
     /// Append the rules of `chain1` to `chain2`, replacing the jump to `chain1` at the end of `chain2`.
     // Perl: Chains.pm::copy_rules
     pub fn copy_rules(&mut self, chain1: ChainId, chain2: ChainId, nojump: bool) {
-        let name2 = self.arena[chain2].name.clone();
         let table = self.arena[chain1].table;
         let rules1 = self.arena[chain1].rules.clone();
         if !nojump {
@@ -568,19 +573,19 @@ impl Chains {
         for r in &rules1 {
             if !r.target.is_empty() {
                 if let Some(t) = self.find(table, &r.target) {
-                    *self.arena[t].references.entry(name2.clone()).or_insert(0) += 1;
+                    *self.arena[t].references.entry(chain2).or_insert(0) += 1;
                 }
             }
         }
         self.arena[chain2].rules.extend(rules1);
         if !nojump {
             let mut zero = false;
-            if let Some(n) = self.arena[chain1].references.get_mut(&name2) {
+            if let Some(n) = self.arena[chain1].references.get_mut(&chain2) {
                 *n = n.saturating_sub(1);
                 zero = *n == 0;
             }
             if zero {
-                self.arena[chain1].references.shift_remove(&name2);
+                self.arena[chain1].references.shift_remove(&chain2);
                 if self.arena[chain1].references.is_empty() {
                     self.delete_chain_and_references(chain1);
                 }
@@ -592,7 +597,7 @@ impl Chains {
     fn conditionally_copy_rules(&mut self, chain: ChainId, basictarget: &str) -> bool {
         let table = self.arena[chain].table;
         match self.find(table, basictarget) {
-            Some(t) if self.arena[t].optflags & DONT_MOVE == 0 => {
+            Some(t) if !self.arena[t].optflags.contains(OptFlags::DONT_MOVE) => {
                 self.arena[chain].rules.clear();
                 self.copy_rules(t, chain, false);
                 true
@@ -601,9 +606,11 @@ impl Chains {
         }
     }
 
-    /// Replace jumps to `chain` with jumps to `target`.
+    /// Replace jumps to `chain` with jumps to `with`'s target (and target
+    /// options, comment and origin, where `with` has them).
     // Perl: Chains.pm::replace_references
-    fn replace_references(&mut self, chain: ChainId, target: &str, targetopts: &str, comment: &str, origin: &str, digests: Option<&mut HashMap<ChainId, String>>) {
+    fn replace_references(&mut self, chain: ChainId, with: &Rule, digests: Option<&mut HashMap<ChainId, String>>) {
+        let (target, targetopts, comment, origin) = (with.target.as_str(), with.targetopts.as_str(), with.comment.as_str(), with.origin.as_str());
         let table = self.arena[chain].table;
         let name = self.arena[chain].name.clone();
         let targetref = self.find(table, target);
@@ -616,6 +623,7 @@ impl Chains {
                         r.target = target.to_string();
                         if !targetopts.is_empty() {
                             r.targetopts = targetopts.to_string();
+                            r.logprefix = with.logprefix;
                         }
                         if r.comment.is_empty() {
                             r.comment = comment.to_string();
@@ -639,12 +647,11 @@ impl Chains {
                     let s = self.chain_digest(from);
                     d.insert(from, s);
                 }
-                let fname = self.arena[from].name.clone();
-                self.arena[chain].references.shift_remove(&fname);
+                self.arena[chain].references.shift_remove(&from);
             }
         }
         if let Some(t) = targetref {
-            self.arena[t].references.shift_remove(&name);
+            self.arena[t].references.shift_remove(&chain);
         }
         self.delete_chain(chain);
     }
@@ -685,7 +692,7 @@ impl Chains {
             if skipped > 0 {
                 delete = false;
             } else if let Some(t) = self.find(table, &target) {
-                self.arena[t].references.shift_remove(&name);
+                self.arena[t].references.shift_remove(&chain);
             }
         }
         if delete {
@@ -710,8 +717,8 @@ impl Chains {
             if let Some(l) = lastrule {
                 self.arena[id].rules.push(l);
             }
-        } else if self.arena[id].builtin {
-            self.arena[id].policy = "ACCEPT".into();
+        } else if self.arena[id].is_builtin() {
+            self.set_builtin_policy(id, "ACCEPT");
         } else {
             // The chain is now empty -- change all references to ACCEPT
             let name = self.arena[id].name.clone();
@@ -737,19 +744,19 @@ impl Chains {
             passes += 1;
             for c in self.referenced_sorted(table) {
                 let optflags = self.arena[c].optflags;
-                if optflags & DONT_DELETE == 0 && self.arena[c].references.is_empty() {
+                if !optflags.contains(OptFlags::DONT_DELETE) && self.arena[c].references.is_empty() {
                     if self.arena[c].referenced {
                         self.delete_chain_and_references(c);
                     }
                     continue;
                 }
-                if !self.arena[c].referenced || optflags & DONT_OPTIMIZE != 0 {
+                if !self.arena[c].referenced || optflags.contains(OptFlags::DONT_OPTIMIZE) {
                     continue;
                 }
                 let numrules = self.arena[c].rules.len();
                 if numrules == 0 {
-                    if self.arena[c].builtin || self.arena[c].references.is_empty() {
-                        self.arena[c].optflags |= DONT_OPTIMIZE;
+                    if self.arena[c].is_builtin() || self.arena[c].references.is_empty() {
+                        self.arena[c].optflags |= OptFlags::DONT_OPTIMIZE;
                     } else {
                         self.delete_references(c);
                         progress = true;
@@ -758,34 +765,34 @@ impl Chains {
                 }
                 let name = self.arena[c].name.clone();
                 let lastref = self.arena[c].rules[numrules - 1].clone();
-                if optflags & RETURNS == 0 && !terminating.contains(&name) && (terminating.contains(&lastref.target) || lastref.jump == Some(Jump::G)) {
+                if !optflags.contains(OptFlags::RETURNS) && !terminating.contains(&name) && (terminating.contains(&lastref.target) || lastref.jump == Some(Jump::G)) {
                     terminating.insert(name.clone());
                     progress = true;
                 }
                 if numrules == 1 {
                     let first = lastref;
                     if first.simple() && first.cmd.is_none() && !first.target.is_empty() {
-                        if self.arena[c].builtin {
+                        if self.arena[c].is_builtin() {
                             if self.conditionally_copy_rules(c, &first.target) {
                                 progress = true;
                             } else {
-                                self.arena[c].optflags |= DONT_OPTIMIZE;
+                                self.arena[c].optflags |= OptFlags::DONT_OPTIMIZE;
                             }
                         } else if first.target == "RETURN" {
                             self.delete_chain_and_references(c);
                             progress = true;
                         } else {
-                            self.replace_references(c, &first.target, &first.targetopts, &first.comment, &first.origin, None);
+                            self.replace_references(c, &first, None);
                             progress = true;
                         }
                     } else if !first.target.is_empty() && first.cmd.is_none() {
                         if first.target == "RETURN" {
                             self.delete_chain_and_references(c);
                             progress = true;
-                        } else if self.arena[c].builtin || !self.kludgefree {
+                        } else if self.arena[c].is_builtin() || !self.kludgefree {
                             // This case requires a new rule merging algorithm; ignore the chain from now on.
-                            self.arena[c].optflags |= DONT_OPTIMIZE;
-                        } else if self.arena[c].optflags & DONT_MOVE == 0 && self.replace_references1(c, &first) > 0 {
+                            self.arena[c].optflags |= OptFlags::DONT_OPTIMIZE;
+                        } else if !self.arena[c].optflags.contains(OptFlags::DONT_MOVE) && self.replace_references1(c, &first) > 0 {
                             progress = true;
                         }
                     }
@@ -804,18 +811,18 @@ impl Chains {
                         let rules = &mut self.arena[c].rules;
                         rules.pop();
                         while let Some(r1) = rules.last() {
-                            if r1.target != target || !r1.targetopts.is_empty() || r1.has_match("nfacct") || r1.has_match("recent") {
+                            if r1.target != target || !r1.targetopts.is_empty() || r1.module("nfacct").is_some() || r1.module("recent").is_some() {
                                 break;
                             }
                             rules.pop();
                             progress = true;
                             count += 1;
                         }
-                        let builtin = self.arena[c].builtin;
+                        let builtin = self.arena[c].is_builtin();
                         if !self.arena[c].rules.is_empty() || !builtin || !matches!(target.as_str(), "ACCEPT" | "DROP" | "REJECT") {
                             self.arena[c].rules.push(lastref);
                         } else {
-                            self.arena[c].policy = target;
+                            self.set_builtin_policy(c, &target);
                             count += 1;
                         }
                         let _ = count;
@@ -837,7 +844,7 @@ impl Chains {
                     _ => continue,
                 };
                 if let Some(t) = self.find(table, &last) {
-                    if t != c && self.arena[t].optflags & DONT_MOVE == 0 && (self.arena[t].references.len() < 2 || self.arena[t].rules.len() < 4) {
+                    if t != c && !self.arena[t].optflags.contains(OptFlags::DONT_MOVE) && (self.arena[t].references.len() < 2 || self.arena[t].rules.len() < 4) {
                         self.copy_rules(t, c, false);
                         progress = true;
                     }
@@ -851,21 +858,17 @@ impl Chains {
             .into_iter()
             .filter(|id| {
                 let c = &self.arena[*id];
-                c.optflags == 0 && c.rules.len() < 4 && c.references.len() == 1
+                c.optflags.is_empty() && c.rules.len() < 4 && c.references.len() == 1
             })
             .collect();
         if !chains.is_empty() {
             passes += 1;
             for c in chains {
                 let name = self.arena[c].name.clone();
-                let mut sources: Vec<String> = self.arena[c].references.keys().cloned().collect();
-                sources.sort();
-                for sname in sources {
-                    let source = match self.find(table, &sname) {
-                        Some(s) => s,
-                        None => continue,
-                    };
-                    if self.arena[c].references.get(&sname).copied() != Some(1) {
+                let mut sources: Vec<ChainId> = self.arena[c].references.keys().copied().collect();
+                sources.sort_by(|a, b| self.arena[*a].name.cmp(&self.arena[*b].name));
+                for source in sources {
+                    if self.arena[c].references.get(&source).copied() != Some(1) {
                         continue;
                     }
                     let pos = self.arena[source].rules.iter().position(|r| r.simple() && r.target == name);
@@ -882,7 +885,7 @@ impl Chains {
                                 self.delete_reference(c, tid);
                             }
                         }
-                        self.arena[c].references.shift_remove(&sname);
+                        self.arena[c].references.shift_remove(&source);
                         self.delete_chain(c);
                         break;
                     }
@@ -893,14 +896,22 @@ impl Chains {
     }
 
     // Perl: Chains.pm::optimize_level8
+    //
+    // Unlike Perl, a chain absorbed in a round is gone: it absorbs nothing
+    // and is not absorbed again, so every jump, policy chain and record
+    // entry ends on the one chain that holds the rules, and only chains
+    // that absorbed others are renamed. The jumps of an absorbed chain no
+    // longer count in the references of their targets.
     fn optimize_level8(&mut self, table: Table, mut passes: u32, rename_combined: bool) -> u32 {
+        let ti = table.index();
         let mut progress = true;
         let mut chainseq = 0;
         let mut digests: HashMap<ChainId, String> = HashMap::new();
-        // Perl's %renamed: kept after the optimization so that rules_chain() follows renames
-        self.renamed.clear();
+        // Perl's %renamed, kept for every table after the optimization
+        // (rules_chain() follows the filter table's)
+        self.renamed[ti].clear();
         while progress {
-            let mut chains: Vec<ChainId> = self.table(table).values().copied().filter(|id| self.arena[*id].referenced && !self.arena[*id].rules.is_empty() && !self.arena[*id].builtin).collect();
+            let mut chains: Vec<ChainId> = self.table(table).values().copied().filter(|id| self.arena[*id].referenced && !self.arena[*id].rules.is_empty() && !self.arena[*id].is_builtin()).collect();
             chains.sort_by(|a, b| {
                 let n1 = &self.arena[*a].name;
                 let n2 = &self.arena[*b].name;
@@ -910,76 +921,98 @@ impl Chains {
                     n2.cmp(n1)
                 }
             });
-            let mut chains1 = chains.clone();
             let mut rename: BTreeMap<String, &'static str> = BTreeMap::new();
+            // absorbed chain -> the chain that absorbed it (by name and by id)
             let mut combined: BTreeMap<String, String> = BTreeMap::new();
+            let mut absorbed: HashMap<ChainId, ChainId> = HashMap::new();
             progress = false;
             passes += 1;
-            for c in chains.clone() {
+            for &c in &chains {
                 if let std::collections::hash_map::Entry::Vacant(e) = digests.entry(c) {
                     e.insert(self.chain_digest(c));
                 }
             }
-            for &c in &chains {
-                chains1.remove(0);
-                let cands: Vec<ChainId> = chains1.iter().copied().filter(|id| self.arena[*id].optflags & DONT_DELETE == 0).collect();
+            for (i, &c) in chains.iter().enumerate() {
+                if absorbed.contains_key(&c) {
+                    continue;
+                }
+                let cands: Vec<ChainId> = chains[i + 1..].iter().copied().filter(|id| !absorbed.contains_key(id) && !self.arena[*id].optflags.contains(OptFlags::DONT_DELETE)).collect();
                 for c1 in cands {
-                    if digests.get(&c) == digests.get(&c1) {
-                        progress = true;
-                        let cname = self.arena[c].name.clone();
-                        self.replace_references(c1, &cname, "", "", "", Some(&mut digests));
-                        if rename_combined && !cname.starts_with('~') && !cname.starts_with('%') {
-                            rename.insert(cname.clone(), if self.arena[c].blacklistsection { "~blacklist" } else { "~comb" });
+                    if digests.get(&c) != digests.get(&c1) {
+                        continue;
+                    }
+                    progress = true;
+                    let cname = self.arena[c].name.clone();
+                    // c1's rules go away, and with them its jumps
+                    let outgoing: Vec<ChainId> = self.arena[c1].rules.iter().filter_map(|r| self.find(table, &r.target)).collect();
+                    for t in outgoing {
+                        self.arena[t].references.shift_remove(&c1);
+                    }
+                    self.replace_references(c1, &Rule { target: cname.clone(), ..Default::default() }, Some(&mut digests));
+                    if rename_combined && !cname.starts_with('~') && !cname.starts_with('%') {
+                        rename.insert(cname.clone(), if self.arena[c].blacklistsection { "~blacklist" } else { "~comb" });
+                    }
+                    combined.insert(self.arena[c1].name.clone(), cname);
+                    absorbed.insert(c1, c);
+                    // Preserve the policy attributes in the combined chain
+                    // (a chain with a policy chain is a rules chain)
+                    let policy_of = |ch: &Chain| ch.as_rules().filter(|r| r.policychain.is_some()).map(|r| (r.policychain, r.policy.clone()));
+                    if let Some((pc, p)) = policy_of(&self.arena[c]) {
+                        if self.arena[c1].policychain().is_none() {
+                            self.arena[c1].take_policy(pc, p);
                         }
-                        combined.insert(self.arena[c1].name.clone(), cname);
-                        // Preserve the policy attributes in the combined chain
-                        if !self.arena[c].policychain.is_empty() {
-                            if self.arena[c1].policychain.is_empty() {
-                                let (pc, p) = (self.arena[c].policychain.clone(), self.arena[c].policy.clone());
-                                self.arena[c1].policychain = pc;
-                                self.arena[c1].policy = p;
-                            }
-                        } else if !self.arena[c1].policychain.is_empty() {
-                            let (pc, p) = (self.arena[c1].policychain.clone(), self.arena[c1].policy.clone());
-                            self.arena[c].policychain = pc;
-                            self.arena[c].policy = p;
-                        }
+                    } else if let Some((pc, p)) = policy_of(&self.arena[c1]) {
+                        self.arena[c].take_policy(pc, p);
                     }
                 }
             }
             if progress {
-                let mut renamed = std::mem::take(&mut self.renamed);
+                // This round's renames: old name -> the name of the chain
+                // that now holds the rules. A chain that absorbed others is
+                // never absorbed in the same round, so one step is enough.
+                let mut round: BTreeMap<String, String> = BTreeMap::new();
                 for (oldname, prefix) in &rename {
                     let newname = format!("{}{}", prefix, chainseq);
                     chainseq += 1;
-                    renamed.insert(oldname.clone(), newname.clone());
                     if let Some(id) = self.find(table, oldname) {
                         self.arena[id].name = newname.clone();
-                        let ti = table.index();
                         self.tables[ti].shift_remove(oldname);
-                        self.tables[ti].insert(newname, id);
+                        self.tables[ti].insert(newname.clone(), id);
                     }
+                    round.insert(oldname.clone(), newname);
                 }
                 for (old, comb) in &combined {
-                    let target = renamed.get(comb).cloned().unwrap_or_else(|| comb.clone());
-                    renamed.insert(old.clone(), target);
+                    let target = round.get(comb).cloned().unwrap_or_else(|| comb.clone());
+                    round.insert(old.clone(), target);
                 }
+                // Earlier rounds' entries follow this round's renames, so
+                // every entry names a chain that holds rules.
+                let record = &mut self.renamed[ti];
+                for v in record.values_mut() {
+                    if let Some(n) = round.get(v.as_str()) {
+                        v.clone_from(n);
+                    }
+                }
+                for (old, new) in &round {
+                    record.insert(old.clone(), new.clone());
+                }
+                // Policy chains follow their chain to the one that absorbed
+                // it (a rename keeps the chain and its id); rules follow the
+                // new names.
                 let ids: Vec<ChainId> = self.table(table).values().copied().collect();
                 for id in ids {
-                    if let Some(n) = renamed.get(&self.arena[id].policychain) {
-                        self.arena[id].policychain = n.clone();
+                    if let ChainKind::Rules(r) = &mut self.arena[id].kind {
+                        if let Some(to) = r.policychain.and_then(|pc| absorbed.get(&pc).copied()) {
+                            r.policychain = Some(to);
+                        }
                     }
-                    let refs: IndexMap<String, u32> = std::mem::take(&mut self.arena[id].references);
-                    let mut newrefs = IndexMap::new();
-                    for (k, v) in refs {
-                        let k = renamed.get(&k).cloned().unwrap_or(k);
-                        *newrefs.entry(k).or_insert(0) += v;
-                    }
-                    self.arena[id].references = newrefs;
+                    // invariant: an absorbed chain jumps nowhere and is
+                    // jumped to from nowhere
+                    debug_assert!(!self.arena[id].references.keys().any(|k| absorbed.contains_key(k)), "chain {} referenced from an absorbed chain", self.arena[id].name);
                     let mut changed = false;
                     for r in self.arena[id].rules.iter_mut() {
-                        if let Some(n) = renamed.get(&r.target) {
-                            r.target = n.clone();
+                        if let Some(n) = round.get(&r.target) {
+                            r.target.clone_from(n);
                             changed = true;
                         }
                     }
@@ -987,7 +1020,6 @@ impl Chains {
                         digests.remove(&id);
                     }
                 }
-                self.renamed = renamed;
             }
         }
         passes
@@ -1019,17 +1051,17 @@ impl Chains {
         let mut terminating: HashSet<String> = self.terminating.iter().cloned().collect();
         for &t in tables {
             let mut passes = 0;
-            if cfg.optimize & 4 != 0 {
+            if cfg.optimize.contains(Optimize::SHORT_CHAINS) {
                 passes = self.optimize_level4(t, &mut terminating);
             }
-            if cfg.optimize & 16 != 0 {
+            if cfg.optimize.contains(Optimize::MULTIPORT) {
                 passes = self.optimize_level16(t, cfg.conntrack_match);
             }
             let savepasses = passes;
-            if cfg.optimize & 8 != 0 {
+            if cfg.optimize.contains(Optimize::MERGE_CHAINS) {
                 passes = self.optimize_level8(t, passes, cfg.rename_combined);
             }
-            if cfg.optimize & 16 != 0 && passes > savepasses + 1 {
+            if cfg.optimize.contains(Optimize::MULTIPORT) && passes > savepasses + 1 {
                 self.optimize_level16(t, cfg.conntrack_match);
             }
         }
@@ -1047,13 +1079,13 @@ mod tests {
         c
     }
 
-    fn cfg(optimize: u32) -> OptConfig {
+    fn cfg(optimize: Optimize) -> OptConfig {
         OptConfig { optimize, conntrack_match: true, rename_combined: true }
     }
 
     fn texts(c: &Chains, name: &str) -> Vec<String> {
         let id = c.find(Table::Filter, name).unwrap();
-        c.get(id).rules.iter().map(|r| crate::chains::emit::format_rule(c.get(id), r)).collect()
+        c.get(id).rules.iter().map(|r| crate::chains::emit::format_rule(c.get(id), r, crate::chains::heredoc::Quote::Raw)).collect()
     }
 
     #[test]
@@ -1064,7 +1096,7 @@ mod tests {
         c.add_ijump(input, Jump::J, e, vec![Match::i("eth0")]).unwrap();
         c.add_ijump(input, Jump::J, "ACCEPT", vec![Match::i("lo")]).unwrap();
         c.optimize_level0();
-        c.optimize_ruleset(&[Table::Filter], cfg(4));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::SHORT_CHAINS));
         assert_eq!(texts(&c, "INPUT"), vec!["-A INPUT -i lo -j ACCEPT"]);
         assert!(!c.get(e).referenced);
     }
@@ -1077,7 +1109,7 @@ mod tests {
         c.add_ijump(a, Jump::J, "DROP", vec![]).unwrap();
         c.add_ijump(input, Jump::J, a, vec![Match::i("eth0")]).unwrap();
         c.add_ijump(input, Jump::J, "ACCEPT", vec![Match::i("lo")]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(4));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::SHORT_CHAINS));
         assert_eq!(texts(&c, "INPUT"), vec!["-A INPUT -i eth0 -j DROP", "-A INPUT -i lo -j ACCEPT"]);
     }
 
@@ -1092,7 +1124,7 @@ mod tests {
         let out = c.find(Table::Filter, "OUTPUT").unwrap();
         c.add_ijump(out, Jump::J, fw, vec![Match::o("eth0")]).unwrap();
         c.add_ijump(out, Jump::J, "ACCEPT", vec![]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(4));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::SHORT_CHAINS));
         // fw-net keeps its DROP rule and the final ACCEPT
         assert_eq!(texts(&c, "fw-net"), vec!["-A fw-net -p udp -j ACCEPT", "-A fw-net -p tcp -j DROP", "-A fw-net -j ACCEPT"]);
     }
@@ -1103,9 +1135,9 @@ mod tests {
         let out = c.find(Table::Filter, "OUTPUT").unwrap();
         c.add_ijump(out, Jump::J, "ACCEPT", vec![Match::o("lo")]).unwrap();
         c.add_ijump(out, Jump::J, "ACCEPT", vec![]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(4));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::SHORT_CHAINS));
         assert!(c.get(out).rules.is_empty());
-        assert_eq!(c.get(out).policy, "ACCEPT");
+        assert_eq!(c.get(out).policy(), Some("ACCEPT"));
     }
 
     #[test]
@@ -1133,7 +1165,7 @@ mod tests {
         let input = c.find(Table::Filter, "INPUT").unwrap();
         c.add_ijump(input, Jump::J, a, vec![Match::i("eth0")]).unwrap();
         c.add_ijump(input, Jump::J, b, vec![Match::i("eth1")]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(8));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::MERGE_CHAINS));
         let t = texts(&c, "INPUT");
         assert_eq!(t, vec!["-A INPUT -i eth0 -j ~comb0", "-A INPUT -i eth1 -j ~comb0"]);
         assert!(c.find(Table::Filter, "~comb0").is_some());
@@ -1145,13 +1177,13 @@ mod tests {
     fn duplicate_rules_are_deleted() {
         let mut c = chains();
         let a = c.new_standard_chain("a").unwrap();
-        c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("tcp"), Match::new("dport", "22")]).unwrap();
+        c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("tcp"), Match::dport("22")]).unwrap();
         c.add_ijump(a, Jump::J, "DROP", vec![Match::p("udp")]).unwrap();
-        c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("tcp"), Match::new("dport", "22")]).unwrap();
+        c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("tcp"), Match::dport("22")]).unwrap();
         let input = c.find(Table::Filter, "INPUT").unwrap();
         c.add_ijump(input, Jump::J, a, vec![Match::i("eth0")]).unwrap();
         c.add_ijump(input, Jump::J, a, vec![Match::i("eth1")]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(16));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::MULTIPORT));
         assert_eq!(texts(&c, "a"), vec!["-A a -p tcp --dport 22 -j ACCEPT", "-A a -p udp -j DROP"]);
     }
 
@@ -1160,13 +1192,13 @@ mod tests {
         let mut c = chains();
         let a = c.new_standard_chain("a").unwrap();
         for p in ["22", "80", "443"] {
-            c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("tcp"), Match::new("dport", p)]).unwrap();
+            c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("tcp"), Match::dport(p)]).unwrap();
         }
         c.add_ijump(a, Jump::J, "DROP", vec![Match::p("udp")]).unwrap();
         let input = c.find(Table::Filter, "INPUT").unwrap();
         c.add_ijump(input, Jump::J, a, vec![Match::i("eth0")]).unwrap();
         c.add_ijump(input, Jump::J, a, vec![Match::i("eth1")]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(16));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::MULTIPORT));
         assert_eq!(texts(&c, "a"), vec!["-A a -p tcp -m multiport --dports 22,80,443 -j ACCEPT", "-A a -p udp -j DROP"]);
     }
 
@@ -1180,7 +1212,7 @@ mod tests {
         let input = c.find(Table::Filter, "INPUT").unwrap();
         c.add_ijump(input, Jump::J, b, vec![Match::i("eth0")]).unwrap();
         c.add_ijump(input, Jump::J, b, vec![Match::i("eth1")]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(16));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::MULTIPORT));
         assert_eq!(texts(&c, "b"), vec!["-A b -m conntrack --ctstate INVALID,UNTRACKED -j DROP", "-A b -p tcp -j ACCEPT"]);
     }
 
@@ -1193,8 +1225,12 @@ mod tests {
         let input = c.find(Table::Filter, "INPUT").unwrap();
         c.add_ijump(input, Jump::J, a, vec![]).unwrap();
         c.add_ijump(input, Jump::J, "REJECT", vec![Match::p("icmp")]).unwrap();
-        c.optimize_ruleset(&[Table::Filter], cfg(4));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::SHORT_CHAINS));
         assert!(texts(&c, "INPUT").len() >= 2);
         assert!(!c.get(a).referenced);
     }
 }
+
+#[cfg(test)]
+#[path = "optimize_level8_tests.rs"]
+mod level8_tests;

@@ -16,5 +16,8 @@
 ?SECTION UNTRACKED
 ?SECTION NEW
 Invalid(DROP)	net		$FW		tcp
-SSH(ACCEPT)	net		$FW
+# SSH to the firewall only from the administrator's address. Replace 1.2.3.4
+# with the address (or network, such as 1.2.3.0/24) you manage this host from
+# before you start the firewall, or you lose SSH access to a remote host.
+SSH(ACCEPT)	net:1.2.3.4	$FW
 Ping(ACCEPT)	net		$FW

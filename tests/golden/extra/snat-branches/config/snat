@@ -1,0 +1,17 @@
+?FORMAT 2
+SNAT(10.0.0.20)		192.168.30.0/24	eth0 ;;+-m length --length 100
+mysnat+			-		eth0
+NFLOG(1)		192.168.31.0/24	eth0
+SNAT(10.0.0.21)		192.168.32.0/24	eth0:1:10.3.0.0/16
+SNAT(10.0.0.22)		192.168.33.0/24	eth0:
+SNAT(10.0.0.25)		192.168.36.0/24	eth0	-	-	-	mode=tunnel,reqid=1
+SNAT(10.0.0.26)		-		$FW
+SNAT(10.0.0.27)		-		$FW
+MASQUERADE		-		eth1
+MASQUERADE		192.168.37.0/24	eth1
+mysnati			192.168.38.0/24	eth0:10.4.0.0/16
+psnat			192.168.39.0/24	eth0
+psnat			192.168.40.0/24	eth0	tcp	25
+ljsnat:info		192.168.41.0/24	eth0
+outsnat			-		eth0
+SNAT(detect)		192.168.42.0/24	ppp0

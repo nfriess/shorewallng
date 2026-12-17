@@ -1,0 +1,5 @@
+# Golden-only case: the DNAT/REDIRECT server port and tcfilters ports go
+# through the common port validator, which reads hexadecimal (and leading
+# zeros as octal) and names the port from a service name.
+family = 4
+capabilities = "full"

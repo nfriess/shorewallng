@@ -1,0 +1,1 @@
+@CFG@/action.MyInline:2 (inline action MyInline used at @CFG@/snat:25): ?BUILTIN in an inline action used from the snat file is not supported yet

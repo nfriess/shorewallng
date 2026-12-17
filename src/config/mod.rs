@@ -1,26 +1,36 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Phase 1: the configuration layer.
+//! The configuration layer: the file reader and preprocessor, variables,
+//! `shorewallng.conf` and its options, `params`, the capabilities, and the
+//! installation paths. [`get_configuration`] reads the base configuration,
+//! from which `compiler::load_configuration` builds the Config stage
+//! ([`Config`]); the CLI reads only the `.conf` file ([`read_conf_file`]).
 
 pub mod capabilities;
 pub mod probe;
 pub mod capdesc;
 pub mod columns;
 pub mod conf;
+pub mod environment;
+pub mod optdesc;
 pub mod expr;
 pub mod params;
 pub mod reader;
 pub mod shorewallrc;
+pub mod values;
 pub mod vars;
 
-use crate::diag::{Diag, Error, ErrorKind, Location, Result};
+use crate::diag::{Diag, Error, ErrorKind, Location, Result, Warning};
 use crate::family::Family;
-use crate::system::System;
+use crate::options::Options;
+use crate::system::{System, XtablesWait};
 use capabilities::Capabilities;
-use conf::{Conf, ValidateEnv};
+use conf::{Conf, Opt, RawConf, ValidateEnv};
 use indexmap::IndexMap;
-use reader::{opt, ConfigPath, Item, ReadEnv, Reader};
+use reader::{ConfigPath, ReadEnv, ReadOpts, Reader};
+use std::borrow::Cow;
 use std::path::PathBuf;
+use std::rc::Rc;
 use vars::{expand_variables, ActParams, ExpandEnv, Variables};
 
 /// Inputs to [`get_configuration`].
@@ -31,11 +41,19 @@ pub struct ConfigInput<'a> {
     pub config_dir: Option<PathBuf>,
     /// Text and file name of the capabilities file, if any.
     pub capabilities: Option<(String, String)>,
-    /// Starting environment for variable expansion.
+    /// The process environment (the starting point of variable
+    /// expansion, below the built-in variables and params).
     pub env: IndexMap<String, String>,
     pub is_root: bool,
-    pub export: bool,
+    /// The command compiles: a removed option or a name that is not an
+    /// option in the `.conf` file is an error. Otherwise (the CLI reading
+    /// its own settings) it is a warning.
+    pub compiling: bool,
     pub sys: &'a dyn System,
+    /// The system on which a capability that the capabilities file does not
+    /// list is probed when it is needed (as root). None: such a capability
+    /// is absent.
+    pub probe_sys: Option<Rc<dyn System>>,
 }
 
 /// The result of reading the base configuration.
@@ -50,30 +68,112 @@ pub struct Configuration {
     pub params: IndexMap<String, String>,
 }
 
+/// The Config stage: everything the compiler knows before it reads the
+/// zones. It is read once (`compiler::load_configuration`) and is then
+/// read-only; later stages receive `&Config`.
+#[derive(Debug)]
+pub struct Config {
+    pub family: Family,
+    pub opts: Options,
+    /// Installation paths in effect.
+    pub paths: shorewallrc::Paths,
+    /// Validated shorewallng.conf (`%config` and `%globals`).
+    pub conf: Conf,
+    pub caps: Capabilities,
+    pub config_path: ConfigPath,
+    /// The variables known after shorewallng.conf and params. Each read
+    /// starts from them; what `?SET` changes is the reader's own state.
+    pub vars: Variables,
+    /// Variables set by the params file (exported into the script).
+    pub params: IndexMap<String, String>,
+}
+
+impl Config {
+    /// The options alone, before anything is read: the defaults of every
+    /// other part.
+    pub fn new(opts: Options) -> Config {
+        let family = opts.family;
+        Config {
+            family,
+            opts,
+            paths: shorewallrc::Paths::defaults(family),
+            conf: Conf::new(family),
+            caps: Capabilities::new(),
+            config_path: ConfigPath::default(),
+            vars: Variables::new(),
+            params: IndexMap::new(),
+        }
+    }
+}
+
 /// The `.conf` file as read, before params, capabilities and validation.
 #[derive(Debug)]
 pub struct ConfFile {
-    pub conf: Conf,
+    pub conf: RawConf,
     pub vars: Variables,
     pub config_path: ConfigPath,
     /// The file that was read.
     pub file: PathBuf,
+    /// The settings of removed options and of names that are not options,
+    /// when they are warnings ([`ConfigInput::compiling`] is false), in
+    /// file order.
+    pub skipped: Vec<Warning>,
+}
+
+/// How a value in the `.conf` file is written (the text after `NAME=`, with
+/// comments and trailing white space already removed).
+#[derive(Debug, PartialEq, Eq)]
+enum ConfValue<'a> {
+    /// No white space and no quotes; variables are expanded.
+    Bare(&'a str),
+    /// `"..."`: variables are expanded. `\"` stands for `"`, the only escape;
+    /// any other backslash is kept.
+    Double(String),
+    /// `'...'`: taken as written; may contain `"`.
+    Single(&'a str),
+}
+
+impl<'a> ConfValue<'a> {
+    /// `None` for any other form: white space or a quote in a bare value,
+    /// a quote that is not closed, text after the closing quote.
+    fn parse(text: &'a str) -> Option<ConfValue<'a>> {
+        if let Some(rest) = text.strip_prefix('\'') {
+            let (inner, after) = rest.split_once('\'')?;
+            return after.is_empty().then_some(ConfValue::Single(inner));
+        }
+        if let Some(rest) = text.strip_prefix('"') {
+            let mut out = String::new();
+            let mut chars = rest.char_indices();
+            while let Some((i, c)) = chars.next() {
+                match c {
+                    '\\' if rest[i + 1..].starts_with('"') => {
+                        out.push('"');
+                        chars.next();
+                    }
+                    '"' => return rest[i + 1..].is_empty().then_some(ConfValue::Double(out)),
+                    _ => out.push(c),
+                }
+            }
+            return None;
+        }
+        if text.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
+            return None;
+        }
+        Some(ConfValue::Bare(text))
+    }
 }
 
 /// Read the `.conf` file (with CONFIG_PATH applied) but nothing else: no params,
 /// no capabilities and no validation. The compiler continues from here; the
-/// CLI uses it alone ("CLI mode", plan 5.1).
+/// CLI uses it alone ("CLI mode").
 // Perl: Config.pm::get_configuration (the process_shorewall_conf part)
 pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
     let family = inp.family;
     let skip_sys = !inp.is_root;
 
     let mut config_path = ConfigPath::parse(&inp.paths.default_config_path(), inp.config_dir.as_deref(), skip_sys);
-    let mut conf = Conf::new(family);
-    let mut vars = Variables::new();
-    for (k, v) in &inp.env {
-        vars.set(k, v.clone());
-    }
+    let mut conf = RawConf::new(family);
+    let mut vars = Variables::with_environment(Rc::new(environment::Environment::new(inp.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))));
     vars.set("CONFDIR", inp.paths.confdir_parent.to_string_lossy().into_owned());
     vars.set("SHAREDIR", inp.paths.sharedir_parent.to_string_lossy().into_owned());
     vars.set("VARDIR", inp.paths.vardir().to_string_lossy().into_owned());
@@ -87,6 +187,7 @@ pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
         return Err(Error::config(ErrorKind::File, format!("{} does not exist!", file.display()), None));
     }
     let mut act = ActParams::new();
+    let mut skipped = Vec::new();
     let mut rd = Reader::new();
     if !rd.open_path(&file, 1, false, false, 1)? {
         return Err(Error::config(ErrorKind::File, format!("Cannot read {} (Hint: Are you root?)", file.display()), None));
@@ -94,16 +195,17 @@ pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
     rd.first_entry(format!("Processing {}...", file.display()));
     loop {
         let item = {
-            let snapshot = Conf::new(family);
+            let snapshot = RawConf::new(family);
             let mut env = ReadEnv {
                 ex: ExpandEnv { family, vars: &mut vars, act: &mut act, conf: &snapshot, caps: &Capabilities::new() },
                 diag,
                 sys: inp.sys,
                 config_path: &config_path,
             };
-            rd.read(&mut env, opt::STRIP_COMMENTS | opt::SUPPRESS_WHITESPACE | opt::CHECK_GUNK)?
+            rd.read(&mut env, ReadOpts::STRIP_COMMENTS | ReadOpts::SUPPRESS_WHITESPACE | ReadOpts::CHECK_GUNK)?
         };
-        let Some(Item::Line(l)) = item else { break };
+        let Some(item) = item else { break };
+        let l = item.into_line(rd.line_location().as_ref())?;
         let loc = rd.location().unwrap_or_else(|| Location::new(l.file.clone(), l.number));
         let t = l.text.trim_start();
         let name_len = t.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
@@ -111,27 +213,42 @@ pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
             return Err(Error::config(ErrorKind::Syntax, "Unrecognized configuration file entry", Some(loc)));
         }
         let (var, val) = (&t[..name_len], &t[name_len + 1..]);
-        let var = match conf.check_option_name(var).map_err(|e| e.locate(Some(&loc)))? {
-            Some(v) => v,
-            None => {
-                diag.warning(Some(&loc), &format!("Unknown configuration option ({}) ignored", var));
+        // a removed option or an unknown name: an error when compiling, else
+        // a warning, and the line is skipped
+        let var = match conf.check_option_name(var) {
+            Ok(opt) => opt,
+            Err(e) if inp.compiling => return Err(e.locate(Some(&loc))),
+            Err(e) => {
+                let message = e.to_string();
+                diag.warning(Some(&loc), &message);
+                skipped.push(Warning { location: Some(loc), message });
                 continue;
             }
         };
-        let mut val = val.to_string();
-        if !(val.len() >= 2 && val.starts_with('\'') && val.ends_with('\'')) {
-            let snapshot = conf.clone();
-            let mut env = ExpandEnv { family, vars: &mut vars, act: &mut act, conf: &snapshot, caps: &Capabilities::new() };
-            val = expand_variables(&val, &mut env, &loc)?;
-        }
-        if let Some(inner) = val.strip_suffix('"').and_then(|v| v.rfind('"').map(|i| v[i + 1..].to_string())) {
-            val = inner;
-        }
-        conf.set(&var, &val);
+        let (text, expand) = match ConfValue::parse(val) {
+            Some(ConfValue::Bare(text)) => (Cow::Borrowed(text), true),
+            Some(ConfValue::Double(text)) => (Cow::Owned(text), true),
+            Some(ConfValue::Single(text)) => (Cow::Borrowed(text), false),
+            None => {
+                let name = var.name();
+                return Err(Error::config(
+                    ErrorKind::Syntax,
+                    format!("invalid value for {name} ({val}): write {name}=value (no spaces or quotes), {name}=\"value\" or {name}='value'"),
+                    Some(loc),
+                ));
+            }
+        };
+        let val = if expand {
+            let mut env = ExpandEnv { family, vars: &mut vars, act: &mut act, conf: &conf, caps: &Capabilities::new() };
+            expand_variables(&text, &mut env, &loc)?
+        } else {
+            text.into_owned()
+        };
+        conf.set(var, &val);
         conf.origin.insert(var, format!("{}:{}", l.file, l.number));
     }
 
-    if let Some(cp) = conf.get("CONFIG_PATH").filter(|s| !s.is_empty()) {
+    if let Some(cp) = conf.get(Opt::ConfigPath).filter(|s| !s.is_empty()) {
         config_path = ConfigPath::parse(cp, inp.config_dir.as_deref(), skip_sys);
         if inp.paths.share_override.is_some() {
             // CONFIG_PATH names `${SHAREDIR}/shorewallng`; point it at the overridden directory.
@@ -151,14 +268,34 @@ pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
         vars.set("CONFIG_PATH", config_path.to_config_string());
     }
 
-    Ok(ConfFile { conf, vars, config_path, file })
+    Ok(ConfFile { conf, vars, config_path, file, skipped })
+}
+
+/// An IPv6 CONFIG_PATH that lists the share directory but not its `ipv6`
+/// subdirectory before it finds the IPv4 versions of the macros that the
+/// `ipv6` directory overrides, such as Ping with `icmp 8`. Warn, at the
+/// CONFIG_PATH setting. (A configuration copied from an older product
+/// often has such a path.)
+fn check_ipv6_share_dir(inp: &ConfigInput, raw: &RawConf, config_path: &ConfigPath, diag: &mut Diag) {
+    let share = inp.paths.sharedir();
+    let ipv6 = share.join("ipv6");
+    let position = |dir: &std::path::Path| config_path.dirs.iter().position(|d| d == dir);
+    let Some(share_at) = position(&share) else { return };
+    if position(&ipv6).is_some_and(|at| at < share_at) {
+        return;
+    }
+    let loc = raw.origin.get(&Opt::ConfigPath).and_then(|o| o.rsplit_once(':')).and_then(|(file, line)| Some(Location::new(file.to_string(), line.parse().ok()?)));
+    diag.warning(loc.as_ref(), &format!("CONFIG_PATH does not list {}/ before {}/, so the IPv4 versions of the shipped macros (such as Ping and Trcrt) will be used", ipv6.display(), share.display()));
 }
 
 /// Read shorewallng.conf, params and the capabilities, and validate the options.
 // Perl: Config.pm::get_configuration
 pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configuration> {
     let family = inp.family;
-    let ConfFile { mut conf, mut vars, config_path, .. } = read_conf_file(inp, diag)?;
+    let ConfFile { conf: raw, mut vars, config_path, .. } = read_conf_file(inp, diag)?;
+    if family == Family::Ipv6 {
+        check_ipv6_share_dir(inp, &raw, &config_path, diag);
+    }
 
     // params
     let mut params_used_shell = false;
@@ -166,16 +303,16 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
     let pfile = config_path.find_file("params");
     if pfile.is_file() {
         let text = std::fs::read_to_string(&pfile).map_err(|e| Error::io(pfile.display().to_string(), e))?;
-        let mut base = IndexMap::new();
-        for (k, v) in &inp.env {
-            base.insert(k.clone(), v.clone());
-        }
         let mut exports = IndexMap::new();
         for k in ["CONFDIR", "SHAREDIR", "VARDIR", "PRODUCT", "CONFIG_PATH"] {
             exports.insert(k.to_string(), vars.get(k).unwrap_or("").to_string());
         }
-        let p = params::get_params(&text, &pfile.display().to_string(), &base, &exports, &conf, inp.sys)?;
+        let env = vars.environment().clone();
+        let p = params::get_params(&text, &pfile.display().to_string(), &env, &exports, &raw, inp.sys)?;
         params_used_shell = p.used_shell;
+        if p.used_shell {
+            env.note_shell();
+        }
         for (k, v) in p.vars {
             vars.set(&k, v.clone());
             params.insert(k, v);
@@ -183,32 +320,57 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
     }
 
     // capabilities
+    let prog = |opt: Opt, dflt: &str| -> String {
+        let v = raw.text(opt).to_string();
+        if !v.is_empty() {
+            v
+        } else {
+            inp.sys.which(dflt).map(|p| p.display().to_string()).unwrap_or_default()
+        }
+    };
+    let (iopt, iprog) = if family == Family::Ipv6 { (Opt::Ip6tables, "ip6tables") } else { (Opt::Iptables, "iptables") };
     let mut caps = match &inp.capabilities {
         Some((text, name)) => {
             let mut w = Vec::new();
-            let c = Capabilities::parse(text, name, &mut w)?;
+            let mut c = Capabilities::parse(text, name, &mut w)?;
             for m in w {
                 diag.warning(None, &m);
+            }
+            // a capability the file does not list is probed when needed, as
+            // root on this host; otherwise it is absent
+            let iptables = if inp.is_root { prog(iopt, iprog) } else { String::new() };
+            if let Some(sys) = inp.probe_sys.as_ref().filter(|_| !iptables.is_empty()) {
+                c.probe_lacking(probe::LazyProbe {
+                    family,
+                    iptables,
+                    ipset: raw.text(Opt::Ipset).to_string(),
+                    tc: prog(Opt::Tc, "tc"),
+                    ip: prog(Opt::Ip, "ip"),
+                    arptables: raw.text(Opt::Arptables).to_string(),
+                    lock_wait: XtablesWait::DEFAULT,
+                    sys: sys.clone(),
+                    wait_option: Default::default(),
+                });
             }
             c
         }
         None => {
             // Perl: determine_capabilities (no capabilities file)
-            let prog = |opt: &str, dflt: &str| -> String {
-                let v = conf.get(opt).unwrap_or("").to_string();
-                if !v.is_empty() {
-                    v
-                } else {
-                    inp.sys.which(dflt).map(|p| p.display().to_string()).unwrap_or_default()
-                }
-            };
-            let (iopt, iprog) = if family == Family::Ipv6 { ("IP6TABLES", "ip6tables") } else { ("IPTABLES", "iptables") };
             let iptables = prog(iopt, iprog);
             if iptables.is_empty() {
                 return Err(Error::config(ErrorKind::File, format!("Can't find {} executable (and no capabilities file was given)", iprog), None));
             }
             diag.progress2("Determining capabilities...");
-            let e = probe::ProbeEnv { family, iptables, ipset: conf.get("IPSET").unwrap_or("").to_string(), tc: prog("TC", "tc"), ip: prog("IP", "ip"), arptables: conf.get("ARPTABLES").unwrap_or("").to_string(), sys: inp.sys };
+            let e = probe::ProbeEnv {
+                family,
+                iptables,
+                ipset: raw.text(Opt::Ipset).to_string(),
+                tc: prog(Opt::Tc, "tc"),
+                ip: prog(Opt::Ip, "ip"),
+                arptables: raw.text(Opt::Arptables).to_string(),
+                lock_wait: XtablesWait::DEFAULT,
+                sys: inp.sys,
+            };
             probe::determine_capabilities(&e)?
         }
     };
@@ -218,8 +380,16 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
         let f = cp.find_file(n);
         f.is_file().then_some(f)
     };
-    let mut venv = ValidateEnv { caps: &mut caps, diag, export: inp.export, find_file: &find, version: crate::VERSION };
-    conf.validate(&mut venv)?;
+    let mut venv = ValidateEnv { caps: &mut caps, diag, find_file: &find, version: crate::VERSION };
+    let conf = Conf::validate(&raw, &mut venv);
+    // a failed lazy probe comes first: validation took the capability as absent
+    if let Some(e) = caps.take_probe_failure() {
+        return Err(e);
+    }
+    let conf = conf?;
+    // built-in variables of the actions (action.BLACKLIST)
+    vars.set("SW_DBL_IPSET", conf.sw_dbl.0.clone());
+    vars.set("SW_DBL_TIMEOUT", conf.sw_dbl.1.clone());
 
     Ok(Configuration { conf, caps, vars, config_path, params_used_shell, params })
 }
@@ -229,42 +399,159 @@ mod tests {
     use super::*;
     use crate::system::FakeSystem;
 
-    fn cases() -> Vec<std::path::PathBuf> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases");
-        let mut v: Vec<_> = std::fs::read_dir(root).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("config").is_dir()).collect();
-        v.sort();
-        v
-    }
-
+    /// Every case configuration loads, from a copy without the removed
+    /// options.
     #[test]
     fn every_sample_configuration_loads() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for case in cases() {
-            let name = case.file_name().unwrap().to_string_lossy().into_owned();
-            let family = if name.starts_with("v6") { Family::Ipv6 } else { Family::Ipv4 };
-            let toml = std::fs::read_to_string(case.join("case.toml")).unwrap_or_default();
-            let named = toml.lines().find_map(|l| l.trim().strip_prefix("capabilities = \"").and_then(|r| r.strip_suffix('"')).map(|n| format!("{}.capabilities", n)));
-            let fixture = root.join("tests/fixtures/capabilities").join(named.unwrap_or_else(|| if family == Family::Ipv6 { "ipv6.capabilities".into() } else { "ipv4.capabilities".into() }));
+        use crate::compiler::cases::{cases_dir, Case};
+        use crate::compiler::tests_support::{family_of, share_parent};
+        for case in Case::all(&cases_dir()) {
+            let name = &case.name;
+            let family = family_of(&case);
+            let fixture = case.capabilities_file();
             let sys = FakeSystem::new();
             let mut paths = shorewallrc::Paths::defaults(family);
-            paths.sharedir_parent = crate::compiler::tests_support::share_parent();
+            paths.sharedir_parent = share_parent();
+            let config = case.config_copy();
             let inp = ConfigInput {
                 family,
                 paths,
-                config_dir: Some(case.join("config")),
+                config_dir: Some(config.path().to_path_buf()),
                 capabilities: Some((std::fs::read_to_string(&fixture).unwrap(), fixture.display().to_string())),
                 env: IndexMap::new(),
                 is_root: false,
-                export: false,
+                compiling: true,
                 sys: &sys,
+                probe_sys: None,
             };
             let mut diag = Diag::buffered(1);
             let c = get_configuration(&inp, &mut diag).unwrap_or_else(|e| panic!("{}: {}", name, e));
-            assert!(!c.conf.str("LOG_LEVEL").is_empty(), "{}", name);
+            assert!(!c.conf.log_level.is_empty(), "{}", name);
             if name.ends_with("-opt0") {
-                assert_eq!(c.conf.str("OPTIMIZE"), "0", "{}", name);
+                assert_eq!(c.conf.optimize, crate::config::values::Optimize::empty(), "{}", name);
             }
         }
+    }
+
+    #[test]
+    fn value_forms() {
+        use ConfValue::*;
+        for (text, want) in [
+            ("", Some(Bare(""))),
+            ("Yes", Some(Bare("Yes"))),
+            ("NFLOG(1,0,1)", Some(Bare("NFLOG(1,0,1)"))),
+            ("/a\\b", Some(Bare("/a\\b"))),
+            ("\"\"", Some(Double(String::new()))),
+            ("\"%s %s \"", Some(Double("%s %s ".into()))),
+            ("\"say \\\"hi\\\"\"", Some(Double("say \"hi\"".into()))),
+            ("\"/lib/a\\b\"", Some(Double("/lib/a\\b".into()))),
+            ("\"it's\"", Some(Double("it's".into()))),
+            ("''", Some(Single(""))),
+            ("'say \"hi\" $X'", Some(Single("say \"hi\" $X"))),
+            ("say\"hi\"", None),
+            ("\"say\"hi", None),
+            ("\"a\" \"b\"", None),
+            ("\"a", None),
+            ("\"a\\\"", None),
+            ("'a", None),
+            ("'a'b", None),
+            ("'a''b'", None),
+            ("it's", None),
+            ("a b", None),
+            (" a", None),
+            ("a\tb", None),
+        ] {
+            assert_eq!(ConfValue::parse(text), want, "{text:?}");
+        }
+    }
+
+    /// Read a `.conf` file with `text`; the result and the file's path.
+    fn read_conf_text(text: &str, compiling: bool) -> (Result<ConfFile>, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("shorewallng.conf");
+        std::fs::write(&file, text).unwrap();
+        let sys = FakeSystem::new();
+        let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+        paths.confdir_parent = d.path().to_path_buf();
+        paths.sharedir_parent = d.path().to_path_buf();
+        let mut env = IndexMap::new();
+        env.insert("X".to_string(), "ex".to_string());
+        let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env, is_root: false, compiling, sys: &sys, probe_sys: None };
+        (read_conf_file(&inp, &mut Diag::buffered(1)), file)
+    }
+
+    /// Bare and double-quoted values are expanded, single-quoted ones are
+    /// taken as written.
+    #[test]
+    fn values_are_read_by_their_quoting() {
+        let text = "LOGFORMAT=a$X\nRESTOREFILE=\"say \\\"hi\\\" $X\"\nSUBSYSLOCK='say \"hi\" $X'\nMODULESDIR=\"/lib/a\\b c\" # comment\nLOCKFILE=\nIPTABLES=''\n";
+        let (f, _) = read_conf_text(text, true);
+        let c = f.unwrap().conf;
+        assert_eq!(c.text(Opt::Logformat), "aex");
+        assert_eq!(c.text(Opt::Restorefile), "say \"hi\" ex");
+        assert_eq!(c.text(Opt::Subsyslock), "say \"hi\" $X");
+        assert_eq!(c.text(Opt::Modulesdir), "/lib/a\\b c");
+        assert_eq!(c.text(Opt::Lockfile), "");
+        assert_eq!(c.text(Opt::Iptables), "");
+    }
+
+    /// Any other form is an error at its line, for every command, naming
+    /// the option and the accepted forms.
+    #[test]
+    fn other_value_forms_are_errors() {
+        for (value, compiling) in [("say\"hi\"", true), ("\"say\"hi", true), ("'a", false), ("/var/lock/it's", true), ("a b", false), ("\"a\"b", true)] {
+            let (f, file) = read_conf_text(&format!("# c\nRESTOREFILE={value}\n"), compiling);
+            let e = f.unwrap_err();
+            assert_eq!(e.kind(), Some(ErrorKind::Syntax), "{value}");
+            assert_eq!(e.location().map(|l| l.line), Some(2), "{value}");
+            let want = format!("{}:2: invalid value for RESTOREFILE ({value}): write RESTOREFILE=value (no spaces or quotes), RESTOREFILE=\"value\" or RESTOREFILE='value'", file.display());
+            assert_eq!(e.to_string(), want);
+        }
+    }
+
+    /// A name that is not an option is an error at its line when compiling,
+    /// with a hint; otherwise a warning with the same message, and the rest
+    /// of the file is read.
+    #[test]
+    fn unknown_names_are_errors_when_compiling_else_warnings() {
+        let text = "# c\nBLACKLIST_DISPOSITON=DROP\nVERBOSITY=1\nMYFEATURE=Yes\n";
+        let (f, file) = read_conf_text(text, true);
+        let e = f.unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Undefined));
+        assert_eq!(e.to_string(), format!("{}:2: Unknown configuration option (BLACKLIST_DISPOSITON); did you mean BLACKLIST_DISPOSITION?", file.display()));
+        let (f, file) = read_conf_text("MYFEATURE=Yes\n", true);
+        assert_eq!(f.unwrap_err().to_string(), format!("{}:1: Unknown configuration option (MYFEATURE); to define your own variable, put it in params or the environment", file.display()));
+        let (f, _) = read_conf_text(text, false);
+        let f = f.unwrap();
+        assert_eq!(f.conf.text(Opt::Verbosity), "1");
+        assert_eq!(f.conf.text(Opt::BlacklistDisposition), "");
+        let shown: Vec<String> = f.skipped.iter().map(|w| format!("{}:{}", w.location.as_ref().unwrap().line, w.message)).collect();
+        assert_eq!(
+            shown,
+            [
+                "2:Unknown configuration option (BLACKLIST_DISPOSITON); did you mean BLACKLIST_DISPOSITION?",
+                "4:Unknown configuration option (MYFEATURE); to define your own variable, put it in params or the environment"
+            ]
+        );
+    }
+
+    /// IGNOREUNKNOWNVARIABLES does not apply to shorewallng.conf itself: an
+    /// undefined variable there is an error wherever the option's line is,
+    /// and for every command. Defined ones (here X from the environment)
+    /// are expanded.
+    #[test]
+    fn undefined_variables_in_the_conf_file_are_always_errors() {
+        for compiling in [true, false] {
+            for text in ["IGNOREUNKNOWNVARIABLES=Yes\nLOGFORMAT=$UNDEFINED\n", "LOGFORMAT=$UNDEFINED\nIGNOREUNKNOWNVARIABLES=Yes\n", "IGNOREUNKNOWNVARIABLES=No\nLOGFORMAT=$UNDEFINED\n"] {
+                let (f, file) = read_conf_text(text, compiling);
+                let e = f.unwrap_err();
+                assert_eq!(e.kind(), Some(ErrorKind::Undefined), "{text:?}");
+                let line = if text.starts_with("LOGFORMAT") { 1 } else { 2 };
+                assert_eq!(e.to_string(), format!("{}:{line}: undefined shell variable ($UNDEFINED)", file.display()), "{text:?}");
+            }
+        }
+        let (f, _) = read_conf_text("IGNOREUNKNOWNVARIABLES=Yes\nLOGFORMAT=$X\n", true);
+        assert_eq!(f.unwrap().conf.text(Opt::Logformat), "ex");
     }
 
     #[test]
@@ -274,7 +561,7 @@ mod tests {
         let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
         paths.confdir_parent = d.path().to_path_buf();
         paths.sharedir_parent = d.path().to_path_buf();
-        let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, export: false, sys: &sys };
+        let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, compiling: true, sys: &sys, probe_sys: None };
         let e = get_configuration(&inp, &mut Diag::buffered(1)).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::File));
     }
@@ -287,9 +574,36 @@ mod tests {
         let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
         paths.confdir_parent = d.path().to_path_buf();
         paths.sharedir_parent = d.path().to_path_buf();
-        let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, export: false, sys: &sys };
+        let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, compiling: true, sys: &sys, probe_sys: None };
         let e = get_configuration(&inp, &mut Diag::buffered(1)).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Dropped));
         assert_eq!(e.location().map(|l| l.line), Some(2));
+    }
+
+    /// A removed option is an error when compiling and a warning, with the
+    /// same message, when the CLI reads its own settings; the rest of the
+    /// file is read.
+    #[test]
+    fn removed_option_is_an_error_when_compiling_else_a_warning() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("shorewallng.conf"), "STARTUP_ENABLED=Yes\nVERBOSITY=1\nPAGER=less\n").unwrap();
+        let sys = FakeSystem::new();
+        let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+        paths.confdir_parent = d.path().to_path_buf();
+        paths.sharedir_parent = d.path().to_path_buf();
+        let mut inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, compiling: true, sys: &sys, probe_sys: None };
+        let e = read_conf_file(&inp, &mut Diag::buffered(1)).unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Dropped));
+        assert_eq!(e.location().map(|l| l.line), Some(1));
+        assert!(e.to_string().contains("the STARTUP_ENABLED option has been removed: "), "{}", e);
+        inp.compiling = false;
+        let mut diag = Diag::buffered(1);
+        let f = read_conf_file(&inp, &mut diag).unwrap();
+        assert_eq!(f.conf.text(Opt::Verbosity), "1");
+        let shown: Vec<String> = f.skipped.iter().map(|w| format!("{}:{}", w.location.as_ref().unwrap().line, w.message)).collect();
+        assert_eq!(shown.len(), 2, "{:?}", shown);
+        assert!(shown[0].starts_with("1:the STARTUP_ENABLED option has been removed: "), "{:?}", shown);
+        assert_eq!(shown[1], "3:the PAGER option has been removed: set PAGER in the environment; delete the line");
+        assert_eq!(diag.warnings.lines().len(), 2);
     }
 }

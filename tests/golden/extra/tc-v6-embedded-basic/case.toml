@@ -1,0 +1,5 @@
+# Golden-only case: IPv6 basic tcfilters (BASIC_FILTERS=Yes) on the
+# addresses of extra/tc-v6-embedded: the u32 comparisons of addresses and
+# networks written with an embedded IPv4 part.
+family = 6
+capabilities = "full6"

@@ -1,0 +1,5 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER
+DEFAULTS -
+ACCEPT	-	-	tcp	3021	-	-	-	-	0x32 ;; -m mark --mark 0x33
+DROP	-	-	-	-	-	-	-	-	-	-	-	-	sw6 ;; -m set --match-set s8 src
+REJECT	-	-	udp	-	1:1023 ;;+ -m mark --mark 0x34

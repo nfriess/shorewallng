@@ -1,0 +1,145 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:rpfilter - [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A PREROUTING -i eth0 -j rpfilter
+-A INPUT -j tcin
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+-A rpfilter -m rpfilter --validmark --invert -m conntrack --ctstate NEW,RELATED,INVALID -j DROP
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:A_DROP - [0:0]
+:all-all - [0:0]
+:dbl_dst - [0:0]
+:dbl_src - [0:0]
+:eth0_fwd - [0:0]
+:eth0_in - [0:0]
+:eth0_ndbl - [0:0]
+:eth0_nobl - [0:0]
+:eth0_out - [0:0]
+:fw-all - [0:0]
+:loc-net - [0:0]
+:loc_frwd - [0:0]
+:nb_frwd - [0:0]
+:net-all - [0:0]
+:net-fw - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:smurfs - [0:0]
+:tcpflags - [0:0]
+-A INPUT -i eth0 -j eth0_in
+-A INPUT -i eth1 -j all-all
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -g reject
+-A FORWARD -i eth0 -j eth0_fwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j eth0_out
+-A OUTPUT -o eth1 -j fw-all
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+-A A_DROP -j AUDIT --type drop
+-A A_DROP -j DROP
+-A all-all -s 192.168.1.0/24 -g reject
+-A all-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB src -j dbl_src
+-A all-all -p tcp -j tcpflags
+-A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -g reject
+-A dbl_dst -j SET --add-set SW_DBLB dst --exist --timeout 60
+-A dbl_dst -j DROP
+-A dbl_src -j SET --add-set SW_DBLB src --exist --timeout 60
+-A dbl_src -j DROP
+-A eth0_fwd -j eth0_nobl
+-A eth0_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A eth0_fwd -p tcp -j tcpflags
+-A eth0_fwd -j net_frwd
+-A eth0_fwd -s 10.0.0.1 -j nb_frwd
+-A eth0_fwd -s 10.0.0.2 -j nb_frwd
+-A eth0_in -j eth0_nobl
+-A eth0_in -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A eth0_in -p tcp -j tcpflags
+-A eth0_in -j net-fw
+-A eth0_ndbl -d 10.0.0.1 -j RETURN
+-A eth0_ndbl -d 10.0.0.2 -j RETURN
+-A eth0_ndbl -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB dst -j dbl_dst
+-A eth0_nobl -s 10.0.0.1 -j RETURN
+-A eth0_nobl -s 10.0.0.2 -j RETURN
+-A eth0_nobl -j eth0_ndbl
+-A eth0_nobl -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB src -j dbl_src
+-A eth0_nobl -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB src -j dbl_src
+-A eth0_nobl -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB dst -j dbl_dst
+-A eth0_out -j eth0_ndbl
+-A eth0_out -j fw-all
+-A fw-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB dst -j dbl_dst
+-A fw-all -j ACCEPT
+-A loc-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-net -j ACCEPT
+-A loc_frwd -s 192.168.1.0/24 -g reject
+-A loc_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB src -j dbl_src
+-A loc_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLB dst -j dbl_dst
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j loc-net
+-A loc_frwd -o eth0 -d 10.0.0.1 -j all-all
+-A loc_frwd -o eth0 -d 10.0.0.2 -j all-all
+-A nb_frwd -o eth0 -j all-all
+-A nb_frwd -o eth1 -j all-all
+-A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j DROP
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -p 6 --dport 22 -j ACCEPT
+-A net-fw -g net-all
+-A net_frwd -o eth1 -j net-all
+-A net_frwd -o eth0 -d 10.0.0.1 -j net-all
+-A net_frwd -o eth0 -d 10.0.0.2 -j net-all
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A smurfs -s 0.0.0.0 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g A_DROP
+-A smurfs -s 224.0.0.0/4 -g A_DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g A_DROP
+-A tcpflags -p tcp --tcp-flags ALL NONE -g A_DROP
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g A_DROP
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g A_DROP
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g A_DROP
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g A_DROP
+-A tcpflags -p tcp --syn --sport 0 -g A_DROP
+COMMIT
+__EOF__
+
+

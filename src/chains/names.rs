@@ -2,13 +2,13 @@
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! Generated chain names (Perl: Chains.pm `*_chain` functions).
 
-use super::Chains;
+use super::{Chains, Table};
 
 impl Chains {
     // Perl: Chains.pm::rules_chain
     pub fn rules_chain(&self, a: &str, b: &str) -> String {
         let name = format!("{}{}{}", a, self.zone2zone, b);
-        self.renamed.get(&name).cloned().unwrap_or(name)
+        self.renamed[Table::Filter.index()].get(&name).cloned().unwrap_or(name)
     }
 
     // Perl: Chains.pm::established_chain
@@ -82,16 +82,6 @@ pub fn zone_forward_chain(zone: &str) -> String {
     format!("{}_frwd", zone)
 }
 
-/// Perl: Chains.pm::zone_input_chain
-pub fn zone_input_chain(zone: &str) -> String {
-    format!("{}_input", zone)
-}
-
-/// Perl: Chains.pm::zone_output_chain
-pub fn zone_output_chain(zone: &str) -> String {
-    format!("{}_output", zone)
-}
-
 /// Perl: Chains.pm::dnat_chain
 pub fn dnat_chain(zone: &str) -> String {
     format!("{}_dnat", zone)
@@ -130,7 +120,7 @@ mod tests {
         assert_eq!(c.invalid_chain("net", "all"), "_net-all");
         c.log_zone = "src".into();
         assert_eq!(c.rules_log("net", "fw"), "net");
-        c.renamed.insert("a-b".into(), "ab".into());
+        c.renamed[Table::Filter.index()].insert("a-b".into(), "ab".into());
         assert_eq!(c.rules_chain("a", "b"), "ab");
         assert_eq!(input_chain("eth0"), "eth0_in");
         assert_eq!(zone_forward_chain("net"), "net_frwd");

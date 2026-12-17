@@ -1,0 +1,7 @@
+# Golden-only case: the common rules with audited dispositions (sfilter,
+# sfilter1 with an IPSEC zone, rpfilter, smurfs, tcpflags), ipset and classic
+# dynamic blacklisting with a log level and complex nodbl hosts, DHCP on an
+# interface without a zone; snat rules with an IPSEC zone; and option
+# values no other case uses.
+family = 4
+capabilities = "full"

@@ -1,0 +1,5 @@
+myinline	-	-	tcp
+MARK(21)	-	-	tcp	-	-	root
+myinline2	-	-	-
+myinline2	- ; proto=""
+myinline2	-	-	udp,-

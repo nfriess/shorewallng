@@ -1,0 +1,6 @@
+#
+# Values from the environment (native parser).
+#
+NET_IF=eth0
+LOC_IF=eth1
+WEB=$WEB_PORT

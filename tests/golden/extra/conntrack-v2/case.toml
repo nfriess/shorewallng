@@ -1,0 +1,7 @@
+# Golden-only case: a conntrack file in format 2 (zone:address SOURCE, NFLOG,
+# DROP and IPTABLES with a log level, CT with a log level, `:all`, helper
+# modifiers, ctevents and expevents), policy actions, an `all` client, a
+# nested zone with a DNAT parent, and OPTIMIZE=All with a DNAT rule that
+# matches the source address.
+family = 4
+capabilities = "full"

@@ -1,0 +1,10 @@
+# Golden-only case: balance providers without a gateway, USE_DEFAULT_RT with
+# RESTORE_DEFAULT_ROUTE=No, weighted fallback providers (the first with a
+# gateway), optional persistent fallback providers without a weight (metric
+# routes, with and without a gateway; persistent rtrules and routes), a tproxy
+# provider on a wildcard interface (optional through the provider option), a
+# 'local' provider, an optional wildcard interface that is not a provider,
+# REQUIRE_INTERFACE, NULL_ROUTE_RFC1918 with a route to an RFC 1918 network,
+# ZERO_MARKS, RESTORE_ROUTEMARKS=No and an ipsec zone.
+family = 4
+capabilities = "full"

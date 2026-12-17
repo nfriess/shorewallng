@@ -1,0 +1,4 @@
+# Golden-only case: the branches of rule processing that no other case
+# reaches (OPTIMIZE=1, so wildcard rules that match the policy are skipped).
+family = 4
+capabilities = "full"

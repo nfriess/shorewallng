@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Rules, policies, actions and macros (Perl: Rules.pm), the common rules and the
-//! zone matrix (Perl: Misc.pm).
+//! The rule files of the RuleSet stage, processed by
+//! [`crate::ruleset::RuleBuilder`]: rules, blrules, policies, actions and
+//! macros (Perl: Rules.pm), the common rules and the zone matrix (Perl:
+//! Misc.pm), and the accounting, arprules, conntrack, maclist, mangle,
+//! secmarks, nat, netmap, snat and tunnels files. One submodule per file
+//! or Perl module.
 //!
-//! Only what the sample configurations exercise is ported. Everything else
-//! (NAT targets, rate limits, user/mark/time columns, ipsets, ...) is reported
-//! as `Unsupported` with the location of the offending line.
+//! This module holds what they share: the rules sections, the action table,
+//! the rule columns, the rules state ([`RulesState`]) and the helpers that
+//! split the ACTION column and merge macro and action parameters.
 
 pub mod actions;
 pub mod common;
@@ -25,61 +29,87 @@ pub mod snat;
 pub mod targets;
 
 use crate::chains::ChainId;
-use crate::config::columns::{split_list2, split_list3};
+use targets::TargetType;
+use crate::config::columns::{given, split_list, split_list2, split_list3, Split};
 use crate::diag::{Error, ErrorKind, Result};
 use crate::family::Family;
 use indexmap::IndexMap;
 
-/// Rules file sections (Perl: Rules.pm constants).
-pub const NULL_SECTION: u32 = 0;
-pub const BLACKLIST_SECTION: u32 = 1;
-pub const ALL_SECTION: u32 = 2;
-pub const ESTABLISHED_SECTION: u32 = 4;
-pub const RELATED_SECTION: u32 = 8;
-pub const INVALID_SECTION: u32 = 16;
-pub const UNTRACKED_SECTION: u32 = 32;
-pub const NEW_SECTION: u32 = 64;
-pub const POLICYACTION_SECTION: u32 = 128;
+/// A section of the rules (Perl: Rules.pm's `*_SECTION` constants).
+/// `Blacklist` is the blrules file and `PolicyAction` the policy actions;
+/// the others are the `?SECTION` names of the rules file. Before the first
+/// section the current section is `None` (Perl: `NULL_SECTION`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    Blacklist,
+    All,
+    Established,
+    Related,
+    Invalid,
+    Untracked,
+    New,
+    PolicyAction,
+}
 
-/// Action/Inline options.
-pub const INLINE_OPT: u32 = 1;
-pub const NOINLINE_OPT: u32 = 2;
-pub const NOLOG_OPT: u32 = 4;
-pub const BUILTIN_OPT: u32 = 8;
-pub const RAW_OPT: u32 = 16;
-pub const MANGLE_OPT: u32 = 32;
-pub const FILTER_OPT: u32 = 64;
-pub const NAT_OPT: u32 = 128;
-pub const TERMINATING_OPT: u32 = 256;
-pub const AUDIT_OPT: u32 = 512;
-pub const LOGJUMP_OPT: u32 = 1024;
-pub const SECTION_OPT: u32 = 2048;
+impl Section {
+    /// The section's name in messages and in an action's SECTION parameter
+    /// (Perl: `%section_rmap`, which lacks POLICYACTION).
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Blacklist => "BLACKLIST",
+            Section::All => "ALL",
+            Section::Established => "ESTABLISHED",
+            Section::Related => "RELATED",
+            Section::Invalid => "INVALID",
+            Section::Untracked => "UNTRACKED",
+            Section::New => "NEW",
+            Section::PolicyAction => "POLICYACTION",
+        }
+    }
 
-pub const MAX_MACRO_NEST_LEVEL: u32 = 10;
-
-pub fn section_name(s: u32) -> &'static str {
-    match s {
-        ALL_SECTION => "ALL",
-        BLACKLIST_SECTION => "BLACKLIST",
-        ESTABLISHED_SECTION => "ESTABLISHED",
-        RELATED_SECTION => "RELATED",
-        INVALID_SECTION => "INVALID",
-        UNTRACKED_SECTION => "UNTRACKED",
-        NEW_SECTION => "NEW",
-        _ => "",
+    /// A section that may be named in a `?SECTION` line (Perl: `%section_map`).
+    pub fn from_name(n: &str) -> Option<Section> {
+        Some(match n {
+            "ALL" => Section::All,
+            "ESTABLISHED" => Section::Established,
+            "RELATED" => Section::Related,
+            "INVALID" => Section::Invalid,
+            "UNTRACKED" => Section::Untracked,
+            "NEW" => Section::New,
+            _ => return None,
+        })
     }
 }
 
-pub fn section_from_name(n: &str) -> Option<u32> {
-    Some(match n {
-        "ALL" => ALL_SECTION,
-        "ESTABLISHED" => ESTABLISHED_SECTION,
-        "RELATED" => RELATED_SECTION,
-        "INVALID" => INVALID_SECTION,
-        "UNTRACKED" => UNTRACKED_SECTION,
-        "NEW" => NEW_SECTION,
-        _ => return None,
-    })
+bitflags::bitflags! {
+    /// The options of an action or inline action in an actions file
+    /// (Perl: Rules.pm `INLINE_OPT` ... `SECTION_OPT`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct ActionOpts: u32 {
+        const INLINE = 1;
+        const NOINLINE = 2;
+        const NOLOG = 4;
+        const BUILTIN = 8;
+        const RAW = 16;
+        const MANGLE = 32;
+        const FILTER = 64;
+        const NAT = 128;
+        const TERMINATING = 256;
+        const AUDIT = 512;
+        const LOGJUMP = 1024;
+        const SECTION = 2048;
+    }
+}
+
+pub const MAX_MACRO_NEST_LEVEL: u32 = 10;
+
+/// The marks a MARK or CONNMARK target may set (Perl: `SMALLMARK`,
+/// `HIGHMARK`): a small mark is at most the small-mark maximum
+/// (`verify_small_mark`), a high mark any valid mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarkType {
+    Small,
+    High,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,81 +122,54 @@ pub enum ActionKind {
 #[derive(Debug, Clone)]
 pub struct ActionDef {
     pub file: String,
-    pub options: u32,
+    pub options: ActionOpts,
     pub kind: ActionKind,
-    pub state: String,
-    /// Protocol number as text, or empty.
-    pub proto: String,
-    pub dport: String,
+    /// The `state=`, `proto=` and `dport=` options (`None`: not given).
+    pub state: Option<String>,
+    pub proto: Option<u32>,
+    pub dport: Option<String>,
     pub actchain: u32,
 }
 
-/// What a rule's target is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TargetKind {
-    /// ACCEPT, DROP, REJECT, CONTINUE, LOG, ...
-    Standard,
-    Macro,
-    Action,
-    Inline,
-    /// DNAT, DNAT-, REDIRECT, REDIRECT- (Perl: NATRULE, NATONLY).
-    Nat,
-}
-
-/// The columns of a rule that follow the ACTION (Perl: `@columns`).
+/// The columns of a rule that follow the ACTION (Perl: `@columns`): of the
+/// rules and blrules files, and of the bodies of macros, actions and inline
+/// actions. A column is `None` when it is omitted or `-` ([`given`]); an
+/// empty value (`column=""`) is `Some("")`.
 #[derive(Debug, Clone, Default)]
 pub struct Cols {
-    pub source: String,
-    pub dest: String,
-    pub proto: String,
-    pub ports: String,
-    pub sports: String,
-    pub origdest: String,
-    pub rate: String,
-    pub user: String,
-    pub mark: String,
-    pub connlimit: String,
-    pub time: String,
-    pub headers: String,
-    pub condition: String,
-    pub helper: String,
+    pub source: Option<String>,
+    pub dest: Option<String>,
+    pub proto: Option<String>,
+    pub ports: Option<String>,
+    pub sports: Option<String>,
+    pub origdest: Option<String>,
+    pub rate: Option<String>,
+    pub user: Option<String>,
+    pub mark: Option<String>,
+    pub connlimit: Option<String>,
+    pub time: Option<String>,
+    pub headers: Option<String>,
+    pub condition: Option<String>,
+    pub helper: Option<String>,
     pub wildcard: bool,
 }
 
 impl Cols {
-    pub fn dashes() -> Cols {
-        Cols {
-            source: "-".into(),
-            dest: "-".into(),
-            proto: "-".into(),
-            ports: "-".into(),
-            sports: "-".into(),
-            origdest: "-".into(),
-            rate: "-".into(),
-            user: "-".into(),
-            mark: "-".into(),
-            connlimit: "-".into(),
-            time: "-".into(),
-            headers: "-".into(),
-            condition: "-".into(),
-            helper: "-".into(),
-            wildcard: false,
-        }
+    /// The ACTION and the other columns of a line split with
+    /// [`actions::RULE_COLUMNS`].
+    pub fn take(sp: &mut Split) -> (Option<String>, Cols) {
+        let [action, source, dest, proto, ports, sports, origdest, rate, user, mark, connlimit, time, headers, condition, helper] = sp.take();
+        (action, Cols { source, dest, proto, ports, sports, origdest, rate, user, mark, connlimit, time, headers, condition, helper, wildcard: false })
     }
 }
 
-/// `%nat_columns`: NAT-oriented columns of the invoking rule of an action.
-#[derive(Debug, Clone)]
+/// `%nat_columns`: NAT-oriented columns of the invoking rule of an action
+/// (`None`: not given).
+#[derive(Debug, Clone, Default)]
 pub struct NatColumns {
-    pub dest: String,
-    pub proto: String,
-    pub ports: String,
-}
-
-impl Default for NatColumns {
-    fn default() -> Self {
-        NatColumns { dest: "-".into(), proto: "-".into(), ports: "-".into() }
-    }
+    pub dest: Option<String>,
+    pub proto: Option<String>,
+    pub ports: Option<String>,
 }
 
 /// `%statetable` entry.
@@ -181,15 +184,17 @@ pub struct StateEntry {
 }
 
 /// State of the rules processing.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RulesState {
     pub family: Family,
     pub policy_chains: Vec<ChainId>,
     pub policy_actions: IndexMap<String, Vec<String>>,
-    /// Sections seen so far (`%sections`).
-    pub sections: IndexMap<String, bool>,
-    pub section: u32,
-    pub next_section: u32,
+    /// The sections of the rules file that are done (Perl: the true
+    /// values of `%sections`): entered, passed or finished.
+    pub sections: indexmap::IndexSet<Section>,
+    /// The current section (Perl: `$section`); `None` before the first.
+    pub section: Option<Section>,
+    pub next_section: Option<Section>,
     pub actions: IndexMap<String, ActionDef>,
     /// Normalized action tuple -> chain.
     pub usedactions: IndexMap<String, ChainId>,
@@ -203,7 +208,7 @@ pub struct RulesState {
     pub columns: Cols,
     pub actionresult: bool,
     pub statetable: IndexMap<String, StateEntry>,
-    pub section_states: IndexMap<u32, String>,
+    pub section_states: IndexMap<Section, String>,
     /// Policy "defaults" processed already (`process_policies` ran).
     pub excludefw: u32,
     pub reject_options: IndexMap<String, u32>,
@@ -213,10 +218,10 @@ pub struct RulesState {
     /// Interface-as-SOURCE warnings already given (nat / mangle).
     pub idiotcount: bool,
     pub idiotcount1: bool,
-    /// `%targets`: target name -> type flags.
-    pub targets: IndexMap<String, u32>,
+    /// `%targets`: target name -> type.
+    pub targets: IndexMap<String, TargetType>,
     /// `%builtin_target`.
-    pub builtin_target: IndexMap<String, u32>,
+    pub builtin_target: IndexMap<String, TargetType>,
     /// Text after `;;` of the current line (`$inline_matches`).
     pub inline_matches: String,
     pub nat_columns: NatColumns,
@@ -228,10 +233,22 @@ pub struct RulesState {
     pub arp: Option<arp::ArpTables>,
     /// nat-file addresses to add (ADD_IP_ALIASES): (address, interface).
     pub addresses_to_add: Vec<(String, String)>,
-    /// proxyarp/proxyndp entries for ${VARDIR}/proxyarp.
-    pub proxyarp: Vec<String>,
     /// perl_action_helper was given INLINE matches.
     pub helper_inline: bool,
+    /// The interface chains that received the rules of an interface's
+    /// option chain (`add_interface_options`), by interfaces-table name
+    /// (Perl: the `use_input_chain`, `use_forward_chain` and
+    /// `use_output_chain` interface options).
+    pub iface_chains: indexmap::IndexSet<(String, IfaceChain)>,
+}
+
+/// One of the interface chains that may receive the rules of an
+/// interface's option chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IfaceChain {
+    Input,
+    Forward,
+    Output,
 }
 
 impl RulesState {
@@ -239,10 +256,6 @@ impl RulesState {
         let mut policy_actions = IndexMap::new();
         for p in ["DROP", "REJECT", "BLACKLIST", "ACCEPT", "QUEUE", "NFQUEUE", "CONTINUE", "NONE"] {
             policy_actions.insert(p.to_string(), Vec::new());
-        }
-        let mut sections = IndexMap::new();
-        for s in ["ALL", "ESTABLISHED", "RELATED", "INVALID", "UNTRACKED", "NEW"] {
-            sections.insert(s.to_string(), false);
         }
         let mut reject_options = IndexMap::new();
         if family == Family::Ipv4 {
@@ -268,9 +281,9 @@ impl RulesState {
             family,
             policy_chains: Vec::new(),
             policy_actions,
-            sections,
-            section: NULL_SECTION,
-            next_section: NULL_SECTION,
+            sections: indexmap::IndexSet::new(),
+            section: None,
+            next_section: None,
             actions: IndexMap::new(),
             usedactions: IndexMap::new(),
             actionstack: Vec::new(),
@@ -278,7 +291,7 @@ impl RulesState {
             act_chain: None,
             macro_nest: 0,
             statematch: String::new(),
-            columns: Cols::dashes(),
+            columns: Cols::default(),
             actionresult: false,
             statetable: IndexMap::new(),
             section_states: IndexMap::new(),
@@ -296,23 +309,14 @@ impl RulesState {
             sticky: 0,
             arp: None,
             addresses_to_add: Vec::new(),
-            proxyarp: Vec::new(),
             helper_inline: false,
+            iface_chains: Default::default(),
         }
     }
 }
 
 fn cfg_err(kind: ErrorKind, msg: impl Into<String>) -> Error {
     Error::config(kind, msg, None)
-}
-
-/// Perl's `split /:/, $s`: trailing empty fields are dropped.
-pub fn perl_split_colon(s: &str) -> Vec<String> {
-    let mut v: Vec<String> = s.split(':').map(str::to_string).collect();
-    while v.last().is_some_and(|x| x.is_empty()) {
-        v.pop();
-    }
-    v
 }
 
 /// Split an ACTION column into the action and the log level/tag.
@@ -434,31 +438,36 @@ pub fn substitute_param(param: &str, action: &str) -> Result<String> {
     Ok(param.to_string())
 }
 
-/// Combine fields from a macro body with one from the macro invocation.
+/// Combine a SOURCE or DEST of a macro or inline action body (what is left
+/// after a `SOURCE`/`DEST` prefix, so possibly empty or `-`) with the
+/// invocation's (`None`: not given). A `-` body left that way stays inside
+/// the combined value (`net:-`), where the zone is split off later.
 // Perl: Rules.pm::merge_macro_source_dest
-pub fn merge_macro_source_dest(body: &str, invocation: &str) -> String {
-    if !invocation.is_empty() {
-        if !body.is_empty() {
-            if invocation == "-" {
-                return body.to_string();
-            }
-            let inv_net = invocation.contains('.') || invocation.starts_with('+') || invocation.starts_with('!') || invocation.starts_with('~') || invocation.contains("~<") || invocation.contains("~[");
-            if inv_net {
-                return format!("{}:{}", body, invocation);
-            }
-            return format!("{}:{}", invocation, body);
+pub fn merge_macro_source_dest(body: &str, invocation: Option<&str>) -> Option<String> {
+    match invocation {
+        // no invocation value: the body's, if it has one
+        None => given(body).filter(|b| !b.is_empty()).map(str::to_string),
+        Some("") => given(body).map(str::to_string),
+        Some(inv) if body.is_empty() => Some(inv.to_string()),
+        Some(inv) => {
+            let inv_net = inv.contains('.') || inv.starts_with('+') || inv.starts_with('!') || inv.starts_with('~') || inv.contains("~<") || inv.contains("~[");
+            Some(if inv_net { format!("{}:{}", body, inv) } else { format!("{}:{}", inv, body) })
         }
-        return invocation.to_string();
     }
-    body.to_string()
 }
 
-pub fn merge_macro_column(body: &str, invocation: &str) -> String {
-    if !invocation.is_empty() && invocation != "-" {
-        invocation.to_string()
-    } else {
-        body.to_string()
-    }
+/// A column of a rule in a macro or inline action body (`None`: not
+/// given): the invocation's value when given and not empty, else the
+/// body's.
+pub fn merge_column(body: &Option<String>, invocation: &Option<String>) -> Option<String> {
+    invocation.clone().filter(|v| !v.is_empty()).or_else(|| body.clone())
+}
+
+/// The parameter list of a DEFAULTS line in an action body: its second
+/// column as written. An omitted column gives the one parameter `-` (an
+/// empty default), as a written `-` does.
+pub fn defaults_list(column: Option<&str>) -> Result<Vec<String>> {
+    split_list(column.unwrap_or("-"), "defaults")
 }
 
 pub fn split_params(parms: &str) -> Result<Vec<String>> {
@@ -471,6 +480,21 @@ pub fn split_params(parms: &str) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_names() {
+        // the ?SECTION names, in the order of the rules file
+        let named = [Section::All, Section::Established, Section::Related, Section::Invalid, Section::Untracked, Section::New];
+        for s in named {
+            assert_eq!(Section::from_name(s.name()), Some(s));
+        }
+        // blrules and the policy actions have names, but no ?SECTION line
+        assert_eq!(Section::Blacklist.name(), "BLACKLIST");
+        assert_eq!(Section::PolicyAction.name(), "POLICYACTION");
+        for n in ["BLACKLIST", "POLICYACTION", "", "new"] {
+            assert_eq!(Section::from_name(n), None);
+        }
+    }
 
     #[test]
     fn target_param() {
@@ -495,10 +519,25 @@ mod tests {
     fn split_and_merge() {
         assert_eq!(split_action("DROP:info:tag").unwrap(), ("DROP".into(), "info:tag".into()));
         assert_eq!(substitute_param("DROP", "PARAM:info").unwrap(), "DROP:info");
-        assert_eq!(merge_macro_source_dest("", "net"), "net");
-        assert_eq!(merge_macro_source_dest("1.2.3.4", "net"), "net:1.2.3.4");
-        assert_eq!(merge_macro_source_dest("net", "1.2.3.4"), "net:1.2.3.4");
-        assert_eq!(merge_macro_source_dest("loc", "1.2.3.4"), "loc:1.2.3.4");
-        assert_eq!(perl_split_colon("a:b::"), vec!["a", "b"]);
+        let m = |b, i| merge_macro_source_dest(b, i);
+        assert_eq!(m("", Some("net")).as_deref(), Some("net"));
+        assert_eq!(m("1.2.3.4", Some("net")).as_deref(), Some("net:1.2.3.4"));
+        assert_eq!(m("net", Some("1.2.3.4")).as_deref(), Some("net:1.2.3.4"));
+        assert_eq!(m("loc", Some("1.2.3.4")).as_deref(), Some("loc:1.2.3.4"));
+        assert_eq!(m("-", Some("net")).as_deref(), Some("net:-"));
+        // no invocation value: the body's, an empty or `-` body none
+        assert_eq!(m("1.2.3.4", None).as_deref(), Some("1.2.3.4"));
+        assert_eq!(m("", None), None);
+        assert_eq!(m("-", None), None);
+        // an empty invocation value (`source=""`): the body's as it is
+        assert_eq!(m("", Some("")).as_deref(), Some(""));
+        assert_eq!(m("-", Some("")), None);
+        assert_eq!(m("1.2.3.4", Some("")).as_deref(), Some("1.2.3.4"));
+        // the other columns: the invocation's unless it is not given or empty
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(merge_column(&s("tcp"), &s("udp")), s("udp"));
+        assert_eq!(merge_column(&s("tcp"), &None), s("tcp"));
+        assert_eq!(merge_column(&s("tcp"), &s("")), s("tcp"));
+        assert_eq!(merge_column(&None, &s("")), None);
     }
 }

@@ -1,0 +1,6 @@
+# Golden-only case: omitted (`-`) and empty columns in the snat file and in
+# snat action bodies: inline bodies that take SOURCE, DEST and PROTO from the
+# invocation, DEFAULTS without parameters and with `-`, PROTO lists with `-`
+# elements, and conntrack entries in format 1.
+family = 4
+capabilities = "full"

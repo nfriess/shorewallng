@@ -1,0 +1,4 @@
+$FW	all	ACCEPT
+net	all	DROP
+loc	all	DROP
+dmz	all	DROP

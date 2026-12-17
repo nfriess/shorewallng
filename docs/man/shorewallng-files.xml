@@ -247,7 +247,12 @@
         <filename>lib.private</filename> - further shell user exits and
         functions included in the generated script;
         <filename>postcompile</filename> - shell commands run by the
-        <command>shorewallng</command> command after a successful compile;
+        <command>shorewallng</command> command after a successful compile
+        (while <command>start</command>, <command>restart</command>,
+        <command>reload</command>, <command>try</command> and
+        <command>safe-*</command> hold the lock: a
+        <command>shorewallng</command> command run from it needs
+        <option>-N</option>);
         <filename>scfilter</filename> - a filter for <command>shorewallng
         show connections</command>. See <ulink url="https://shorewall.org/shorewall_extension_scripts.htm">https://shorewall.org/shorewall_extension_scripts.htm</ulink>.</para>
       </listitem>
@@ -970,6 +975,16 @@ DNAT        net             dmz:$BACKUP tcp         80           -         -    
         without Perl-only extensions) and parentheses, with Perl-style
         truth values. Anything else is an error that names the
         expression.</para>
+
+        <para>As in Shorewall 5.2.9, an available capability has the value
+        1 (<option>$NAT_ENABLED</option>, <option>__NAT_ENABLED</option>),
+        whether it was probed or read from a capabilities file;
+        KERNELVERSION and CAPVERSION are numbers. In
+        <filename>shorewallng.conf</filename>, which is read before the
+        capabilities are known, a capability in an expression is an error.
+        A backslash before a
+        non-ASCII character in a string or regular expression escapes that
+        whole character.</para>
       </listitem>
 
       <listitem>
@@ -983,7 +998,20 @@ DNAT        net             dmz:$BACKUP tcp         80           -         -    
         <para>The shipped actions that used embedded Perl (Broadcast,
         Multicast, DropSmurfs, Limit, AutoBL, forwardUPnP, IfEvent, SetEvent
         and ResetEvent) are built into the compiler; their action files use
-        <option>?BUILTIN</option> <replaceable>name</replaceable>.</para>
+        <option>?BUILTIN</option> <replaceable>name</replaceable>.
+        <option>?BUILTIN</option> is only allowed in action files (including
+        inline actions); anywhere else, <filename>shorewallng.conf</filename>
+        included, it is an error at its line. The built-in actions are
+        written for the filter table, so <option>?BUILTIN</option> in an
+        inline action used from the <filename>mangle</filename> or
+        <filename>snat</filename> file is also an error at its line.</para>
+      </listitem>
+
+      <listitem>
+        <para><option>?SECTION</option> is allowed in the
+        <filename>rules</filename> and <filename>accounting</filename> files
+        and in the files they INCLUDE, but not in the macros and actions
+        they use, as in Shorewall 5.2.</para>
       </listitem>
     </itemizedlist>
   </refsect1>

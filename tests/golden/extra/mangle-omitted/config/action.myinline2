@@ -1,0 +1,6 @@
+DEFAULTS -
+MARK(31)	-	-	tcp	444 ; sport=""
+MARK(32)	10.2.2.2	10.3.3.3
+MARK(33)	-	-	tcp,-,udp
+MARK(34)	-	-	udp	-	-	-	-	-	-	-	-	-	-	-	-
+MARK(35)	-	-	tcp	445	-	-	0x1	0:100	16	1000:	ftp	0.5	AF11	NEW	utc

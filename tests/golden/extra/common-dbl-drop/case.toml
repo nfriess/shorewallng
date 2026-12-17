@@ -1,0 +1,5 @@
+# Golden-only case: ipset blacklisting without a timeout or a log level (the
+# blacklisted packets are dropped directly); USE_NFLOG_SIZE=Yes and
+# DOCKER=Yes with the default bridge.
+family = 4
+capabilities = "full"

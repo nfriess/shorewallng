@@ -3,28 +3,67 @@
 //! The nat (one-to-one NAT) and netmap files (Perl: Nat.pm::setup_nat,
 //! do_one_nat, setup_netmap, add_addresses).
 
+use crate::config::capabilities::Cap;
 use super::*;
-use crate::chains::{names, ChainId, Jump, Match, Table, To};
+use crate::chains::{names, ChainId, Jump, Match, MatchSeq, OptFlags, Table, To};
 use crate::chains::expand::split_host_list;
 use crate::config::columns::{split_line, split_list, SplitOpts};
-use crate::config::reader::Item;
-use crate::context::Ctx;
+use crate::ruleset::RuleBuilder;
 use crate::diag::ErrorKind;
 
-impl Ctx {
+/// A line of the nat file. A column is `None` when omitted or `-`.
+struct NatLine {
+    external: Option<String>,
+    interface: Option<String>,
+    internal: Option<String>,
+    allints: Option<String>,
+    local: Option<String>,
+}
+
+impl NatLine {
+    fn parse(text: &str) -> Result<NatLine> {
+        let [external, interface, internal, allints, local] = split_line(text, "nat file", &["external", "interface", "internal", "allints", "local"], &SplitOpts::default())?.take();
+        Ok(NatLine { external, interface, internal, allints, local })
+    }
+}
+
+/// A line of the netmap file. A column is `None` when omitted or `-`.
+struct NetmapLine {
+    ntype: Option<String>,
+    net1: Option<String>,
+    interface: Option<String>,
+    net2: Option<String>,
+    net3: Option<String>,
+    proto: Option<String>,
+    dport: Option<String>,
+    sport: Option<String>,
+}
+
+impl NetmapLine {
+    fn parse(text: &str) -> Result<NetmapLine> {
+        let [ntype, net1, interface, net2, net3, proto, dport, sport] = split_line(text, "netmap file", &["type", "net1", "interface", "net2", "net3", "proto", "dport", "sport"], &SplitOpts::default())?.take();
+        Ok(NetmapLine { ntype, net1, interface, net2, net3, proto, dport, sport })
+    }
+}
+
+impl RuleBuilder<'_> {
     // Perl: Nat.pm::validate_nat_column
-    fn validate_nat_column(&self, what: &str, val: &str) -> Result<bool> {
-        let v = val.to_lowercase();
+    fn validate_nat_column(&self, what: &str, val: Option<&str>) -> Result<bool> {
+        let v = val.unwrap_or_default().to_lowercase();
         match v.as_str() {
             "yes" => Ok(true),
-            "no" | "-" | "" => Ok(false),
+            "no" | "" => Ok(false),
             _ => Err(self.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for {}", v, what))),
         }
     }
 
-    fn add_nat_rule(&mut self, chain: &str, text: &str) -> Result<()> {
+    /// A rule of the nat file. EXTERNAL and INTERNAL are not checked, as in
+    /// Perl, so the rest of the rule and its target stay iptables text.
+    fn add_nat_rule(&mut self, chain: &str, dev: Vec<Match>, text: &str) -> Result<()> {
         let c = self.chains.ensure_chain(Table::Nat, chain)?;
-        let p = crate::chains::transform(text, self.chains.kludgefree).map_err(|e| e.locate(self.location.as_ref()))?;
+        let mut seq = MatchSeq::from(dev);
+        seq.push_text(text);
+        let p = seq.merge(self.chains.kludgefree)?;
         let (j, t, o) = p.jump.ok_or_else(|| self.err(ErrorKind::InvalidValue, "internal error: nat rule without target"))?;
         let tgt = if o.is_empty() { t } else { format!("{} {}", t, o) };
         self.chains.add_ijump(c, j, To::Name(&tgt), p.matches)?;
@@ -32,15 +71,16 @@ impl Ctx {
     }
 
     // Perl: Nat.pm::do_one_nat
-    fn do_one_nat(&mut self, external: &str, fullinterface: &str, internal: &str, allints: &str, localnat: &str) -> Result<()> {
+    fn do_one_nat(&mut self, external: &str, fullinterface: &str, internal: &str, allints: Option<&str>, localnat: Option<&str>) -> Result<()> {
         let parts: Vec<&str> = fullinterface.splitn(3, ':').collect();
         let mut interface = parts[0].to_string();
         let alias = parts.get(1).copied();
         if parts.len() > 2 {
             return Err(self.err(ErrorKind::InvalidValue, format!("Invalid alias ({}:{})", alias.unwrap_or(""), parts[2])));
         }
-        let iref = self.zones.known_interface(&interface).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface)))?;
-        let (mut rulein, mut ruleout) = (String::new(), String::new());
+        self.check_interface_name(&interface)?;
+        let iref = self.cx.zones.known_interface(&interface).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface)))?;
+        let (mut rulein, mut ruleout) = (Vec::new(), Vec::new());
         if !iref.root.is_empty() {
             if interface == iref.physical {
                 interface = iref.name.clone();
@@ -50,23 +90,23 @@ impl Ctx {
             ruleout = self.match_dest_dev(&interface, false)?;
             interface = iref.name.clone();
         }
-        let (policyin, policyout) = if self.zones.have_ipsec { (" -m policy --pol none --dir in", "-m policy --pol none --dir out") } else { ("", "") };
-        let mut add_ip_aliases = self.conf.flag("ADD_IP_ALIASES");
+        let (policyin, policyout) = if self.cx.zones.have_ipsec { (" -m policy --pol none --dir in", "-m policy --pol none --dir out") } else { ("", "") };
+        let mut add_ip_aliases = self.cx.cfg.conf.add_ip_aliases;
         if add_ip_aliases && alias == Some("") {
             add_ip_aliases = false;
         }
         let allints = self.validate_nat_column("ALL INTERFACES", allints)?;
         let localnat = self.validate_nat_column("LOCAL", localnat)?;
         if allints {
-            self.add_nat_rule("nat_in", &format!("-d {} {}  -j DNAT --to-destination {}", external, policyin, internal))?;
-            self.add_nat_rule("nat_out", &format!("-s {} {} -j SNAT --to-source {}", internal, policyout, external))?;
+            self.add_nat_rule("nat_in", Vec::new(), &format!("-d {} {}  -j DNAT --to-destination {}", external, policyin, internal))?;
+            self.add_nat_rule("nat_out", Vec::new(), &format!("-s {} {} -j SNAT --to-source {}", internal, policyout, external))?;
         } else {
             let base = self.ibase(&interface);
-            self.add_nat_rule(&names::input_chain(&base), &format!("{}-d {} {} -j DNAT --to-destination {}", rulein, external, policyin, internal))?;
-            self.add_nat_rule(&names::output_chain(&base), &format!("{}-s {} {} -j SNAT --to-source {}", ruleout, internal, policyout, external))?;
+            self.add_nat_rule(&names::input_chain(&base), rulein, &format!("-d {} {} -j DNAT --to-destination {}", external, policyin, internal))?;
+            self.add_nat_rule(&names::output_chain(&base), ruleout, &format!("-s {} {} -j SNAT --to-source {}", internal, policyout, external))?;
         }
         if localnat {
-            self.add_nat_rule("OUTPUT", &format!("-d {} {} -j DNAT --to-destination {} ", external, policyout, internal))?;
+            self.add_nat_rule("OUTPUT", Vec::new(), &format!("-d {} {} -j DNAT --to-destination {} ", external, policyout, internal))?;
         }
         if add_ip_aliases && !self.rules.addresses_to_add.iter().any(|(e, _)| e == external) {
             self.rules.addresses_to_add.push((external.to_string(), fullinterface.to_string()));
@@ -80,47 +120,48 @@ impl Ctx {
             return Ok(());
         }
         let mut first = true;
-        while let Some(item) = self.read_line()? {
-            let Item::Line(l) = item else { continue };
+        while let Some(l) = self.read_line()? {
             if first {
                 first = false;
-                self.diag.progress2("Processing nat...");
-                self.require_capability("NAT_ENABLED", "a non-empty nat file", true)?;
+                self.cx.diag.progress2("Processing nat...");
+                self.require_capability(Cap::NatEnabled, "a non-empty nat file", true)?;
             }
-            let sp = split_line(&l.text, "nat file", &["external", "interface", "internal", "allints", "local"], &SplitOpts::default()).map_err(|e| e.locate(self.location.as_ref()))?;
-            let c = sp.columns;
-            let (external, internal, allints, localnat) = (c[0].clone(), c[2].clone(), c[3].clone(), c[4].clone());
-            let (interfacelist, digit) = match c[1].split_once(':') {
-                Some((a, d)) => (a.to_string(), format!(":{}", d.split(':').next().unwrap_or(""))),
-                None => (c[1].clone(), String::new()),
+            let line = NatLine::parse(&l.text)?;
+            // INTERNAL goes into the rules as written, `-` when not given
+            let internal = line.internal.unwrap_or_else(|| "-".into());
+            // INTERFACE[:digit]; `-:digit` is no interface too
+            let (interfacelist, digit) = match line.interface.as_deref().map(|i| i.split_once(':')) {
+                Some(Some((a, d))) => (Some(a.to_string()).filter(|a| a != "-"), format!(":{}", d.split(':').next().unwrap_or(""))),
+                Some(None) => (line.interface.clone(), String::new()),
+                None => (None, String::new()),
             };
-            if external == "-" {
+            let Some(external) = line.external else {
                 return Err(self.err(ErrorKind::Missing, "EXTERNAL must be specified"));
-            }
-            if interfacelist == "-" {
+            };
+            let Some(interfacelist) = interfacelist else {
                 return Err(self.err(ErrorKind::Missing, "INTERNAL must be specified"));
-            }
-            for interface in split_list(&interfacelist, "interface").map_err(|e| e.locate(self.location.as_ref()))? {
+            };
+            for interface in split_list(&interfacelist, "interface")? {
                 if interface.is_empty() {
                     return Err(self.err(ErrorKind::InvalidValue, format!("Invalid Interface List ({})", interfacelist)));
                 }
-                self.do_one_nat(&external, &format!("{}{}", interface, digit), &internal, &allints, &localnat)?;
+                self.do_one_nat(&external, &format!("{}{}", interface, digit), &internal, line.allints.as_deref(), line.local.as_deref())?;
             }
         }
-        self.location = None;
+        self.cx.location = None;
         Ok(())
     }
 
     // Perl: Chains.pm::source_iexclusion / dest_iexclusion
     fn iexclusion(&mut self, chain: ChainId, target: &str, net: &str, extra: Vec<Match>, source: bool) -> Result<()> {
         let table = self.chains.get(chain).table;
-        let netm = |ctx: &Ctx, n: &str| if source { ctx.imatch_source_net(n) } else { ctx.imatch_dest_net(n) };
+        let netm = |ctx: &mut RuleBuilder, n: &str| if source { ctx.imatch_source_net(n) } else { ctx.imatch_dest_net(n) };
         let parts: Vec<&str> = net.split('!').collect();
         if parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() {
-            let exclusion = split_host_list(parts[1], self.conf.flag("DEFER_DNS_RESOLUTION"))?;
+            let exclusion = split_host_list(parts[1], self.cx.cfg.conf.defer_dns_resolution)?;
             let name = self.chains.new_exclusion_name(table);
             let c1 = self.chains.new_chain(table, &name)?;
-            self.chains.set_optflags(c1, crate::chains::DONT_MOVE);
+            self.chains.set_optflags(c1, OptFlags::DONT_MOVE);
             for e in &exclusion {
                 let m = netm(self, e)?;
                 self.chains.add_ijump(c1, Jump::J, To::Name("RETURN"), m)?;
@@ -143,25 +184,27 @@ impl Ctx {
         if !self.open_file("netmap", 1, true, false, 1)? {
             return Ok(());
         }
-        self.diag.progress2("Processing netmap...");
-        while let Some(item) = self.read_line()? {
-            let Item::Line(l) = item else { continue };
-            let sp = split_line(&l.text, "netmap file", &["type", "net1", "interface", "net2", "net3", "proto", "dport", "sport"], &SplitOpts::default()).map_err(|e| e.locate(self.location.as_ref()))?;
-            let c = sp.columns;
-            let (ntype, mut net1, interfacelist, mut net2) = (c[0].clone(), c[1].clone(), c[2].clone(), c[3].clone());
-            let net3 = if c[4] == "-" { self.family.allip().to_string() } else { c[4].clone() };
-            for iface in split_list(&interfacelist, "interface").map_err(|e| e.locate(self.location.as_ref()))? {
+        self.cx.diag.progress2("Processing netmap...");
+        while let Some(l) = self.read_line()? {
+            let line = NetmapLine::parse(&l.text)?;
+            // NET1, INTERFACE and NET2 are checked as written, `-` when not given
+            let as_written = |c: &Option<String>| c.clone().unwrap_or_else(|| "-".into());
+            let (mut net1, interfacelist, mut net2) = (as_written(&line.net1), as_written(&line.interface), as_written(&line.net2));
+            let net3 = line.net3.clone().unwrap_or_else(|| self.cx.family.allip().to_string());
+            for iface in split_list(&interfacelist, "interface")? {
                 let mut interface = iface.clone();
-                let iref = self.zones.known_interface(&interface).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface)))?;
+                self.check_interface_name(&interface)?;
+                let iref = self.cx.zones.known_interface(&interface).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface)))?;
                 // Perl computes the PROTO/DPORT/SPORT matches (validating them) but never
                 // adds them to the NETMAP rule; reproduced, with a warning.
-                let _rule = self.parse_matches(&self.do_proto(&c[5], &c[6], &c[7], true)?)?;
-                if c[5] != "-" || c[6] != "-" || c[7] != "-" {
+                let t = self.do_proto(line.proto.as_deref(), line.dport.as_deref(), line.sport.as_deref(), true)?;
+                let _rule = self.merge_matches(&t.into())?;
+                if line.proto.is_some() || line.dport.is_some() || line.sport.is_some() {
                     self.warn("PROTO, DPORT and SPORT in the netmap file are ignored (as in Shorewall 5.2)");
                 }
-                let ip = crate::ipaddrs::IpCtx::new(self.family, false, &*self.sys);
-                net1 = ip.validate_net(&net1, false).map_err(|e| e.locate(self.location.as_ref()))?;
-                net2 = ip.validate_net(&net2, false).map_err(|e| e.locate(self.location.as_ref()))?;
+                let ip = crate::ipaddrs::IpCtx::new(self.cx.family, false, &*self.cx.sys);
+                net1 = ip.validate_net(&net1, false)?.to_string();
+                net2 = ip.validate_net(&net2, false)?.to_string();
                 let (mut rulein, mut ruleout) = (Vec::new(), Vec::new());
                 if !iref.root.is_empty() {
                     if interface == iref.physical {
@@ -172,43 +215,45 @@ impl Ctx {
                     ruleout = self.imatch_dest_dev(&interface)?;
                     interface = iref.name.clone();
                 }
-                self.require_capability("NETMAP_TARGET", "Stateful Netmap Entries", false)?;
+                self.require_capability(Cap::NetmapTarget, "Stateful Netmap Entries", false)?;
                 let base = self.ibase(&interface);
                 let target = format!("NETMAP --to {}", net2);
-                match ntype.as_str() {
-                    "DNAT" => {
+                match line.ntype.as_deref() {
+                    Some("DNAT") => {
                         let ch = self.chains.ensure_chain(Table::Nat, &names::input_chain(&base))?;
                         let mut extra = rulein;
                         extra.extend(self.imatch_source_net(&net3)?);
                         self.iexclusion(ch, &target, &net1, extra, false)?;
                     }
-                    "SNAT" => {
+                    Some("SNAT") => {
                         let ch = self.chains.ensure_chain(Table::Nat, &names::output_chain(&base))?;
                         let mut extra = ruleout;
                         extra.extend(self.imatch_dest_net(&net3)?);
                         self.iexclusion(ch, &target, &net1, extra, true)?;
                     }
-                    "-" => return Err(self.err(ErrorKind::Missing, "TYPE must be specified")),
-                    _ => return Err(self.err(ErrorKind::InvalidValue, format!("Invalid type ({})", ntype))),
+                    None => return Err(self.err(ErrorKind::Missing, "TYPE must be specified")),
+                    Some(ntype) => return Err(self.err(ErrorKind::InvalidValue, format!("Invalid type ({})", ntype))),
                 }
             }
         }
-        self.location = None;
+        self.cx.location = None;
         Ok(())
     }
+}
 
+impl RulesState {
     /// Shell commands that add the nat-file addresses (ADD_IP_ALIASES).
     // Perl: Nat.pm::add_addresses
-    pub fn add_addresses_lines(&self) -> Vec<String> {
+    pub fn add_addresses_lines(&self, retain_aliases: bool) -> Vec<String> {
         let mut out = Vec::new();
-        if self.rules.addresses_to_add.is_empty() {
+        if self.addresses_to_add.is_empty() {
             return out;
         }
         let mut arg = String::new();
         let mut n = 0;
-        for (addr, interface) in &self.rules.addresses_to_add {
+        for (addr, interface) in &self.addresses_to_add {
             arg.push_str(&format!(" {} {}", addr, interface));
-            if !self.conf.flag("RETAIN_ALIASES") {
+            if !retain_aliases {
                 if n == 0 {
                     out.push(String::new());
                 }

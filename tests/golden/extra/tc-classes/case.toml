@@ -1,0 +1,6 @@
+# Golden-only case: tcclasses branches the feature cases do not reach:
+# classes given by INTERFACE alone (the class number from the MARK), the
+# warnings for sub-classes and classes whose total RATE is too high, MARK on
+# an occurring class, limit with pfifo, and fq_codel with ecn and noecn.
+family = 4
+capabilities = "full"

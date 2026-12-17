@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Golden tests for the pure commands `ipcalc`, `iprange` and `ipdecimal`
-//! (plan 13.1): the original shell functions from Shorewall 5.2.9
+//! Golden tests for the pure commands `ipcalc`, `iprange` and `ipdecimal`:
+//! the original shell functions from Shorewall 5.2.9
 //! (Shorewall-core/lib.cli, lib.core and lib.common) run under /bin/sh,
 //! without privileges, and their output is compared with the binary's on an
 //! address corpus. Standard output and the exit status must be equal.

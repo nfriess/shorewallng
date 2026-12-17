@@ -1,0 +1,1 @@
+@CFG@/rules:49: Invalid iptables text (IPTABLES(ACCEPT -m comment --comment `id`)): back-quotes are not allowed

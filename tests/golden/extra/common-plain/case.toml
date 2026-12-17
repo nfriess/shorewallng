@@ -1,0 +1,6 @@
+# Golden-only case: a shorewallng.conf with only the options below (every
+# other option takes its default); ipset blacklisting with a timeout to
+# separate source and destination chains and complex nodbl hosts; sfilter
+# REJECT, rpfilter DROP, smurfs and tcpflags audited without a log level.
+family = 4
+capabilities = "full"

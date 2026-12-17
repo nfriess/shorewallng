@@ -1,0 +1,9 @@
+#INTERFACE:CLASS	SOURCE		DEST			PROTO	DPORT		SPORT		TOS	LENGTH
+eth0:10			-		-			tcp	-		-		0x10	64
+eth0:11			-		-			udp	-		1000:1003,2000
+eth0:10			-		-			tcp	80,443		1024
+eth0:11			-		-			icmp	8
+eth0:10			-		-			-
+eth0:10			+myset[2]	-			-
+eth0:11			-		+[seta,setb[src,dst]]	-
+eth2:10			-		-			sctp	7000

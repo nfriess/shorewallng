@@ -1,0 +1,5 @@
+#SOURCE	DEST	POLICY		LOGLEVEL
+$FW	all	ACCEPT
+loc	net	ACCEPT
+net	all	DROP:IPol	info
+all	all	REJECT		info

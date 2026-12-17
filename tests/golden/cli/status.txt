@@ -1,0 +1,234 @@
+# [exit status] command line, then the first line of standard output and of standard error (and the first ERROR line)
+[2] shorewallng
+    stdout:
+    stderr: Usage: shorewallng [ <global options> ] <command> [ <options> ] [ <arguments> ]
+[2] shorewallng -z
+    stdout:
+    stderr:    ERROR: invalid option '-z'
+[2] shorewallng -qz version
+    stdout:
+    stderr:    ERROR: invalid option '-z'
+[2] shorewallng --bogus
+    stdout:
+    stderr:    ERROR: invalid option '--bogus'
+[2] shorewallng --family=5 version
+    stdout:
+    stderr:    ERROR: invalid family '5' (must be 4 or 6)
+[2] shorewallng --family 5 version
+    stdout:
+    stderr:    ERROR: invalid family '5' (must be 4 or 6)
+[2] shorewallng --family
+    stdout:
+    stderr:    ERROR: The --family option requires a value
+[2] shorewallng -c
+    stdout:
+    stderr:    ERROR: The -c option requires a value
+[1] shorewallng -c /nonexistent/shorewallng version
+    stdout:
+    stderr:    ERROR: Directory /nonexistent/shorewallng does not exist
+[2] shorewallng --rc
+    stdout:
+    stderr:    ERROR: The --rc option requires a value
+[0] shorewallng @RC@ -vvT version
+    stdout: @VERSION@
+    stderr:
+[0] shorewallng @RC@ -xNq -4 version
+    stdout: @VERSION@
+    stderr:
+[0] shorewallng @RC@ --verbosity=2 -q -6 -Dnftp version
+    stdout: @VERSION@
+    stderr:
+[0] shorewallng @RC@ --verbosity -1 version
+    stdout: @VERSION@
+    stderr:
+[2] shorewallng @RC@ --verbosity=3 version
+    stdout:
+    stderr:    ERROR: invalid verbosity '3' (must be -1, 0, 1 or 2)
+[0] shorewallng @RC@ -qc @CFG@ version
+    stdout: @VERSION@
+    stderr:
+[0] shorewallng @RC@ -c=@CFG@ version
+    stdout: @VERSION@
+    stderr:
+[0] shorewallng @RC@ --nolock version
+    stdout: @VERSION@
+    stderr:
+[0] shorewallng @RC@ -- version
+    stdout: @VERSION@
+    stderr:
+[2] shorewallng @RC@ -v2q -6 -Dnftp version
+    stdout:
+    stderr:    ERROR: invalid option '-v2q': use --verbosity=N instead of -vN
+[2] shorewallng @RC@ -v-1 version
+    stdout:
+    stderr:    ERROR: invalid option '-v-1': use --verbosity=N instead of -vN
+[2] shorewallng @RC@ -qV version
+    stdout:
+    stderr:    ERROR: invalid option '-V' in a cluster of options: -V means --version; use -v for more output
+[2] shorewallng @RC@ -cq @CFG@ version
+    stdout:
+    stderr:    ERROR: Directory q does not exist: the rest of a cluster after -c is the directory; for -cq DIR use -qc DIR
+[2] shorewallng @RC@ nolock version
+    stdout:
+    stderr:    ERROR: Invalid command: nolock; use --nolock or -N
+[2] shorewallng @RC@ - version
+    stdout:
+    stderr:    ERROR: Invalid command: -; use -- to end the options
+[2] shorewallng @RC@ -q-x version
+    stdout:
+    stderr:    ERROR: invalid option '-' in a cluster of options: use -- on its own to end the options
+[2] shorewallng co
+    stdout:
+    stderr:    ERROR: Invalid command: co; use compile
+[2] shorewallng ck -r
+    stdout:
+    stderr:    ERROR: Invalid command: ck; use check
+[2] shorewallng -e version
+    stdout:
+    stderr:    ERROR: -e/--export (compiling for Shorewall-lite) is not supported in shorewallng; compile on the target system instead
+[2] shorewallng --export check
+    stdout:
+    stderr:    ERROR: -e/--export (compiling for Shorewall-lite) is not supported in shorewallng; compile on the target system instead
+[2] shorewallng --update check
+    stdout:
+    stderr:    ERROR: --update is no longer supported; convert the configuration with Shorewall 5.2's 'shorewall update' first
+[2] shorewallng -d /x show vardir
+    stdout:
+    stderr:    ERROR: invalid option '-d': use -c <directory>
+[2] shorewallng --test show vardir
+    stdout:
+    stderr:    ERROR: --test is only valid with compile and check
+[2] shorewallng bogus
+    stdout:
+    stderr:    ERROR: Invalid command: bogus
+[2] shorewallng @RC@ version -x
+    stdout:
+    stderr:    ERROR: The version command does not accept this option: -x
+[2] shorewallng @RC@ version -
+    stdout:
+    stderr:    ERROR: The version command does not accept '-': use -- to end the options
+[2] shorewallng @RC@ version extra
+    stdout:
+    stderr:    ERROR: Too many arguments: extra
+[0] shorewallng @RC@ version -a
+    stdout: shorewallng: @VERSION@ (derived from Shorewall 5.2.9)
+    stderr:
+[0] shorewallng @RC@ show vardir
+    stdout: @ROOT@/target/golden-cli/var/shorewallng
+    stderr:
+[2] shorewallng export
+    stdout:
+    stderr:    ERROR: export (compiling for Shorewall-lite) is not supported in shorewallng; run shorewallng on the target system
+[2] shorewallng update
+    stdout:
+    stderr:    ERROR: --update is no longer supported; convert the configuration with Shorewall 5.2's 'shorewall update' first
+[2] shorewallng remote-start host
+    stdout:
+    stderr:    ERROR: remote-start is not supported in shorewallng; run shorewallng on the target system
+[2] shorewallng ipcalc
+    stdout:
+    stderr:    ERROR: Missing argument
+[0] shorewallng ipcalc 192.168.1.77/24
+    stdout:    CIDR=192.168.1.77/24
+    stderr:
+[0] shorewallng ipdecimal 10.0.0.1
+    stdout:    167772161
+    stderr:
+[2] shorewallng -6 iprange 10.0.0.0-10.0.0.3
+    stdout:
+    stderr:    ERROR: Shorewallng6 does not support the iprange command
+[2] shorewallng6 ipcalc 10.0.0.1/8
+    stdout:
+    stderr:    ERROR: Shorewallng6 does not support the ipcalc command
+[2] shorewallng @RC@ run
+    stdout:
+    stderr:    ERROR: Missing function name
+[2] shorewallng @RC@ stop now
+    stdout:
+    stderr:    ERROR: Too many arguments: now
+[1] shorewallng @RC@ start
+    stdout:
+    stderr:    ERROR: The 'start' command may only be run by root
+[1] shorewallng @RC@ drop 1.2.3.4
+    stdout:
+    stderr:    ERROR: The 'drop' command may only be run by root
+[1] shorewallng @RC@ dump
+    stdout:
+    stderr:    ERROR: The 'dump' command may only be run by root
+[2] shorewallng @RC@ logwatch -30
+    stdout:
+    stderr:    ERROR: The logwatch command does not accept this option: -3; a negative refresh interval follows --, as in logwatch -- -30
+[2] shorewallng @RC@ restart -z
+    stdout:
+    stderr:    ERROR: The restart command does not accept this option: -z
+[2] shorewallng @RC@ try
+    stdout:
+    stderr:    ERROR: Missing argument
+[2] shorewallng @RC@ safe-start -t 10
+    stdout:
+    stderr:    ERROR: The timeout value must be numeric, optionally followed by a suffix (s, m or h)
+[2] shorewallng @RC@ open all
+    stdout:
+    stderr:    ERROR: Too few parameters
+[2] shorewallng @RC@ close x
+    stdout:
+    stderr:    ERROR: x is not a valid temporary open number
+[2] shorewallng @RC@ show zones extra
+    stdout:
+    stderr:    ERROR: Too many arguments: extra
+[2] shorewallng compile --bogus
+    stdout:
+    stderr: shorewallng: invalid option '--bogus'
+[2] shorewallng check -c
+    stdout:
+    stderr: shorewallng: missing argument for option '-c'
+[1] shorewallng check -c /nonexistent/shorewallng
+    stdout:
+    stderr: shorewallng: Directory /nonexistent/shorewallng does not exist
+[2] shorewallng check -d @CFG@
+    stdout:
+    stderr: shorewallng: invalid option '-d': use -c <directory>
+[0] shorewallng check --test @CAPS@ @SHARE@ -c @CFG@
+    stdout:
+    stderr: Processing @ROOT@/target/golden-cli/cfg/shorewallng.conf...
+[0] shorewallng check --test @CAPS@ @SHARE@ @CFG@
+    stdout:
+    stderr: Processing @ROOT@/target/golden-cli/cfg/shorewallng.conf...
+[0] shorewallng @SHARE@ -c @CFG@ check --test @CAPS@
+    stdout:
+    stderr: Processing @ROOT@/target/golden-cli/cfg/shorewallng.conf...
+[1] shorewallng check -q --test @CAPS@ @SHARE@ @BROKEN@
+    stdout:
+    stderr:    WARNING: DELAYBLACKLISTLOAD=Yes is not supported by Shorewallng @VERSION@
+    error:    ERROR: @ROOT@/tests/golden/extra/broken/config/rules:50: Invalid/Unknown tcp port/service (99999)
+[1] shorewallng compile -q --test @CAPS@ @SHARE@ @BROKEN@ @TMP@/broken.sh
+    stdout:
+    stderr:    WARNING: DELAYBLACKLISTLOAD=Yes is not supported by Shorewallng @VERSION@
+    error:    ERROR: @ROOT@/tests/golden/extra/broken/config/rules:50: Invalid/Unknown tcp port/service (99999)
+[0] shorewallng compile -q --test @CAPS@ @SHARE@ -c @CFG@ @TMP@/fw.sh
+    stdout:
+    stderr: shorewallng configuration compiled to @ROOT@/target/golden-cli/fw.sh
+[0] shorewallng compile -q --test @CAPS@ @SHARE@ @CFG@ @TMP@/fw.sh
+    stdout:
+    stderr: shorewallng configuration compiled to @ROOT@/target/golden-cli/fw.sh
+[2] shorewallng compile -r --test @CAPS@ @SHARE@ -c @CFG@ @TMP@/fw.sh
+    stdout:
+    stderr: shorewallng: -r is only valid with check
+[2] shorewallng compile -t -q --test @CAPS@ @SHARE@ -c @CFG@ @TMP@/fw.sh
+    stdout:
+    stderr: shorewallng: invalid option '-t'
+[2] shorewallng -t compile -q --test @CAPS@ @SHARE@ -c @CFG@ @TMP@/fw.sh
+    stdout:
+    stderr: shorewallng: the global -t option is not valid with compile or check
+[2] shorewallng -N check -q --test @CAPS@ @SHARE@ @CFG@
+    stdout:
+    stderr: shorewallng: the global -N option is not valid with compile or check
+[2] shorewallng check -q -l @TMP@/check.log --test @CAPS@ @SHARE@ @CFG@
+    stdout:
+    stderr: shorewallng: invalid option '-l'
+[2] shorewallng check -q --log-verbosity=2 --test @CAPS@ @SHARE@ @CFG@
+    stdout:
+    stderr: shorewallng: invalid option '--log-verbosity'
+[1] shorewallng compile -q --test @CAPS@ @SHARE@ -c @CFG@ @TMP@/no-such-dir/fw.sh
+    stdout:
+    stderr:    ERROR: Directory @ROOT@/target/golden-cli/no-such-dir does not exist

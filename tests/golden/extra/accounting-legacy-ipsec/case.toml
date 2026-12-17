@@ -1,0 +1,5 @@
+# Golden-only case: an accounting file without sections, with a rule added
+# to an unreferenced chain (the warning), a second IPSEC rule in accipsecin
+# and a COUNT jump from accipsecin to a new chain.
+family = 4
+capabilities = "full"

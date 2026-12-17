@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Installation paths (plan 6.3). Built-in defaults per platform, optionally
+//! Installation paths. Built-in defaults per platform, optionally
 //! overridden by a `shorewallngrc` file in the style of Shorewall's `shorewallrc`.
 
 use crate::diag::{Error, ErrorKind, Location, Result};
@@ -92,10 +92,6 @@ impl Paths {
         Ok(p)
     }
 
-    pub fn family(&self) -> Family {
-        self.family
-    }
-
     /// `<SHAREDIR>/shorewallng`.
     pub fn sharedir(&self) -> PathBuf {
         if let Some(o) = &self.share_override {
@@ -181,7 +177,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_follow_the_plan() {
+    fn default_paths() {
         let p = Paths::defaults(Family::Ipv4);
         assert_eq!(p.confdir(), PathBuf::from("/etc/shorewallng"));
         assert_eq!(p.sharedir(), PathBuf::from("/usr/share/shorewallng"));

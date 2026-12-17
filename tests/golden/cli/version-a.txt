@@ -1,0 +1,5 @@
+$ shorewallng @RC@ version -a
+status: 0
+--- stdout
+shorewallng: @VERSION@ (derived from Shorewall 5.2.9)
+--- stderr

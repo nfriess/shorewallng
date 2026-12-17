@@ -1,0 +1,259 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-mark 0/0xff
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:dynamic - [0:0]
+:fw-loc - [0:0]
+:fw-net - [0:0]
+:fw-vpn - [0:0]
+:loc-fw - [0:0]
+:loc-vpn - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logflags - [0:0]
+:logreject - [0:0]
+:net-fw - [0:0]
+:net-loc - [0:0]
+:net-vpn - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:smurflog - [0:0]
+:smurfs - [0:0]
+:tcpflags - [0:0]
+:vpn-fw - [0:0]
+:vpn-loc - [0:0]
+:vpn-net - [0:0]
+:vpn_frwd - [0:0]
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -i tun0 -j vpn-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+-A INPUT -g reject
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -i tun0 -j vpn_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o eth1 -j fw-loc
+-A OUTPUT -o tun0 -j fw-vpn
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+-A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+-A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+-A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "OUTPUT REJECT "
+-A OUTPUT -g reject
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A fw-loc -p 50 -d 4.33.99.124 -j ACCEPT
+-A fw-loc -p udp --dport 500 -d 4.33.99.124 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A fw-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+-A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+-A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+-A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-loc REJECT "
+-A fw-loc -g reject
+-A fw-net -p udp --dport 67:68 -j ACCEPT
+-A fw-net -p 50 -d 4.33.99.124 -j ACCEPT
+-A fw-net -p udp --dport 500 -d 4.33.99.124 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A fw-net -p 50 -d 4.33.99.125 -j ACCEPT
+-A fw-net -p 51 -d 4.33.99.125 -j ACCEPT
+-A fw-net -p udp --dport 500 -d 4.33.99.125 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A fw-net -p 50 -j ACCEPT
+-A fw-net -p udp -m multiport --dports 500,4500 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A fw-net -p 4 -d 4.33.99.126 -j ACCEPT
+-A fw-net -p 47 -d 4.33.99.127 -j ACCEPT
+-A fw-net -p 41 -d 206.191.148.9 -j ACCEPT
+-A fw-net -p 47 -d 192.168.1.4 -j ACCEPT
+-A fw-net -p tcp --dport 1723 -d 192.168.1.4 -j ACCEPT
+-A fw-net -p 47 -j ACCEPT
+-A fw-net -p udp --dport 1194 -d 4.33.99.128 -j ACCEPT
+-A fw-net -p tcp --dport 1194 -d 4.33.99.129 -j ACCEPT
+-A fw-net -p udp --dport 7777 -d 4.33.99.130 -j ACCEPT
+-A fw-net -p tcp --dport 1195 -d 4.33.99.131 -j ACCEPT
+-A fw-net -p udp --sport 1194 -d 4.33.99.132 -j ACCEPT
+-A fw-net -p udp --sport 1194 -d 4.33.99.133 -j ACCEPT
+-A fw-net -p udp --sport 1701 --dport 1701 -d 4.33.99.134 -j ACCEPT
+-A fw-net -p udp --dport 655 -d 4.33.99.135 -j ACCEPT
+-A fw-net -p tcp --dport 655 -d 4.33.99.135 -j ACCEPT
+-A fw-net -p udp --dport 4000 -d 4.33.99.136 -j ACCEPT
+-A fw-net -p 47 -d 4.33.99.137 -j ACCEPT
+-A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-net -m addrtype --dst-type BROADCAST -j DROP
+-A fw-net -m addrtype --dst-type ANYCAST -j DROP
+-A fw-net -m addrtype --dst-type MULTICAST -j DROP
+-A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-net REJECT "
+-A fw-net -g reject
+-A fw-vpn -p 50 -j ACCEPT
+-A fw-vpn -p udp -m multiport --dports 500,4500 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A fw-vpn -p udp -j ACCEPT
+-A fw-vpn -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-vpn -m addrtype --dst-type BROADCAST -j DROP
+-A fw-vpn -m addrtype --dst-type ANYCAST -j DROP
+-A fw-vpn -m addrtype --dst-type MULTICAST -j DROP
+-A fw-vpn -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-vpn REJECT "
+-A fw-vpn -g reject
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -p 50 -s 4.33.99.124 -j ACCEPT
+-A loc-fw -p udp --dport 500 -s 4.33.99.124 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+-A loc-fw -g reject
+-A loc-vpn -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-vpn -m addrtype --dst-type BROADCAST -j DROP
+-A loc-vpn -m addrtype --dst-type ANYCAST -j DROP
+-A loc-vpn -m addrtype --dst-type MULTICAST -j DROP
+-A loc-vpn -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-vpn REJECT "
+-A loc-vpn -g reject
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j ACCEPT
+-A loc_frwd -o tun0 -j loc-vpn
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
+-A logflags -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net-fw -p udp --dport 67:68 -j ACCEPT
+-A net-fw -p tcp -j tcpflags
+-A net-fw -p 50 -s 4.33.99.124 -j ACCEPT
+-A net-fw -p udp --dport 500 -s 4.33.99.124 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A net-fw -p 50 -s 4.33.99.125 -j ACCEPT
+-A net-fw -p 51 -s 4.33.99.125 -j ACCEPT
+-A net-fw -p udp --dport 500 -s 4.33.99.125 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A net-fw -p 50 -j ACCEPT
+-A net-fw -p udp -m multiport --dports 500,4500 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A net-fw -p 4 -s 4.33.99.126 -j ACCEPT
+-A net-fw -p 47 -s 4.33.99.127 -j ACCEPT
+-A net-fw -p 41 -s 206.191.148.9 -j ACCEPT
+-A net-fw -p 47 -s 192.168.1.4 -j ACCEPT
+-A net-fw -p 47 -j ACCEPT
+-A net-fw -p tcp --dport 1723 -j ACCEPT
+-A net-fw -p udp --dport 1194 -s 4.33.99.128 -j ACCEPT
+-A net-fw -p tcp --dport 1194 -s 4.33.99.129 -j ACCEPT
+-A net-fw -p udp --dport 7777 -s 4.33.99.130 -j ACCEPT
+-A net-fw -p tcp --sport 1195 -s 4.33.99.131 -j ACCEPT
+-A net-fw -p udp --dport 1194 -s 4.33.99.132 -j ACCEPT
+-A net-fw -p udp --dport 1194 -s 4.33.99.133 -j ACCEPT
+-A net-fw -p udp --sport 1701 --dport 1701 -s 4.33.99.134 -j ACCEPT
+-A net-fw -p udp --dport 655 -s 4.33.99.135 -j ACCEPT
+-A net-fw -p tcp --dport 655 -s 4.33.99.135 -j ACCEPT
+-A net-fw -p udp --dport 4000 -s 4.33.99.136 -j ACCEPT
+-A net-fw -p 47 -s 4.33.99.137 -j ACCEPT
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP "
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
+-A net-loc -j DROP
+-A net-vpn -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-vpn -m addrtype --dst-type BROADCAST -j DROP
+-A net-vpn -m addrtype --dst-type ANYCAST -j DROP
+-A net-vpn -m addrtype --dst-type MULTICAST -j DROP
+-A net-vpn -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-vpn DROP "
+-A net-vpn -j DROP
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -j net-loc
+-A net_frwd -o tun0 -j net-vpn
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sfilter DROP "
+-A sfilter -j DROP
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "smurfs DROP "
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+-A vpn-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A vpn-fw -p tcp -j tcpflags
+-A vpn-fw -p 50 -j ACCEPT
+-A vpn-fw -p udp -m multiport --dports 500,4500 -m conntrack --ctstate NEW,UNTRACKED -j ACCEPT
+-A vpn-fw -p udp -j ACCEPT
+-A vpn-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A vpn-fw -m addrtype --dst-type BROADCAST -j DROP
+-A vpn-fw -m addrtype --dst-type ANYCAST -j DROP
+-A vpn-fw -m addrtype --dst-type MULTICAST -j DROP
+-A vpn-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "vpn-fw REJECT "
+-A vpn-fw -g reject
+-A vpn-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A vpn-loc -m addrtype --dst-type BROADCAST -j DROP
+-A vpn-loc -m addrtype --dst-type ANYCAST -j DROP
+-A vpn-loc -m addrtype --dst-type MULTICAST -j DROP
+-A vpn-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "vpn-loc REJECT "
+-A vpn-loc -g reject
+-A vpn-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A vpn-net -m addrtype --dst-type BROADCAST -j DROP
+-A vpn-net -m addrtype --dst-type ANYCAST -j DROP
+-A vpn-net -m addrtype --dst-type MULTICAST -j DROP
+-A vpn-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "vpn-net REJECT "
+-A vpn-net -g reject
+-A vpn_frwd -o tun0 -g sfilter
+-A vpn_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A vpn_frwd -p tcp -j tcpflags
+-A vpn_frwd -o eth0 -j vpn-net
+-A vpn_frwd -o eth1 -j vpn-loc
+COMMIT
+__EOF__
+
+

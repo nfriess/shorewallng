@@ -1,0 +1,4 @@
+# Golden-only case: TC_BITS=14, where a class given by INTERFACE alone takes
+# the device's next class number.
+family = 4
+capabilities = "full"

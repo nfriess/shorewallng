@@ -1,0 +1,9 @@
+#INTERFACE:CLASS	SOURCE		DEST		PROTO	DPORT		SPORT	TOS	LENGTH	PRIORITY
+eth2:10			-		-		tcp	80		-	-	-	10
+eth2:10			-		-		tcp	443		-	-	-	10
+eth2:10			-		-		icmp	3/4
+eth2:11			-		-		sctp	5000:5003
+eth2:11			-		-		sctp	-		9000
+eth2:10			-		-		-
+eth3:11			-		-		tcp	22
+eth3:12			10.0.0.0/8	-		udp	53		1024:1025

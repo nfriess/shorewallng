@@ -1,0 +1,8 @@
+#
+# Shell constructs: read by /bin/sh.
+#
+NET_IF=eth0
+LOC_IF=$(echo eth1)
+if [ -n "$LOC_IF" ]; then
+    WEB=8080
+fi

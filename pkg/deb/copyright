@@ -26,8 +26,8 @@ License: GPL-2.0+
 Files: vendor/*
 Copyright: The authors of each crate, as listed in its Cargo.toml
 License: Apache-2.0 or MIT
-Comment: Crates linked into the binary under this license: equivalent,
- glob, hashbrown, indexmap, ipnet, libc, regex-lite, thiserror.
+Comment: Crates linked into the binary under this license: bitflags,
+ equivalent, hashbrown, indexmap, libc, regex-lite, thiserror.
  lexopt is MIT only (below).
 
 Files: vendor/lexopt/*

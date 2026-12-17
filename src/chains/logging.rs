@@ -3,7 +3,7 @@
 //! Log rules (Perl: Chains.pm::log_irule_limit, logchain).
 
 use super::{ChainId, Chains, Jump, Match, To};
-use crate::diag::Result;
+use crate::diag::{Here, Result};
 
 /// Logging configuration taken from shorewallng.conf.
 #[derive(Debug, Clone, Default)]
@@ -21,30 +21,66 @@ pub fn parse_limit(s: &str) -> Vec<Match> {
     let s = s.trim();
     let Some(rest) = s.strip_prefix("-m ") else { return Vec::new() };
     let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
-    vec![Match::new(name, args.trim_end())]
+    vec![Match::module(name, args.trim_end())]
+}
+
+/// A LOG rule's parameters (Perl: the arguments of log_irule_limit): the
+/// log level and tag, the chain name and disposition for the log prefix,
+/// the rate limit (empty: LOGLIMIT), and whether the rule goes at the head
+/// of the chain.
+#[derive(Debug, Clone, Copy)]
+pub struct LogRule<'a> {
+    pub level: &'a str,
+    pub chain_name: &'a str,
+    pub disposition: &'a str,
+    pub tag: &'a str,
+    pub limit: &'a [Match],
+    pub insert: bool,
+}
+
+impl<'a> LogRule<'a> {
+    /// A rule appended to the chain, with the default limit.
+    pub fn new(level: &'a str, chain_name: &'a str, disposition: &'a str, tag: &'a str) -> Self {
+        LogRule { level, chain_name, disposition, tag, limit: &[], insert: false }
+    }
+}
+
+/// The key of a logging chain (Perl: the arguments of logchain): the log
+/// level and tag, the disposition, and the rule that jumps on to `target`
+/// after logging.
+#[derive(Debug, Clone, Copy)]
+pub struct LogJump<'a> {
+    pub level: &'a str,
+    pub tag: &'a str,
+    pub exceptionrule: &'a [Match],
+    pub disposition: &'a str,
+    pub target: &'a str,
 }
 
 impl Chains {
-    /// Add (or insert at the head) a LOG rule for `level`. A level of `""` or `"none"` adds nothing.
-    /// `limit` empty means "use the default limit".
+    /// Add (or insert at the head) a LOG rule for `r.level`. A level of `""` or `"none"` adds nothing.
+    /// A shortened prefix is a warning, shown at once at the position in
+    /// `at` (the entry that logs).
     // Perl: Chains.pm::log_irule_limit
-    #[allow(clippy::too_many_arguments)]
-    pub fn log_irule_limit(&mut self, level: &str, chain: ChainId, chn: &str, dispo: &str, limit: &[Match], tag: &str, insert: bool, matches: Vec<Match>) -> Result<()> {
+    pub fn log_irule_limit(&mut self, at: &mut Here<'_>, chain: ChainId, r: &LogRule, matches: Vec<Match>) -> Result<()> {
+        let LogRule { level, chain_name: chn, disposition: dispo, tag, limit, insert } = *r;
         if level.is_empty() {
             return Ok(());
         }
         let chain_name = if self.action_chain.is_empty() { chn.to_string() } else { self.action_chain.clone() };
         let mut disposition = if self.action_disposition.is_empty() { dispo.to_string() } else { self.action_disposition.clone() };
         let mut matches = matches;
-        let has_limit = matches.iter().any(|m| m.name == "limit" || m.name == "hashlimit");
+        let has_limit = matches.iter().any(|m| matches!(m.module_name(), Some("limit" | "hashlimit")));
         if !has_limit {
             let l: &[Match] = if limit.is_empty() { &self.log.loglimit } else { limit };
             matches.extend(l.iter().cloned());
         }
         let mut level = level.to_string();
         let prefix;
+        // whether `prefix` ends with a quoted prefix text (see Rule::logprefix)
+        let mut has_text = false;
         if self.log.logformat.trim().is_empty() {
-            if level.starts_with("ULOG") || level.starts_with("NFLOG") {
+            if level.starts_with("NFLOG") {
                 prefix = level.clone();
             } else {
                 let mut flags = self.log.logparms.clone();
@@ -83,11 +119,10 @@ impl Chains {
             p.push_str(&tag);
             if p.len() > 29 {
                 p = format!("{} ", &p[..28]);
-                self.warnings.push(format!("Log Prefix shortened to \"{}\"", p));
+                at.warn(&format!("Log Prefix shortened to \"{}\"", p));
             }
-            if level.starts_with("ULOG") {
-                prefix = format!("{} --ulog-prefix \"{}\"", level, p);
-            } else if level.starts_with("NFLOG") {
+            has_text = true;
+            if level.starts_with("NFLOG") {
                 prefix = format!("{} --nflog-prefix \"{}\"", level, p);
             } else if level.starts_with("LOGMARK") {
                 if p.len() > 13 {
@@ -103,18 +138,18 @@ impl Chains {
                 prefix = format!("LOG {}--log-level {} --log-prefix \"{}\"", options, level, p);
             }
         }
-        if insert {
-            self.insert_ijump(chain, Jump::J, To::Name(&prefix), 0, matches)?;
-        } else {
-            self.add_ijump(chain, Jump::J, To::Name(&prefix), matches)?;
+        let index = if insert { Some(self.insert_ijump(chain, Jump::J, To::Name(&prefix), 0, matches)?) } else { self.add_ijump(chain, Jump::J, To::Name(&prefix), matches)? };
+        if let Some(i) = index.filter(|_| has_text) {
+            self.get_mut(chain).rules[i].logprefix = true;
         }
         Ok(())
     }
 
     /// Find or create the logging chain for the given parameters.
     // Perl: Chains.pm::logchain
-    pub fn logchain(&mut self, chain: ChainId, loglevel: &str, logtag: &str, exceptionrule: &[Match], disposition: &str, target: &str) -> Result<ChainId> {
-        let key = format!("{}:{}:{}:{}:{}", loglevel, logtag, exceptionrule.iter().map(|m| format!("{}={}", m.name, m.value)).collect::<Vec<_>>().join(","), disposition, target);
+    pub fn logchain(&mut self, at: &mut Here<'_>, chain: ChainId, j: &LogJump) -> Result<ChainId> {
+        let LogJump { level: loglevel, tag: logtag, exceptionrule, disposition, target } = *j;
+        let key = format!("{}:{}:{}:{}:{}", loglevel, logtag, exceptionrule.iter().map(|m| format!("{}={}", m.key(), m.value_text())).collect::<Vec<_>>().join(","), disposition, target);
         if let Some(id) = self.get(chain).logchains.get(&key) {
             return Ok(*id);
         }
@@ -122,7 +157,7 @@ impl Chains {
         let seq = self.next_seq(table.name()) - 1;
         let lc = self.new_chain(table, &format!("~log{}", seq))?;
         let logname = self.get(chain).logname.clone();
-        self.log_irule_limit(loglevel, lc, &logname, disposition, &[], logtag, false, Vec::new())?;
+        self.log_irule_limit(at, lc, &LogRule::new(loglevel, &logname, disposition, logtag), Vec::new())?;
         self.add_ijump(lc, Jump::J, To::Name(target), exceptionrule.to_vec())?;
         self.get_mut(chain).logchains.insert(key, lc);
         Ok(lc)
@@ -130,9 +165,9 @@ impl Chains {
 
     /// `log_irule` with the default limit and chain log name.
     // Perl: Chains.pm::log_irule
-    pub fn log_irule(&mut self, level: &str, chain: ChainId, disposition: &str, matches: Vec<Match>) -> Result<()> {
+    pub fn log_irule(&mut self, at: &mut Here<'_>, level: &str, chain: ChainId, disposition: &str, matches: Vec<Match>) -> Result<()> {
         let logname = self.get(chain).logname.clone();
-        self.log_irule_limit(level, chain, &logname, disposition, &[], "", false, matches)
+        self.log_irule_limit(at, chain, &LogRule::new(level, &logname, disposition, ""), matches)
     }
 }
 
@@ -175,6 +210,7 @@ fn sprintf3(fmt: &str, chain: &str, number: Option<u32>, disposition: &str) -> S
 mod tests {
     use super::*;
     use crate::chains::{Chains, Table};
+    use crate::diag::{Diag, Location};
     use crate::family::Family;
 
     fn chains() -> Chains {
@@ -185,14 +221,14 @@ mod tests {
     }
 
     fn last(c: &Chains, id: ChainId) -> String {
-        crate::chains::emit::format_rule(c.get(id), c.get(id).rules.last().unwrap())
+        crate::chains::emit::format_rule(c.get(id), c.get(id).rules.last().unwrap(), crate::chains::heredoc::Quote::Raw)
     }
 
     #[test]
     fn log_prefix_and_limit() {
         let mut c = chains();
         let f = c.find(Table::Filter, "INPUT").unwrap();
-        c.log_irule_limit("6", f, "INPUT", "REJECT", &[], "", false, vec![]).unwrap();
+        c.log_irule_limit(&mut Here { diag: &mut Diag::buffered(1), location: None }, f, &LogRule::new("6", "INPUT", "REJECT", ""), vec![]).unwrap();
         assert_eq!(last(&c, f), "-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix \"INPUT REJECT \"");
     }
 
@@ -200,19 +236,22 @@ mod tests {
     fn long_prefix_is_shortened_with_warning() {
         let mut c = chains();
         let f = c.find(Table::Filter, "INPUT").unwrap();
-        c.log_irule_limit("6", f, "averyveryverylongzonename-another", "REJECT", &[], "", false, vec![]).unwrap();
+        let mut d = Diag::buffered(1);
+        let rule = Location::new("rules", 12);
+        c.log_irule_limit(&mut Here { diag: &mut d, location: Some(&rule) }, f, &LogRule::new("6", "averyveryverylongzonename-another", "REJECT", ""), vec![]).unwrap();
         assert!(last(&c, f).contains("--log-prefix \"averyveryverylongzonename-an \""));
-        assert_eq!(c.warnings.len(), 1);
+        // shown at once, at the entry that logs
+        assert_eq!(d.warnings.lines(), ["   WARNING: rules:12: Log Prefix shortened to \"averyveryverylongzonename-an \""]);
     }
 
     #[test]
     fn empty_level_adds_nothing_and_tag_only() {
         let mut c = chains();
         let f = c.find(Table::Filter, "INPUT").unwrap();
-        c.log_irule_limit("", f, "INPUT", "REJECT", &[], "", false, vec![]).unwrap();
+        c.log_irule_limit(&mut Here { diag: &mut Diag::buffered(1), location: None }, f, &LogRule::new("", "INPUT", "REJECT", ""), vec![]).unwrap();
         assert!(c.get(f).rules.is_empty());
         c.log.logtagonly = true;
-        c.log_irule_limit("info", f, "INPUT", "DROP", &[], "mytag", false, vec![]).unwrap();
+        c.log_irule_limit(&mut Here { diag: &mut Diag::buffered(1), location: None }, f, &LogRule::new("info", "INPUT", "DROP", "mytag"), vec![]).unwrap();
         assert!(last(&c, f).ends_with("--log-level info --log-prefix \"mytag DROP \""), "{}", last(&c, f));
     }
 
@@ -220,8 +259,8 @@ mod tests {
     fn log_chain_is_reused() {
         let mut c = chains();
         let f = c.find(Table::Filter, "INPUT").unwrap();
-        let a = c.logchain(f, "6", "", &[], "DROP", "DROP").unwrap();
-        let b = c.logchain(f, "6", "", &[], "DROP", "DROP").unwrap();
+        let a = c.logchain(&mut Here { diag: &mut Diag::buffered(1), location: None }, f, &LogJump { level: "6", tag: "", exceptionrule: &[], disposition: "DROP", target: "DROP" }).unwrap();
+        let b = c.logchain(&mut Here { diag: &mut Diag::buffered(1), location: None }, f, &LogJump { level: "6", tag: "", exceptionrule: &[], disposition: "DROP", target: "DROP" }).unwrap();
         assert_eq!(a, b);
         assert_eq!(c.get(a).name, "~log0");
         assert_eq!(c.get(a).rules.len(), 2);
@@ -232,5 +271,16 @@ mod tests {
         assert_eq!(sprintf3("%s %s ", "a", None, "DROP"), "a DROP ");
         assert_eq!(sprintf3("Shorewall:%s:%s:", "a", None, "DROP"), "Shorewall:a:DROP:");
         assert_eq!(sprintf3("%s %d %s ", "a", Some(3), "DROP"), "a 3 DROP ");
+    }
+
+    /// ULOG never reaches the log rules: the level is rejected first, both
+    /// as a rule's action and as a log level.
+    #[test]
+    fn ulog_is_rejected_before_logging() {
+        use crate::compiler::tests_support::case_error;
+        for rule in ["ULOG\tloc\t$FW\ttcp\t22\n", "ACCEPT:ULOG\tloc\t$FW\ttcp\t22\n"] {
+            let e = case_error("v4-two-interfaces", &[("rules", rule)]);
+            assert!(e.contains("ULOG logging is no longer supported"), "{}: {}", rule, e);
+        }
     }
 }

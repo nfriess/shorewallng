@@ -1,0 +1,8 @@
+#ACTION				CHAIN	SOURCE	DEST	PROTO	DPORT	SPORT	USER	MARK	IPSEC
+?SECTION INPUT
+ACCOUNT(tbl,192.168.1.0/24)	-	any	-
+ACCOUNT(tbl,192.168.1.0/24)	-	all	-	tcp
+COUNT				-	NET_IF	-	-	-	-	-	-	mode=tunnel
+?SECTION FORWARD
+COUNT				-	NET_IF	-	-	-	-	-	-	in
+COUNT				-	-	NET_IF	-	-	-	-	-	outmode=tunnel

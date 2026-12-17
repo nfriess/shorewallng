@@ -2,49 +2,92 @@
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! The policy file (Perl: Rules.pm::process_policies and friends).
 
+use crate::config::conf::Opt;
+use crate::config::capabilities::Cap;
+use crate::config::values::Optimize;
 use super::*;
-use crate::chains::{ChainId, Jump, Match, Table};
+use super::actions::Invocation;
+use crate::chains::logging::LogRule;
+use crate::chains::{ChainId, ChainKind, Jump, Match, PolicyChain, RulesChain, Synflood, Table};
 use crate::config::columns::{split_line, split_list, split_list3, SplitOpts};
-use crate::context::Ctx;
+use crate::ruleset::RuleBuilder;
 use crate::diag::ErrorKind;
-use crate::zones::{BPORT, LOCAL, LOOPBACK, VSERVER};
+use crate::zones::ZoneType;
+use indexmap::IndexSet;
 
 const POLICIES: [&str; 8] = ["ACCEPT", "REJECT", "DROP", "CONTINUE", "BLACKLIST", "QUEUE", "NFQUEUE", "NONE"];
 
-impl Ctx {
+/// A line of the policy file. A column is `None` when omitted or `-`.
+struct PolicyLine {
+    source: Option<String>,
+    dest: Option<String>,
+    policy: Option<String>,
+    loglevel: Option<String>,
+    limit: Option<String>,
+    connlimit: Option<String>,
+}
+
+impl PolicyLine {
+    const COLUMNS: [&'static str; 6] = ["source", "dest", "policy", "loglevel", "limit", "connlimit"];
+
+    fn parse(text: &str) -> Result<PolicyLine> {
+        let [source, dest, policy, loglevel, limit, connlimit] = split_line(text, "policy file", &Self::COLUMNS, &SplitOpts::default())?.take();
+        Ok(PolicyLine { source, dest, policy, loglevel, limit, connlimit })
+    }
+}
+
+/// The columns of a policy after SOURCE and DEST (Perl: the arguments of
+/// Rules.pm::process_a_policy1). LOGLEVEL, RATE and CONNLIMIT are `None`
+/// when not given or empty.
+#[derive(Clone, Copy)]
+struct PolicyCols<'a> {
+    policy: &'a str,
+    loglevel: Option<&'a str>,
+    synparams: Option<&'a str>,
+    connlimit: Option<&'a str>,
+}
+
+impl RuleBuilder<'_> {
     // Perl: Rules.pm::new_rules_chain
     pub fn new_rules_chain(&mut self, source: &str, dest: &str) -> Result<ChainId> {
         let name = self.chains.rules_chain(source, dest);
         let log = self.chains.rules_log(source, dest);
-        let c = self.chains.new_chain(Table::Filter, &name)?;
-        self.chains.get_mut(c).logname = log;
-        let mut sections = IndexMap::new();
-        if self.conf.flag("FASTACCEPT") {
-            sections.insert("ESTABLISHED".to_string(), true);
-            if self.conf.globals.related_target == "ACCEPT" && self.conf.str("RELATED_LOG_LEVEL").is_empty() {
-                sections.insert("RELATED".to_string(), true);
+        let mut sections = IndexSet::new();
+        if self.cx.cfg.conf.fastaccept {
+            sections.insert("ESTABLISHED".to_string());
+            if self.cx.cfg.conf.globals.related_target == "ACCEPT" && self.cx.cfg.conf.related_log_level.is_empty() {
+                sections.insert("RELATED".to_string());
             }
         }
-        self.chains.get_mut(c).sections = sections;
+        let c = self.chains.new_chain_of_kind(Table::Filter, &name, ChainKind::Rules(Box::new(RulesChain { sections, ..RulesChain::default() })))?;
+        self.chains.get_mut(c).logname = log;
         Ok(c)
     }
 
     // Perl: Rules.pm::convert_to_policy_chain
-    fn convert_to_policy_chain(&mut self, c: ChainId, source: &str, dest: &str, policy: &str, provisional: bool, audit: bool) {
-        let ch = self.chains.get_mut(c);
-        ch.audit = audit;
-        ch.is_policy = true;
-        ch.wild = source == "all" || dest == "all";
-        ch.policy = policy.to_string();
-        ch.provisional = provisional;
-        ch.policychain = ch.name.clone();
-        ch.pactions = Vec::new();
+    // (only called for a chain that is not yet a policy chain, so the
+    // policy data starts empty, as Perl's unset keys)
+    fn convert_to_policy_chain(&mut self, c: ChainId, source: &str, dest: &str, policy: &str, provisional: bool, audit: bool) -> Result<()> {
+        let r = self.chains.rules_mut(c)?;
+        r.policy = policy.to_string();
+        r.policychain = Some(c);
+        r.policy_chain = Some(PolicyChain { provisional, wild: source == "all" || dest == "all", audit, ..PolicyChain::default() });
+        Ok(())
+    }
+
+    /// The policy data of a policy chain.
+    fn policy_mut(&mut self, c: ChainId) -> Result<&mut PolicyChain> {
+        if self.chains.get(c).as_policy().is_none() {
+            return Err(self.err(ErrorKind::Syntax, format!("internal error: chain {} is not a policy chain", self.chains.get(c).name)));
+        }
+        // invariant: checked above (a policy chain is a rules chain)
+        Ok(self.chains.rules_mut(c)?.policy_chain.as_mut().expect("policy chain"))
     }
 
     // Perl: Rules.pm::new_policy_chain
     fn new_policy_chain(&mut self, source: &str, dest: &str, policy: &str, provisional: bool, audit: bool) -> Result<ChainId> {
         let c = self.new_rules_chain(source, dest)?;
-        self.convert_to_policy_chain(c, source, dest, policy, provisional, audit);
+        self.convert_to_policy_chain(c, source, dest, policy, provisional, audit)?;
         Ok(c)
     }
 
@@ -52,39 +95,41 @@ impl Ctx {
     fn set_policy_chain(&mut self, source: &str, dest: &str, pol: ChainId, policy: &str, intrazone: bool) -> Result<()> {
         let chain = self.chains.rules_chain(source, dest);
         let c = match self.chains.find(Table::Filter, &chain) {
-            Some(c) => {
-                if intrazone && source == dest && self.chains.get(c).provisional {
-                    self.chains.get_mut(c).policychain = String::new();
-                    self.chains.get_mut(c).provisional = false;
-                }
-                c
-            }
+            Some(c) => c,
             None => self.new_rules_chain(source, dest)?,
         };
-        if self.chains.get(c).policychain.is_empty() {
-            let (loglevel, synparams, pactions, polname, origin, audit, synchain, synlog) = {
-                let p = self.chains.get(pol);
-                (p.loglevel.clone(), p.synparams.clone(), p.pactions.clone(), p.name.clone(), p.origin.clone(), p.audit, p.synchain.clone(), p.synlog.clone())
-            };
-            if self.conf.flag("EXPAND_POLICIES") {
-                let ch = self.chains.get_mut(c);
-                ch.policychain = chain;
-                ch.loglevel = loglevel;
-                ch.audit = audit;
-                if !synparams.is_empty() {
-                    ch.synparams = synparams;
-                    ch.synchain = synchain;
-                    ch.synlog = synlog;
-                }
-                ch.pactions = pactions;
-                ch.is_policy = true;
-                self.rules.policy_chains.push(c);
-            } else {
-                self.chains.get_mut(c).policychain = polname;
+        let r = self.chains.rules_mut(c)?;
+        if intrazone && source == dest {
+            if let Some(p) = r.policy_chain.as_mut().filter(|p| p.provisional) {
+                p.provisional = false;
+                r.policychain = None;
             }
-            let ch = self.chains.get_mut(c);
-            ch.policy = policy.to_string();
-            ch.origin = origin;
+        }
+        if r.policychain.is_none() {
+            // `pol` may be a rules chain that is not a policy chain (the
+            // NONE policies of local zones): its policy data is then empty
+            let p = self.chains.get(pol);
+            let origin = p.origin.clone();
+            let def = p.as_policy().cloned().unwrap_or_default();
+            let expand = self.cx.cfg.conf.expand_policies;
+            let r = self.chains.rules_mut(c)?;
+            if expand {
+                r.policychain = Some(c);
+                let pc = r.policy_chain.get_or_insert_with(PolicyChain::default);
+                pc.loglevel = def.loglevel;
+                pc.audit = def.audit;
+                if def.synflood.is_some() {
+                    pc.synflood = def.synflood;
+                }
+                pc.pactions = def.pactions;
+            } else {
+                r.policychain = Some(pol);
+            }
+            r.policy = policy.to_string();
+            if expand {
+                self.rules.policy_chains.push(c);
+            }
+            self.chains.get_mut(c).origin = origin;
         }
         Ok(())
     }
@@ -94,8 +139,8 @@ impl Ctx {
         let chain = self.chains.rules_chain(zone, zone1);
         match self.chains.find(Table::Filter, &chain) {
             Some(c) => {
-                if !self.chains.get(c).is_policy {
-                    self.convert_to_policy_chain(c, zone, zone1, "CONTINUE", true, false);
+                if self.chains.get(c).as_policy().is_none() {
+                    self.convert_to_policy_chain(c, zone, zone1, "CONTINUE", true, false)?;
                     self.rules.policy_chains.push(c);
                 }
             }
@@ -112,7 +157,7 @@ impl Ctx {
         let (act, param) = get_target_param(paction);
         let level = match level {
             Some(l) if !l.is_empty() => {
-                self.conf.validate_level(&self.caps, l, None).map_err(|e| e.locate(self.location.as_ref()))?;
+                self.cx.cfg.conf.validate_level(&self.cx.cfg.caps, l, None)?;
                 l.to_string()
             }
             _ => "none".to_string(),
@@ -150,7 +195,7 @@ impl Ctx {
                 out = self.rules.policy_actions.get(policy).cloned().unwrap_or_default();
                 pa = r.to_string();
             }
-            for one in split_list3(&pa, "Policy Action").map_err(|e| e.locate(self.location.as_ref()))? {
+            for one in split_list3(&pa, "Policy Action")? {
                 let parts: Vec<&str> = one.splitn(3, ':').collect();
                 if parts.len() > 2 {
                     return Err(self.err(ErrorKind::InvalidValue, format!("Invalid policy action ({})", one)));
@@ -164,33 +209,40 @@ impl Ctx {
 
     /// Perl: Rules.pm::process_policies
     pub fn process_policies(&mut self) -> Result<()> {
-        let map = [("DROP_DEFAULT", "DROP"), ("REJECT_DEFAULT", "REJECT"), ("BLACKLIST_DEFAULT", "BLACKLIST"), ("ACCEPT_DEFAULT", "ACCEPT"), ("QUEUE_DEFAULT", "QUEUE"), ("NFQUEUE_DEFAULT", "NFQUEUE")];
-        let expand = self.conf.flag("EXPAND_POLICIES");
-        let mut zonelist = self.zones.all_zones();
+        let c = &self.cx.cfg.conf;
+        let map = [
+            (Opt::DropDefault, c.drop_default.clone(), "DROP"),
+            (Opt::RejectDefault, c.reject_default.clone(), "REJECT"),
+            (Opt::BlacklistDefault, c.blacklist_default.clone(), "BLACKLIST"),
+            (Opt::AcceptDefault, c.accept_default.clone(), "ACCEPT"),
+            (Opt::QueueDefault, c.queue_default.clone(), "QUEUE"),
+            (Opt::NfqueueDefault, c.nfqueue_default.clone(), "NFQUEUE"),
+        ];
+        let expand = self.cx.cfg.conf.expand_policies;
+        let mut zonelist = self.cx.zones.all_zones();
         if !expand {
             zonelist.push("all".to_string());
         }
         self.rules.zonelist = zonelist;
-        for (opt, pol) in map {
-            let a = self.conf.str(opt).to_string();
-            let v = if a == "none" { Vec::new() } else { self.process_policy_actions(opt, Some(&a))? };
+        for (opt, a, pol) in map {
+            let v = if a == "none" { Vec::new() } else { self.process_policy_actions(opt.name(), Some(&a))? };
             self.rules.policy_actions.insert(pol.to_string(), v);
         }
-        for zone in self.zones.all_zones() {
+        for zone in self.cx.zones.all_zones() {
             let c = self.new_policy_chain(&zone, &zone, "ACCEPT", true, false)?;
             self.rules.policy_chains.push(c);
-            if self.zones.zone_type(&zone) & BPORT != 0 {
-                let fw = self.zones.firewall_zone().to_string();
+            if self.cx.zones.zone_type(&zone) == Some(ZoneType::Bport) {
+                let fw = self.cx.zones.firewall_zone().to_string();
                 let c = self.new_policy_chain(&fw, &zone, "NONE", true, false)?;
                 self.rules.policy_chains.push(c);
             }
             let (parents_nonempty, ztype) = {
-                let z = self.zones.find_zone(&zone).ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
+                let z = self.cx.zones.find_zone(&zone).ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
                 (!z.parents.is_empty(), z.ztype)
             };
-            if ztype == LOCAL || ztype == LOOPBACK {
-                for z1 in self.zones.off_firewall_zones() {
-                    if z1 == zone || (ztype == LOOPBACK && self.zones.zone_type(&z1) == LOOPBACK) {
+            if matches!(ztype, ZoneType::Local | ZoneType::Loopback) {
+                for z1 in self.cx.zones.off_firewall_zones() {
+                    if z1 == zone || (ztype == ZoneType::Loopback && self.cx.zones.zone_type(&z1) == Some(ZoneType::Loopback)) {
                         continue;
                     }
                     let a = self.ensure_rules_chain(&zone, &z1)?;
@@ -199,8 +251,8 @@ impl Ctx {
                     self.set_policy_chain(&z1, &zone, b, "NONE", false)?;
                 }
             }
-            if self.conf.flag("IMPLICIT_CONTINUE") && (parents_nonempty || ztype & VSERVER != 0) {
-                for z1 in self.zones.all_zones() {
+            if self.cx.cfg.conf.implicit_continue && (parents_nonempty || ztype == ZoneType::Vserver) {
+                for z1 in self.cx.zones.all_zones() {
                     if zone != z1 {
                         self.add_or_modify_policy_chain(&zone, &z1)?;
                         self.add_or_modify_policy_chain(&z1, &zone)?;
@@ -209,20 +261,19 @@ impl Ctx {
             }
         }
         if self.open_file("policy", 1, false, false, 1)? {
-            self.diag.progress2("Processing policy...");
-            while let Some(item) = self.read_line()? {
-                let crate::config::reader::Item::Line(l) = item else { continue };
-                let sp = split_line(&l.text, "policy file", &["source", "dest", "policy", "loglevel", "limit", "connlimit"], &SplitOpts::default()).map_err(|e| e.locate(self.location.as_ref()))?;
-                self.process_a_policy(sp.columns)?;
+            self.cx.diag.progress2("Processing policy...");
+            while let Some(l) = self.read_line()? {
+                let line = PolicyLine::parse(&l.text)?;
+                self.process_a_policy(line)?;
             }
         } else {
             return Err(self.err(ErrorKind::File, "The 'policy' file does not exist or has zero size"));
         }
-        self.location = None;
-        for z in self.zones.all_zones() {
-            for z1 in self.zones.all_zones() {
+        self.cx.location = None;
+        for z in self.cx.zones.all_zones() {
+            for z1 in self.cx.zones.all_zones() {
                 let n = self.chains.rules_chain(&z, &z1);
-                if self.chains.find(Table::Filter, &n).map(|c| self.chains.get(c).policy.is_empty()).unwrap_or(true) {
+                if self.chains.find(Table::Filter, &n).is_none_or(|c| self.chains.get(c).policy().is_none_or(str::is_empty)) {
                     return Err(self.err(ErrorKind::Missing, format!("No policy defined from zone {} to zone {}", z, z1)));
                 }
             }
@@ -231,19 +282,18 @@ impl Ctx {
     }
 
     // Perl: Rules.pm::process_a_policy
-    fn process_a_policy(&mut self, c: Vec<String>) -> Result<()> {
-        let (mut clients, mut servers, policy) = (c[0].clone(), c[1].clone(), c[2].clone());
-        let dash = |s: &str| if s == "-" { String::new() } else { s.to_string() };
-        let (loglevel, synparams, connlimit) = (dash(&c[3]), dash(&c[4]), dash(&c[5]));
-        if clients == "-" {
+    fn process_a_policy(&mut self, line: PolicyLine) -> Result<()> {
+        let Some(mut clients) = line.source else {
             return Err(self.err(ErrorKind::Missing, "SOURCE must be specified"));
-        }
-        if servers == "-" {
+        };
+        let Some(mut servers) = line.dest else {
             return Err(self.err(ErrorKind::Missing, "DEST must be specified"));
-        }
-        if policy == "-" {
+        };
+        let Some(policy) = line.policy else {
             return Err(self.err(ErrorKind::Missing, "POLICY must be specified"));
-        }
+        };
+        let nonempty = |s: &Option<String>| s.as_deref().filter(|s| !s.is_empty()).map(str::to_string);
+        let (loglevel, synparams, connlimit) = (nonempty(&line.loglevel), nonempty(&line.limit), nonempty(&line.connlimit));
         let mut intrazone = false;
         let clientlist = clients.contains(',');
         let serverlist = servers.contains(',');
@@ -264,17 +314,18 @@ impl Ctx {
             }
             intrazone = intrazone || t;
         }
+        let cols = PolicyCols { policy: &policy, loglevel: loglevel.as_deref(), synparams: synparams.as_deref(), connlimit: connlimit.as_deref() };
         if clientlist || serverlist {
-            for client in split_list(&clients, "zone").map_err(|e| e.locate(self.location.as_ref()))? {
-                for server in split_list(&servers, "zone").map_err(|e| e.locate(self.location.as_ref()))? {
+            for client in split_list(&clients, "zone")? {
+                for server in split_list(&servers, "zone")? {
                     if intrazone || client != server {
-                        self.process_a_policy1(&client, &server, &policy, &loglevel, &synparams, &connlimit, intrazone)?;
+                        self.process_a_policy1(&client, &server, &cols, intrazone)?;
                     }
                 }
             }
             Ok(())
         } else {
-            self.process_a_policy1(&clients, &servers, &policy, &loglevel, &synparams, &connlimit, intrazone)
+            self.process_a_policy1(&clients, &servers, &cols, intrazone)
         }
     }
 
@@ -292,8 +343,8 @@ impl Ctx {
             if let Some(ex) = rest.strip_prefix('!') {
                 let orig_ex = &z[z.len() - ex.len()..];
                 let mut v = Vec::new();
-                for e in split_list(orig_ex, "zone").map_err(|e| e.locate(self.location.as_ref()))? {
-                    if self.zones.find_zone(&e).is_none() {
+                for e in split_list(orig_ex, "zone")? {
+                    if self.cx.zones.find_zone(&e).is_none() {
                         return Err(self.err(ErrorKind::Undefined, format!("Undefined zone ({})", e)));
                     }
                     v.push(e);
@@ -305,17 +356,17 @@ impl Ctx {
     }
 
     // Perl: Rules.pm::process_a_policy1
-    #[allow(clippy::too_many_arguments)]
-    fn process_a_policy1(&mut self, client: &str, server: &str, originalpolicy: &str, loglevel: &str, synparams: &str, connlimit: &str, intrazone: bool) -> Result<()> {
+    fn process_a_policy1(&mut self, client: &str, server: &str, p: &PolicyCols, intrazone: bool) -> Result<()> {
+        let PolicyCols { policy: originalpolicy, loglevel, synparams, connlimit } = *p;
         let (clientwild, ci, cex) = self.policy_wild(client)?;
         let (serverwild, si, sex) = self.policy_wild(server)?;
         let intrazone = intrazone || ci || si;
         let client = if clientwild { "all".to_string() } else { client.to_string() };
         let server = if serverwild { "all".to_string() } else { server.to_string() };
-        if !clientwild && self.zones.find_zone(&client).is_none() {
+        if !clientwild && self.cx.zones.find_zone(&client).is_none() {
             return Err(self.err(ErrorKind::Undefined, format!("Undefined zone ({})", client)));
         }
-        if !serverwild && self.zones.find_zone(&server).is_none() {
+        if !serverwild && self.cx.zones.find_zone(&server).is_none() {
             return Err(self.err(ErrorKind::Undefined, format!("Undefined zone ({})", server)));
         }
         let (originalpolicy, audit) = match originalpolicy.strip_suffix(":audit") {
@@ -323,9 +374,9 @@ impl Ctx {
             None => (originalpolicy, false),
         };
         if audit {
-            self.require_capability("AUDIT_TARGET", ":audit", true)?;
+            self.require_capability(Cap::AuditTarget, ":audit", true)?;
         }
-        let nfq = regex_lite::Regex::new(r"^NFQUEUE\((.*?)\)(?::?(.*))").expect("regex");
+        let nfq = static_re!(r"^NFQUEUE\((.*?)\)(?::?(.*))");
         let (policy_full, pactions) = if let Some(c) = nfq.captures(originalpolicy) {
             (format!("NFQUEUE({})", &c[1]), Some(c.get(2).map(|m: regex_lite::Match| m.as_str().to_string()).unwrap_or_default()))
         } else {
@@ -344,7 +395,7 @@ impl Ctx {
         if audit && !matches!(policy.as_str(), "ACCEPT" | "DROP" | "REJECT") {
             return Err(self.err(ErrorKind::InvalidValue, format!("A {} policy may not be audited", policy)));
         }
-        if policy == "BLACKLIST" && self.conf.globals.dbl & crate::config::conf::dbl::IPSET == 0 {
+        if policy == "BLACKLIST" && !self.cx.cfg.conf.globals.dbl.contains(crate::config::conf::DblFlags::IPSET) {
             return Err(self.err(ErrorKind::InvalidValue, "BLACKLIST policies require ipset-based dynamic blacklisting"));
         }
         let pactionref = self.process_policy_actions(&policy, pactions.as_deref().filter(|p| !p.is_empty()))?;
@@ -356,72 +407,45 @@ impl Ctx {
             if clientwild || serverwild {
                 return Err(self.err(ErrorKind::InvalidValue, "NONE policy not allowed with \"all\""));
             }
-            if self.zones.zone_type(&client) == crate::zones::FIREWALL || self.zones.zone_type(&server) == crate::zones::FIREWALL {
+            if self.cx.zones.zone_type(&client) == Some(ZoneType::Firewall) || self.cx.zones.zone_type(&server) == Some(ZoneType::Firewall) {
                 return Err(self.err(ErrorKind::InvalidValue, "NONE policy not allowed to/from firewall zone"));
             }
         }
-        if !clientwild && !serverwild && self.zones.zone_type(&server) & BPORT != 0 {
-            let sb = self.zones.find_zone(&server).map(|z| z.bridge.clone()).unwrap_or_default();
-            let cb = self.zones.find_zone(&client).map(|z| z.bridge.clone()).unwrap_or_default();
-            let single = self.zones.zone_interfaces(&client);
+        if !clientwild && !serverwild && self.cx.zones.zone_type(&server) == Some(ZoneType::Bport) {
+            let sb = self.cx.zones.find_zone(&server).map(|z| z.bridge.clone()).unwrap_or_default();
+            let cb = self.cx.zones.find_zone(&client).map(|z| z.bridge.clone()).unwrap_or_default();
+            let single = self.cx.zones.zone_interfaces(&client);
             let single = if single.len() == 1 { single[0].clone() } else { String::new() };
             if cb != sb && single != sb {
                 return Err(self.err(ErrorKind::InvalidValue, "Invalid policy - DEST zone is a Bridge Port zone but the SOURCE zone is not associated with the same bridge"));
             }
         }
         let chain = self.chains.rules_chain(&client, &server);
-        let expand = self.conf.flag("EXPAND_POLICIES");
-        let chainref = match self.chains.find(Table::Filter, &chain) {
-            Some(c) => {
-                if self.chains.get(c).is_policy {
-                    if self.chains.get(c).provisional {
-                        self.chains.get_mut(c).provisional = false;
-                        self.chains.get_mut(c).policy = policy.clone();
-                    } else {
-                        return Err(self.err(ErrorKind::Duplicate, format!("Policy \"{} {} {}\" duplicates earlier policy \"{} {} {}\"", client, server, originalpolicy, client, server, self.chains.get(c).policy)));
-                    }
-                } else if !self.chains.get(c).policy.is_empty() {
-                    return Err(self.err(ErrorKind::Duplicate, format!("Policy \"{} {} {}\" duplicates earlier policy", client, server, originalpolicy)));
-                } else {
-                    self.convert_to_policy_chain(c, &client, &server, &policy, false, audit);
-                    if !(expand && (clientwild || serverwild)) {
-                        self.rules.policy_chains.push(c);
-                    }
-                }
-                c
-            }
-            None => {
-                let c = self.new_policy_chain(&client, &server, &policy, false, audit)?;
-                if !(expand && (clientwild || serverwild)) {
-                    self.rules.policy_chains.push(c);
-                }
-                c
-            }
-        };
-        if !loglevel.is_empty() {
-            let lv = self.conf.validate_level(&self.caps, loglevel, None).map_err(|e| e.locate(self.location.as_ref()))?;
-            self.chains.get_mut(chainref).loglevel = lv;
+        let wild = clientwild || serverwild;
+        let chainref = self.policy_chain_for(&client, &server, originalpolicy, &policy, wild, audit)?;
+        if let Some(loglevel) = loglevel {
+            let lv = self.cx.cfg.conf.validate_level(&self.cx.cfg.caps, loglevel, None)?;
+            self.policy_mut(chainref)?.loglevel = lv;
         }
-        if !synparams.is_empty() || !connlimit.is_empty() {
-            if connlimit.starts_with('!') {
-                return Err(self.err(ErrorKind::InvalidValue, format!("Invalid CONNLIMIT ({})", connlimit)));
+        if synparams.is_some() || connlimit.is_some() {
+            if let Some(c) = connlimit.filter(|c| c.starts_with('!')) {
+                return Err(self.err(ErrorKind::InvalidValue, format!("Invalid CONNLIMIT ({})", c)));
             }
-            let mut value = String::new();
-            if !synparams.is_empty() {
-                value = self.do_ratelimit(synparams, "ACCEPT")?;
+            let mut value = Vec::new();
+            if let Some(synparams) = synparams {
+                value = self.do_ratelimit(Some(synparams), "ACCEPT")?;
             }
-            if !connlimit.is_empty() {
-                value.push_str(&self.do_connlimit(connlimit)?);
+            if let Some(connlimit) = connlimit {
+                value.extend(self.do_connlimit(Some(connlimit))?);
             }
-            let ch = self.chains.get_mut(chainref);
-            ch.synparams = value;
-            ch.synchain = chain.clone();
-            ch.synlog = format!("@{}", ch.logname);
+            let log = format!("@{}", self.chains.get(chainref).logname);
+            // an empty value is no protection, as Perl's empty {synparams}
+            self.policy_mut(chainref)?.synflood = (!value.is_empty()).then(|| Synflood { params: value, chain: chain.clone(), log });
         }
-        self.chains.get_mut(chainref).pactions = pactionref;
-        self.chains.get_mut(chainref).origin = self.location.as_ref().map(|l| format!("{}:{}", l.file, l.line)).unwrap_or_default();
+        self.policy_mut(chainref)?.pactions = pactionref;
+        self.chains.get_mut(chainref).origin = self.cx.location.as_ref().map(|l| format!("{}:{}", l.file, l.line)).unwrap_or_default();
         let zonelist = self.rules.zonelist.clone();
-        let all = self.zones.all_zones();
+        let all = self.cx.zones.all_zones();
         if clientwild {
             if serverwild {
                 for z in zonelist.iter().filter(|z| !cex.contains(z)) {
@@ -442,6 +466,45 @@ impl Ctx {
         Ok(())
     }
 
+    /// The policy chain of `client` to `server`: a provisional policy chain
+    /// takes the policy, a rules chain becomes a policy chain, or a new
+    /// chain is made. An earlier policy for the pair is an error.
+    fn policy_chain_for(&mut self, client: &str, server: &str, originalpolicy: &str, policy: &str, wild: bool, audit: bool) -> Result<ChainId> {
+        let chain = self.chains.rules_chain(client, server);
+        let expand = self.cx.cfg.conf.expand_policies;
+        let chainref = match self.chains.find(Table::Filter, &chain) {
+            Some(c) => {
+                if let Some(provisional) = self.chains.get(c).as_policy().map(|p| p.provisional) {
+                    if provisional {
+                        let r = self.chains.rules_mut(c)?;
+                        r.policy = policy.to_string();
+                        if let Some(p) = r.policy_chain.as_mut() {
+                            p.provisional = false;
+                        }
+                    } else {
+                        return Err(self.err(ErrorKind::Duplicate, format!("Policy \"{} {} {}\" duplicates earlier policy \"{} {} {}\"", client, server, originalpolicy, client, server, self.chains.get(c).policy().unwrap_or(""))));
+                    }
+                } else if !self.chains.get(c).policy().is_none_or(str::is_empty) {
+                    return Err(self.err(ErrorKind::Duplicate, format!("Policy \"{} {} {}\" duplicates earlier policy", client, server, originalpolicy)));
+                } else {
+                    self.convert_to_policy_chain(c, client, server, policy, false, audit)?;
+                    if !(expand && wild) {
+                        self.rules.policy_chains.push(c);
+                    }
+                }
+                c
+            }
+            None => {
+                let c = self.new_policy_chain(client, server, policy, false, audit)?;
+                if !(expand && wild) {
+                    self.rules.policy_chains.push(c);
+                }
+                c
+            }
+        };
+        Ok(chainref)
+    }
+
     // Perl: Rules.pm::ensure_rules_chain
     pub fn ensure_rules_chain(&mut self, source: &str, dest: &str) -> Result<ChainId> {
         let name = self.chains.rules_chain(source, dest);
@@ -457,15 +520,12 @@ impl Ctx {
 
     // Perl: Rules.pm::finish_chain_sections
     pub fn finish_chain_sections(&mut self, c: ChainId) -> Result<()> {
-        let s = self.rules.section;
-        if s & (NEW_SECTION | POLICYACTION_SECTION) != 0 {
-            self.finish_chain_section(c, c, "ESTABLISHED,RELATED,INVALID,UNTRACKED")?;
-        } else if s == UNTRACKED_SECTION {
-            self.finish_chain_section(c, c, "ESTABLISHED,RELATED,INVALID")?;
-        } else if s == INVALID_SECTION {
-            self.finish_chain_section(c, c, "ESTABLISHED,RELATED")?;
-        } else if s == RELATED_SECTION {
-            self.finish_chain_section(c, c, "ESTABLISHED")?;
+        match self.rules.section {
+            Some(Section::New | Section::PolicyAction) => self.finish_chain_section(c, c, "ESTABLISHED,RELATED,INVALID,UNTRACKED")?,
+            Some(Section::Untracked) => self.finish_chain_section(c, c, "ESTABLISHED,RELATED,INVALID")?,
+            Some(Section::Invalid) => self.finish_chain_section(c, c, "ESTABLISHED,RELATED")?,
+            Some(Section::Related) => self.finish_chain_section(c, c, "ESTABLISHED")?,
+            _ => {}
         }
         self.chains.get_mut(c).referenced = true;
         Ok(())
@@ -474,22 +534,25 @@ impl Ctx {
     // Perl: Rules.pm::finish_chain_section
     pub fn finish_chain_section(&mut self, chainref: ChainId, chain1ref: ChainId, state: &str) -> Result<()> {
         let save_comment = std::mem::take(&mut self.chains.comment);
-        let wild = self.chains.get(chainref).wild && !self.conf.flag("EXPAND_RULES");
-        let mut st: IndexMap<String, bool> = IndexMap::new();
+        // Shorewall 5.2.9 also tests $config{EXPAND_RULES}, which is not an
+        // option and so is never set
+        let wild = self.chains.get(chainref).as_policy().is_some_and(|p| p.wild);
+        let mut st: IndexSet<String> = IndexSet::new();
         for s in state.split(',') {
-            st.insert(s.to_string(), true);
+            st.insert(s.to_string());
         }
+        let sections = &mut self.chains.rules_mut(chain1ref)?.sections;
         for s in ["ESTABLISHED", "RELATED", "INVALID", "UNTRACKED"] {
-            if self.chains.get(chain1ref).sections.get(s).copied().unwrap_or(false) {
+            if sections.contains(s) {
                 st.shift_remove(s);
             }
         }
-        for k in st.keys() {
-            self.chains.get_mut(chain1ref).sections.insert(k.clone(), true);
+        for k in &st {
+            sections.insert(k.clone());
         }
         if !wild {
             for s in ["ESTABLISHED", "RELATED", "INVALID", "UNTRACKED"] {
-                if !st.contains_key(s) {
+                if !st.contains(s) {
                     continue;
                 }
                 let e = self.rules.statetable.get(s).cloned().ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: statetable"))?;
@@ -506,8 +569,8 @@ impl Ctx {
                             c2
                         };
                         let logname = self.chains.get(chain2ref).logname.clone();
-                        self.chains.log_irule_limit(&e.level, chain2ref, &logname, &target.to_uppercase(), &[], &e.tag, false, vec![])?;
-                        if self.actiontype(&target) & super::targets::AUDIT != 0 {
+                        self.chains.log_irule_limit(&mut self.cx.here(), chain2ref, &LogRule::new(&e.level, &logname, &target.to_uppercase(), &e.tag), vec![])?;
+                        if self.actiontype(&target).contains(TargetType::AUDIT) {
                             target = self.ensure_audit_chain(&target, None, None, Table::Filter)?;
                         }
                         if !target.is_empty() {
@@ -525,10 +588,10 @@ impl Ctx {
                         break;
                     }
                     if !target.is_empty() {
-                        if self.actiontype(&target) & super::targets::AUDIT != 0 {
+                        if self.actiontype(&target).contains(TargetType::AUDIT) {
                             target = self.ensure_audit_chain(&target, None, None, Table::Filter)?;
                         }
-                        if st.contains_key("ESTABLISHED") && s != "ESTABLISHED" {
+                        if st.contains("ESTABLISHED") && s != "ESTABLISHED" {
                             let m = self.state_imatch("ESTABLISHED");
                             self.chains.add_ijump(chain1ref, Jump::J, "ACCEPT", m)?;
                             st.shift_remove("ESTABLISHED");
@@ -541,14 +604,14 @@ impl Ctx {
             }
             if !st.is_empty() {
                 let mut state: Vec<&str> = Vec::new();
-                if !self.conf.flag("FASTACCEPT") {
+                if !self.cx.cfg.conf.fastaccept {
                     for s in ["ESTABLISHED", "RELATED"] {
-                        if st.contains_key(s) {
+                        if st.contains(s) {
                             state.push(s);
                         }
                     }
                 }
-                if st.contains_key("UNTRACKED") && self.conf.globals.untracked_target == "ACCEPT" {
+                if st.contains("UNTRACKED") && self.cx.cfg.conf.globals.untracked_target == "ACCEPT" {
                     state.push("UNTRACKED");
                 }
                 if !state.is_empty() {
@@ -557,25 +620,24 @@ impl Ctx {
                 }
             }
         }
-        if self.rules.sections.get("NEW").copied().unwrap_or(false) {
-            let c1 = self.chains.get(chain1ref).clone();
-            if c1.is_policy {
-                if !c1.synparams.is_empty() {
-                    let syn = self.chains.ensure_chain(Table::Filter, &format!("@{}", c1.synchain))?;
-                    let ok = self.rules.section != POLICYACTION_SECTION || ["ACCEPT", "CONTINUE", "QUEUE", "NFQUEUE"].iter().any(|p| c1.policy.starts_with(p));
+        if self.rules.sections.contains(&Section::New) {
+            let c1 = self.chains.get(chain1ref);
+            if c1.as_policy().is_some() {
+                if let Some(sc) = c1.synflood().map(|s| s.chain.clone()) {
+                    let ok = self.rules.section != Some(Section::PolicyAction) || ["ACCEPT", "CONTINUE", "QUEUE", "NFQUEUE"].iter().any(|p| c1.policy().unwrap_or("").starts_with(p));
+                    let syn = self.chains.ensure_chain(Table::Filter, &format!("@{}", sc))?;
                     if ok {
                         self.chains.add_ijump(chain1ref, Jump::J, syn, vec![Match::p("tcp --syn")])?;
                     }
                 }
-            } else if let Some(pc) = self.chains.find(Table::Filter, &c1.policychain) {
-                if !self.chains.get(pc).synparams.is_empty() {
-                    let sc = self.chains.get(pc).synchain.clone();
+            } else if let Some(pc) = c1.policychain() {
+                if let Some(sc) = self.chains.get(pc).synflood().map(|s| s.chain.clone()) {
                     let syn = self.chains.ensure_chain(Table::Filter, &format!("@{}", sc))?;
                     self.chains.add_ijump(chain1ref, Jump::J, syn, vec![Match::p("tcp --syn")])?;
                 }
             }
             let n = self.chains.get(chain1ref).rules.len();
-            self.chains.get_mut(chain1ref).newpos = n;
+            self.chains.rules_mut(chain1ref)?.newpos = n;
         }
         self.chains.comment = save_comment;
         Ok(())
@@ -583,10 +645,8 @@ impl Ctx {
 
     /// Perl: Rules.pm::finish_section
     pub fn finish_section(&mut self, sections: &str) -> Result<()> {
-        for s in sections.split(',') {
-            self.rules.sections.insert(s.to_string(), true);
-        }
-        let all = self.zones.all_zones();
+        self.rules.sections.extend(sections.split(',').filter_map(Section::from_name));
+        let all = self.cx.zones.all_zones();
         for z in &all {
             for z1 in &all {
                 let n1 = self.chains.rules_chain(z, z1);
@@ -607,10 +667,10 @@ impl Ctx {
     /// `$section_functions{$section}->( $zone, $zone1 )`
     pub fn section_chain_name(&self, z: &str, z1: &str) -> Option<String> {
         match self.rules.section {
-            ESTABLISHED_SECTION => Some(self.chains.established_chain(z, z1)),
-            RELATED_SECTION => Some(self.chains.related_chain(z, z1)),
-            INVALID_SECTION => Some(self.chains.invalid_chain(z, z1)),
-            UNTRACKED_SECTION => Some(self.chains.untracked_chain(z, z1)),
+            Some(Section::Established) => Some(self.chains.established_chain(z, z1)),
+            Some(Section::Related) => Some(self.chains.related_chain(z, z1)),
+            Some(Section::Invalid) => Some(self.chains.invalid_chain(z, z1)),
+            Some(Section::Untracked) => Some(self.chains.untracked_chain(z, z1)),
             _ => None,
         }
     }
@@ -622,7 +682,7 @@ impl Ctx {
         }
         let mut target = target.to_string();
         if dropmulticast && target != "CONTINUE" && target != "ACCEPT" {
-            let d = if self.family == Family::Ipv4 { "224.0.0.0/4" } else { "ff00::/8" };
+            let d = if self.cx.family == Family::Ipv4 { "224.0.0.0/4" } else { "ff00::/8" };
             self.chains.add_ijump(chainref, Jump::J, "RETURN", vec![Match::d(d)])?;
         }
         for paction in pactions {
@@ -632,28 +692,28 @@ impl Ctx {
                 let cname = self.chains.get(chainref).name.clone();
                 let ch = self.use_policy_action(paction, &cname)?;
                 let mut m = Vec::new();
-                if !def.proto.is_empty() {
-                    m.push(Match::p(def.proto.clone()));
-                    if !def.dport.is_empty() {
-                        m.push(Match::new("dport", def.dport.clone()));
+                if let Some(proto) = def.proto {
+                    m.push(Match::p(proto.to_string()));
+                    if let Some(dport) = &def.dport {
+                        m.push(Match::dport(dport.clone()));
                     }
                 }
                 self.chains.add_ijump(chainref, Jump::J, ch, m)?;
             } else {
                 let (act, param) = get_target_param(&action);
                 let level = paction.split_once(':').map(|x| x.1.to_string()).unwrap_or_default();
-                self.process_inline(&act, chainref, Vec::new(), Vec::new(), &level, &param.unwrap_or_default(), Cols::dashes())?;
+                self.process_inline(&act, chainref, &level, Invocation { matches: Vec::new(), matches1: Vec::new(), param: &param.unwrap_or_default(), c: Cols::default() })?;
             }
         }
         if !loglevel.is_empty() {
-            self.chains.log_irule(loglevel, chainref, &target, Vec::new())?;
+            self.chains.log_irule(&mut self.cx.here(), loglevel, chainref, &target, Vec::new())?;
         }
         if target == "BLACKLIST" {
-            let g = &self.conf.globals;
+            let g = &self.cx.cfg.conf.globals;
             let t = if g.dbl_timeout != 0 { format!("SET --add-set {} src --exist --timeout {}", g.dbl_ipset_name, g.dbl_timeout) } else { format!("SET --add-set {} src --exist", g.dbl_ipset_name) };
             self.chains.add_ijump(chainref, Jump::J, t.as_str(), Vec::new())?;
             target = "DROP".into();
-        } else if self.chains.get(chainref).audit {
+        } else if self.chains.get(chainref).as_policy().is_some_and(|p| p.audit) {
             self.chains.add_ijump(chainref, Jump::J, format!("AUDIT --type {}", target.to_lowercase()).as_str(), Vec::new())?;
         }
         if target != "CONTINUE" {
@@ -667,17 +727,19 @@ impl Ctx {
 
     // Perl: Rules.pm::complete_policy_chain
     fn complete_policy_chain(&mut self, chainref: ChainId) -> Result<()> {
-        let pname = self.chains.get(chainref).policychain.clone();
-        let policyref = self.chains.find(Table::Filter, &pname).ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: policy chain"))?;
-        let (synparams, defaults, policy, loglevel) = {
+        let policyref = self.chains.get(chainref).policychain().ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: policy chain"))?;
+        // `policyref` is a rules chain; when it is not a policy chain (the
+        // NONE policies of local zones) its policy data is empty
+        let (synflood, defaults, policy, loglevel) = {
             let p = self.chains.get(policyref);
-            (p.synparams.clone(), p.pactions.clone(), p.policy.clone(), p.loglevel.clone())
+            let def = p.as_policy().cloned().unwrap_or_default();
+            (def.synflood.is_some(), def.pactions, p.policy().unwrap_or("").to_string(), def.loglevel)
         };
-        let multicast = self.conf.flag("MULTICAST");
+        let multicast = self.cx.cfg.conf.multicast;
         if chainref == policyref {
             self.add_policy_rules(chainref, &policy, &loglevel, &defaults, multicast)?;
         } else if policy == "ACCEPT" || policy == "QUEUE" || policy.starts_with("NFQUEUE") {
-            if !synparams.is_empty() {
+            if synflood {
                 self.add_policy_rules(chainref, &policy, &loglevel, &defaults, multicast)?;
             } else {
                 self.chains.add_ijump(chainref, Jump::G, policyref, vec![])?;
@@ -692,19 +754,21 @@ impl Ctx {
 
     // Perl: Rules.pm::complete_policy_chains
     pub fn complete_policy_chains(&mut self) -> Result<()> {
-        self.diag.progress2("Applying Policies...");
-        let optimize = self.conf.num("OPTIMIZE");
+        self.cx.diag.progress2("Applying Policies...");
+        let optimize = self.cx.cfg.conf.optimize;
         for c in self.rules.policy_chains.clone() {
-            let (policy, loglevel, provisional, defaults, wild, referenced, synparams) = {
+            // (the chains in `policy_chains` are policy chains)
+            let (policy, loglevel, provisional, defaults, wild, referenced, synflood) = {
                 let ch = self.chains.get(c);
-                (ch.policy.clone(), ch.loglevel.clone(), ch.provisional, ch.pactions.clone(), ch.wild, ch.referenced, ch.synparams.clone())
+                let def = ch.as_policy().cloned().unwrap_or_default();
+                (ch.policy().unwrap_or("").to_string(), def.loglevel, def.provisional, def.pactions, def.wild, ch.referenced, def.synflood.is_some())
             };
             if policy == "NONE" {
                 continue;
             }
             if !(referenced || provisional || policy == "CONTINUE") {
-                if optimize & 2 != 0 {
-                    if !defaults.is_empty() || !loglevel.is_empty() || !synparams.is_empty() || self.conf.flag("MULTICAST") || !(policy == "ACCEPT" || self.conf.flag("FASTACCEPT")) {
+                if optimize.contains(Optimize::POLICY) {
+                    if !defaults.is_empty() || !loglevel.is_empty() || synflood || self.cx.cfg.conf.multicast || !(policy == "ACCEPT" || self.cx.cfg.conf.fastaccept) {
                         self.finish_chain_sections(c)?;
                     }
                 } else {
@@ -712,11 +776,11 @@ impl Ctx {
                 }
             }
             if wild {
-                let m = self.conf.flag("MULTICAST");
+                let m = self.cx.cfg.conf.multicast;
                 self.add_policy_rules(c, &policy, &loglevel, &defaults, m)?;
             }
         }
-        let all = self.zones.all_zones();
+        let all = self.cx.zones.all_zones();
         for z in &all {
             for z1 in &all {
                 let n = self.chains.rules_chain(z, z1);
@@ -734,7 +798,7 @@ impl Ctx {
     // Perl: Rules.pm::optimize_policy_chains
     pub fn optimize_policy_chains(&mut self) {
         for c in self.rules.policy_chains.clone() {
-            if self.chains.get(c).policy == "ACCEPT" {
+            if self.chains.get(c).policy() == Some("ACCEPT") {
                 self.chains.optimize_chain(c);
             }
         }
@@ -757,12 +821,11 @@ impl Ctx {
         let mut loglevel = "6".to_string();
         let mut pa: Vec<String> = self.rules.policy_actions.get(&policy).cloned().unwrap_or_default();
         if let Some(rc) = rc {
-            let pn = self.chains.get(rc).policychain.clone();
-            if let Some(pc) = self.chains.find(Table::Filter, &pn) {
+            if let Some(pc) = self.chains.get(rc).policychain() {
                 let p = self.chains.get(pc);
-                policy = p.policy.clone();
-                loglevel = p.loglevel.clone();
-                pa = p.pactions.clone();
+                policy = p.policy().unwrap_or("").to_string();
+                loglevel = p.as_policy().map(|d| d.loglevel.clone()).unwrap_or_default();
+                pa = p.as_policy().map(|d| d.pactions.clone()).unwrap_or_default();
                 let o = p.origin.clone();
                 self.chains.get_mut(std).origin = o;
             }

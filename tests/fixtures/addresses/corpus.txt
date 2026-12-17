@@ -1,0 +1,540 @@
+# The address corpus (src/ipaddrs.rs, tests::corpus): inputs to the address
+# validators with what they gave, recorded from Shorewall 5.2.9's
+# hand-written checks before addresses were parsed with std::net.
+#
+# Each entry is a `$ <family> <kind> <input>` line followed by either
+#   = <result>          the result, unchanged; or
+#   - <old result>
+#   + <new result>
+#   > now rejected      an input that was accepted and is now rejected by
+#                       the stricter parsing, with the reason; or
+#   > rejected earlier  an input that was rejected (a range, for its order)
+#                       and is now rejected for a bound, with the reason; or
+#   > now accepted      a valid IPv6 input that Shorewall 5.2.9 rejected; or
+#   > now out of order  an IPv6 range that Shorewall 5.2.9 accepted although
+#                       its bounds, compared by value, are not increasing.
+#
+# Now rejected:
+#   - an IPv4 octet with a leading zero (010.1.1.1, 1.2.3.04, 00.0.0.0),
+#     also in an IPv6 address's embedded IPv4 part (::ffff:01.2.3.4);
+#   - IPv6 forms std::net does not accept: ':::' (:::1.2.3.4), anything
+#     after an embedded IPv4 address (::1.2.3.4::), and '::' after eight
+#     groups (1:2:3:4:5:6:7:8::).
+# Now accepted, as std::net does: '::' standing for a single group at the
+#   start (::2:3:4:5:6:7:8) and '::' directly before an embedded IPv4
+#   address after other groups (64:ff9b::192.0.2.1). Where host names are
+#   allowed they were looked up as names; the fixed name table here has
+#   none of them.
+# IPv6 ranges are ordered by the addresses' values. Shorewall 5.2.9 read an
+#   embedded IPv4 part as one group of value 0, so it rejected
+#   ::ffff:1.2.3.4-::ffff:1.2.4.0 and accepted ::0.0.0.5-::3.
+$ 4 address 0.0.0.0
+= ok 0.0.0.0
+$ 4 address 1.2.3.4
+= ok 1.2.3.4
+$ 4 address 255.255.255.255
+= ok 255.255.255.255
+$ 4 address 10.0.0.0
+= ok 10.0.0.0
+$ 4 address 192.168.1.1
+= ok 192.168.1.1
+$ 4 address 127.0.0.1
+= ok 127.0.0.1
+$ 4 address 224.0.0.0
+= ok 224.0.0.0
+$ 4 address 100.64.0.1
+= ok 100.64.0.1
+$ 4 address 010.1.1.1
+- ok 010.1.1.1
++ error Invalid IP Address (010.1.1.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 1.02.3.4
+- ok 1.02.3.4
++ error Invalid IP Address (1.02.3.4): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 1.2.3.04
+- ok 1.2.3.04
++ error Invalid IP Address (1.2.3.04): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 00.0.0.0
+- ok 00.0.0.0
++ error Invalid IP Address (00.0.0.0): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 0.0.0.00
+- ok 0.0.0.00
++ error Invalid IP Address (0.0.0.00): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 001.002.003.004
+- ok 001.002.003.004
++ error Invalid IP Address (001.002.003.004): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 0000000001.2.3.4
+- ok 0000000001.2.3.4
++ error Invalid IP Address (0000000001.2.3.4): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 192.168.001.1
+- ok 192.168.001.1
++ error Invalid IP Address (192.168.001.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 08.1.1.1
+- ok 08.1.1.1
++ error Invalid IP Address (08.1.1.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 09.0.0.0
+- ok 09.0.0.0
++ error Invalid IP Address (09.0.0.0): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 255.255.255.0255
+- ok 255.255.255.0255
++ error Invalid IP Address (255.255.255.0255): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 0177.0.0.1
+- ok 0177.0.0.1
++ error Invalid IP Address (0177.0.0.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 address 256.1.1.1
+= error Invalid IP Address (256.1.1.1)
+$ 4 address 1.2.3
+= error Invalid IP Address (1.2.3)
+$ 4 address 1.2.3.4.5
+= error Invalid IP Address (1.2.3.4.5)
+$ 4 address 1..2.3
+= error Invalid IP Address (1..2.3)
+$ 4 address 1.2.3.x
+= error Invalid IP Address (1.2.3.x)
+$ 4 address .1.2.3
+= error Invalid IP Address (.1.2.3)
+$ 4 address 1.2.3.
+= error Invalid IP Address (1.2.3.)
+$ 4 address -1.2.3.4
+= error Invalid IP Address (-1.2.3.4)
+$ 4 address +1.2.3.4
+= error Invalid IP Address (+1.2.3.4)
+$ 4 address 1.2.3.1000
+= error Invalid IP Address (1.2.3.1000)
+$ 4 address 0x1.2.3.4
+= error Invalid IP Address (0x1.2.3.4)
+$ 4 address 99999999999.1.1.1
+= error Invalid IP Address (99999999999.1.1.1)
+$ 4 address 1.2.3.4/
+= error Invalid IP Address (1.2.3.4/)
+$ 4 address ::1
+= error Invalid IP Address (::1)
+$ 4 net 10.0.0.0/8
+= ok 10.0.0.0/8
+$ 4 net 10.0.0.1/32
+= ok 10.0.0.1
+$ 4 net 0.0.0.0/0
+= ok 0.0.0.0/0
+$ 4 net 1.2.3.4/33
+= error Invalid VLSM (33)
+$ 4 net 1.2.3.4/08
+= ok 1.2.3.4/8
+$ 4 net 1.2.3.4/
+= error Invalid VLSM ()
+$ 4 net 1.2.3.4/8/9
+= error Invalid Network address (1.2.3.4/8/9)
+$ 4 net /8
+= error Missing address
+$ 4 net 010.0.0.0/8
+- ok 010.0.0.0/8
++ error Invalid IP address (010.0.0.0): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 net 10.0.0.0/x
+= error Invalid VLSM (x)
+$ 4 net +set
+= error An ipset name (+set) is not allowed in this context
+$ 4 net +[a,b]
+= error An ipset list (+[a,b]) is not allowed in this context
+$ 4 net 1.2.3.4/-1
+= error Invalid VLSM (-1)
+$ 4 net 192.168.01.0/24
+- ok 192.168.01.0/24
++ error Invalid IP address (192.168.01.0): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 net 192.168.1.0/24
+= ok 192.168.1.0/24
+$ 4 net 172.16.0.0/12
+= ok 172.16.0.0/12
+$ 4 net 1.2.3.4
+= ok 1.2.3.4
+$ 4 net 01.2.3.4
+- ok 01.2.3.4
++ error Invalid IP Address (01.2.3.4): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 net 1.2.3.4/032
+= ok 1.2.3.4
+$ 4 name example.org
+= ok 192.0.2.1
+$ 4 name nosuch.example
+= error Unknown Host (nosuch.example)
+$ 4 name 010.1.1.1
+- ok 010.1.1.1
++ error Invalid IP Address (010.1.1.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 name 1.2.3
+= ok 1.2.0.3
+$ 4 name 1.2.3.4
+= ok 1.2.3.4
+$ 4 name 10.0.0.0/8
+= ok 10.0.0.0/8
+$ 4 name example.org/24
+= error Invalid IP address (example.org)
+$ 4 host 1.1.1.1-1.1.1.9
+= ok 1.1.1.1-1.1.1.9
+$ 4 host 1.1.1.9-1.1.1.1
+= error Invalid IP Range (1.1.1.9-1.1.1.1)
+$ 4 host 1.1.1.1-1.1.1.1
+= ok 1.1.1.1-1.1.1.1
+$ 4 host 01.1.1.1-1.1.1.9
+- ok 01.1.1.1-1.1.1.9
++ error Invalid IP Address (01.1.1.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 host 1.1.1.1-1.1.1.09
+- ok 1.1.1.1-1.1.1.09
++ error Invalid IP Address (1.1.1.09): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 host 1.1.1.1-1.1.1
+= error Invalid IP Address (1.1.1.1-1.1.1)
+$ 4 host 10.0.0.0/8
+= ok 10.0.0.0/8
+$ 4 host 010.0.0.0/8
+- ok 010.0.0.0/8
++ error Invalid IP address (010.0.0.0): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 host 1.2.3.4
+= ok 1.2.3.4
+$ 4 host 1.1.1.256-1.1.1.1
+= error Invalid IP Address (1.1.1.256)
+$ 4 host 0.0.0.0-255.255.255.255
+= ok 0.0.0.0-255.255.255.255
+$ 4 range 1.1.1.1 1.1.1.9
+= ok 1.1.1.1-1.1.1.9
+$ 4 range 1.1.1.9 1.1.1.1
+= error Invalid IP Range (1.1.1.9-1.1.1.1)
+$ 4 range 1.1.1.1 1.1.1.1
+= ok 1.1.1.1-1.1.1.1
+$ 4 range 001.1.1.1 1.1.1.9
+- ok 001.1.1.1-1.1.1.9
++ error Invalid IP Address (001.1.1.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 range 1.1.1.1 1.1.1.019
+- ok 1.1.1.1-1.1.1.019
++ error Invalid IP Address (1.1.1.019): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 range 1.1.1.1 foo
+= error Invalid IP Address (foo)
+$ 4 range 10.0.0.255 10.0.1.0
+= ok 10.0.0.255-10.0.1.0
+$ 4 explicit 1.1.1.1
+= ok 1.1.1.1
+$ 4 explicit 1.1.1.1-1.1.1.3
+= ok 1.1.1.1 1.1.1.2 1.1.1.3
+$ 4 explicit 1.1.1.1-1.1.2.0
+= ok 1.1.1.1 1.1.1.2 1.1.1.3 1.1.1.4 1.1.1.5 1.1.1.6 1.1.1.7 1.1.1.8 1.1.1.9 1.1.1.10 1.1.1.11 1.1.1.12 1.1.1.13 1.1.1.14 1.1.1.15 1.1.1.16 1.1.1.17 1.1.1.18 1.1.1.19 1.1.1.20 1.1.1.21 1.1.1.22 1.1.1.23 1.1.1.24 1.1.1.25 1.1.1.26 1.1.1.27 1.1.1.28 1.1.1.29 1.1.1.30 1.1.1.31 1.1.1.32 1.1.1.33 1.1.1.34 1.1.1.35 1.1.1.36 1.1.1.37 1.1.1.38 1.1.1.39 1.1.1.40 1.1.1.41 1.1.1.42 1.1.1.43 1.1.1.44 1.1.1.45 1.1.1.46 1.1.1.47 1.1.1.48 1.1.1.49 1.1.1.50 1.1.1.51 1.1.1.52 1.1.1.53 1.1.1.54 1.1.1.55 1.1.1.56 1.1.1.57 1.1.1.58 1.1.1.59 1.1.1.60 1.1.1.61 1.1.1.62 1.1.1.63 1.1.1.64 1.1.1.65 1.1.1.66 1.1.1.67 1.1.1.68 1.1.1.69 1.1.1.70 1.1.1.71 1.1.1.72 1.1.1.73 1.1.1.74 1.1.1.75 1.1.1.76 1.1.1.77 1.1.1.78 1.1.1.79 1.1.1.80 1.1.1.81 1.1.1.82 1.1.1.83 1.1.1.84 1.1.1.85 1.1.1.86 1.1.1.87 1.1.1.88 1.1.1.89 1.1.1.90 1.1.1.91 1.1.1.92 1.1.1.93 1.1.1.94 1.1.1.95 1.1.1.96 1.1.1.97 1.1.1.98 1.1.1.99 1.1.1.100 1.1.1.101 1.1.1.102 1.1.1.103 1.1.1.104 1.1.1.105 1.1.1.106 1.1.1.107 1.1.1.108 1.1.1.109 1.1.1.110 1.1.1.111 1.1.1.112 1.1.1.113 1.1.1.114 1.1.1.115 1.1.1.116 1.1.1.117 1.1.1.118 1.1.1.119 1.1.1.120 1.1.1.121 1.1.1.122 1.1.1.123 1.1.1.124 1.1.1.125 1.1.1.126 1.1.1.127 1.1.1.128 1.1.1.129 1.1.1.130 1.1.1.131 1.1.1.132 1.1.1.133 1.1.1.134 1.1.1.135 1.1.1.136 1.1.1.137 1.1.1.138 1.1.1.139 1.1.1.140 1.1.1.141 1.1.1.142 1.1.1.143 1.1.1.144 1.1.1.145 1.1.1.146 1.1.1.147 1.1.1.148 1.1.1.149 1.1.1.150 1.1.1.151 1.1.1.152 1.1.1.153 1.1.1.154 1.1.1.155 1.1.1.156 1.1.1.157 1.1.1.158 1.1.1.159 1.1.1.160 1.1.1.161 1.1.1.162 1.1.1.163 1.1.1.164 1.1.1.165 1.1.1.166 1.1.1.167 1.1.1.168 1.1.1.169 1.1.1.170 1.1.1.171 1.1.1.172 1.1.1.173 1.1.1.174 1.1.1.175 1.1.1.176 1.1.1.177 1.1.1.178 1.1.1.179 1.1.1.180 1.1.1.181 1.1.1.182 1.1.1.183 1.1.1.184 1.1.1.185 1.1.1.186 1.1.1.187 1.1.1.188 1.1.1.189 1.1.1.190 1.1.1.191 1.1.1.192 1.1.1.193 1.1.1.194 1.1.1.195 1.1.1.196 1.1.1.197 1.1.1.198 1.1.1.199 1.1.1.200 1.1.1.201 1.1.1.202 1.1.1.203 1.1.1.204 1.1.1.205 1.1.1.206 1.1.1.207 1.1.1.208 1.1.1.209 1.1.1.210 1.1.1.211 1.1.1.212 1.1.1.213 1.1.1.214 1.1.1.215 1.1.1.216 1.1.1.217 1.1.1.218 1.1.1.219 1.1.1.220 1.1.1.221 1.1.1.222 1.1.1.223 1.1.1.224 1.1.1.225 1.1.1.226 1.1.1.227 1.1.1.228 1.1.1.229 1.1.1.230 1.1.1.231 1.1.1.232 1.1.1.233 1.1.1.234 1.1.1.235 1.1.1.236 1.1.1.237 1.1.1.238 1.1.1.239 1.1.1.240 1.1.1.241 1.1.1.242 1.1.1.243 1.1.1.244 1.1.1.245 1.1.1.246 1.1.1.247 1.1.1.248 1.1.1.249 1.1.1.250 1.1.1.251 1.1.1.252 1.1.1.253 1.1.1.254 1.1.1.255 1.1.2.0
+$ 4 explicit 1.1.1.0-1.1.2.1
+= error Invalid IP Range (1.1.1.0-1.1.2.1)
+$ 4 explicit 1.1.1.5-1.1.1.1
+= error Invalid IP Range (1.1.1.5-1.1.1.1)
+$ 4 explicit 01.1.1.1
+- ok 01.1.1.1
++ error Invalid IP Address (01.1.1.1): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 explicit 1.1.1.1-1.1.1.03
+- ok 1.1.1.1 1.1.1.2 1.1.1.3
++ error Invalid IP Address (1.1.1.03): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 explicit 255.255.255.254-255.255.255.255
+= ok 255.255.255.254 255.255.255.255
+$ 4 explicit 1.1.1.1-1.1.1.1
+= ok 1.1.1.1
+$ 4 explicit 1.1.1
+= error Invalid IP Address (1.1.1)
+$ 4 explicit 1.1.1.1-x
+= error Invalid IP Address (x)
+$ 4 pair 1.2.3.0/24
+= ok 1.2.3.0 24
+$ 4 pair 1.2.3.4
+= ok 1.2.3.4 32
+$ 4 pair 0.0.0.0/0
+= ok 0.0.0.0 0
+$ 4 pair 01.2.3.0/24
+- ok 01.2.3.0 24
++ error Invalid IP address (01.2.3.0): leading zeros are not allowed in an IPv4 address
+> now rejected
+$ 4 pair 1.2.3.0/33
+= error Invalid VLSM (33)
+$ 6 address ::
+= ok ::
+$ 6 address ::1
+= ok ::1
+$ 6 address fe80::1
+= ok fe80::1
+$ 6 address 2001:db8::1
+= ok 2001:db8::1
+$ 6 address 2001:DB8::1
+= ok 2001:DB8::1
+$ 6 address 2001:0db8:0000:0000:0000:0000:0000:0001
+= ok 2001:0db8:0000:0000:0000:0000:0000:0001
+$ 6 address 1:2:3:4:5:6:7:8
+= ok 1:2:3:4:5:6:7:8
+$ 6 address ::ffff:1.2.3.4
+= ok ::ffff:1.2.3.4
+$ 6 address ::1.2.3.4
+= ok ::1.2.3.4
+$ 6 address 1:2:3:4:5:6:1.2.3.4
+= ok 1:2:3:4:5:6:1.2.3.4
+$ 6 address 1:2:3:4:5:6:7::
+= ok 1:2:3:4:5:6:7::
+$ 6 address 1::ffff:1.2.3.4
+= ok 1::ffff:1.2.3.4
+$ 6 address ff00::
+= ok ff00::
+$ 6 address 0:0:0:0:0:0:0:0
+= ok 0:0:0:0:0:0:0:0
+$ 6 address ::2:3:4:5:6:7:8
+- error Invalid IPv6 Address (::2:3:4:5:6:7:8)
++ ok ::2:3:4:5:6:7:8
+> now accepted
+$ 6 address ::a:b:c:d:e:1.2.3.4
+- error Invalid IPv6 Address (::a:b:c:d:e:1.2.3.4)
++ ok ::a:b:c:d:e:1.2.3.4
+> now accepted
+$ 6 address 64:ff9b::192.0.2.1
+- error Invalid IPv6 Address (64:ff9b::192.0.2.1)
++ ok 64:ff9b::192.0.2.1
+> now accepted
+$ 6 address 1:2:3:4:5::1.2.3.4
+- error Invalid IPv6 Address (1:2:3:4:5::1.2.3.4)
++ ok 1:2:3:4:5::1.2.3.4
+> now accepted
+$ 6 address ::ffff:01.2.3.4
+- ok ::ffff:01.2.3.4
++ error Invalid IPv6 Address (::ffff:01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 6 address ::01.2.3.4
+- ok ::01.2.3.4
++ error Invalid IPv6 Address (::01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 6 address 1:2:3:4:5:6:001.2.3.4
+- ok 1:2:3:4:5:6:001.2.3.4
++ error Invalid IPv6 Address (1:2:3:4:5:6:001.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 6 address 1:2:3:4:5:6:7:8::
+- ok 1:2:3:4:5:6:7:8::
++ error Invalid IPv6 Address (1:2:3:4:5:6:7:8::): '::' must stand for at least one group of zeros
+> now rejected
+$ 6 address ::1.2.3.4:
+- ok ::1.2.3.4:
++ error Invalid IPv6 Address (::1.2.3.4:): an embedded IPv4 address must end the address
+> now rejected
+$ 6 address ::1.2.3.4::
+- ok ::1.2.3.4::
++ error Invalid IPv6 Address (::1.2.3.4::): an embedded IPv4 address must end the address
+> now rejected
+$ 6 address :::1.2.3.4
+- ok :::1.2.3.4
++ error Invalid IPv6 Address (:::1.2.3.4): ':::' is not allowed
+> now rejected
+$ 6 address 1:::1.2.3.4
+- ok 1:::1.2.3.4
++ error Invalid IPv6 Address (1:::1.2.3.4): ':::' is not allowed
+> now rejected
+$ 6 address 1:2:3:4:5:6:1.2.3.4::
+- ok 1:2:3:4:5:6:1.2.3.4::
++ error Invalid IPv6 Address (1:2:3:4:5:6:1.2.3.4::): an embedded IPv4 address must end the address
+> now rejected
+$ 6 address ::ffff:1.2.3.4::
+- ok ::ffff:1.2.3.4::
++ error Invalid IPv6 Address (::ffff:1.2.3.4::): an embedded IPv4 address must end the address
+> now rejected
+$ 6 address ::ffff:1.2.3.4:::
+- ok ::ffff:1.2.3.4:::
++ error Invalid IPv6 Address (::ffff:1.2.3.4:::): ':::' is not allowed
+> now rejected
+$ 6 address 1:2:3:4:5:6:7:8:::
+= error Invalid IPv6 Address (1:2:3:4:5:6:7:8:::)
+$ 6 address 1::2:3:4:5:6:7:8::
+= error Invalid IPv6 Address (1::2:3:4:5:6:7:8::)
+$ 6 address :
+= error Invalid IPv6 Address (:)
+$ 6 address :::
+= error Invalid IPv6 Address (:::)
+$ 6 address 1::2::3
+= error Invalid IPv6 Address (1::2::3)
+$ 6 address 12345::
+= error Invalid IPv6 Address (12345::)
+$ 6 address 1:2:3:4:5:6:7:8:9
+= error Invalid IPv6 Address (1:2:3:4:5:6:7:8:9)
+$ 6 address g::1
+= error Invalid IPv6 Address (g::1)
+$ 6 address :1:2:3:4:5:6:7
+= error Invalid IPv6 Address (:1:2:3:4:5:6:7)
+$ 6 address 1:2:3:4:5:6:7:
+= error Invalid IPv6 Address (1:2:3:4:5:6:7:)
+$ 6 address ::1.2.3
+= error Invalid IPv6 Address (::1.2.3)
+$ 6 address ::256.1.1.1
+= error Invalid IPv6 Address (::256.1.1.1)
+$ 6 address 1.2.3.4
+= error Invalid IPv6 Address (1.2.3.4)
+$ 6 address ::1.2.3.4:5
+= error Invalid IPv6 Address (::1.2.3.4:5)
+$ 6 address [::1]
+= error Invalid IPv6 Address ([::1])
+$ 6 address fe80::1%eth0
+= error Invalid IPv6 Address (fe80::1%eth0)
+$ 6 address 1:2:3:4:5:6:7:1.2.3.4
+= error Invalid IPv6 Address (1:2:3:4:5:6:7:1.2.3.4)
+$ 6 address ::00001
+= error Invalid IPv6 Address (::00001)
+$ 6 net fe80::/10
+= ok fe80::/10
+$ 6 net [fe80::]/10
+= ok fe80::/10
+$ 6 net [::1]
+= ok ::1
+$ 6 net ::1/129
+= error Invalid VLSM (129)
+$ 6 net ::/0
+= ok ::/0
+$ 6 net 2001:db8::/32
+= ok 2001:db8::/32
+$ 6 net 2001:db8::/032
+= ok 2001:db8::/32
+$ 6 net [2001:db8::1
+= error Invalid Network Address([2001:db8::1)
+$ 6 net ::ffff:01.2.3.4/96
+- ok ::ffff:01.2.3.4/96
++ error Invalid IPv6 address (::ffff:01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 6 net ::/
+= error Invalid VLSM ()
+$ 6 net ::ffff:1.2.3.4/96
+= ok ::ffff:1.2.3.4/96
+$ 6 net [::ffff:1.2.3.4]/96
+= ok ::ffff:1.2.3.4/96
+$ 6 net 2001:db8::1/128
+= ok 2001:db8::1
+$ 6 net [fe80::1]/64
+= ok fe80::1/64
+$ 6 net 2001:db8::1/64/1
+= error Invalid Network address (2001:db8::1/64/1)
+$ 6 net +set
+= error An ipset name (+set) is not allowed in this context
+$ 6 net 1:2:3:4:5:6:7:8::/64
+- ok 1:2:3:4:5:6:7:8::/64
++ error Invalid IPv6 address (1:2:3:4:5:6:7:8::): '::' must stand for at least one group of zeros
+> now rejected
+$ 6 net [::01.2.3.4]/120
+- ok ::01.2.3.4/120
++ error Invalid IPv6 address (::01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 6 net ::2:3:4:5:6:7:8/128
+- error Invalid IPv6 address (::2:3:4:5:6:7:8)
++ ok ::2:3:4:5:6:7:8
+> now accepted
+$ 6 net ff00::/8
+= ok ff00::/8
+$ 6 name host6
+= ok 2001:db8::5
+$ 6 name nosuch.example
+= error Unknown Host (nosuch.example)
+$ 6 name 2001:db8::1
+= ok 2001:db8::1
+$ 6 name ::01.2.3.4
+- ok ::01.2.3.4
++ error Invalid IPv6 Address (::01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 6 name ::2:3:4:5:6:7:8
+- error Unknown Host (::2:3:4:5:6:7:8)
++ ok ::2:3:4:5:6:7:8
+> now accepted
+$ 6 host 2001:db8::1-2001:db8::9
+= ok 2001:db8::1-2001:db8::9
+$ 6 host 2001:db8::9-2001:db8::1
+= error Invalid IPv6 Range (2001:db8::9-2001:db8::1)
+$ 6 host 2001:db8::1-2001:db8::1
+= error Invalid IPv6 Range (2001:db8::1-2001:db8::1)
+$ 6 host [2001:db8::1]-[2001:db8::9]
+= ok 2001:db8::1-2001:db8::9
+$ 6 host ::ffff:1.2.3.4-::ffff:1.2.3.9
+- error Invalid IPv6 Range (::ffff:1.2.3.4-::ffff:1.2.3.9)
++ ok ::ffff:1.2.3.4-::ffff:1.2.3.9
+> now accepted
+$ 6 host ::ffff:01.2.3.4-::ffff:1.2.3.9
+- error Invalid IPv6 Range (::ffff:01.2.3.4-::ffff:1.2.3.9)
++ error Invalid IPv6 Address (::ffff:01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> rejected earlier
+$ 6 host 2001:DB8::1-2001:db8::2
+= ok 2001:DB8::1-2001:db8::2
+$ 6 host 2001:db8::/32
+= ok 2001:db8::/32
+$ 6 host ::01.2.3.4
+- ok ::01.2.3.4
++ error Invalid IPv6 Address (::01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 6 host 2001:db8::1-2001:db8::
+= error Invalid IPv6 Range (2001:db8::1-2001:db8::)
+$ 6 host ::1.2.3.4-::1:0:0
+= ok ::1.2.3.4-::1:0:0
+$ 6 host ::1:0:0-::1.2.3.4
+= error Invalid IPv6 Range (::1:0:0-::1.2.3.4)
+$ 6 host 1:2:3:4:5:6:1.2.3.4-1:2:3:4:5:7:0.0.0.1
+= ok 1:2:3:4:5:6:1.2.3.4-1:2:3:4:5:7:0.0.0.1
+$ 6 range 2001:db8::1 2001:db8::9
+= ok 2001:db8::1-2001:db8::9
+$ 6 range [2001:db8::1] [2001:db8::9]
+= ok 2001:db8::1-2001:db8::9
+$ 6 range ::ffff:1.2.3.4 ::ffff:1.2.4.0
+- error Invalid IPv6 Range (::ffff:1.2.3.4-::ffff:1.2.4.0)
++ ok ::ffff:1.2.3.4-::ffff:1.2.4.0
+> now accepted
+$ 6 range ::ffff:1.2.3.4 ::ffff:1.2.3.04
+- error Invalid IPv6 Range (::ffff:1.2.3.4-::ffff:1.2.3.04)
++ error Invalid IPv6 Address (::ffff:1.2.3.04): leading zeros are not allowed in an embedded IPv4 address
+> rejected earlier
+$ 6 range 1:2:3:4:5:6:7:8:: 2001::
+- ok 1:2:3:4:5:6:7:8::-2001::
++ error Invalid IPv6 Address (1:2:3:4:5:6:7:8::): '::' must stand for at least one group of zeros
+> now rejected
+$ 6 range 2001:db8::a 2001:db8::A0
+= ok 2001:db8::a-2001:db8::A0
+$ 6 range ::0.0.0.5 ::3
+- ok ::0.0.0.5-::3
++ error Invalid IPv6 Range (::0.0.0.5-::3)
+> now out of order
+$ 6 range ::ffff:1.2.4.0 ::ffff:1.2.3.255
+= error Invalid IPv6 Range (::ffff:1.2.4.0-::ffff:1.2.3.255)
+$ 6 address 1::1.2.3.4
+- error Invalid IPv6 Address (1::1.2.3.4)
++ ok 1::1.2.3.4
+> now accepted
+$ 6 net 64:ff9b::192.0.2.0/120
+- error Invalid IPv6 address (64:ff9b::192.0.2.0)
++ ok 64:ff9b::192.0.2.0/120
+> now accepted
+$ 6 name 64:ff9b::192.0.2.1
+- error Unknown Host (64:ff9b::192.0.2.1)
++ ok 64:ff9b::192.0.2.1
+> now accepted
+$ 6 host 64:ff9b::192.0.2.1-64:ff9b::192.0.2.9
+- error Invalid IPv6 Address (64:ff9b::192.0.2.1)
++ ok 64:ff9b::192.0.2.1-64:ff9b::192.0.2.9
+> now accepted
+$ 6 pair fe80::/10
+= ok fe80:: 10
+$ 6 pair ::1
+= ok ::1 128
+$ 6 pair [fe80::1]/64
+= ok fe80::1 64
+$ 6 pair ::01.2.3.4/96
+- ok ::01.2.3.4 96
++ error Invalid IPv6 address (::01.2.3.4): leading zeros are not allowed in an embedded IPv4 address
+> now rejected
+$ 4 address
+= error Invalid IP Address ()
+$ 6 address
+= error Invalid IPv6 Address ()
+$ 4 net
+= error Missing address

@@ -1,0 +1,43 @@
+#ACTION		SOURCE		DEST		PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER
+?SECTION NEW
+MSD(ACCEPT)	net		loc
+MSD(ACCEPT):info	$FW	net
+MSD(DROP)	loc		$FW
+MCol(ACCEPT)	net		$FW		tcp
+MCol(ACCEPT)	net		$FW		udp	53	1023	-	5/min	-	0x3	2:16
+MCol(ACCEPT)	net		$FW		tcp ; sport="" origdest=""
+MDef		loc		$FW
+MDef(DROP)	net		$FW
+MDef(PARAM)	loc		net
+MNest(ACCEPT)	loc		net
+MUser(ACCEPT)	$FW		net
+MUser(ACCEPT)	$FW		net		-	-	-	-	-	:root
+MNat(DNAT)	net		loc:192.168.1.30
+MNat(DNAT-)	net		loc:192.168.1.31
+MNat(REDIRECT)	loc		3130
+ADef		net		$FW
+ADef(-,REJECT)	net		$FW
+ADef(DROP):info	loc		net
+ADash		$FW		net
+ANat		net		loc		tcp
+ANat		net		loc:192.168.1.40	tcp	3114
+ARedir		loc		$FW
+AHelp		loc		net
+AProto		net		$FW
+AProto		net		$FW		tcp
+AProto		net		$FW		6	3120
+IBody(ACCEPT)	net		loc		tcp
+IBody(DROP)	net		$FW		udp
+IBody(REJECT):info	loc	net		tcp	3299
+IDef		loc		net
+IDef(ACCEPT)	loc		net
+IDef(-,DROP)	loc		$FW
+ACCEPT		net		loc:192.168.1.50	tcp	21	-	-	-	-	-	-	-	-	-	ftp
+DNAT		net		loc:192.168.1.51	tcp	2121	-	-	-	-	-	-	-	-	-	ftp
+DNAT		net		loc:192.168.1.52	tcp	3301 ; origdest=""
+REDIRECT	loc		3302		tcp	3303 ; origdest=""
+NONAT		loc		net:1.2.3.0/24 ; origdest=""
+ACCEPT		net:(1.2.3.6,1.2.3.7)	loc:(192.168.1.53,192.168.1.54)	tcp	3305
+New(ACCEPT)	net		$FW		tcp	3307
+ACCEPT		$FW		net		tcp,udp	3306	-	-	-	root,-
+ACCEPT		net		$FW ; proto="" origdest=""

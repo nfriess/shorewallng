@@ -1,0 +1,6 @@
+DEFAULTS 10.0.0.6
+SNAT(@1)	-	-	-	-	-	-	-	-	-	-	-
+SNAT(@1)	1.1.1.1	eth1
+SNAT(@1)	1.1.1.2	1.2.3.4
+SNAT(@1)	- ; dest="" proto=""
+SNAT(@1)	-	-	tcp,-

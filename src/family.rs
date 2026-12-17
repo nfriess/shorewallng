@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! IPv4 / IPv6 facts. Code asks the family instead of comparing integers (plan 7.7).
+//! IPv4 / IPv6 facts. Code asks the family instead of comparing integers.
 
 use std::fmt;
 
@@ -70,35 +70,11 @@ impl Family {
         }
     }
 
-    /// Name of the `iproute2` address-family option.
-    pub fn ip_option(self) -> &'static str {
-        match self {
-            Family::Ipv4 => "-4",
-            Family::Ipv6 => "-6",
-        }
-    }
-
     /// The "match everything" network (`ALLIP` in the Perl code).
     pub fn allip(self) -> &'static str {
         match self {
             Family::Ipv4 => "0.0.0.0/0",
             Family::Ipv6 => "::/0",
-        }
-    }
-
-    /// Name of the ICMP protocol for this family.
-    pub fn icmp_proto(self) -> &'static str {
-        match self {
-            Family::Ipv4 => "icmp",
-            Family::Ipv6 => "ipv6-icmp",
-        }
-    }
-
-    /// Protocol number of ICMP for this family.
-    pub fn icmp_proto_number(self) -> u8 {
-        match self {
-            Family::Ipv4 => 1,
-            Family::Ipv6 => 58,
         }
     }
 
@@ -108,24 +84,6 @@ impl Family {
             Family::Ipv4 => 32,
             Family::Ipv6 => 128,
         }
-    }
-
-    /// Name of the proxy ARP / NDP file.
-    pub fn proxy_file(self) -> &'static str {
-        match self {
-            Family::Ipv4 => "proxyarp",
-            Family::Ipv6 => "proxyndp",
-        }
-    }
-
-    /// Whether the family has an `arprules` file (IPv4 only).
-    pub fn has_arprules(self) -> bool {
-        self.is_v4()
-    }
-
-    /// Default state directory name under the lib dir.
-    pub fn state_dir_name(self) -> &'static str {
-        self.product()
     }
 }
 
@@ -159,7 +117,5 @@ mod tests {
         assert_eq!(Family::Ipv6.allip(), "::/0");
         assert_eq!(Family::Ipv6.conf_name(), "shorewallng6.conf");
         assert_eq!(Family::Ipv6.tool_name(), "ip6tables");
-        assert_eq!(Family::Ipv4.icmp_proto_number(), 1);
-        assert_eq!(Family::Ipv6.proxy_file(), "proxyndp");
     }
 }

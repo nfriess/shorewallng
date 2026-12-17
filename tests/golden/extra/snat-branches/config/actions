@@ -1,0 +1,5 @@
+mysnat		nat
+mysnati		nat,inline
+psnat		nat,proto=tcp,dport=25
+ljsnat		nat,logjump
+outsnat		nat

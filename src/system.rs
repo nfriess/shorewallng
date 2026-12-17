@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! External effects behind a trait (plan 7.8): processes, uname, user, DNS,
+//! External effects behind a trait: processes, uname, user, DNS,
 //! `which`, the clock and the file system. Production uses [`RealSystem`];
 //! tests use [`FakeSystem`].
 
 use crate::family::Family;
 use std::collections::HashMap;
 use std::io;
-use std::net::ToSocketAddrs;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -51,6 +51,16 @@ impl LocalTime {
     }
 }
 
+/// What a standard stream is connected to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stream {
+    /// A terminal (`[ -t 2 ]`).
+    pub terminal: bool,
+    /// Its device and inode numbers (`fstat`), as systemd's JOURNAL_STREAM
+    /// gives them; `None` when the stream is closed.
+    pub id: Option<(u64, u64)>,
+}
+
 /// Everything the compiler needs from the outside world.
 pub trait System {
     /// Run a program (no shell) and capture its output.
@@ -67,8 +77,8 @@ pub trait System {
     fn user_name(&self, uid: u32) -> Option<String>;
     /// Host name.
     fn hostname(&self) -> String;
-    /// Resolve a host name to addresses of the given family.
-    fn resolve(&self, host: &str, family: Family) -> Vec<String>;
+    /// Resolve a host name to addresses of the given family, without duplicates.
+    fn resolve(&self, host: &str, family: Family) -> Vec<IpAddr>;
     /// Current time as seconds since the epoch.
     fn now(&self) -> i64;
     /// Local broken-down time for an epoch value.
@@ -77,6 +87,8 @@ pub trait System {
     fn exists(&self, path: &Path) -> bool;
     /// Value of an environment variable.
     fn env(&self, name: &str) -> Option<String>;
+    /// The whole environment (the variables the configuration can read).
+    fn environment(&self) -> Vec<(String, String)>;
     /// Read a file (lossy UTF-8).
     fn read_file(&self, path: &Path) -> io::Result<String>;
     /// The names in a directory, sorted bytewise.
@@ -93,15 +105,113 @@ pub trait System {
     fn which_in_path(&self, name: &str, path: &str) -> Option<PathBuf>;
     /// Is standard output a terminal (`[ -t 1 ]`)?
     fn stdout_is_terminal(&self) -> bool;
+    /// What standard error is connected to.
+    fn stderr(&self) -> Stream;
 }
 
-/// The real system.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RealSystem;
+/// iptables' exit status while another process holds the xtables lock
+/// (`RESOURCE_PROBLEM`; other problems give it too).
+pub const XTABLES_LOCKED: i32 = 4;
+
+/// Did iptables fail because another process holds the xtables lock? Status
+/// 4 alone does not say so: iptables-nft also returns it for an unsupported
+/// extension and when not run as root, so the message decides ("Another app
+/// is currently holding the xtables lock", with or without `-w`).
+pub fn xtables_lock_conflict(o: &CmdOutput) -> bool {
+    o.status == XTABLES_LOCKED && o.stderr.contains("holding the xtables lock")
+}
+
+/// How long an iptables command may wait for the xtables lock: the one
+/// policy for the capability probe and the CLI. A command that still
+/// cannot get the lock after that has failed; nobody records a guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct XtablesWait {
+    /// The longest wait, in seconds (`-w SECONDS` when iptables has it).
+    pub seconds: u32,
+    /// Without `-w`, the command is run again this often while the lock
+    /// is held.
+    pub interval: std::time::Duration,
+}
+
+impl XtablesWait {
+    /// Ten seconds, polled every 100 ms without `-w`.
+    pub const DEFAULT: XtablesWait = XtablesWait { seconds: 10, interval: std::time::Duration::from_millis(100) };
+
+    /// Run `program args` under this policy. With `wait_option` (iptables
+    /// accepts `-w SECONDS`), the command runs once as `program -w SECONDS
+    /// args` and iptables waits for the lock itself; otherwise it is run
+    /// again every `interval` while it reports the lock as held, until
+    /// `seconds` have passed. Returns the last result: check it with
+    /// [`xtables_lock_conflict`] to see whether the lock was never obtained.
+    pub fn run(&self, sys: &dyn System, program: &str, args: &[&str], wait_option: bool) -> io::Result<CmdOutput> {
+        if wait_option {
+            let secs = self.seconds.to_string();
+            let mut full = vec!["-w", secs.as_str()];
+            full.extend_from_slice(args);
+            return sys.run(program, &full);
+        }
+        let interval_ms = self.interval.as_millis().max(1);
+        let attempts = (u128::from(self.seconds) * 1000).div_ceil(interval_ms).max(1);
+        let mut left = attempts;
+        loop {
+            let r = sys.run(program, args);
+            left -= 1;
+            match &r {
+                Ok(o) if xtables_lock_conflict(o) && left > 0 => std::thread::sleep(self.interval),
+                _ => return r,
+            }
+        }
+    }
+}
+
+/// The real system. Child processes inherit the environment; the programs
+/// whose output is captured ([`System::run`], [`System::run_input`],
+/// [`System::run_lines`]) run with `LC_ALL=C`, apart from `date`, whose
+/// output is shown as it is.
+///
+/// [`RealSystem::new`] uses the process environment.
+/// [`RealSystem::with_environment`] uses the given variables instead, for
+/// the environment the configuration sees, for `env`, `which` and for every
+/// child process: the tests use it so that their results do not depend on
+/// the environment of whoever runs them.
+#[derive(Debug, Default, Clone)]
+pub struct RealSystem {
+    environment: Option<Vec<(String, String)>>,
+}
+
+impl RealSystem {
+    /// The real system with the process environment.
+    pub fn new() -> RealSystem {
+        RealSystem::default()
+    }
+
+    /// The real system with exactly these environment variables.
+    pub fn with_environment(vars: impl IntoIterator<Item = (String, String)>) -> RealSystem {
+        RealSystem { environment: Some(vars.into_iter().collect()) }
+    }
+
+    /// A command that starts with this system's environment.
+    fn command(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
+        if let Some(vars) = &self.environment {
+            c.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
+        }
+        c
+    }
+
+    /// A command whose output is captured: `LC_ALL=C`, except for `date`.
+    fn tool(&self, program: &str) -> Command {
+        let mut c = self.command(program);
+        if Path::new(program).file_name().is_none_or(|n| n != "date") {
+            c.env("LC_ALL", "C");
+        }
+        c
+    }
+}
 
 impl System for RealSystem {
     fn run(&self, program: &str, args: &[&str]) -> io::Result<CmdOutput> {
-        let out = Command::new(program).args(args).output()?;
+        let out = self.tool(program).args(args).output()?;
         Ok(CmdOutput {
             status: out.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -110,7 +220,7 @@ impl System for RealSystem {
     }
 
     fn run_sh(&self, script: &str, args: &[&str]) -> io::Result<CmdOutput> {
-        let mut cmd = Command::new("/bin/sh");
+        let mut cmd = self.command("/bin/sh");
         cmd.arg("-c").arg(script).arg("sh").args(args);
         let out = cmd.output()?;
         Ok(CmdOutput {
@@ -121,7 +231,10 @@ impl System for RealSystem {
     }
 
     fn which(&self, name: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
+        let path = match &self.environment {
+            Some(_) => self.env("PATH")?.into(),
+            None => std::env::var_os("PATH")?,
+        };
         which_in(name, std::env::split_paths(&path))
     }
 
@@ -174,16 +287,13 @@ impl System for RealSystem {
         }
     }
 
-    fn resolve(&self, host: &str, family: Family) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
+    fn resolve(&self, host: &str, family: Family) -> Vec<IpAddr> {
+        let mut out: Vec<IpAddr> = Vec::new();
         if let Ok(addrs) = (host, 0u16).to_socket_addrs() {
             for a in addrs {
                 let ip = a.ip();
-                if ip.is_ipv4() == family.is_v4() {
-                    let s = ip.to_string();
-                    if !out.contains(&s) {
-                        out.push(s);
-                    }
+                if ip.is_ipv4() == family.is_v4() && !out.contains(&ip) {
+                    out.push(ip);
                 }
             }
         }
@@ -221,7 +331,17 @@ impl System for RealSystem {
     }
 
     fn env(&self, name: &str) -> Option<String> {
-        std::env::var(name).ok()
+        match &self.environment {
+            Some(vars) => vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()),
+            None => std::env::var(name).ok(),
+        }
+    }
+
+    fn environment(&self) -> Vec<(String, String)> {
+        match &self.environment {
+            Some(vars) => vars.clone(),
+            None => std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect(),
+        }
     }
 
     fn read_file(&self, path: &Path) -> io::Result<String> {
@@ -241,7 +361,7 @@ impl System for RealSystem {
     fn run_input(&self, program: &str, args: &[&str], input: &str) -> io::Result<CmdOutput> {
         use std::io::Write;
         use std::process::Stdio;
-        let mut child = Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let mut child = self.tool(program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let mut stdin = child.stdin.take();
         let data = input.as_bytes().to_vec();
         // write from another thread so a filter that writes before it has
@@ -263,7 +383,7 @@ impl System for RealSystem {
     fn run_lines(&self, program: &str, args: &[&str], f: &mut dyn FnMut(&str) -> bool) -> io::Result<i32> {
         use std::io::BufRead;
         use std::process::Stdio;
-        let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
+        let mut child = self.tool(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
         let mut stopped = false;
         if let Some(out) = child.stdout.take() {
             let mut r = std::io::BufReader::new(out);
@@ -295,6 +415,16 @@ impl System for RealSystem {
         // SAFETY: isatty only inspects the descriptor.
         unsafe { libc::isatty(1) == 1 }
     }
+
+    fn stderr(&self) -> Stream {
+        use std::io::IsTerminal;
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::MetadataExt;
+        let err = std::io::stderr();
+        // fstat of a duplicate of descriptor 2
+        let id = err.as_fd().try_clone_to_owned().ok().map(std::fs::File::from).and_then(|f| f.metadata().ok()).map(|m| (m.dev(), m.ino()));
+        Stream { terminal: err.is_terminal(), id }
+    }
 }
 
 fn cstr_field(field: &[libc::c_char]) -> String {
@@ -304,19 +434,10 @@ fn cstr_field(field: &[libc::c_char]) -> String {
 
 /// Search `dirs` for an executable file called `name`.
 pub fn which_in<I: IntoIterator<Item = PathBuf>>(name: &str, dirs: I) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     if name.contains('/') {
         return None;
     }
-    for d in dirs {
-        let p = d.join(name);
-        if let Ok(md) = std::fs::metadata(&p) {
-            if md.is_file() && md.permissions().mode() & 0o111 != 0 {
-                return Some(p);
-            }
-        }
-    }
-    None
+    dirs.into_iter().map(|d| d.join(name)).find(|p| crate::config::values::is_executable(p))
 }
 
 /// Deterministic fake used by unit tests.
@@ -324,13 +445,15 @@ pub fn which_in<I: IntoIterator<Item = PathBuf>>(name: &str, dirs: I) -> Option<
 pub struct FakeSystem {
     /// Canned output by `program args...` (joined with spaces).
     pub commands: HashMap<String, CmdOutput>,
-    /// Canned results for `run_sh`, keyed by the script text.
+    /// Canned results for `run_sh`, keyed by the script text and its
+    /// arguments joined with spaces (`script arg ...`), or by the script
+    /// text alone.
     pub shell: HashMap<String, CmdOutput>,
     pub programs: Vec<String>,
     pub kernel: String,
     pub uid: u32,
     pub host: String,
-    pub dns: HashMap<String, Vec<String>>,
+    pub dns: HashMap<String, Vec<IpAddr>>,
     pub time: i64,
     pub files: Vec<PathBuf>,
     pub environment: HashMap<String, String>,
@@ -338,6 +461,9 @@ pub struct FakeSystem {
     pub contents: HashMap<PathBuf, String>,
     /// What `stdout_is_terminal` answers.
     pub tty: bool,
+    /// What `stderr` answers (by default a stream that is neither a
+    /// terminal nor known by its device and inode: a closed one).
+    pub stderr: Stream,
     /// Every command that was run, in order.
     pub log: std::cell::RefCell<Vec<String>>,
 }
@@ -363,10 +489,11 @@ impl System for FakeSystem {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("fake: no command {}", key)))
     }
 
-    fn run_sh(&self, script: &str, _args: &[&str]) -> io::Result<CmdOutput> {
+    fn run_sh(&self, script: &str, args: &[&str]) -> io::Result<CmdOutput> {
         self.log.borrow_mut().push(format!("sh: {}", script));
         self.shell
-            .get(script)
+            .get(&format!("{} {}", script, args.join(" ")))
+            .or_else(|| self.shell.get(script))
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "fake: no shell script"))
     }
@@ -391,7 +518,7 @@ impl System for FakeSystem {
         self.host.clone()
     }
 
-    fn resolve(&self, host: &str, _family: Family) -> Vec<String> {
+    fn resolve(&self, host: &str, _family: Family) -> Vec<IpAddr> {
         self.dns.get(host).cloned().unwrap_or_default()
     }
 
@@ -409,6 +536,12 @@ impl System for FakeSystem {
 
     fn env(&self, name: &str) -> Option<String> {
         self.environment.get(name).cloned()
+    }
+
+    fn environment(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = self.environment.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        v.sort();
+        v
     }
 
     fn read_file(&self, path: &Path) -> io::Result<String> {
@@ -452,11 +585,91 @@ impl System for FakeSystem {
     fn stdout_is_terminal(&self) -> bool {
         self.tty
     }
+
+    fn stderr(&self) -> Stream {
+        self.stderr
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A system whose `run` answers from a list, one entry per call, and
+    /// records the command lines.
+    struct Scripted {
+        answers: std::cell::RefCell<Vec<CmdOutput>>,
+        calls: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Scripted {
+        fn new(answers: Vec<CmdOutput>) -> Scripted {
+            Scripted { answers: std::cell::RefCell::new(answers), calls: Default::default() }
+        }
+    }
+
+    impl System for Scripted {
+        fn run(&self, program: &str, args: &[&str]) -> io::Result<CmdOutput> {
+            self.calls.borrow_mut().push(std::iter::once(program).chain(args.iter().copied()).collect::<Vec<_>>().join(" "));
+            let mut a = self.answers.borrow_mut();
+            if a.is_empty() {
+                return Err(io::Error::other("no answer"));
+            }
+            Ok(a.remove(0))
+        }
+        fn run_sh(&self, _: &str, _: &[&str]) -> io::Result<CmdOutput> { unimplemented!() }
+        fn which(&self, _: &str) -> Option<PathBuf> { None }
+        fn uname_release(&self) -> String { String::new() }
+        fn euid(&self) -> u32 { 0 }
+        fn user_name(&self, _: u32) -> Option<String> { None }
+        fn hostname(&self) -> String { String::new() }
+        fn resolve(&self, _: &str, _: Family) -> Vec<IpAddr> { Vec::new() }
+        fn now(&self) -> i64 { 0 }
+        fn localtime(&self, _: i64) -> LocalTime { unimplemented!() }
+        fn exists(&self, _: &Path) -> bool { false }
+        fn env(&self, _: &str) -> Option<String> { None }
+        fn environment(&self) -> Vec<(String, String)> { Vec::new() }
+        fn read_file(&self, _: &Path) -> io::Result<String> { unimplemented!() }
+        fn list_dir(&self, _: &Path) -> io::Result<Vec<String>> { unimplemented!() }
+        fn write_file(&self, _: &Path, _: &str) -> io::Result<()> { unimplemented!() }
+        fn run_input(&self, _: &str, _: &[&str], _: &str) -> io::Result<CmdOutput> { unimplemented!() }
+        fn run_lines(&self, _: &str, _: &[&str], _: &mut dyn FnMut(&str) -> bool) -> io::Result<i32> { unimplemented!() }
+        fn which_in_path(&self, _: &str, _: &str) -> Option<PathBuf> { None }
+        fn stdout_is_terminal(&self) -> bool { false }
+        fn stderr(&self) -> Stream { Stream::default() }
+    }
+
+    #[test]
+    fn xtables_lock_policy() {
+        let out = |status: i32, stderr: &str| CmdOutput { status, stdout: String::new(), stderr: stderr.into() };
+        let locked = || out(XTABLES_LOCKED, "Another app is currently holding the xtables lock. Perhaps you want to use the -w option?\n");
+        let fast = XtablesWait { seconds: 1, interval: std::time::Duration::from_millis(250) };
+        // locked twice, then succeeds: polled again without -w
+        let s = Scripted::new(vec![locked(), locked(), out(0, "")]);
+        assert_eq!(fast.run(&s, "iptables", &["-N", "x"], false).unwrap().status, 0);
+        assert_eq!(*s.calls.borrow(), ["iptables -N x"; 3]);
+        // always locked: gives up after `seconds` (4 attempts 250 ms apart)
+        let s = Scripted::new(std::iter::repeat_with(locked).take(10).collect());
+        let r = fast.run(&s, "iptables", &["-N", "x"], false).unwrap();
+        assert!(xtables_lock_conflict(&r));
+        assert_eq!(s.calls.borrow().len(), 4);
+        // status 4 without the lock message (iptables-nft: an unknown
+        // extension, not root) and any other status end at once
+        for o in [out(XTABLES_LOCKED, "iptables v1.8.10 (nf_tables): Couldn't load match `foo'\n"), out(1, "")] {
+            let s = Scripted::new(vec![o.clone(), out(0, "")]);
+            assert_eq!(fast.run(&s, "iptables", &["-N", "x"], false).unwrap(), o);
+            assert!(!xtables_lock_conflict(&o));
+            assert_eq!(s.calls.borrow().len(), 1);
+        }
+        // an error running the program ends at once
+        let s = Scripted::new(vec![]);
+        assert!(fast.run(&s, "iptables", &["-L"], false).is_err());
+        // with -w, iptables waits itself: one run
+        let s = Scripted::new(vec![locked(), out(0, "")]);
+        assert!(xtables_lock_conflict(&XtablesWait::DEFAULT.run(&s, "iptables", &["-t", "nat", "-L", "-n"], true).unwrap()));
+        assert_eq!(*s.calls.borrow(), ["iptables -w 10 -t nat -L -n"]);
+        assert_eq!(XtablesWait::DEFAULT.interval, std::time::Duration::from_millis(100));
+    }
 
     #[test]
     fn ctime_format() {
@@ -493,11 +706,34 @@ mod tests {
 
     #[test]
     fn real_system_basics() {
-        let s = RealSystem;
+        let s = RealSystem::new();
         assert!(!s.uname_release().is_empty());
         let out = s.run_sh("echo hi", &[]).unwrap();
         assert_eq!(out.stdout, "hi\n");
         let lt = s.localtime(0);
         assert!(lt.year == 1970 || lt.year == 1969);
+    }
+
+    /// With an environment of its own, the system reports exactly those
+    /// variables and gives them to every child; captured programs other
+    /// than `date` also get LC_ALL=C.
+    #[test]
+    fn real_system_with_an_environment() {
+        let s = RealSystem::with_environment([("PATH".to_string(), "/usr/bin:/bin".to_string()), ("WAN_HAS_IP".to_string(), "1".to_string())]);
+        assert_eq!(s.env("WAN_HAS_IP").as_deref(), Some("1"));
+        assert_eq!(s.env("HOME"), None);
+        assert_eq!(s.environment().len(), 2);
+        let out = s.run_sh("echo \"$WAN_HAS_IP-${HOME:-nohome}-${LC_ALL:-none}\"", &[]).unwrap();
+        assert_eq!(out.stdout, "1-nohome-none\n");
+        let out = s.run("sh", &["-c", "echo \"$WAN_HAS_IP $LC_ALL\""]).unwrap();
+        assert_eq!(out.stdout, "1 C\n");
+        let out = s.run_input("sh", &["-c", "cat; echo \" $LC_ALL\""], "in").unwrap();
+        assert_eq!(out.stdout, "in C\n");
+        assert!(s.which("sh").is_some());
+        assert!(RealSystem::with_environment([]).which("sh").is_none());
+        // the process environment
+        let p = RealSystem::new();
+        assert_eq!(p.env("PATH"), std::env::var("PATH").ok());
+        assert!(p.environment().iter().any(|(k, _)| k == "PATH"));
     }
 }

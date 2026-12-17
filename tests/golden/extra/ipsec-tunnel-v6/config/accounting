@@ -1,0 +1,5 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	USER	MARK	IPSEC
+?SECTION INPUT
+COUNT	-	eth0	-	-	-	-	-	-	tunnel-src=2001:db8:5::/48
+?SECTION FORWARD
+COUNT	-	eth0	-	-	-	-	-	-	in:tunnel-src=64:ff9b::198.51.100.9

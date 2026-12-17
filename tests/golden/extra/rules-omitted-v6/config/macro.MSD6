@@ -1,0 +1,5 @@
+PARAM	-			-			tcp	4001
+PARAM	SOURCE			DEST			tcp	4002
+PARAM	SOURCE:[2001:db8::4]	DEST:[2001:db8:1::8]	tcp	4003
+PARAM	[2001:db8::4]		-			tcp	4004
+PARAM	DEST:-			SOURCE:-		tcp	4005

@@ -1,0 +1,15 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER
+?SECTION ALL
+ACCEPT		net		$FW		tcp	2001	-	-	-	-	-	-	-	ipv6-frag	-	- ;; -m conntrack --ctstate NEW
+?SECTION ESTABLISHED
+ACCEPT		net		$FW		tcp	2003	-	-	-	-	-	-	-	!exactly:hop,dst ;; -m conntrack --ctstate RELATED
+?SECTION NEW
+ACCEPT		net:[2001:db8::]/32![2001:db8:1::]/48	loc:[2001:db8:2::5]	tcp	80,443	1024:	-	s/64:web:10/sec:20,d/56:5/min	-	0x10/0xff	d:5:64	timestart=08:00	any:route,frag	!sw2=1 ;; -m set ! --match-set s3 src -m nfacct --nfacct-name cnt
+ACCEPT		net:+s1[src]	loc		udp	53	-	-	-	-	0x20:C	!7	-	-	sw3 ;; -m ipv6header --header frag
+ACCEPT		loc:[2001:db8:2::10]-[2001:db8:2::20]	net:![2001:db8:3::]/48	tcp	!25,587	!1024
+ACCEPT		$FW		net		ipv6-icmp	echo-request ;; -m mark --mark 0x3
+ACCEPT		$FW		net		ipv6-icmp	!128 ;; -m limit --limit 1/sec
+ACCEPT		net		$FW		tcp	2222 ;; --syn
+ACCEPT		net		$FW		tcp	2224 ;;+ -m mark --mark 0x3 -m conntrack --ctstate NEW
+DNAT		net		loc:[2001:db8:1::30]:8080	tcp	8081	-	[2001:db8::4]	5/min	-	0x7	2	-	-	sw4 ;; -m mark --mark 0x9
+REDIRECT	loc		3128		tcp	80	-	-	-	-	-	-	-	route ;; -m set --match-set s7 dst

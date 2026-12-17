@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The lifecycle commands (plan 5.1, 5.3, phase 11): start, stop, clear,
+//! The lifecycle commands: start, stop, clear,
 //! reset, restart, reload, restore, save, forget, savesets, enable, disable,
 //! reenable, run, call, status, try and safe-start/restart/reload.
 //!
@@ -16,45 +16,29 @@
 //! `run_it` runs it, and copies itself to `$VARDIR/firewall` when it has
 //! started the firewall (`define_firewall`), as in Shorewall.
 //!
-//! Exit statuses are the shell CLI's, including its quirks: stop, clear and
-//! reset exit 0 whatever the script returns (the shell's last command is
-//! mutex_off), try exits 0, safe-* exit 2 when the new configuration is
-//! rejected.
+//! Exit statuses follow the CLI's table ([`super::status`]): a failed
+//! compile, script run or user exit is 1, also in stop, clear and reset
+//! (the shell CLI exited 0 there, its last command being mutex_off), and so
+//! is a rejected safe-*. run and call exit with the status of the command
+//! or function ([`super::own_status`]); status exits 0, 3 or 4. The command
+//! line is checked ([`command_line`]) before the root check and the
+//! configuration.
 
+use crate::config::conf::Opt;
+use crate::config::environment::script_is_stale;
+use super::args::{command_options, commands_with_options, CmdOpts};
 use super::env::{self, Automake, CliConf, CliEnv};
 use super::lock::{self, LockConfig};
 use super::script::{RunFlags, Runner, DEFAULT_PATH};
-use super::{only_root, CliError, Globals};
+use super::syslog::ErrorLog;
+use super::{failure_status, only_root, own_status, status, CliError, Globals};
+use crate::config::values::is_executable;
 use crate::diag::Diag;
 use crate::family::Family;
 use crate::options::{Command, Options};
 use crate::system::{RealSystem, System};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-
-/// The commands of this module.
-pub const COMMANDS: &[&str] = &[
-    "start",
-    "stop",
-    "clear",
-    "reset",
-    "restart",
-    "reload",
-    "restore",
-    "save",
-    "forget",
-    "savesets",
-    "enable",
-    "disable",
-    "reenable",
-    "run",
-    "call",
-    "status",
-    "try",
-    "safe-start",
-    "safe-restart",
-    "safe-reload",
-];
 
 /// Environment variable of the hidden test hook: the answer safe-* reads
 /// instead of standard input (`y` accepts; anything else rejects).
@@ -79,55 +63,16 @@ struct Life<'a> {
     flags: RunFlags,
     /// RESTOREFILE
     restorefile: String,
-}
-
-/// Parse `-abc` clusters the way the per-command option loops do: `letter`
-/// is called for each letter; it returns `Ok(true)` when the letter consumed
-/// the next argument (only safe-*'s `-t`). `--` (and a cluster `-`) ends the
-/// options. Returns the remaining arguments.
-fn parse_cluster_options(args: &[String], mut letter: impl FnMut(char, &str, Option<&str>) -> Result<bool, CliError>) -> Result<&[String], CliError> {
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        let Some(cluster) = a.strip_prefix('-') else { break };
-        i += 1;
-        let mut consumed = false;
-        let mut finished = false;
-        for (pos, c) in cluster.char_indices() {
-            if c == '-' {
-                finished = true;
-                break;
-            }
-            if letter(c, &cluster[pos..], args.get(i).map(String::as_str))? {
-                consumed = true;
-                break;
-            }
-        }
-        if consumed {
-            i += 1;
-        }
-        if finished {
-            break;
-        }
-    }
-    Ok(&args[i..])
-}
-
-fn option_error(command: &str, rest: &str) -> CliError {
-    CliError::fatal(format!("The {} command does not accept this option: -{}", command, rest))
+    /// Where the command's errors go besides standard error.
+    errors: ErrorLog,
 }
 
 fn too_many_arguments(a: &str) -> CliError {
-    CliError::fatal(format!("Too many arguments: {}", a))
+    CliError::usage(format!("Too many arguments: {}", a))
 }
 
 fn missing_argument() -> CliError {
-    CliError::fatal("Missing argument")
-}
-
-fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    CliError::usage("Missing argument")
 }
 
 /// lib.core resolve_file: make a directory argument absolute.
@@ -142,7 +87,7 @@ fn resolve_dir(d: &str) -> Result<PathBuf, CliError> {
 /// A timeout for try and safe-*: digits with an s, m or h suffix (the
 /// shell's `egrep -q '[[:digit:]]+[smh]'`). Returns the duration.
 pub fn parse_timeout(v: &str) -> Result<Duration, CliError> {
-    let bad = || CliError::fatal("The timeout value must be numeric, optionally followed by a suffix (s, m or h)");
+    let bad = || CliError::usage("The timeout value must be numeric, optionally followed by a suffix (s, m or h)");
     let (num, mult) = match v.char_indices().last() {
         Some((i, 's')) => (&v[..i], 1),
         Some((i, 'm')) => (&v[..i], 60),
@@ -256,11 +201,11 @@ pub(crate) fn timestamp(sys: &dyn System) -> String {
 }
 
 impl<'a> Life<'a> {
-    fn new(family: Family, g: &Globals, sys: &'a dyn System, command: &str, starting: bool) -> Result<Life<'a>, CliError> {
+    fn new(family: Family, g: &Globals, sys: &'a dyn System, command: &str, compiling: bool, errors: ErrorLog) -> Result<Life<'a>, CliError> {
         let env = CliEnv::new(family, g)?;
-        let cc = env::get_config(&env, g, sys, starting)?;
+        let cc = env::get_config(&env, g, sys, compiling)?;
         let flags = RunFlags { debugging: g.debugging, noroutes: g.noroutes, timestamp: g.timestamp, ..RunFlags::default() };
-        Ok(Life { automake: cc.automake, restorefile: cc.restorefile.clone(), fast: g.fast, env, g: g.clone(), cc, sys, command: command.to_string(), flags })
+        Ok(Life { automake: cc.automake, restorefile: cc.restorefile.clone(), fast: g.fast, env, g: g.clone(), cc, sys, command: command.to_string(), flags, errors })
     }
 
     fn product(&self) -> &'static str {
@@ -274,7 +219,15 @@ impl<'a> Life<'a> {
     }
 
     fn runner(&self) -> Runner {
-        Runner { shell: self.cc.shell.clone(), vardir: self.env.vardir.clone(), path: self.path(), verbosity: self.cc.verbosity, flags: self.flags, restorefile: self.restorefile.clone() }
+        Runner {
+            shell: self.cc.shell.clone(),
+            vardir: self.env.vardir.clone(),
+            path: self.path(),
+            verbosity: self.cc.verbosity,
+            flags: self.flags,
+            restorefile: self.restorefile.clone(),
+            syslog_errors: self.errors.enabled(),
+        }
     }
 
     fn vardir_file(&self, name: &str) -> PathBuf {
@@ -303,19 +256,24 @@ impl<'a> Life<'a> {
         mutex_on(&self.cc, &self.g, &self.path())
     }
 
-    /// lib.common mylogger.
+    /// lib.common mylogger: logger(1) from the configuration's PATH.
     fn mylogger(&self, level: &str, msg: &str) {
-        if let Some(l) = self.mywhich("logger") {
-            let _ = std::process::Command::new(l).args(["-p", level, msg]).env("PATH", self.path()).status();
+        if let Some(l) = self.sys.which_in_path("logger", &self.path()) {
+            let _ = self.sys.run(&l.display().to_string(), &["-p", level, msg]);
         }
     }
 
+    /// An error message: on standard error, and in the system log when
+    /// nothing keeps standard error ([`ErrorLog`]).
+    fn error(&self, msg: &str) {
+        eprintln!("   ERROR: {}", msg);
+        self.errors.error(self.sys, msg);
+    }
+
     /// A directory argument (`g_shorewalldir`); the configuration is read
-    /// again from it, as `compiler` does with `get_config Yes`.
+    /// again from it, as `compiler` does with `get_config Yes`. That `-c`
+    /// was not also given is checked in [`command_line`].
     fn set_directory(&mut self, d: &str) -> Result<(), CliError> {
-        if self.env.shorewalldir.is_some() {
-            return Err(CliError::fatal(format!("A directory has already been specified: {}", d)));
-        }
         let dir = resolve_dir(d)?;
         self.env.shorewalldir = Some(dir.clone());
         self.g.shorewalldir = Some(dir);
@@ -326,7 +284,7 @@ impl<'a> Life<'a> {
     /// compiler() calls `get_config Yes`), keeping the command's own flags.
     fn reread_config(&mut self) -> Result<(), CliError> {
         if self.g.shorewalldir.is_some() {
-            let cc = env::get_config(&self.env, &self.g, self.sys, false)?;
+            let cc = env::get_config(&self.env, &self.g, self.sys, true)?;
             self.cc = cc;
         }
         Ok(())
@@ -338,29 +296,26 @@ impl<'a> Life<'a> {
     // Perl/shell: lib.cli-std compiler
     fn compile(&mut self, file: &Path) -> Result<(), i32> {
         if let Err(e) = self.reread_config() {
-            eprintln!("   ERROR: {}", e.msg);
-            return Err(e.status as i32);
+            self.error(&e.msg);
+            return Err(e.status() as i32);
         }
         if let Err(e) = std::fs::create_dir_all(&self.env.vardir) {
-            eprintln!("   ERROR: Can't create {}: {}", self.env.vardir.display(), e);
+            self.error(&format!("Can't create {}: {}", self.env.vardir.display(), e));
             return Err(2);
         }
         self.progress3(&format!("Compiling using {} {}...", self.product(), crate::VERSION));
         let mut o = Options::new(Command::Compile, self.env.family);
         o.directory = self.env.shorewalldir.clone();
         o.verbosity = self.cc.verbosity;
-        o.timestamp = self.g.timestamp;
-        if !self.cc.startup_log.is_empty() {
-            o.log = Some(PathBuf::from(&self.cc.startup_log));
-            o.log_verbosity = Some(self.cc.log_verbosity);
-        }
         o.rc = self.g.rc.clone();
         o.share_dir = self.g.share_dir.clone();
         o.output = Some(file.to_path_buf());
         let diag = Diag::new(o.verbosity);
-        let mut ctx = crate::context::Ctx::new(o, Box::new(RealSystem), diag);
+        // the environment this command was given (the process's)
+        let sys = RealSystem::with_environment(self.sys.environment());
+        let mut ctx = crate::context::Ctx::new(o, Box::new(sys), diag);
         if let Err(e) = crate::compiler::compile(&mut ctx) {
-            eprintln!("   ERROR: {}", e);
+            self.error(&e.to_string());
             return Err(1);
         }
         match self.run_postcompile(file) {
@@ -396,19 +351,27 @@ impl<'a> Life<'a> {
         }
     }
 
+    /// [`uptodate`], and the environment variables that the compile of
+    /// `file` read still have their values (and it ran no shell code). At
+    /// verbosity 1 or more, says why the environment makes it out of date.
     fn uptodate(&self, file: &Path) -> bool {
-        uptodate(file, self.automake, &self.cc.config_path)
+        if !uptodate(file, self.automake, &self.cc.config_path) {
+            return false;
+        }
+        let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        match script_is_stale(&text, &|name: &str| self.sys.env(name)) {
+            None => true,
+            Some(why) => {
+                if self.cc.verbosity >= 1 {
+                    self.progress3(&format!("{} is not up to date: {}", file.display(), why));
+                }
+                false
+            }
+        }
     }
 
     fn not_started_error(&self) -> CliError {
         CliError::fatal(format!("{} is not running", self.product()))
-    }
-
-    fn require_startup_enabled(&self) -> Result<(), CliError> {
-        if self.cc.startup_enabled_raw.is_empty() {
-            return Err(CliError::not_configured("Startup is disabled"));
-        }
-        Ok(())
     }
 
     /// `-p`: the conntrack utility must exist.
@@ -423,112 +386,76 @@ impl<'a> Life<'a> {
     // ---------------------------------------------------------------- start
 
     // Perl/shell: lib.cli-std std_start_command
-    fn start(&mut self, args: &[String]) -> Result<u8, CliError> {
+    fn start(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         if self.product_is_started() {
             eprintln!("   {} is already running", self.product());
             return Ok(0);
         }
-        self.require_startup_enabled()?;
-        let cmd = self.command.clone();
-        let mut purge = false;
-        let rest = parse_cluster_options(args, |c, rest, _| {
-            match c {
-                // -d (Perl debugger), -T (confess) and -D (compiler trace)
-                // have no meaning for the built-in compiler
-                'd' | 'T' | 'D' => {}
-                'f' => self.fast = true,
-                'p' => purge = true,
-                'c' => self.automake = Automake::No,
-                'C' => self.flags.counters = true,
-                _ => return Err(option_error(&cmd, rest)),
-            }
-            Ok(false)
-        })?;
-        if purge {
+        // -d (Perl debugger), -T (confess) and -D (compiler trace) are
+        // accepted; they have no meaning for the built-in compiler
+        self.fast |= o.has('f');
+        if o.has('c') {
+            self.automake = Automake::No;
+        }
+        self.flags.counters |= o.has('C');
+        if o.has('p') {
             self.purge()?;
         }
-        match rest {
-            [] => {}
-            [d] => {
-                if self.env.shorewalldir.is_some() {
-                    return Err(CliError::fatal(format!("A directory has already been specified: {}", d)));
-                }
-                if self.fast {
-                    return Err(CliError::fatal("Directory may not be specified with the -f option"));
-                }
-                self.set_directory(d)?;
-                self.automake = Automake::No;
-            }
-            [_, x, ..] => return Err(too_many_arguments(x)),
+        if let Some(d) = rest.first() {
+            self.set_directory(d)?;
+            self.automake = Automake::No;
         }
         let firewall = self.env.firewall();
         if (self.fast || self.automake != Automake::No) && !self.uptodate(&firewall) {
             self.fast = false;
             self.automake = Automake::No;
         }
+        // the compile into $VARDIR/.start happens under the lock too
+        let _m = self.mutex_on()?;
         let rc = if self.automake != Automake::No {
-            let _m = self.mutex_on()?;
             self.runner().run(&firewall, &["start"])
         } else {
             let file = self.vardir_file(".start");
             match self.compile(&file) {
-                Ok(()) => {
-                    let _m = self.mutex_on()?;
-                    self.runner().run(&file, &["start"])
-                }
+                Ok(()) => self.runner().run(&file, &["start"]),
                 Err(st) => {
                     self.mylogger("kern.err", &format!("ERROR:{} start failed", self.product()));
                     st
                 }
             }
         };
-        Ok(rc as u8)
+        Ok(failure_status(rc))
     }
 
     // ------------------------------------------------------ restart / reload
 
     // Perl/shell: lib.cli-std std_restart_command
-    fn restart(&mut self, args: &[String]) -> Result<u8, CliError> {
+    fn restart(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         let cmd = self.command.clone();
-        let mut purge = false;
-        let rest = parse_cluster_options(args, |c, rest, _| {
-            match c {
-                'd' | 'T' | 'D' | 'i' => {}
-                'f' => self.fast = true,
-                'c' => self.automake = Automake::No,
-                'n' => self.flags.noroutes = true,
-                'p' => purge = true,
-                'C' => self.flags.counters = true,
-                _ => return Err(option_error(&cmd, rest)),
-            }
-            Ok(false)
-        })?;
-        if purge {
+        // -d, -T, -D and -i are accepted and ignored, as for start
+        self.fast |= o.has('f');
+        if o.has('c') {
+            self.automake = Automake::No;
+        }
+        self.flags.noroutes |= o.has('n');
+        self.flags.counters |= o.has('C');
+        if o.has('p') {
             self.purge()?;
         }
-        match rest {
-            [] => {}
-            [d] => {
-                self.set_directory(d)?;
-                if self.fast {
-                    return Err(CliError::fatal("Directory may not be specified with the -f option"));
-                }
-                self.automake = Automake::No;
-            }
-            [_, x, ..] => return Err(too_many_arguments(x)),
+        if let Some(d) = rest.first() {
+            self.set_directory(d)?;
+            self.automake = Automake::No;
         }
-        self.require_startup_enabled()?;
         let firewall = self.env.firewall();
         if !self.fast && self.automake != Automake::No && self.uptodate(&firewall) {
             self.fast = true;
         }
         let rc = if !self.fast {
             let file = self.vardir_file(&format!(".{}", cmd));
+            // compile into $VARDIR/.restart or .reload under the lock
+            let _m = self.mutex_on()?;
             match self.compile(&file) {
-                Ok(()) => {
-                    let _m = self.mutex_on()?;
-                    self.runner().run(&file, &[&cmd])
-                }
+                Ok(()) => self.runner().run(&file, &[&cmd]),
                 Err(st) => {
                     self.mylogger("kern.err", &format!("ERROR:{} {} failed", self.product(), cmd));
                     st
@@ -541,27 +468,24 @@ impl<'a> Life<'a> {
             let _m = self.mutex_on()?;
             self.runner().run(&firewall, &[&cmd])
         };
-        Ok(rc as u8)
+        Ok(failure_status(rc))
     }
 
     // --------------------------------------------- stop, clear, reset, enable
 
-    /// stop and clear (shorewall_cli). The exit status is always 0, as in
-    /// the shell (whose last command is mutex_off).
-    fn stop_clear(&mut self, args: &[String]) -> Result<u8, CliError> {
-        if let Some(a) = args.first() {
-            return Err(too_many_arguments(a));
-        }
+    /// stop and clear (shorewall_cli): 1 when the script fails (the shell
+    /// exited 0 whatever it returned).
+    fn stop_clear(&mut self) -> Result<u8, CliError> {
         let firewall = self.env.firewall();
         if !is_executable(&firewall) {
             return Err(CliError::fatal(format!("{} has never been started", self.product())));
         }
         let _m = self.mutex_on()?;
-        self.runner().run(&firewall, &[&self.command]);
-        Ok(0)
+        Ok(failure_status(self.runner().run(&firewall, &[&self.command])))
     }
 
-    /// reset [chain ...] (shorewall_cli): exit status 0, as in the shell.
+    /// reset [chain ...] (shorewall_cli): 1 when the script fails, as for
+    /// stop.
     fn reset(&mut self, args: &[String]) -> Result<u8, CliError> {
         let _m = self.mutex_on()?;
         let firewall = self.env.firewall();
@@ -570,8 +494,7 @@ impl<'a> Life<'a> {
         }
         let mut v: Vec<&str> = vec!["reset"];
         v.extend(args.iter().map(String::as_str));
-        self.runner().run(&firewall, &v);
-        Ok(0)
+        Ok(failure_status(self.runner().run(&firewall, &v)))
     }
 
     /// enable, disable, reenable <interface>: the script does the work (and
@@ -582,50 +505,46 @@ impl<'a> Life<'a> {
         }
         let mut v: Vec<&str> = vec![&self.command];
         v.extend(args.iter().map(String::as_str));
-        Ok(self.runner().run(&self.env.firewall(), &v) as u8)
+        Ok(failure_status(self.runner().run(&self.env.firewall(), &v)))
     }
 
-    // Perl/shell: lib.cli-std run_command
-    fn run(&mut self, args: &[String]) -> Result<u8, CliError> {
+    /// `$VARDIR/firewall`, for run and call: an error if it is not there.
+    fn existing_firewall(&self) -> Result<PathBuf, CliError> {
         let firewall = self.env.firewall();
         if !is_executable(&firewall) {
             return Err(CliError::fatal(format!("{} does not exist or is not executable", firewall.display())));
         }
+        Ok(firewall)
+    }
+
+    /// run <command> [args]: exits with the command's own status.
+    // Perl/shell: lib.cli-std run_command
+    fn run(&mut self, args: &[String]) -> Result<u8, CliError> {
+        let firewall = self.existing_firewall()?;
         if !self.uptodate(&firewall) {
             eprintln!("   WARNING: {} is not up to date", firewall.display());
         }
         let mut v: Vec<&str> = vec!["run"];
         v.extend(args.iter().map(String::as_str));
-        Ok(self.runner().run(&firewall, &v) as u8)
+        Ok(own_status(self.runner().run(&firewall, &v)))
     }
 
     /// call <function> [args]: the CLI's own shell functions do not exist
     /// here, so the function is always looked up in the generated script.
+    /// Exits with the function's own status (the script's, when it has no
+    /// such function).
     fn call(&mut self, args: &[String]) -> Result<u8, CliError> {
-        if args.is_empty() {
-            return Err(missing_argument());
-        }
+        let firewall = self.existing_firewall()?;
         let mut v: Vec<&str> = vec!["call"];
         v.extend(args.iter().map(String::as_str));
-        Ok(self.runner().run(&self.env.firewall(), &v) as u8)
+        Ok(own_status(self.runner().run(&firewall, &v)))
     }
 
     // --------------------------------------------------------------- status
 
     // Perl/shell: lib.cli status_command, show_status, show_interfaces
-    fn status(&mut self, args: &[String]) -> Result<u8, CliError> {
-        let cmd = self.command.clone();
-        let mut interfaces = false;
-        let rest = parse_cluster_options(args, |c, rest, _| {
-            match c {
-                'i' => interfaces = true,
-                _ => return Err(option_error(&cmd, rest)),
-            }
-            Ok(false)
-        })?;
-        if !rest.is_empty() {
-            return Err(missing_argument());
-        }
+    fn status(&mut self, o: &CmdOpts) -> Result<u8, CliError> {
+        let interfaces = o.has('i');
         let mut out = String::new();
         if self.cc.verbosity >= 1 {
             let date = self.sys.run("date", &[]).map(|o| o.stdout.trim_end().to_string()).unwrap_or_default();
@@ -653,19 +572,16 @@ impl<'a> Life<'a> {
     }
 
     /// lib.cli savesets1 (the `savesets` command).
-    fn savesets_command(&mut self, args: &[String]) -> Result<u8, CliError> {
-        if let Some(a) = args.first() {
-            return Err(too_many_arguments(a));
-        }
+    fn savesets_command(&mut self) -> Result<u8, CliError> {
         if !self.script_has_savesets() {
-            return Ok(1);
+            return Ok(status::FAILURE);
         }
         let file = self.vardir_file("ipsets.save");
         let st = self.runner().run(&self.env.firewall(), &["savesets", &file.display().to_string()]);
         if st == 0 {
             self.progress3(&format!("The ipsets have been saved to {}", file.display()));
         }
-        Ok(st as u8)
+        Ok(failure_status(st))
     }
 
     /// lib.cli save_config: save the running configuration to `restorepath`.
@@ -690,7 +606,7 @@ impl<'a> Life<'a> {
             eprintln!("   ERROR: Reserved file name: {}", self.restorefile);
             return Ok(1);
         }
-        env::validate_restorefile(&self.restorefile, "RESTOREFILE")?;
+        env::validate_restorefile(&self.restorefile, Opt::Restorefile.name()).map_err(CliError::fatal)?;
         if self.do_save(restorepath, &iptables_save) == 0 {
             let _ = std::fs::remove_file(self.vardir_file("save"));
             return Ok(0);
@@ -713,7 +629,7 @@ impl<'a> Life<'a> {
                 args.push("--counters");
             }
             let saved = self.sys.run(iptables_save, &args).map(|o| o.stdout).unwrap_or_default();
-            let dynamic_accept = regex_lite::Regex::new("-A dynamic.* -j ACCEPT").expect("valid regex");
+            let dynamic_accept = static_re!("-A dynamic.* -j ACCEPT");
             let kept: String = saved.lines().filter(|l| !dynamic_accept.is_match(l)).map(|l| format!("{}\n", l)).collect();
             // the shell's pipeline fails when grep selects nothing
             if !kept.is_empty() && std::fs::copy(&firewall, restorepath).is_ok() && std::fs::write(path_of("-iptables"), kept).is_ok() {
@@ -731,9 +647,9 @@ impl<'a> Life<'a> {
         }
 
         let arpfile = path_of("-arptables");
-        match self.cc.conf.get("SAVE_ARPTABLES").unwrap_or("") {
-            "Yes" | "yes" => {
-                let configured = self.cc.conf.get("ARPTABLES").unwrap_or("").to_string();
+        match &self.cc.save_arptables {
+            Ok(true) => {
+                let configured = self.cc.arptables.clone();
                 let name = if configured.is_empty() { "arptables".to_string() } else { configured.clone() };
                 let arptables = if name.contains('/') { Some(PathBuf::from(&name)) } else { self.mywhich(&name) };
                 match arptables {
@@ -754,17 +670,17 @@ impl<'a> Life<'a> {
                     }
                 }
             }
-            "" | "No" | "no" => {
+            Ok(false) => {
                 let _ = std::fs::remove_file(&arpfile);
             }
-            v => eprintln!("   WARNING: Invalid value ({}) for SAVE_ARPTABLES", v),
+            Err(v) => eprintln!("   WARNING: Invalid value ({}) for SAVE_ARPTABLES", v),
         }
 
         // savesets: the script saves the ipsets itself; otherwise SAVE_IPSETS
         let saved_by_script = self.script_has_savesets() && self.runner().run(&firewall, &["savesets", &path_of("-ipsets").display().to_string()]) == 0;
         if !saved_by_script {
-            match self.cc.conf.get("SAVE_IPSETS").unwrap_or("") {
-                "Yes" | "yes" => {
+            match &self.cc.save_ipsets {
+                Ok(true) => {
                     let name = if self.cc.ipset.is_empty() { "ipset".to_string() } else { self.cc.ipset.clone() };
                     let ipset = if name.contains('/') {
                         if is_executable(Path::new(&name)) {
@@ -789,30 +705,18 @@ impl<'a> Life<'a> {
                         }
                     }
                 }
-                "" | "No" | "no" | "ipv4" | "ipv6" => {}
-                v => eprintln!("   WARNING: Invalid value ({}) for SAVE_IPSETS", v),
+                Ok(false) => {}
+                Err(v) => eprintln!("   WARNING: Invalid value ({}) for SAVE_IPSETS", v),
             }
         }
         status
     }
 
     // Perl/shell: lib.cli save_command
-    fn save(&mut self, args: &[String]) -> Result<u8, CliError> {
-        let cmd = self.command.clone();
-        let rest = parse_cluster_options(args, |c, rest, _| {
-            match c {
-                'C' => self.flags.counters = true,
-                _ => return Err(option_error(&cmd, rest)),
-            }
-            Ok(false)
-        })?;
-        match rest {
-            [] => {}
-            [f] => {
-                self.restorefile = f.clone();
-                env::validate_restorefile(f, "<restore file>")?;
-            }
-            [_, x, ..] => return Err(too_many_arguments(x)),
+    fn save(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
+        self.flags.counters |= o.has('C');
+        if let Some(f) = rest.first() {
+            self.restorefile = f.clone();
         }
         let restorepath = self.vardir_file(&self.restorefile);
         let _m = self.mutex_on()?;
@@ -820,14 +724,9 @@ impl<'a> Life<'a> {
     }
 
     // Perl/shell: lib.cli forget_command
-    fn forget(&mut self, args: &[String]) -> Result<u8, CliError> {
-        match args {
-            [] => {}
-            [f] => {
-                self.restorefile = f.clone();
-                env::validate_restorefile(f, "<restore file>")?;
-            }
-            [_, x, ..] => return Err(too_many_arguments(x)),
+    fn forget(&mut self, rest: &[String]) -> Result<u8, CliError> {
+        if let Some(f) = rest.first() {
+            self.restorefile = f.clone();
         }
         let restorepath = self.vardir_file(&self.restorefile);
         if is_executable(&restorepath) {
@@ -843,30 +742,15 @@ impl<'a> Life<'a> {
     }
 
     // Perl/shell: lib.cli restore_command
-    fn restore(&mut self, args: &[String]) -> Result<u8, CliError> {
-        let cmd = self.command.clone();
-        let mut purge = false;
-        let rest = parse_cluster_options(args, |c, rest, _| {
-            match c {
-                'n' => self.flags.noroutes = true,
-                'p' => purge = true,
-                'C' => self.flags.counters = true,
-                _ => return Err(option_error(&cmd, rest)),
-            }
-            Ok(false)
-        })?;
-        if purge {
+    fn restore(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
+        self.flags.noroutes |= o.has('n');
+        self.flags.counters |= o.has('C');
+        if o.has('p') {
             self.purge()?;
         }
-        match rest {
-            [] => {}
-            [f] => {
-                self.restorefile = f.clone();
-                env::validate_restorefile(f, "<restore file>")?;
-            }
-            [_, x, ..] => return Err(too_many_arguments(x)),
+        if let Some(f) = rest.first() {
+            self.restorefile = f.clone();
         }
-        self.require_startup_enabled()?;
         let restorepath = self.vardir_file(&self.restorefile);
         let _m = self.mutex_on()?;
         if is_executable(&restorepath) {
@@ -875,10 +759,10 @@ impl<'a> Life<'a> {
             if st == 0 {
                 self.progress3(&format!("{} restored from {}", self.product(), restorepath.display()));
             }
-            Ok(st as u8)
+            Ok(failure_status(st))
         } else {
             println!("File {}: file not found", restorepath.display());
-            Ok(2)
+            Ok(status::FAILURE)
         }
     }
 
@@ -886,10 +770,10 @@ impl<'a> Life<'a> {
 
     /// Compile to `$VARDIR/.<command>`. The shell exits 0 here when the
     /// compiler fails (`if ! compiler ...; then status=$?`); shorewallng exits
-    /// with the compiler's status.
+    /// 1.
     fn compile_for(&mut self, command: &str) -> Result<PathBuf, u8> {
         let file = self.vardir_file(&format!(".{}", command));
-        self.compile(&file).map_err(|st| st as u8)?;
+        self.compile(&file).map_err(failure_status)?;
         Ok(file)
     }
 
@@ -901,28 +785,14 @@ impl<'a> Life<'a> {
     }
 
     // Perl/shell: lib.cli-std try_command
-    fn try_command(&mut self, args: &[String]) -> Result<u8, CliError> {
-        let cmd = self.command.clone();
-        let rest = parse_cluster_options(args, |c, rest, _| {
-            match c {
-                'n' => self.flags.noroutes = true,
-                _ => return Err(option_error(&cmd, rest)),
-            }
-            Ok(false)
-        })?;
-        let timeout = match rest {
-            [] => return Err(missing_argument()),
-            [d] => {
-                self.set_directory(d)?;
-                None
-            }
-            [d, t] => {
-                self.set_directory(d)?;
-                Some(parse_timeout(t)?)
-            }
-            [_, _, x, ..] => return Err(too_many_arguments(x)),
-        };
-        self.require_startup_enabled()?;
+    fn try_command(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
+        self.flags.noroutes |= o.has('n');
+        // command_line checked that the directory is there
+        self.set_directory(&rest[0])?;
+        let timeout = rest.get(1).map(|t| parse_timeout(t)).transpose()?;
+        // the choice of command, the compile into $VARDIR/.start or .reload,
+        // the saved configuration and the script run all happen under the lock
+        let _m = self.mutex_on()?;
         let command = if self.product_is_started() { "reload" } else { "start" };
         let file = match self.compile_for(command) {
             Ok(f) => f,
@@ -938,50 +808,30 @@ impl<'a> Life<'a> {
             self.save_config(&self.vardir_file(".try"))?;
             self.progress3("Reloading...");
         }
-        let _m = self.mutex_on()?;
-        if self.runner().run(&file, &[command]) == 0 {
-            if let Some(t) = timeout {
-                self.sleep(t);
-                if command == "reload" {
-                    self.runner().run(&self.vardir_file(".try"), &["restore"]);
-                } else {
-                    self.runner().run(&file, &["clear"]);
-                }
+        if self.runner().run(&file, &[command]) != 0 {
+            return Ok(status::FAILURE);
+        }
+        if let Some(t) = timeout {
+            self.sleep(t);
+            if command == "reload" {
+                self.runner().run(&self.vardir_file(".try"), &["restore"]);
+            } else {
+                self.runner().run(&file, &["clear"]);
             }
         }
         Ok(0)
     }
 
     // Perl/shell: lib.cli-std safe_commands
-    fn safe(&mut self, args: &[String]) -> Result<u8, CliError> {
+    fn safe(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         let cmd = self.command.clone();
-        let mut timeout = "60".to_string();
-        let mut bad_timeout = None;
-        let rest = parse_cluster_options(args, |c, rest, next| {
-            match c {
-                'n' => self.flags.noroutes = true,
-                // only a cluster ending in a lone `t` takes the value
-                't' if rest == "t" => {
-                    let v = next.ok_or_else(|| CliError::fatal("The -t option requires a timeout value"))?;
-                    if parse_timeout(v).is_err() {
-                        bad_timeout = Some(v.to_string());
-                    }
-                    timeout = v.to_string();
-                    return Ok(true);
-                }
-                _ => return Err(option_error(&cmd, rest)),
-            }
-            Ok(false)
-        })?;
-        if let Some(v) = bad_timeout {
-            return Err(parse_timeout(&v).unwrap_err());
+        self.flags.noroutes |= o.has('n');
+        let timeout = o.value('t').unwrap_or("60").to_string();
+        if let Some(d) = rest.first() {
+            self.set_directory(d)?;
         }
-        match rest {
-            [] => {}
-            [d] => self.set_directory(d)?,
-            [_, x, ..] => return Err(too_many_arguments(x)),
-        }
-        self.require_startup_enabled()?;
+        // as for try: everything from here on happens under the lock
+        let _m = self.mutex_on()?;
         let running = self.product_is_started();
         if cmd == "safe-start" && running {
             eprintln!("   {} is already started", self.product());
@@ -1003,23 +853,23 @@ impl<'a> Life<'a> {
                 self.progress3(if other == "reload" { "Reloading..." } else { "Restarting..." });
             }
         }
-        let _m = self.mutex_on()?;
-        if self.runner().run(&file, &[&command]) == 0 {
-            use std::io::Write;
-            print!("Do you want to accept the new firewall configuration? [y/n] ");
-            let _ = std::io::stdout().flush();
-            if read_yesno_with_timeout(yesno_timeout(&timeout), self.sys) {
-                println!("New configuration has been accepted");
+        if self.runner().run(&file, &[&command]) != 0 {
+            return Ok(status::FAILURE);
+        }
+        use std::io::Write;
+        print!("Do you want to accept the new firewall configuration? [y/n] ");
+        let _ = std::io::stdout().flush();
+        if read_yesno_with_timeout(yesno_timeout(&timeout), self.sys) {
+            println!("New configuration has been accepted");
+        } else {
+            if command == "start" {
+                self.runner().run(&file, &["clear"]);
             } else {
-                if command == "start" {
-                    self.runner().run(&file, &["clear"]);
-                } else {
-                    self.runner().run(&self.vardir_file(".safe"), &["-r", "restore"]);
-                }
-                drop(_m);
-                println!("New configuration has been rejected and the old one restored");
-                return Ok(2);
+                self.runner().run(&self.vardir_file(".safe"), &["-r", "restore"]);
             }
+            drop(_m);
+            println!("New configuration has been rejected and the old one restored");
+            return Ok(status::FAILURE);
         }
         Ok(0)
     }
@@ -1032,11 +882,10 @@ pub(crate) fn mutex_on(cc: &CliConf, g: &Globals, path: &str) -> Result<Option<l
         return Ok(None);
     }
     let cfg = LockConfig { lockfile: cc.lockfile.clone(), timeout: cc.mutex_timeout, path: std::env::split_paths(path).collect(), pid: std::process::id() };
-    let m = lock::mutex_on(&cfg, &mut |w| if w.starts_with("Giving up") { eprintln!("{}", w) } else { eprintln!("   {}", w) })?;
-    if let Some(m) = &m {
-        lock::release_on_signals(m);
+    if cfg.timeout > 0 {
+        lock::release_on_signals();
     }
-    Ok(m)
+    lock::mutex_on(&cfg, &mut |w| eprintln!("   {}", w))
 }
 
 /// lib.common product_is_started: `$g_tool -L shorewall -n` succeeds
@@ -1121,34 +970,100 @@ fn show_interfaces(vardir: &Path) -> String {
     out
 }
 
+/// The command line of a lifecycle command, checked before the root check
+/// and the configuration, so that a usage error is reported whoever runs
+/// the command: the options, the number of operands, and what can be
+/// checked from the command line alone. Returns the options and the
+/// operands.
+// Perl/shell: the option loops and argument checks of lib.cli and lib.cli-std
+fn command_line(command: &str, g: &Globals, args: &[String]) -> Result<(CmdOpts, Vec<String>), CliError> {
+    let (o, rest) = if commands_with_options().contains(&command) { command_options(command, args)? } else { (CmdOpts::default(), args.to_vec()) };
+    let at_most = |n: usize| rest.get(n).map_or(Ok(()), |a| Err(too_many_arguments(a)));
+    // a directory operand, with -c or -f
+    let directory = |fast: bool| -> Result<(), CliError> {
+        if let Some(d) = rest.first() {
+            if g.shorewalldir.is_some() {
+                return Err(CliError::usage(format!("A directory has already been specified: {}", d)));
+            }
+            if fast {
+                return Err(CliError::usage("Directory may not be specified with the -f option"));
+            }
+        }
+        Ok(())
+    };
+    let restore_file = || match rest.first() {
+        Some(f) => env::validate_restorefile(f, "<restore file>").map_err(CliError::usage),
+        None => Ok(()),
+    };
+    match command {
+        "run" if rest.is_empty() => return Err(CliError::usage("Missing function name")),
+        "call" if rest.is_empty() => return Err(missing_argument()),
+        "stop" | "clear" | "savesets" => at_most(0)?,
+        // as in the shell
+        "status" if !rest.is_empty() => return Err(missing_argument()),
+        "start" | "restart" | "reload" => {
+            at_most(1)?;
+            directory(g.fast || o.has('f'))?;
+        }
+        "save" | "forget" | "restore" => {
+            at_most(1)?;
+            restore_file()?;
+        }
+        "try" => {
+            if rest.is_empty() {
+                return Err(missing_argument());
+            }
+            at_most(2)?;
+            directory(false)?;
+            if let Some(t) = rest.get(1) {
+                parse_timeout(t)?;
+            }
+        }
+        "safe-start" | "safe-restart" | "safe-reload" => {
+            for (_, v) in o.values.iter().filter(|(c, _)| *c == 't') {
+                parse_timeout(v)?;
+            }
+            at_most(1)?;
+            directory(false)?;
+        }
+        _ => {}
+    }
+    Ok((o, rest))
+}
+
 /// Run one lifecycle command; returns the exit status.
 // Perl/shell: lib.cli shorewall_cli (the lifecycle cases), lib.cli-std compiler_command
 pub fn run(family: Family, g: &Globals, command: &str, args: &[String], sys: &dyn System) -> Result<u8, CliError> {
-    // checks the shell makes before only_root
-    match command {
-        "run" if args.is_empty() => return Err(CliError::fatal("Missing function name")),
-        "savesets" if !args.is_empty() => return Err(too_many_arguments(&args[0])),
-        "stop" | "clear" if !args.is_empty() => return Err(too_many_arguments(&args[0])),
-        _ => {}
+    let errors = ErrorLog::new(sys, family, command);
+    let r = dispatch(family, g, command, args, sys, errors);
+    if let Err(e) = &r {
+        errors.error(sys, &e.msg);
     }
+    r
+}
+
+/// The lifecycle command, after its error log is set up.
+fn dispatch(family: Family, g: &Globals, command: &str, args: &[String], sys: &dyn System, errors: ErrorLog) -> Result<u8, CliError> {
+    let (o, rest) = command_line(command, g, args)?;
     only_root(sys, command)?;
-    let starting = matches!(command, "start" | "restart" | "reload");
-    let mut l = Life::new(family, g, sys, command, starting)?;
+    // the commands that compile: a removed option is an error for them
+    let compiling = matches!(command, "start" | "restart" | "reload" | "try" | "safe-start" | "safe-restart" | "safe-reload");
+    let mut l = Life::new(family, g, sys, command, compiling, errors)?;
     match command {
-        "start" => l.start(args),
-        "restart" | "reload" => l.restart(args),
-        "stop" | "clear" => l.stop_clear(args),
-        "reset" => l.reset(args),
-        "enable" | "disable" | "reenable" => l.enable_disable(args),
-        "run" => l.run(args),
-        "call" => l.call(args),
-        "status" => l.status(args),
-        "savesets" => l.savesets_command(args),
-        "save" => l.save(args),
-        "forget" => l.forget(args),
-        "restore" => l.restore(args),
-        "try" => l.try_command(args),
-        "safe-start" | "safe-restart" | "safe-reload" => l.safe(args),
+        "start" => l.start(&o, &rest),
+        "restart" | "reload" => l.restart(&o, &rest),
+        "stop" | "clear" => l.stop_clear(),
+        "reset" => l.reset(&rest),
+        "enable" | "disable" | "reenable" => l.enable_disable(&rest),
+        "run" => l.run(&rest),
+        "call" => l.call(&rest),
+        "status" => l.status(&o),
+        "savesets" => l.savesets_command(),
+        "save" => l.save(&o, &rest),
+        "forget" => l.forget(&rest),
+        "restore" => l.restore(&o, &rest),
+        "try" => l.try_command(&o, &rest),
+        "safe-start" | "safe-restart" | "safe-reload" => l.safe(&o, &rest),
         _ => unreachable!("not a lifecycle command: {}", command),
     }
 }
@@ -1169,25 +1084,6 @@ mod tests {
         }
         assert_eq!(yesno_timeout("60"), Duration::from_secs(60));
         assert_eq!(yesno_timeout("1m"), Duration::from_secs(60));
-    }
-
-    #[test]
-    fn option_clusters() {
-        let args: Vec<String> = ["-nC", "-t", "5s", "--", "-x", "dir"].iter().map(|s| s.to_string()).collect();
-        let mut seen = String::new();
-        let rest = parse_cluster_options(&args, |c, rest, next| {
-            seen.push(c);
-            if c == 't' && rest == "t" {
-                assert_eq!(next, Some("5s"));
-                return Ok(true);
-            }
-            Ok(false)
-        })
-        .unwrap();
-        assert_eq!(seen, "nCt");
-        assert_eq!(rest, ["-x", "dir"]);
-        let e = parse_cluster_options(&args, |c, rest, _| if c == 'C' { Err(option_error("restart", rest)) } else { Ok(false) }).unwrap_err();
-        assert_eq!(e.msg, "The restart command does not accept this option: -C");
     }
 
     fn set_mtime(p: &Path, t: SystemTime) {
@@ -1262,6 +1158,9 @@ case "$*" in
     *" savesets "*) echo sets > "$last" ;;
     *" stop") exit 3 ;;
     *" enable "*) exit 5 ;;
+    *" reset nosuchchain") exit 2 ;;
+    *" run exit "*|*" call exit "*) exit $last ;;
+    *" call nosuchfunction") exit 2 ;;
 esac
 exit 0
 "#;
@@ -1311,7 +1210,7 @@ exit 0
 
     #[test]
     fn start_restart_and_automake() {
-        let i = Inst::new("STARTUP_ENABLED=Yes\nAUTOMAKE=Yes\n", false);
+        let i = Inst::new("AUTOMAKE=Yes\n", false);
         // AUTOMAKE and an up-to-date script: no compile, the script starts
         assert_eq!(i.run("start", &[]).unwrap(), 0);
         assert_eq!(i.log(), ["-V 1 -R restore start"]);
@@ -1332,63 +1231,260 @@ exit 0
         assert_eq!(i.run("restart", &["-f", i.d.path().to_str().unwrap()]).unwrap_err().msg, "Directory may not be specified with the -f option");
         assert!(i.log().is_empty());
         // already running
-        let i = Inst::new("STARTUP_ENABLED=Yes\nAUTOMAKE=Yes\n", true);
+        let i = Inst::new("AUTOMAKE=Yes\n", true);
         assert_eq!(i.run("start", &[]).unwrap(), 0);
         assert!(i.log().is_empty());
     }
 
+    /// AUTOMAKE reuses `$VARDIR/firewall` only while the environment
+    /// variables its compile read keep their values (WAN_HAS_IP unset,
+    /// then 1, then unset again; an unrelated variable does not count),
+    /// and never when the compile ran shell code. A recompile here fails
+    /// With PATH=/nonexistent, nothing the commands run finds logger(1).
+    /// PATH=/nonexistent keeps logger(1) from being found.
     #[test]
-    fn startup_enabled() {
+    fn automake_follows_the_recorded_environment() {
+        use crate::config::environment::RECORD_PREFIX;
+        use std::os::unix::fs::PermissionsExt;
+        let mut i = Inst::new("AUTOMAKE=Yes\nPATH=/nonexistent\n", false);
+        let fw = i.var().join("firewall");
+        let with_record = |line: &str| {
+            std::fs::write(&fw, FAKE_FIREWALL.replacen("\n", &format!("\n{} {}\n", RECORD_PREFIX, line), 1)).unwrap();
+            std::fs::set_permissions(&fw, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        with_record("WAN_HAS_IP");
+        assert_eq!(i.run("start", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore start"]);
+        i.sys.environment.insert("UNRELATED".into(), "x".into());
+        assert_eq!(i.run("restart", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore restart"]);
+        // set: recompiled (and the compile fails)
+        i.sys.environment.insert("WAN_HAS_IP".into(), "1".into());
+        assert_eq!(i.run("start", &[]).unwrap(), 1);
+        assert_eq!(i.run("restart", &[]).unwrap(), 1);
+        assert!(i.log().is_empty());
+        // a script compiled with WAN_HAS_IP=1
+        with_record("WAN_HAS_IP=1");
+        assert_eq!(i.run("start", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore start"]);
+        // unset again
+        i.sys.environment.remove("WAN_HAS_IP");
+        assert_eq!(i.run("start", &[]).unwrap(), 1);
+        assert!(i.log().is_empty());
+        // `run` warns about a script that is not up to date, and runs it
+        assert_eq!(i.run("run", &["exit", "0"]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore run exit 0"]);
+        // shell code ran at compile time: always recompiled, with nothing
+        // changed
+        with_record("(shell code ran at compile time; AUTOMAKE always recompiles)");
+        assert_eq!(i.run("start", &[]).unwrap(), 1);
+        assert_eq!(i.run("reload", &[]).unwrap(), 1);
+        assert!(i.log().is_empty());
+        // a record that cannot be read counts as a change
+        with_record("1BAD");
+        assert_eq!(i.run("start", &[]).unwrap(), 1);
+        // -f with an explicit restart still uses the script as it is
+        assert_eq!(i.run("restart", &["-f"]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore restart"]);
+    }
+
+    /// Why AUTOMAKE recompiles, as shown at verbosity 1 or more.
+    #[test]
+    fn automake_says_why_it_recompiles() {
+        use crate::config::environment::{script_is_stale, RECORD_PREFIX};
+        let env = |n: &str| (n == "WAN_HAS_IP").then(|| "1".to_string());
+        let why = script_is_stale(&format!("#!/bin/sh\n{} WAN_HAS_IP\n", RECORD_PREFIX), &env).unwrap();
+        assert_eq!(format!("/var/lib/shorewallng/firewall is not up to date: {}", why), "/var/lib/shorewallng/firewall is not up to date: the environment variable WAN_HAS_IP has changed since the last compile");
+        let why = script_is_stale(&format!("#!/bin/sh\n{} (shell code ran at compile time; AUTOMAKE always recompiles)\n", RECORD_PREFIX), &env).unwrap();
+        assert_eq!(why.to_string(), "the configuration runs shell code at compile time");
+    }
+
+    /// The logger(1) runs so far, as the fake system recorded them.
+    fn logged(i: &Inst) -> Vec<String> {
+        i.sys.log.borrow().iter().filter(|l| l.contains("logger ")).cloned().collect()
+    }
+
+    /// A compile that fails: start and restart say so on standard error,
+    /// and in the system log when nothing keeps standard error (a pipe
+    /// here; not a terminal, not the journal), with the "start failed"
+    /// message of mylogger. Only the fake logger is ever run.
+    #[test]
+    fn failed_compile_goes_to_the_system_log_when_nothing_keeps_stderr() {
+        let mut i = Inst::new("", false);
+        i.g.share_dir = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("share"));
+        i.sys.programs.push("logger".into());
+        i.sys.stderr = crate::system::Stream { terminal: false, id: Some((14, 3)) };
+        let etc = i.d.path().join("etc/shorewallng");
+        std::fs::write(etc.join("capabilities"), "not a capability\n").unwrap();
+        let cap = etc.join("capabilities");
+        // a directory argument: as a non-root user, the compiler skips CONFDIR
+        assert_eq!(i.run("start", &[etc.to_str().unwrap()]).unwrap(), 1);
+        assert_eq!(
+            logged(&i),
+            [
+                format!("/usr/sbin/logger -p daemon.err -t shorewallng ERROR: {}:1: unrecognized capabilities entry", cap.display()),
+                "/usr/sbin/logger -p kern.err ERROR:Shorewallng start failed".to_string(),
+            ]
+        );
+        assert!(i.log().is_empty());
+        // an error before the compile (here a usage error) goes there too
+        i.sys.log.borrow_mut().clear();
+        assert!(i.run("reload", &["-z"]).is_err());
+        assert_eq!(logged(&i), ["/usr/sbin/logger -p daemon.err -t shorewallng ERROR: The reload command does not accept this option: -z"]);
+        // a terminal, or the journal (JOURNAL_STREAM names standard
+        // error): only the "failed" message, as before
+        for terminal in [true, false] {
+            i.sys.log.borrow_mut().clear();
+            i.sys.stderr.terminal = terminal;
+            if !terminal {
+                i.sys.environment.insert("JOURNAL_STREAM".into(), "14:3".into());
+            }
+            assert_eq!(i.run("restart", &[etc.to_str().unwrap()]).unwrap(), 1);
+            assert_eq!(logged(&i), ["/usr/sbin/logger -p kern.err ERROR:Shorewallng restart failed"], "terminal {}", terminal);
+        }
+        // other commands never: stop's script fails here, and try's
+        // compile
+        i.sys.environment.clear();
+        i.sys.log.borrow_mut().clear();
+        assert_eq!(i.run("stop", &[]).unwrap(), 1);
+        let _ = i.run("try", &[etc.to_str().unwrap()]);
+        assert!(logged(&i).iter().all(|l| !l.contains("daemon.err")), "{:?}", logged(&i));
+    }
+
+    /// start, restart and reload tell the script to send its errors to the
+    /// system log when nothing keeps standard error; other commands, and
+    /// these on a terminal or under the journal, do not.
+    #[test]
+    fn the_script_is_told_where_errors_go() {
         let i = Inst::new("AUTOMAKE=Yes\n", false);
-        let e = i.run("start", &[]).unwrap_err();
-        assert_eq!((e.status, e.msg.as_str()), (6, "Startup is disabled"));
-        let e = i.run("restart", &[]).unwrap_err();
-        assert_eq!((e.status, e.msg.as_str()), (6, "Startup is disabled"));
-        let i = Inst::new("STARTUP_ENABLED=No\nAUTOMAKE=Yes\n", false);
-        let e = i.run("start", &[]).unwrap_err();
-        assert_eq!(e.status, 6);
-        assert!(e.msg.starts_with("Shorewallng startup is disabled. To enable startup, set STARTUP_ENABLED=Yes in "), "{}", e.msg);
-        // restore only needs a non-empty value, as in the shell
-        assert_eq!(i.run("restore", &[]).unwrap(), 2);
-        let i = Inst::new("STARTUP_ENABLED=maybe\nAUTOMAKE=Yes\n", false);
-        assert!(i.run("start", &[]).unwrap_err().msg.contains("Invalid Value for STARTUP_ENABLED: maybe"));
+        let fw = i.var().join("firewall");
+        std::fs::write(&fw, FAKE_FIREWALL.replacen("echo \"$*\"", "echo \"$* [${SW_SYSLOG_ERRORS-}]\"", 1)).unwrap();
+        let mut i = i;
+        i.sys.stderr = crate::system::Stream { terminal: false, id: Some((14, 3)) };
+        assert_eq!(i.run("start", &[]).unwrap(), 0);
+        assert_eq!(i.run("reload", &[]).unwrap(), 0);
+        assert_eq!(i.run("clear", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore start [Yes]", "-V 1 -R restore reload [Yes]", "-V 1 -R restore clear []"]);
+        i.sys.environment.insert("JOURNAL_STREAM".into(), "14:3".into());
+        assert_eq!(i.run("restart", &[]).unwrap(), 0);
+        i.sys.environment.clear();
+        i.sys.stderr.terminal = true;
+        assert_eq!(i.run("restart", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore restart []", "-V 1 -R restore restart []"]);
+    }
+
+    #[test]
+    fn compile_happens_under_the_lock() {
+        // a compile here would fail, and say so in the system log
+        let mut i = Inst::new("MUTEX_TIMEOUT=1\n", false);
+        i.g.share_dir = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("share"));
+        i.sys.programs.push("logger".into());
+        std::fs::write(i.d.path().join("etc/shorewallng/capabilities"), "not a capability\n").unwrap();
+        let etc = i.d.path().join("etc/shorewallng");
+        let etc = etc.to_str().unwrap();
+        // PID 1 always runs: the lock is held and MUTEX_TIMEOUT runs out
+        let lock = i.var().join("lock");
+        std::fs::write(&lock, "1\n").unwrap();
+        for (c, args) in [("start", vec![]), ("restart", vec![]), ("reload", vec![etc]), ("try", vec![etc]), ("safe-restart", vec![])] {
+            let e = i.run(c, &args).unwrap_err();
+            assert_eq!((e.status(), e.msg.clone()), (1, format!("Can't lock {}", lock.display())), "{}", c);
+        }
+        // nothing was compiled, saved or run: only the lock errors of
+        // start, restart and reload were logged
+        let lock_error = format!("/usr/sbin/logger -p daemon.err -t shorewallng ERROR: Can't lock {}", lock.display());
+        assert_eq!(logged(&i), [lock_error.clone(), lock_error.clone(), lock_error]);
+        assert!(i.log().is_empty());
+        for f in [".start", ".restart", ".reload", ".try", ".safe"] {
+            assert!(!i.var().join(f).exists(), "{}", f);
+        }
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), "1\n");
+    }
+
+    /// Whether the firewall starts at boot is the init system's business:
+    /// without STARTUP_ENABLED every command that starts it does so.
+    /// STARTUP_ENABLED is a removed option: with any value, a command that
+    /// compiles fails with the removed-option error (status 1, never 6), and
+    /// the other commands warn and go on.
+    #[test]
+    fn startup_is_not_guarded_and_removed_options_fail_compiling_commands() {
+        let i = Inst::new("AUTOMAKE=Yes\n", false);
+        assert_eq!(i.run("start", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore start"]);
+        let i = Inst::new("AUTOMAKE=Yes\n", true);
+        assert_eq!(i.run("restart", &[]).unwrap(), 0);
+        assert_eq!(i.run("reload", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore restart", "-V 1 -R restore reload"]);
+        let i = Inst::new("", false);
+        assert_eq!(i.run("restore", &[]).unwrap(), 1);
+        for value in ["Yes", "No", "", "maybe"] {
+            let i = Inst::new(&format!("AUTOMAKE=Yes\nSTARTUP_ENABLED={}\n", value), true);
+            let d = i.d.path().join("etc/shorewallng");
+            let d = d.to_str().unwrap();
+            for (c, args) in [("start", vec![]), ("restart", vec![]), ("reload", vec![]), ("try", vec![d]), ("safe-start", vec![]), ("safe-restart", vec![]), ("safe-reload", vec![])] {
+                let e = i.run(c, &args).unwrap_err();
+                assert_eq!(e.status(), 1, "{} {}", c, value);
+                assert!(e.msg.contains("shorewallng.conf:6: the STARTUP_ENABLED option has been removed: the init system decides"), "{}: {}", c, e.msg);
+            }
+            assert!(i.log().is_empty(), "{}", value);
+            // stop, status, ... warn and go on (the fake script's stop
+            // fails)
+            assert_eq!(i.run("stop", &[]).unwrap(), 1);
+            assert_eq!(i.run("status", &[]).unwrap(), 0);
+            assert_eq!(i.log(), ["-V 1 -R restore stop", "-V 1 -R restore info"]);
+        }
     }
 
     #[test]
     fn stop_clear_reset_enable_run_call() {
-        let i = Inst::new("STARTUP_ENABLED=Yes\n", true);
-        // the shell exits 0 whatever the script returns
-        assert_eq!(i.run("stop", &[]).unwrap(), 0);
+        let i = Inst::new("", true);
+        // a failed script run is a failure, whatever the script returns
+        // (the fake script's stop exits 3); the shell CLI exited 0
+        assert_eq!(i.run("stop", &[]).unwrap(), 1);
         assert_eq!(i.run("clear", &[]).unwrap(), 0);
         assert_eq!(i.run("reset", &["INPUT", "nat:PREROUTING"]).unwrap(), 0);
-        assert_eq!(i.log(), ["-V 1 -R restore stop", "-V 1 -R restore clear", "-V 1 -R restore reset INPUT nat:PREROUTING"]);
+        assert_eq!(i.run("reset", &["nosuchchain"]).unwrap(), 1);
+        assert_eq!(i.log(), ["-V 1 -R restore stop", "-V 1 -R restore clear", "-V 1 -R restore reset INPUT nat:PREROUTING", "-V 1 -R restore reset nosuchchain"]);
         assert_eq!(i.run("stop", &["now"]).unwrap_err().msg, "Too many arguments: now");
-        // enable returns the script's status
-        assert_eq!(i.run("enable", &["eth1"]).unwrap(), 5);
+        assert_eq!(i.run("enable", &["eth1"]).unwrap(), 1);
         assert_eq!(i.run("reenable", &["eth1"]).unwrap(), 0);
         assert_eq!(i.run("run", &["echo", "hi"]).unwrap(), 0);
         assert_eq!(i.run("call", &["info_command"]).unwrap(), 0);
         assert_eq!(i.log(), ["-V 1 -R restore enable eth1", "-V 1 -R restore reenable eth1", "-V 1 -R restore run echo hi", "-V 1 -R restore call info_command"]);
+        // run and call exit with the status of the command or function,
+        // also one that means a usage error elsewhere
+        for st in ["1", "2", "3", "42", "255"] {
+            assert_eq!(i.run("run", &["exit", st]).unwrap().to_string(), st);
+            assert_eq!(i.run("call", &["exit", st]).unwrap().to_string(), st);
+        }
+        // the script's own status when it has no such function
+        assert_eq!(i.run("call", &["nosuchfunction"]).unwrap(), 2);
+        i.log();
         assert_eq!(i.run("run", &[]).unwrap_err().msg, "Missing function name");
         assert_eq!(i.run("call", &[]).unwrap_err().msg, "Missing argument");
-        let i = Inst::new("STARTUP_ENABLED=Yes\n", false);
+        let i = Inst::new("", false);
         assert_eq!(i.run("disable", &["eth1"]).unwrap_err().msg, "Shorewallng is not running");
         std::fs::remove_file(i.var().join("firewall")).unwrap();
         assert_eq!(i.run("stop", &[]).unwrap_err().msg, "Shorewallng has never been started");
-        assert!(i.run("run", &["x"]).unwrap_err().msg.ends_with("firewall does not exist or is not executable"));
+        assert_eq!(i.run("reset", &[]).unwrap_err().msg, "Shorewallng has never been started");
+        for c in ["run", "call"] {
+            let e = i.run(c, &["x"]).unwrap_err();
+            assert_eq!(e.status(), 1, "{}", c);
+            assert!(e.msg.ends_with("firewall does not exist or is not executable"), "{}: {}", c, e.msg);
+        }
+        assert!(i.log().is_empty());
         // not root
-        let mut i = Inst::new("STARTUP_ENABLED=Yes\n", true);
+        let mut i = Inst::new("", true);
         i.sys.uid = 1000;
         assert_eq!(i.run("stop", &[]).unwrap_err().msg, "The 'stop' command may only be run by root");
     }
 
     #[test]
     fn status_codes_and_interfaces() {
-        let i = Inst::new("STARTUP_ENABLED=Yes\n", true);
+        let i = Inst::new("", true);
         assert_eq!(i.run("status", &[]).unwrap(), 0);
         std::fs::write(i.var().join("state"), "Stopped Sat Dec 12\n").unwrap();
         assert_eq!(i.run("status", &[]).unwrap(), 3);
-        let i = Inst::new("STARTUP_ENABLED=Yes\n", false);
+        let i = Inst::new("", false);
         assert_eq!(i.run("status", &[]).unwrap(), 4);
         assert_eq!(i.run("status", &["x"]).unwrap_err().msg, "Missing argument");
         assert!(i.run("status", &["-x"]).is_err());
@@ -1402,7 +1498,7 @@ exit 0
     #[test]
     fn save_forget_restore() {
         use std::os::unix::fs::PermissionsExt;
-        let mut i = Inst::new("STARTUP_ENABLED=Yes\nSAVE_ARPTABLES=No\n", true);
+        let mut i = Inst::new("SAVE_ARPTABLES=No\n", true);
         i.sys.commands.insert(
             "/bin/true-save".into(),
             CmdOutput { status: 0, stdout: "*filter\n:INPUT ACCEPT [0:0]\n-A dynamic -s 1.2.3.4 -j ACCEPT\n-A INPUT -j DROP\nCOMMIT\n".into(), stderr: String::new() },
@@ -1425,7 +1521,7 @@ exit 0
         // restore runs the saved script with -R
         assert_eq!(i.run("restore", &["-C", "keep"]).unwrap(), 0);
         assert_eq!(i.log(), ["-cV 1 -R keep restore"]);
-        assert_eq!(i.run("restore", &["missing"]).unwrap(), 2);
+        assert_eq!(i.run("restore", &["missing"]).unwrap(), 1);
         assert!(i.run("restore", &["a/b"]).unwrap_err().msg.contains("<restore file> must specify a simple file name: a/b"));
         assert!(i.run("save", &[".x"]).unwrap_err().msg.contains("Reserved File Name: .x"));
         // reserved names and non-scripts
@@ -1439,14 +1535,14 @@ exit 0
         assert!(var.join("notascript").exists());
         assert_eq!(i.run("forget", &["a", "b"]).unwrap_err().msg, "Too many arguments: b");
         // not started: nothing saved
-        let i = Inst::new("STARTUP_ENABLED=Yes\n", false);
+        let i = Inst::new("", false);
         assert_eq!(i.run("save", &[]).unwrap(), 1);
         assert!(!i.var().join("restore").exists());
     }
 
     #[test]
     fn savesets_command() {
-        let i = Inst::new("STARTUP_ENABLED=Yes\n", true);
+        let i = Inst::new("", true);
         assert_eq!(i.run("savesets", &[]).unwrap(), 0);
         assert_eq!(std::fs::read_to_string(i.var().join("ipsets.save")).unwrap(), "sets\n");
         assert_eq!(i.run("savesets", &["x"]).unwrap_err().msg, "Too many arguments: x");
@@ -1454,19 +1550,19 @@ exit 0
 
     #[test]
     fn try_and_safe_arguments() {
-        let i = Inst::new("STARTUP_ENABLED=Yes\n", true);
+        let i = Inst::new("", true);
         assert_eq!(i.run("try", &[]).unwrap_err().msg, "Missing argument");
         let d = i.d.path().to_str().unwrap().to_string();
         assert!(i.run("try", &[&d, "10"]).unwrap_err().msg.contains("must be numeric"));
         assert_eq!(i.run("try", &[&d, "1s", "x"]).unwrap_err().msg, "Too many arguments: x");
         assert!(i.run("safe-start", &["-t", "10"]).unwrap_err().msg.contains("must be numeric"));
-        assert_eq!(i.run("safe-start", &["-t"]).unwrap_err().msg, "The -t option requires a timeout value");
-        assert_eq!(i.run("safe-start", &["-tn"]).unwrap_err().msg, "The safe-start command does not accept this option: -tn");
+        assert_eq!(i.run("safe-start", &["-t"]).unwrap_err().msg, "The -t option requires a value");
+        // an attached value is the timeout
+        assert!(i.run("safe-start", &["-tn"]).unwrap_err().msg.contains("must be numeric"));
+        assert!(i.run("safe-start", &["-t1s", "-t", "10"]).unwrap_err().msg.contains("must be numeric"));
+        assert_eq!(i.run("safe-start", &["-x"]).unwrap_err().msg, "The safe-start command does not accept this option: -x");
         // safe-start while running
         assert_eq!(i.run("safe-start", &[]).unwrap(), 0);
         assert!(i.log().is_empty());
-        let i = Inst::new("", true);
-        assert_eq!(i.run("safe-restart", &[]).unwrap_err().status, 6);
-        assert_eq!(i.run("try", &[&d]).unwrap_err().status, 6);
     }
 }

@@ -1,18 +1,38 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Capability probing when no capabilities file is given (Perl:
-//! Config.pm::determine_capabilities and the `%detect_capability` functions).
+//! Capability probing (Perl: Config.pm::determine_capabilities and the
+//! `%detect_capability` functions).
 //!
 //! The probes are the same iptables commands that Perl runs, against two
-//! scratch chains (`fooX<pid>`, `foo1X<pid>`) that are removed afterwards.
-//! Perl detects lazily; here every capability is detected up front, which gives
-//! the same results. Kernel modules are not loaded (Perl's LOAD_HELPERS_ONLY /
-//! MODULESDIR handling is not ported): the probes rely on module autoloading.
+//! scratch chains (`fooX<pid>`, `foo1X<pid>`, and `fooX<pid>` in the other
+//! tables a probe needs), a scratch ipset and a scratch nfacct object, all
+//! removed afterwards. Without a capabilities file every capability is
+//! detected up front ([`determine_capabilities`]), which gives the same
+//! results as Perl's lazy detection. A capability that a capabilities file
+//! does not list is probed when it is first needed ([`LazyProbe`], kept by
+//! [`Capabilities`]). Kernel modules are not loaded (Perl's
+//! LOAD_HELPERS_ONLY / MODULESDIR handling is not ported): the probes rely
+//! on module autoloading.
+//!
+//! * Commands run as argument vectors through [`System::run`], never through
+//!   a shell, so an `IPTABLES` path with spaces or shell characters works.
+//! * iptables commands follow the xtables-lock policy of [`XtablesWait`]:
+//!   with `-w SECONDS` when iptables accepts it (detected once per probe),
+//!   otherwise polled. A command that still cannot get the lock ends the
+//!   probe with an error; the capability is never recorded as absent.
+//! * While scratch objects may exist, SIGINT, SIGTERM and SIGHUP are blocked
+//!   ([`SignalBlock`]). A signal that arrives stops the probe after the
+//!   running command; the objects are removed (with the same lock policy),
+//!   and unblocking the signal then delivers it. The panic hook removes them
+//!   too ([`remove_scratch_objects_before_exit`]), with the same cleanup
+//!   ([`Scratch::remove`]).
 
-use super::capabilities::Capabilities;
+use super::capabilities::{Cap, Capabilities};
 use crate::diag::{Error, ErrorKind, Result};
 use crate::family::Family;
-use crate::system::System;
+use crate::system::{xtables_lock_conflict, CmdOutput, System, XtablesWait};
+use std::rc::Rc;
+use std::sync::Mutex;
 
 /// Capability version written by this compiler (Perl: `$globals{CAPVERSION}`).
 pub const CAPVERSION: &str = "50207";
@@ -26,74 +46,412 @@ pub struct ProbeEnv<'a> {
     pub tc: String,
     pub ip: String,
     pub arptables: String,
+    /// How long iptables commands wait for the xtables lock.
+    pub lock_wait: XtablesWait,
     pub sys: &'a dyn System,
 }
 
-struct Prober<'a> {
-    e: &'a ProbeEnv<'a>,
-    ipt: String,
-    silly: String,
-    silly1: String,
-    caps: Capabilities,
+/// The capabilities that are set rather than probed, or always absent:
+/// never probed on their own.
+// Perl: determine_capabilities sets the first four; the others have no
+// detection function in 5.2.9 (always false)
+const NOT_PROBED: [Cap; 9] = [
+    Cap::Capversion,
+    Cap::Kernelversion,
+    Cap::LogOptions,
+    Cap::WaitOption,
+    Cap::OldConntrackMatch,
+    Cap::OldIpp2pMatch,
+    Cap::OldHlMatch,
+    Cap::OldIpsetMatch,
+    Cap::UlogTarget,
+];
+
+/// Can the capability be probed on its own (for a capabilities file that
+/// does not list it)?
+pub(crate) fn is_probed(cap: Cap) -> bool {
+    !NOT_PROBED.contains(&cap)
 }
 
-impl Prober<'_> {
-    /// Perl: qt1 (retry while iptables reports a lock, exit status 4).
-    /// Perl retries forever; iptables-nft also returns 4 for unsupported
-    /// extensions, so the retries are capped here.
-    fn qt1(&self, cmd: &str) -> bool {
-        let mut tries = 0;
-        loop {
-            match self.e.sys.run_sh(&format!("{} > /dev/null 2>&1 < /dev/null", cmd), &[]) {
-                Ok(o) if o.status == 4 && tries < 3 => {
-                    tries += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    continue;
-                }
-                Ok(o) => return o.status == 0,
-                Err(_) => return false,
+/// The scratch objects a probe may have created and not yet removed. Each
+/// one is recorded before the command that creates it runs, and the record
+/// is published in a registry for the panic hook.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Scratch {
+    pub(crate) iptables: String,
+    /// iptables accepts `-w SECONDS`.
+    pub(crate) wait_option: bool,
+    pub(crate) lock_wait: XtablesWait,
+    /// The two filter-table chains.
+    pub(crate) silly: String,
+    pub(crate) silly1: String,
+    /// The other tables in which `silly` may exist, in the order they were
+    /// used.
+    pub(crate) tables: Vec<&'static str>,
+    /// The ipset program, while the set `silly` may exist.
+    pub(crate) ipset: Option<String>,
+    /// The nfacct object `silly` may exist.
+    pub(crate) nfacct: bool,
+}
+
+impl Scratch {
+    /// Remove the objects, ignoring errors: `-F`/`-X` of the two filter
+    /// chains, then of `silly` in each other table, then the set and the
+    /// nfacct object (which the flushed rules referred to). iptables
+    /// commands wait for the xtables lock under the probe's policy. Used by
+    /// the probe (at its end, on an error and after a signal) and by the
+    /// panic hook.
+    // Perl: Config.pm::cleanup_iptables
+    pub(crate) fn remove(&self, sys: &dyn System) {
+        let ipt = |args: &[&str]| {
+            let _ = self.lock_wait.run(sys, &self.iptables, args, self.wait_option);
+        };
+        for c in [&self.silly, &self.silly1] {
+            ipt(&["-F", c]);
+            ipt(&["-X", c]);
+        }
+        for t in &self.tables {
+            ipt(&["-t", t, "-F", &self.silly]);
+            ipt(&["-t", t, "-X", &self.silly]);
+        }
+        if let Some(ipset) = &self.ipset {
+            let _ = sys.run(ipset, &["-X", &self.silly]);
+        }
+        if self.nfacct {
+            let _ = sys.run("nfacct", &["del", &self.silly]);
+        }
+    }
+}
+
+/// The scratch objects of the probes in progress, by probe id, for
+/// [`remove_scratch_objects_before_exit`].
+static SCRATCH: Mutex<Vec<(u64, Scratch)>> = Mutex::new(Vec::new());
+
+fn scratch_registry() -> std::sync::MutexGuard<'static, Vec<(u64, Scratch)>> {
+    SCRATCH.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Publish the current record of probe `id`.
+pub(crate) fn register_scratch(id: u64, s: &Scratch) {
+    let mut list = scratch_registry();
+    match list.iter_mut().find(|(i, _)| *i == id) {
+        Some(e) => e.1 = s.clone(),
+        None => list.push((id, s.clone())),
+    }
+}
+
+/// Probe `id`'s objects have been removed.
+fn unregister_scratch(id: u64) {
+    scratch_registry().retain(|(i, _)| *i != id);
+}
+
+/// From the panic hook: remove the scratch objects of a probe that was
+/// running, with [`Scratch::remove`]. Skipped if the panic happened while
+/// the registry was being changed.
+pub fn remove_scratch_objects_before_exit() {
+    let list = match SCRATCH.try_lock() {
+        Ok(l) => l,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    for (_, s) in list.iter() {
+        s.remove(&crate::system::RealSystem::new());
+    }
+}
+
+/// The signals that stop a probe (SIGINT, SIGTERM, SIGHUP).
+const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+
+/// Blocks [`STOP_SIGNALS`] in this thread while it lives, so that one that
+/// arrives waits until the scratch objects are removed. Dropping it restores
+/// the previous mask, which delivers a signal that is pending (the process
+/// then ends as the signal's action says). Child processes start with an
+/// empty mask (the standard library resets it), so a Ctrl-C still reaches
+/// iptables. The compiler probes on its main thread and runs no other
+/// threads then, so a signal sent to the process waits here too.
+pub(crate) struct SignalBlock {
+    old: libc::sigset_t,
+}
+
+impl SignalBlock {
+    pub(crate) fn new() -> SignalBlock {
+        // SAFETY: the sets are plain data initialised by sigemptyset;
+        // pthread_sigmask only reads `set` and writes `old`.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            for s in STOP_SIGNALS {
+                libc::sigaddset(&mut set, s);
+            }
+            let mut old: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut old);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old);
+            SignalBlock { old }
+        }
+    }
+
+    /// The first stop signal that is pending and was not blocked before.
+    pub(crate) fn pending(&self) -> Option<libc::c_int> {
+        // SAFETY: `set` is filled by sigpending; sigismember only reads.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            if libc::sigpending(&mut set) != 0 {
+                return None;
+            }
+            STOP_SIGNALS.into_iter().find(|&s| libc::sigismember(&set, s) == 1 && libc::sigismember(&self.old, s) != 1)
+        }
+    }
+}
+
+impl Drop for SignalBlock {
+    fn drop(&mut self) {
+        // SAFETY: restores the mask saved by `new`.
+        unsafe {
+            libc::pthread_sigmask(libc::SIG_SETMASK, &self.old, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Why a probe stopped before its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stop {
+    /// This command could not get the xtables lock.
+    Locked(String),
+    /// This signal arrived.
+    Signal(libc::c_int),
+}
+
+/// Identifies a probe in the registry.
+static NEXT_PROBE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+struct Prober<'a> {
+    e: &'a ProbeEnv<'a>,
+    caps: Capabilities,
+    id: u64,
+    scratch: Scratch,
+    /// The result of `-N silly` in the tables other than filter.
+    chains: Vec<(&'static str, bool)>,
+    /// Set once the probe must end; no more commands run then.
+    stop: Option<Stop>,
+    /// The scratch objects have been removed.
+    cleaned: bool,
+    /// Dropped after `Drop::drop` has removed the objects.
+    signals: SignalBlock,
+}
+
+/// Removes the scratch objects when probing ends, also with an error.
+impl Drop for Prober<'_> {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
+impl<'a> Prober<'a> {
+    /// Block the stop signals, find out whether iptables accepts `-w`
+    /// (unless `wait_option` says so already), create the two scratch
+    /// chains and check for state match support. `caps` holds what is
+    /// known already (it is not probed again).
+    // Perl: Config.pm::get_capabilities (-w) and determine_capabilities
+    fn start(e: &'a ProbeEnv<'a>, caps: Capabilities, wait_option: Option<bool>) -> Result<Prober<'a>> {
+        let pid = std::process::id();
+        let signals = SignalBlock::new();
+        let scratch = Scratch {
+            iptables: e.iptables.clone(),
+            wait_option: false,
+            lock_wait: e.lock_wait,
+            silly: format!("fooX{}", pid),
+            silly1: format!("foo1X{}", pid),
+            tables: Vec::new(),
+            ipset: None,
+            nfacct: false,
+        };
+        let id = NEXT_PROBE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut p = Prober { e, caps, id, scratch, chains: Vec::new(), stop: None, cleaned: false, signals };
+        match wait_option {
+            Some(w) => p.scratch.wait_option = w,
+            None => p.detect_wait_option(),
+        }
+        if p.stop.is_some() {
+            // nothing was created, and nothing more runs
+            p.cleaned = true;
+        } else {
+            // from here on, dropping p removes the scratch objects
+            register_scratch(p.id, &p.scratch);
+        }
+        let (silly, silly1) = (p.scratch.silly.clone(), p.scratch.silly1.clone());
+        p.ipt(&["-N", &silly]);
+        p.ipt(&["-N", &silly1]);
+        let state = p.a("-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT") || p.a("-m state --state ESTABLISHED,RELATED -j ACCEPT");
+        if !state {
+            // a lock or signal stop comes first; dropping p removes the chains
+            p.finish()?;
+            return Err(Error::config(
+                ErrorKind::Capability,
+                format!("Your kernel/iptables ({}) do not include state match support (are you root? otherwise use a capabilities file)", e.iptables),
+                None,
+            ));
+        }
+        Ok(p)
+    }
+
+    /// Does iptables accept `-w SECONDS`? Asked once, with the policy's
+    /// wait: a lock held all that time stops the probe.
+    fn detect_wait_option(&mut self) {
+        let secs = self.e.lock_wait.seconds.to_string();
+        if let Some(o) = self.run(&self.e.iptables.clone(), &["-w", &secs, "-n", "-L", "INPUT"]) {
+            if xtables_lock_conflict(&o) {
+                self.stop = Some(Stop::Locked(format!("{} -w {} -n -L INPUT", self.e.iptables, secs)));
+            } else {
+                self.scratch.wait_option = o.status == 0;
             }
         }
     }
 
-    /// Perl: `system( "..." ) == 0`, for the probes that pipe a tool's
-    /// help text into grep (wrapping these in qt's `< /dev/null` would give
-    /// grep the empty input instead of the pipe).
-    fn system(&self, cmd: &str) -> bool {
-        matches!(self.e.sys.run_sh(cmd, &[]), Ok(o) if o.status == 0)
+    /// Remove the scratch objects, restore the signal mask (which delivers
+    /// a signal that arrived) and return the capabilities, or why the probe
+    /// stopped.
+    fn finish(mut self) -> Result<Capabilities> {
+        self.cleanup();
+        let stop = self.stop.take();
+        let caps = std::mem::take(&mut self.caps);
+        let iptables = self.e.iptables.clone();
+        let secs = self.e.lock_wait.seconds;
+        drop(self);
+        match stop {
+            None => Ok(caps),
+            Some(Stop::Locked(cmd)) => Err(Error::config(
+                ErrorKind::Capability,
+                format!("Can't determine the capabilities: {} could not get the xtables lock within {} seconds (another program is holding it)", cmd, secs),
+                None,
+            )),
+            Some(Stop::Signal(s)) => Err(Error::config(ErrorKind::Capability, format!("Probing the capabilities of {} was interrupted by signal {}", iptables, s), None)),
+        }
     }
 
-    /// Perl: qt
-    fn qt(&self, cmd: &str) -> bool {
-        matches!(self.e.sys.run_sh(&format!("{} > /dev/null 2>&1 < /dev/null", cmd), &[]), Ok(o) if o.status == 0)
+    /// Remove the scratch objects (once) and withdraw their record.
+    fn cleanup(&mut self) {
+        if std::mem::replace(&mut self.cleaned, true) {
+            return;
+        }
+        self.scratch.remove(self.e.sys);
+        unregister_scratch(self.id);
     }
 
-    fn a(&self, rule: &str) -> bool {
-        self.qt1(&format!("{} -A {} {}", self.ipt, self.silly, rule))
+    /// Change the record of the scratch objects and publish it.
+    fn record(&mut self, f: impl FnOnce(&mut Scratch)) {
+        f(&mut self.scratch);
+        register_scratch(self.id, &self.scratch);
     }
 
-    fn m(&self, rule: &str) -> bool {
-        self.qt1(&format!("{} -t mangle -A {} {}", self.ipt, self.silly, rule))
+    /// Note a signal that arrived during the last command.
+    fn check_signal(&mut self) {
+        if self.stop.is_none() {
+            if let Some(s) = self.signals.pending() {
+                self.stop = Some(Stop::Signal(s));
+            }
+        }
     }
 
-    fn have(&mut self, cap: &str) -> bool {
+    /// Run a program (not iptables) unless the probe has stopped; None if
+    /// it could not run.
+    fn run(&mut self, prog: &str, args: &[&str]) -> Option<CmdOutput> {
+        if self.stop.is_some() {
+            return None;
+        }
+        let r = self.e.sys.run(prog, args);
+        self.check_signal();
+        r.ok().filter(|_| self.stop.is_none())
+    }
+
+    /// Run a program; did it succeed?
+    fn ok(&mut self, prog: &str, args: &[&str]) -> bool {
+        self.run(prog, args).is_some_and(|o| o.status == 0)
+    }
+
+    /// Run iptables under the lock policy; did it succeed? A command that
+    /// cannot get the lock stops the probe.
+    // Perl: qt1
+    fn ipt(&mut self, args: &[&str]) -> bool {
+        if self.stop.is_some() {
+            return false;
+        }
+        let r = self.e.lock_wait.run(self.e.sys, &self.e.iptables, args, self.scratch.wait_option);
+        self.check_signal();
+        match r {
+            Ok(o) if xtables_lock_conflict(&o) => {
+                if self.stop.is_none() {
+                    let w = if self.scratch.wait_option { format!(" -w {}", self.e.lock_wait.seconds) } else { String::new() };
+                    self.stop = Some(Stop::Locked(format!("{}{} {}", self.e.iptables, w, args.join(" "))));
+                }
+                false
+            }
+            Ok(o) => o.status == 0 && self.stop.is_none(),
+            Err(_) => false,
+        }
+    }
+
+    /// `iptables -A silly <rule>`; the rule's words are separated by
+    /// white space.
+    fn a(&mut self, rule: &str) -> bool {
+        let silly = self.scratch.silly.clone();
+        let args: Vec<&str> = ["-A", silly.as_str()].into_iter().chain(rule.split_whitespace()).collect();
+        self.ipt(&args)
+    }
+
+    /// `iptables -t mangle -A silly <rule>`, creating the mangle chain
+    /// first if needed.
+    fn m(&mut self, rule: &str) -> bool {
+        if !self.table_chain("mangle") {
+            return false;
+        }
+        let silly = self.scratch.silly.clone();
+        let args: Vec<&str> = ["-t", "mangle", "-A", silly.as_str()].into_iter().chain(rule.split_whitespace()).collect();
+        self.ipt(&args)
+    }
+
+    /// Create `silly` in `table` unless that was tried before (it is
+    /// recorded for the cleanup first). Does the chain exist?
+    fn table_chain(&mut self, table: &'static str) -> bool {
+        if let Some(&(_, ok)) = self.chains.iter().find(|(t, _)| *t == table) {
+            return ok;
+        }
+        self.record(|s| s.tables.push(table));
+        let silly = self.scratch.silly.clone();
+        let ok = self.ipt(&["-t", table, "-N", &silly]);
+        self.chains.push((table, ok));
+        ok
+    }
+
+    fn have(&mut self, cap: Cap) -> bool {
         if let Some(v) = self.caps.value(cap) {
             return !v.is_empty();
         }
+        if self.stop.is_some() {
+            return false;
+        }
         let r = self.detect(cap);
-        self.caps.set(cap, if r { "Yes" } else { "" });
+        // a result cut short by a stop is not a result
+        if self.stop.is_none() {
+            self.caps.set_flag(cap, r);
+        }
         r
     }
 
+    /// A NAT probe in a `silly` chain of the nat table made for it alone.
     fn nat_probe(&mut self, rule: &str) -> bool {
-        if !self.have("NAT_ENABLED") {
+        if !self.have(Cap::NatEnabled) {
             return false;
         }
+        let silly = self.scratch.silly.clone();
         let mut result = false;
-        if self.qt1(&format!("{} -t nat -N {}", self.ipt, self.silly)) {
-            result = self.qt1(&format!("{} -t nat -A {} {}", self.ipt, self.silly, rule));
-            self.qt1(&format!("{} -t nat -F {}", self.ipt, self.silly));
-            self.qt1(&format!("{} -t nat -X {}", self.ipt, self.silly));
+        self.record(|s| s.tables.push("nat"));
+        if self.ipt(&["-t", "nat", "-N", &silly]) {
+            let args: Vec<&str> = ["-t", "nat", "-A", silly.as_str()].into_iter().chain(rule.split_whitespace()).collect();
+            result = self.ipt(&args);
+            self.ipt(&["-t", "nat", "-F", &silly]);
+            if self.ipt(&["-t", "nat", "-X", &silly]) {
+                self.record(|s| s.tables.retain(|t| *t != "nat"));
+            }
         }
         result
     }
@@ -105,247 +463,244 @@ impl Prober<'_> {
         self.e.sys.which(prog).map(|p| p.display().to_string())
     }
 
+    /// Perl: `system( "TOOL ARGS 2>&1 | grep -q PATTERN" ) == 0`: does a
+    /// line of the program's output (either stream) match?
+    fn output_matches(&mut self, prog: &str, args: &[&str], f: impl Fn(&str) -> bool) -> bool {
+        self.run(prog, args).is_some_and(|o| o.stdout.lines().chain(o.stderr.lines()).any(f))
+    }
+
     fn have_helper(&mut self, helper: &str, proto: &str, port: u32) -> bool {
-        if self.have("CT_TARGET") {
-            self.qt1(&format!("{} -t raw -A {} -p {} --dport {} -j CT --helper {}", self.ipt, self.silly, proto, port, helper))
+        if self.have(Cap::CtTarget) {
+            if !self.table_chain("raw") {
+                return false;
+            }
+            let (silly, port) = (self.scratch.silly.clone(), port.to_string());
+            self.ipt(&["-t", "raw", "-A", &silly, "-p", proto, "--dport", &port, "-j", "CT", "--helper", helper])
         } else {
-            self.have("HELPER_MATCH")
+            self.have(Cap::HelperMatch)
         }
     }
 
-    fn ipset_match(&mut self) -> bool {
-        self.caps.set("IPSET_MATCH_NOMATCH", "");
-        self.caps.set("IPSET_MATCH_COUNTERS", "");
+    /// Record a `-0` helper name for `helper` when the kernel has it.
+    fn zero_helper(&mut self, helper: &str, proto: &str, port: u32) -> bool {
+        let zero = format!("{}-0", helper);
+        let r = self.have_helper(&zero, proto, port);
+        if r {
+            self.caps.alias_helper(helper, &zero);
+        }
+        r
+    }
+
+    fn ipset_program(&self) -> Option<String> {
         let ipset = if self.e.ipset.is_empty() { "ipset".to_string() } else { self.e.ipset.clone() };
-        let Some(ipset) = self.which(&ipset) else { return false };
+        self.which(&ipset)
+    }
+
+    /// Detects IPSET_MATCH, and sets IPSET_MATCH_NOMATCH and
+    /// IPSET_MATCH_COUNTERS along the way.
+    fn ipset_match(&mut self) -> bool {
+        self.caps.set(Cap::IpsetMatchNomatch, "");
+        self.caps.set(Cap::IpsetMatchCounters, "");
+        let Some(ipset) = self.ipset_program() else { return false };
         let fam = if self.e.family == Family::Ipv4 { "inet" } else { "inet6" };
+        let silly = self.scratch.silly.clone();
         let mut result = false;
-        self.qt(&format!("{} -X {}", ipset, self.silly));
-        if self.qt(&format!("{} -N {} hash:ip family {}", ipset, self.silly, fam)) || self.qt(&format!("{} -N {} iphash", ipset, self.silly)) {
-            if self.a(&format!("-m set --match-set {} src -j ACCEPT", self.silly)) {
-                let nm = self.a(&format!("-m set --match-set {} src --return-nomatch -j ACCEPT", self.silly));
-                let ct = self.a(&format!("-m set --match-set {} src --packets-lt 100 -j ACCEPT", self.silly));
-                self.caps.set("IPSET_MATCH_NOMATCH", if nm { "Yes" } else { "" });
-                self.caps.set("IPSET_MATCH_COUNTERS", if ct { "Yes" } else { "" });
-                self.qt1(&format!("{} -F {}", self.ipt, self.silly));
+        self.record(|s| s.ipset = Some(ipset.clone()));
+        self.ok(&ipset, &["-X", &silly]);
+        if self.ok(&ipset, &["-N", &silly, "hash:ip", "family", fam]) || self.ok(&ipset, &["-N", &silly, "iphash"]) {
+            if self.a(&format!("-m set --match-set {} src -j ACCEPT", silly)) {
+                let nm = self.a(&format!("-m set --match-set {} src --return-nomatch -j ACCEPT", silly));
+                let ct = self.a(&format!("-m set --match-set {} src --packets-lt 100 -j ACCEPT", silly));
+                self.caps.set_flag(Cap::IpsetMatchNomatch, nm);
+                self.caps.set_flag(Cap::IpsetMatchCounters, ct);
+                self.ipt(&["-F", &silly]);
                 result = true;
             }
-            self.qt(&format!("{} -X {}", ipset, self.silly));
+            if self.ok(&ipset, &["-X", &silly]) {
+                self.record(|s| s.ipset = None);
+            }
         }
         result
     }
 
-    #[allow(clippy::cognitive_complexity)]
-    fn detect(&mut self, cap: &str) -> bool {
+    fn detect(&mut self, cap: Cap) -> bool {
         let v4 = self.e.family == Family::Ipv4;
-        let ipt = self.ipt.clone();
-        let silly = self.silly.clone();
+        let silly = self.scratch.silly.clone();
         let tc = self.e.tc.clone();
         let ip = self.e.ip.clone();
         match cap {
-            "NAT_ENABLED" => self.qt1(&format!("{} -t nat -L -n", ipt)),
-            "NAT_INPUT_CHAIN" => self.have("NAT_ENABLED") && self.qt1(&format!("{} -t nat -L INPUT -n", ipt)),
-            "PERSISTENT_SNAT" => self.nat_probe(&format!("-j SNAT --to-source {} --persistent", if v4 { "1.2.3.4" } else { "2001::1" })),
-            "MASQUERADE_TGT" => self.nat_probe("-j MASQUERADE"),
-            "NETMAP_TARGET" => self.nat_probe(&format!("-j NETMAP --to {}", if v4 { "1.2.3.0/24" } else { "2001::/64" })),
-            "UDPLITEREDIRECT" => self.nat_probe("-p udplite -m multiport --dports 33 -j REDIRECT --to-port 22"),
-            "MANGLE_ENABLED" => {
-                if self.qt1(&format!("{} -t mangle -L -n", ipt)) {
-                    self.qt1(&format!("{} -t mangle -N {}", ipt, silly))
-                } else {
-                    false
-                }
-            }
-            "CONNTRACK_MATCH" => self.a(&format!("-m conntrack --ctorigdst {} -j ACCEPT", if v4 { "192.168.1.1" } else { "::1" })),
-            "NEW_CONNTRACK_MATCH" => self.have("CONNTRACK_MATCH") && self.a("-m conntrack -p tcp --ctorigdstport 22 -j ACCEPT"),
-            "OLD_CONNTRACK_MATCH" => false,
-            "MULTIPORT" => self.a("-p tcp -m multiport --dports 21,22 -j ACCEPT"),
-            "KLUDGEFREE" => {
-                (self.have("MULTIPORT") && self.a("-p tcp -m multiport --sports 60 -m multiport --dports 99 -j ACCEPT"))
-                    || (self.have("PHYSDEV_MATCH") && self.a("-m physdev --physdev-in eth0 -m physdev --physdev-out eth0 -j ACCEPT"))
+            Cap::NatEnabled => self.ipt(&["-t", "nat", "-L", "-n"]),
+            Cap::NatInputChain => self.have(Cap::NatEnabled) && self.ipt(&["-t", "nat", "-L", "INPUT", "-n"]),
+            Cap::PersistentSnat => self.nat_probe(&format!("-j SNAT --to-source {} --persistent", if v4 { "1.2.3.4" } else { "2001::1" })),
+            Cap::MasqueradeTgt => self.nat_probe("-j MASQUERADE"),
+            Cap::NetmapTarget => self.nat_probe(&format!("-j NETMAP --to {}", if v4 { "1.2.3.0/24" } else { "2001::/64" })),
+            Cap::Udpliteredirect => self.nat_probe("-p udplite -m multiport --dports 33 -j REDIRECT --to-port 22"),
+            Cap::MangleEnabled => self.ipt(&["-t", "mangle", "-L", "-n"]) && self.table_chain("mangle"),
+            Cap::ConntrackMatch => self.a(&format!("-m conntrack --ctorigdst {} -j ACCEPT", if v4 { "192.168.1.1" } else { "::1" })),
+            Cap::NewConntrackMatch => self.have(Cap::ConntrackMatch) && self.a("-m conntrack -p tcp --ctorigdstport 22 -j ACCEPT"),
+            Cap::Multiport => self.a("-p tcp -m multiport --dports 21,22 -j ACCEPT"),
+            Cap::Kludgefree => {
+                (self.have(Cap::Multiport) && self.a("-p tcp -m multiport --sports 60 -m multiport --dports 99 -j ACCEPT"))
+                    || (self.have(Cap::PhysdevMatch) && self.a("-m physdev --physdev-in eth0 -m physdev --physdev-out eth0 -j ACCEPT"))
                     || if v4 {
                         self.a("-m iprange --src-range 192.168.1.5-192.168.1.124 -m iprange --dst-range 192.168.1.5-192.168.1.124 -j ACCEPT")
                     } else {
                         self.a("-m iprange --src-range ::1-::2 -m iprange --dst-range 192.168.1.5-192.168.1.124 -j ACCEPT")
                     }
             }
-            "XMULTIPORT" => self.a("-p tcp -m multiport --dports 21:22 -j ACCEPT"),
-            "EMULTIPORT" => self.a("-p sctp -m multiport --dports 21,22 -j ACCEPT"),
-            "POLICY_MATCH" => self.a("-m policy --pol ipsec --mode tunnel --dir in -j ACCEPT"),
-            "PHYSDEV_MATCH" => self.a("-m physdev --physdev-in eth0 -j ACCEPT"),
-            "PHYSDEV_BRIDGE" => self.a("-m physdev --physdev-is-bridged --physdev-in eth0 --physdev-out eth1 -j ACCEPT"),
-            "IPRANGE_MATCH" => self.a(if v4 { "-m iprange --src-range 192.168.1.5-192.168.1.124 -j ACCEPT" } else { "-m iprange --src-range ::1-::2 -j ACCEPT" }),
-            "RECENT_MATCH" => self.a("-m recent --update -j ACCEPT"),
-            "REAP_OPTION" => self.have("RECENT_MATCH") && self.a("-m recent --rcheck --seconds 10 --reap"),
-            "OWNER_MATCH" => self.a("-m owner --uid-owner 0 -j ACCEPT"),
-            "OWNER_NAME_MATCH" => match self.e.sys.user_name(self.e.sys.euid()) {
-                Some(n) => self.a(&format!("-m owner --uid-owner {} -j ACCEPT", n)),
+            Cap::Xmultiport => self.a("-p tcp -m multiport --dports 21:22 -j ACCEPT"),
+            Cap::Emultiport => self.a("-p sctp -m multiport --dports 21,22 -j ACCEPT"),
+            Cap::PolicyMatch => self.a("-m policy --pol ipsec --mode tunnel --dir in -j ACCEPT"),
+            Cap::PhysdevMatch => self.a("-m physdev --physdev-in eth0 -j ACCEPT"),
+            Cap::PhysdevBridge => self.a("-m physdev --physdev-is-bridged --physdev-in eth0 --physdev-out eth1 -j ACCEPT"),
+            Cap::IprangeMatch => self.a(if v4 { "-m iprange --src-range 192.168.1.5-192.168.1.124 -j ACCEPT" } else { "-m iprange --src-range ::1-::2 -j ACCEPT" }),
+            Cap::RecentMatch => self.a("-m recent --update -j ACCEPT"),
+            Cap::ReapOption => self.have(Cap::RecentMatch) && self.a("-m recent --rcheck --seconds 10 --reap"),
+            Cap::OwnerMatch => self.a("-m owner --uid-owner 0 -j ACCEPT"),
+            Cap::OwnerNameMatch => match self.e.sys.user_name(self.e.sys.euid()) {
+                Some(n) => {
+                    let args = ["-A", silly.as_str(), "-m", "owner", "--uid-owner", n.as_str(), "-j", "ACCEPT"];
+                    self.ipt(&args)
+                }
                 None => false,
             },
-            "CONNMARK_MATCH" => self.a("-m connmark --mark 2  -j ACCEPT"),
-            "XCONNMARK_MATCH" => self.have("CONNMARK_MATCH") && self.a("-m connmark --mark 2/0xFF -j ACCEPT"),
-            "IPP2P_MATCH" => self.a("-p tcp -m ipp2p --edk -j ACCEPT"),
-            "OLD_IPP2P_MATCH" => false,
-            "LENGTH_MATCH" => self.a("-m length --length 10:20 -j ACCEPT"),
-            "ENHANCED_REJECT" => self.a(if v4 { "-j REJECT --reject-with icmp-host-prohibited" } else { "-j REJECT --reject-with icmp6-adm-prohibited" }),
-            "COMMENTS" => self.a("-j ACCEPT -m comment --comment \"This is a comment\""),
-            "HASHLIMIT_MATCH" => self.a(&format!("-m hashlimit --hashlimit-upto 3/min --hashlimit-burst 3 --hashlimit-name {} --hashlimit-mode srcip -j ACCEPT", silly)),
-            "OLD_HL_MATCH" => false,
-            "MARK" => self.have("MANGLE_ENABLED") && self.m("-j MARK --set-mark 1"),
-            "XMARK" => self.have("MARK") && self.m("-j MARK --and-mark 0xFF"),
-            "EXMARK" => self.have("MARK") && self.m("-j MARK --set-mark 1/0xFF"),
-            "CONNMARK" => self.have("MANGLE_ENABLED") && self.m("-j CONNMARK --save-mark"),
-            "XCONNMARK" => self.have("XCONNMARK_MATCH") && self.have("XMARK") && self.m("-j CONNMARK --save-mark --mask 0xFF"),
-            "NEW_TOS_MATCH" => self.m("-m tos --tos 0x10/0xff"),
-            "CLASSIFY_TARGET" => self.have("MANGLE_ENABLED") && self.m("-j CLASSIFY --set-class 1:1"),
-            "IPMARK_TARGET" => self.have("MANGLE_ENABLED") && self.m("-j IPMARK --addr src"),
-            "TPROXY_TARGET" => self.have("MANGLE_ENABLED") && self.m("-p tcp -j TPROXY --on-port 0 --tproxy-mark 1"),
-            "MANGLE_FORWARD" => self.have("MANGLE_ENABLED") && self.qt1(&format!("{} -t mangle -L FORWARD -n", ipt)),
-            "RAW_TABLE" => self.qt1(&format!("{} -t raw -L -n", ipt)),
-            "OLD_IPSET_MATCH" => false,
-            "IPSET_MATCH" => self.ipset_match(),
-            "IPSET_MATCH_NOMATCH" | "IPSET_MATCH_COUNTERS" => {
-                let base = self.have("IPSET_MATCH");
-                base && self.caps.value(cap).is_some_and(|v| !v.is_empty())
+            Cap::ConnmarkMatch => self.a("-m connmark --mark 2  -j ACCEPT"),
+            Cap::XconnmarkMatch => self.have(Cap::ConnmarkMatch) && self.a("-m connmark --mark 2/0xFF -j ACCEPT"),
+            Cap::Ipp2pMatch => self.a("-p tcp -m ipp2p --edk -j ACCEPT"),
+            Cap::LengthMatch => self.a("-m length --length 10:20 -j ACCEPT"),
+            Cap::EnhancedReject => self.a(if v4 { "-j REJECT --reject-with icmp-host-prohibited" } else { "-j REJECT --reject-with icmp6-adm-prohibited" }),
+            Cap::Comments => self.ipt(&["-A", &silly, "-j", "ACCEPT", "-m", "comment", "--comment", "This is a comment"]),
+            Cap::HashlimitMatch => self.a(&format!("-m hashlimit --hashlimit-upto 3/min --hashlimit-burst 3 --hashlimit-name {} --hashlimit-mode srcip -j ACCEPT", silly)),
+            Cap::Mark => self.have(Cap::MangleEnabled) && self.m("-j MARK --set-mark 1"),
+            Cap::Xmark => self.have(Cap::Mark) && self.m("-j MARK --and-mark 0xFF"),
+            Cap::Exmark => self.have(Cap::Mark) && self.m("-j MARK --set-mark 1/0xFF"),
+            Cap::Connmark => self.have(Cap::MangleEnabled) && self.m("-j CONNMARK --save-mark"),
+            Cap::Xconnmark => self.have(Cap::XconnmarkMatch) && self.have(Cap::Xmark) && self.m("-j CONNMARK --save-mark --mask 0xFF"),
+            Cap::NewTosMatch => self.m("-m tos --tos 0x10/0xff"),
+            Cap::ClassifyTarget => self.have(Cap::MangleEnabled) && self.m("-j CLASSIFY --set-class 1:1"),
+            Cap::IpmarkTarget => self.have(Cap::MangleEnabled) && self.m("-j IPMARK --addr src"),
+            Cap::TproxyTarget => self.have(Cap::MangleEnabled) && self.m("-p tcp -j TPROXY --on-port 0 --tproxy-mark 1"),
+            Cap::MangleForward => self.have(Cap::MangleEnabled) && self.ipt(&["-t", "mangle", "-L", "FORWARD", "-n"]),
+            Cap::RawTable => self.ipt(&["-t", "raw", "-L", "-n"]),
+            Cap::IpsetMatch => self.ipset_match(),
+            Cap::IpsetMatchNomatch | Cap::IpsetMatchCounters => {
+                if !self.have(Cap::IpsetMatch) {
+                    return false;
+                }
+                // IPSET_MATCH known already (a capabilities file): probe the set match now
+                if self.caps.value(cap).is_none() {
+                    self.ipset_match();
+                }
+                self.caps.value(cap).is_some_and(|v| !v.is_empty())
             }
-            "IPSET_V5" => {
-                let ipset = if self.e.ipset.is_empty() { "ipset".to_string() } else { self.e.ipset.clone() };
-                match self.which(&ipset) {
-                    Some(ipset) => {
-                        self.qt(&format!("{} -X {}", ipset, silly));
-                        let r = self.qt(&format!("{} -N {} hash:ip family inet", ipset, silly));
-                        if r {
-                            self.qt(&format!("{} -X {}", ipset, silly));
-                        }
-                        r
+            Cap::IpsetV5 => match self.ipset_program() {
+                Some(ipset) => {
+                    self.record(|s| s.ipset = Some(ipset.clone()));
+                    self.ok(&ipset, &["-X", &silly]);
+                    let r = self.ok(&ipset, &["-N", &silly, "hash:ip", "family", "inet"]);
+                    if r && self.ok(&ipset, &["-X", &silly]) {
+                        self.record(|s| s.ipset = None);
                     }
-                    None => false,
+                    r
                 }
+                None => false,
+            },
+            Cap::Addrtype => self.a("-m addrtype --src-type BROADCAST -j ACCEPT"),
+            Cap::TarpitTarget => self.a("-p tcp -j TARPIT"),
+            Cap::TcpmssMatch => self.a("-p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1000:1500 -j ACCEPT"),
+            Cap::NfqueueTarget => self.a("-j NFQUEUE --queue-num 4"),
+            Cap::RealmMatch => self.a("-m realm --realm 1"),
+            Cap::HelperMatch => self.a("-p tcp --dport 21 -m helper --helper ftp"),
+            Cap::AmandaHelper => self.have_helper("amanda", "udp", 10080),
+            Cap::Ftp0Helper => self.zero_helper("ftp", "tcp", 21),
+            Cap::FtpHelper => self.have_helper("ftp", "tcp", 21) || self.have(Cap::Ftp0Helper),
+            Cap::H323Helper => self.have_helper("RAS", "udp", 1719),
+            Cap::Irc0Helper => self.zero_helper("irc", "tcp", 6667),
+            Cap::IrcHelper => self.have_helper("irc", "tcp", 6667) || self.have(Cap::Irc0Helper),
+            Cap::NetbiosNsHelper => self.have_helper("netbios-ns", "udp", 137),
+            Cap::PptpHelper => self.have_helper("pptp", "tcp", 1729),
+            Cap::Sane0Helper => self.zero_helper("sane", "tcp", 6566),
+            Cap::SaneHelper => self.have_helper("sane", "tcp", 6566) || self.have(Cap::Sane0Helper),
+            Cap::Sip0Helper => self.zero_helper("sip", "udp", 5060),
+            Cap::SipHelper => self.have_helper("sip", "udp", 5060) || self.have(Cap::Sip0Helper),
+            Cap::SnmpHelper => self.have_helper("snmp", "udp", 161),
+            Cap::Tftp0Helper => self.zero_helper("tftp", "udp", 69),
+            Cap::TftpHelper => self.have_helper("tftp", "udp", 69) || self.have(Cap::Tftp0Helper),
+            Cap::ConnlimitMatch => self.a("-m connlimit --connlimit-above 8"),
+            Cap::TimeMatch => self.a("-m time --timestart 11:00"),
+            Cap::GotoTarget => {
+                let silly1 = self.scratch.silly1.clone();
+                self.ipt(&["-A", &silly, "-g", &silly1])
             }
-            "ADDRTYPE" => self.a("-m addrtype --src-type BROADCAST -j ACCEPT"),
-            "TARPIT_TARGET" => self.a("-p tcp -j TARPIT"),
-            "TCPMSS_MATCH" => self.a("-p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1000:1500 -j ACCEPT"),
-            "NFQUEUE_TARGET" => self.a("-j NFQUEUE --queue-num 4"),
-            "REALM_MATCH" => self.a("-m realm --realm 1"),
-            "HELPER_MATCH" => self.a("-p tcp --dport 21 -m helper --helper ftp"),
-            "AMANDA_HELPER" => self.have_helper("amanda", "udp", 10080),
-            "FTP0_HELPER" => {
-                let r = self.have_helper("ftp-0", "tcp", 21);
-                if r {
-                    self.caps.helper_aliases.insert("ftp".into(), "ftp-0".into());
-                }
-                r
-            }
-            "FTP_HELPER" => self.have_helper("ftp", "tcp", 21) || self.have("FTP0_HELPER"),
-            "H323_HELPER" => self.have_helper("RAS", "udp", 1719),
-            "IRC0_HELPER" => {
-                let r = self.have_helper("irc-0", "tcp", 6667);
-                if r {
-                    self.caps.helper_aliases.insert("irc".into(), "irc-0".into());
-                }
-                r
-            }
-            "IRC_HELPER" => self.have_helper("irc", "tcp", 6667) || self.have("IRC0_HELPER"),
-            "NETBIOS_NS_HELPER" => self.have_helper("netbios-ns", "udp", 137),
-            "PPTP_HELPER" => self.have_helper("pptp", "tcp", 1729),
-            "SANE0_HELPER" => {
-                let r = self.have_helper("sane-0", "tcp", 6566);
-                if r {
-                    self.caps.helper_aliases.insert("sane".into(), "sane-0".into());
-                }
-                r
-            }
-            "SANE_HELPER" => self.have_helper("sane", "tcp", 6566) || self.have("SANE0_HELPER"),
-            "SIP0_HELPER" => {
-                let r = self.have_helper("sip-0", "udp", 5060);
-                if r {
-                    self.caps.helper_aliases.insert("sip".into(), "sip-0".into());
-                }
-                r
-            }
-            "SIP_HELPER" => self.have_helper("sip", "udp", 5060) || self.have("SIP0_HELPER"),
-            "SNMP_HELPER" => self.have_helper("snmp", "udp", 161),
-            "TFTP0_HELPER" => {
-                let r = self.have_helper("tftp-0", "udp", 69);
-                if r {
-                    self.caps.helper_aliases.insert("tftp".into(), "tftp-0".into());
-                }
-                r
-            }
-            "TFTP_HELPER" => self.have_helper("tftp", "udp", 69) || self.have("TFTP0_HELPER"),
-            "CONNLIMIT_MATCH" => self.a("-m connlimit --connlimit-above 8"),
-            "TIME_MATCH" => self.a("-m time --timestart 11:00"),
-            "GOTO_TARGET" => self.a(&format!("-g {}", self.silly1)),
-            "LOG_TARGET" => self.a("-j LOG"),
-            "ULOG_TARGET" => false,
-            "NFLOG_TARGET" => self.a("-j NFLOG"),
-            "NFLOG_SIZE" => self.have("NFLOG_TARGET") && self.a("-j NFLOG --nflog-size 64"),
-            "LOGMARK_TARGET" => self.a("-j LOGMARK"),
-            "FLOW_FILTER" => !tc.is_empty() && self.system(&format!("{} filter add flow help 2>&1 | grep -q ^Usage", tc)),
-            "BASIC_FILTER" => !tc.is_empty() && self.system(&format!("{} filter add basic help 2>&1 | grep -q ^Usage", tc)),
-            "CONNMARK_ACTION" => !tc.is_empty() && self.system(&format!("{} action add connmark help 2>&1 | grep -q ^Usage", tc)),
-            "BASIC_EMATCH" => !tc.is_empty() && self.have("BASIC_FILTER") && self.system(&format!("{} filter add basic help 2>&1 | grep -E -q match", tc)),
-            "FWMARK_RT_MASK" => !ip.is_empty() && self.system(&format!("{} rule add help 2>&1 | grep -q /MASK", ip)),
-            "MARK_ANYWHERE" => self.a("-j MARK --set-mark 5"),
-            "HEADER_MATCH" => self.a("-m ipv6header --header 255 -j ACCEPT"),
-            "ACCOUNT_TARGET" => self.a(&format!("-j ACCOUNT --addr {} --tname {}", if v4 { "192.168.1.0/29" } else { "1::/122" }, silly)),
-            "CONDITION_MATCH" => self.a("-m condition --condition foo"),
-            "AUDIT_TARGET" => self.a("-j AUDIT --type drop"),
-            "IPTABLES_S" => self.qt1(&format!("{} -S INPUT", ipt)),
-            "CT_TARGET" => {
-                if self.have("RAW_TABLE") {
-                    self.qt1(&format!("{} -t raw -N {}", ipt, silly));
-                    self.qt1(&format!("{} -t raw -A {} -j CT --notrack", ipt, silly))
+            Cap::LogTarget => self.a("-j LOG"),
+            Cap::NflogTarget => self.a("-j NFLOG"),
+            Cap::NflogSize => self.have(Cap::NflogTarget) && self.a("-j NFLOG --nflog-size 64"),
+            Cap::LogmarkTarget => self.a("-j LOGMARK"),
+            Cap::FlowFilter => !tc.is_empty() && self.output_matches(&tc, &["filter", "add", "flow", "help"], |l| l.starts_with("Usage")),
+            Cap::BasicFilter => !tc.is_empty() && self.output_matches(&tc, &["filter", "add", "basic", "help"], |l| l.starts_with("Usage")),
+            Cap::ConnmarkAction => !tc.is_empty() && self.output_matches(&tc, &["action", "add", "connmark", "help"], |l| l.starts_with("Usage")),
+            Cap::BasicEmatch => !tc.is_empty() && self.have(Cap::BasicFilter) && self.output_matches(&tc, &["filter", "add", "basic", "help"], |l| l.contains("match")),
+            Cap::FwmarkRtMask => !ip.is_empty() && self.output_matches(&ip, &["rule", "add", "help"], |l| l.contains("/MASK")),
+            Cap::MarkAnywhere => self.a("-j MARK --set-mark 5"),
+            Cap::HeaderMatch => self.a("-m ipv6header --header 255 -j ACCEPT"),
+            Cap::AccountTarget => self.a(&format!("-j ACCOUNT --addr {} --tname {}", if v4 { "192.168.1.0/29" } else { "1::/122" }, silly)),
+            Cap::ConditionMatch => self.a("-m condition --condition foo"),
+            Cap::AuditTarget => self.a("-j AUDIT --type drop"),
+            Cap::IptablesS => self.ipt(&["-S", "INPUT"]),
+            Cap::CtTarget => {
+                if self.have(Cap::RawTable) {
+                    self.table_chain("raw");
+                    self.ipt(&["-t", "raw", "-A", &silly, "-j", "CT", "--notrack"])
                 } else {
                     false
                 }
             }
-            "STATISTIC_MATCH" => self.a("-m statistic --mode nth --every 2 --packet 1"),
-            "IMQ_TARGET" => self.have("MANGLE_ENABLED") && self.m("-j IMQ --todev 0"),
-            "DSCP_MATCH" => self.have("MANGLE_ENABLED") && self.m("-m dscp --dscp 0"),
-            "DSCP_TARGET" => self.have("MANGLE_ENABLED") && self.m("-j DSCP --set-dscp 0"),
-            "RPFILTER_MATCH" => self.have("MANGLE_ENABLED") && self.m("-m rpfilter"),
-            "NFACCT_MATCH" => {
-                if self.qt1(&format!("nfacct add {}", silly)) {
+            Cap::StatisticMatch => self.a("-m statistic --mode nth --every 2 --packet 1"),
+            Cap::ImqTarget => self.have(Cap::MangleEnabled) && self.m("-j IMQ --todev 0"),
+            Cap::DscpMatch => self.have(Cap::MangleEnabled) && self.m("-m dscp --dscp 0"),
+            Cap::DscpTarget => self.have(Cap::MangleEnabled) && self.m("-j DSCP --set-dscp 0"),
+            Cap::RpfilterMatch => self.have(Cap::MangleEnabled) && self.m("-m rpfilter"),
+            Cap::NfacctMatch => {
+                self.record(|s| s.nfacct = true);
+                if self.ok("nfacct", &["add", &silly]) {
                     let r = self.a(&format!("-m nfacct --nfacct-name {}", silly));
-                    self.qt(&format!("{} -D {} -m nfacct --nfacct-name {}", ipt, silly, silly));
-                    self.qt(&format!("nfacct del {}", silly));
+                    self.ipt(&["-D", &silly, "-m", "nfacct", "--nfacct-name", &silly]);
+                    if self.ok("nfacct", &["del", &silly]) {
+                        self.record(|s| s.nfacct = false);
+                    }
                     r
                 } else {
                     false
                 }
             }
-            "GEOIP_MATCH" => self.a("-m geoip --src-cc US"),
-            "CHECKSUM_TARGET" => self.have("MANGLE_ENABLED") && self.m("-j CHECKSUM --checksum-fill"),
-            "ARPTABLESJF" => {
+            Cap::GeoipMatch => self.a("-m geoip --src-cc US"),
+            Cap::ChecksumTarget => self.have(Cap::MangleEnabled) && self.m("-j CHECKSUM --checksum-fill"),
+            Cap::Arptablesjf => {
                 let a = if self.e.arptables.is_empty() { self.which("arptables") } else { self.which(&self.e.arptables) };
                 match a {
-                    Some(a) => self.qt(&format!("{} -L OUT", a)),
+                    Some(a) => self.ok(&a, &["-L", "OUT"]),
                     None => false,
                 }
             }
-            "IFACE_MATCH" => self.a("-m iface --iface lo --loopback"),
-            "TCPMSS_TARGET" => self.a("-p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"),
-            "CPU_FANOUT" => self.have("NFQUEUE_TARGET") && self.a("-j NFQUEUE --queue-balance 0:3 --queue-cpu-fanout"),
-            "RESTORE_WAIT_OPTION" => matches!(self.e.sys.run_sh(&format!("{}-restore --wait < /dev/null 2>&1", ipt), &[]), Ok(o) if o.stdout.is_empty() && o.stderr.is_empty()),
-            _ => false,
-        }
-    }
-
-    /// Perl: Config.pm::cleanup_iptables
-    fn cleanup(&self) {
-        let ipt = &self.ipt;
-        for c in [&self.silly, &self.silly1] {
-            self.qt1(&format!("{} -F {}", ipt, c));
-            self.qt1(&format!("{} -X {}", ipt, c));
-        }
-        if self.caps.value("MANGLE_ENABLED").is_some_and(|v| !v.is_empty()) {
-            self.qt1(&format!("{} -t mangle -F {}", ipt, self.silly));
-            self.qt1(&format!("{} -t mangle -X {}", ipt, self.silly));
-        }
-        if self.caps.value("CT_TARGET").is_some_and(|v| !v.is_empty()) {
-            self.qt1(&format!("{} -t raw -F {}", ipt, self.silly));
-            self.qt1(&format!("{} -t raw -X {}", ipt, self.silly));
+            Cap::IfaceMatch => self.a("-m iface --iface lo --loopback"),
+            Cap::TcpmssTarget => self.a("-p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"),
+            Cap::CpuFanout => self.have(Cap::NfqueueTarget) && self.a("-j NFQUEUE --queue-balance 0:3 --queue-cpu-fanout"),
+            Cap::RestoreWaitOption => {
+                // Perl: `$iptables-restore --wait < /dev/null 2>&1` prints nothing
+                let r = self.e.sys.run_input(&format!("{}-restore", self.e.iptables), &["--wait"], "");
+                self.check_signal();
+                matches!(r, Ok(o) if o.stdout.is_empty() && o.stderr.is_empty()) && self.stop.is_none()
+            }
+            // set by determine_capabilities, or never available
+            Cap::Capversion
+            | Cap::Kernelversion
+            | Cap::LogOptions
+            | Cap::WaitOption
+            | Cap::OldConntrackMatch
+            | Cap::OldIpp2pMatch
+            | Cap::OldHlMatch
+            | Cap::OldIpsetMatch
+            | Cap::UlogTarget => false,
         }
     }
 }
@@ -367,35 +722,99 @@ pub fn kernel_version(release: &str) -> Result<String> {
 /// Probe all capabilities.
 // Perl: Config.pm::determine_capabilities (+ lazy detect_capability)
 pub fn determine_capabilities(e: &ProbeEnv) -> Result<Capabilities> {
-    let pid = std::process::id();
-    let mut p = Prober { e, ipt: e.iptables.clone(), silly: format!("fooX{}", pid), silly1: format!("foo1X{}", pid), caps: Capabilities::new() };
-    p.caps.set("CAPVERSION", CAPVERSION);
-    p.caps.set("KERNELVERSION", &kernel_version(&e.sys.uname_release())?);
-    p.caps.set("WAIT_OPTION", "");
-    p.qt1(&format!("{} -N {}", p.ipt, p.silly));
-    p.qt1(&format!("{} -N {}", p.ipt, p.silly1));
-    let state = p.a("-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT") || p.a("-m state --state ESTABLISHED,RELATED -j ACCEPT");
-    if !state {
-        p.cleanup();
-        return Err(Error::config(
-            ErrorKind::Capability,
-            format!("Your kernel/iptables ({}) do not include state match support (are you root? otherwise use a capabilities file)", p.ipt),
-            None,
-        ));
+    let mut caps = Capabilities::new();
+    caps.set(Cap::Capversion, CAPVERSION);
+    caps.set(Cap::Kernelversion, &kernel_version(&e.sys.uname_release())?);
+    let mut p = Prober::start(e, caps, None)?;
+    // Perl: $capabilities{WAIT_OPTION} = $iptablesw
+    let wait = p.scratch.wait_option;
+    p.caps.set_flag(Cap::WaitOption, wait);
+    for &cap in Cap::ALL.iter().filter(|c| !matches!(c, Cap::Capversion | Cap::Kernelversion | Cap::LogOptions | Cap::WaitOption)) {
+        if p.stop.is_some() {
+            break;
+        }
+        p.have(cap);
     }
-    let names: Vec<String> = super::capdesc::CAPDESC.iter().map(|(n, _)| n.to_string()).filter(|n| !matches!(n.as_str(), "CAPVERSION" | "KERNELVERSION" | "LOG_OPTIONS" | "WAIT_OPTION")).collect();
-    for n in names {
-        p.have(&n);
+    let mut caps = p.finish()?;
+    caps.loaded = true;
+    Ok(caps)
+}
+
+/// Probes, one at a time and when first needed, the capabilities that a
+/// capabilities file does not list. Kept by [`Capabilities`]; holds what a
+/// [`ProbeEnv`] borrows.
+pub struct LazyProbe {
+    pub family: Family,
+    pub iptables: String,
+    pub ipset: String,
+    pub tc: String,
+    pub ip: String,
+    pub arptables: String,
+    pub lock_wait: XtablesWait,
+    pub sys: Rc<dyn System>,
+    /// Whether iptables accepts `-w SECONDS`, once the first probe has found
+    /// out.
+    pub wait_option: std::cell::Cell<Option<bool>>,
+}
+
+impl std::fmt::Debug for LazyProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazyProbe").field("family", &self.family).field("iptables", &self.iptables).finish_non_exhaustive()
     }
-    p.cleanup();
-    p.caps.loaded = true;
-    Ok(p.caps)
+}
+
+impl LazyProbe {
+    /// Probe `cap` (and what its probe depends on) with scratch objects of
+    /// its own, removed before this returns. `known` holds the capabilities
+    /// known so far, which are not probed again; the result adds what was
+    /// found.
+    pub(crate) fn probe(&self, cap: Cap, known: Capabilities) -> Result<Capabilities> {
+        let e = ProbeEnv {
+            family: self.family,
+            iptables: self.iptables.clone(),
+            ipset: self.ipset.clone(),
+            tc: self.tc.clone(),
+            ip: self.ip.clone(),
+            arptables: self.arptables.clone(),
+            lock_wait: self.lock_wait,
+            sys: &*self.sys,
+        };
+        let mut p = Prober::start(&e, known, self.wait_option.get())?;
+        self.wait_option.set(Some(p.scratch.wait_option));
+        p.have(cap);
+        p.finish()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::{CmdOutput, FakeSystem};
+    use crate::system::FakeSystem;
+
+    /// The lock policy of the tests: one attempt, no waiting.
+    const NO_WAIT: XtablesWait = XtablesWait { seconds: 1, interval: std::time::Duration::from_secs(1) };
+
+    fn ok() -> CmdOutput {
+        CmdOutput { status: 0, stdout: String::new(), stderr: String::new() }
+    }
+
+    fn locked() -> CmdOutput {
+        CmdOutput { status: 4, stdout: String::new(), stderr: "Another app is currently holding the xtables lock. Perhaps you want to use the -w option?\n".into() }
+    }
+
+    fn env(sys: &dyn System) -> ProbeEnv<'_> {
+        ProbeEnv { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, sys }
+    }
+
+    /// `iptables` accepts the scratch chains and the state match.
+    fn base_system() -> FakeSystem {
+        let mut sys = FakeSystem::new();
+        let pid = std::process::id();
+        for cmd in [format!("iptables -N fooX{}", pid), format!("iptables -N foo1X{}", pid), format!("iptables -A fooX{} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", pid)] {
+            sys.commands.insert(cmd, ok());
+        }
+        sys
+    }
 
     #[test]
     fn kernel_versions() {
@@ -407,49 +826,232 @@ mod tests {
     #[test]
     fn probing_without_state_match_is_an_error() {
         let sys = FakeSystem::new();
-        let e = ProbeEnv { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), sys: &sys };
-        assert!(determine_capabilities(&e).is_err());
+        let e = determine_capabilities(&env(&sys)).unwrap_err();
+        assert!(e.to_string().contains("do not include state match support"), "{}", e);
+        // the scratch chains are removed on the error path too
+        let pid = std::process::id();
+        let log = sys.log.borrow();
+        for c in [format!("fooX{}", pid), format!("foo1X{}", pid)] {
+            for op in ["-F", "-X"] {
+                let cmd = format!("iptables {} {}", op, c);
+                assert!(log.contains(&cmd), "{} not in {:?}", cmd, log);
+            }
+        }
+        // no shell is involved
+        assert!(!log.iter().any(|l| l.starts_with("sh: ")), "{:?}", log);
     }
 
     #[test]
     fn probes_use_the_scratch_chain() {
-        let mut sys = FakeSystem::new();
+        let mut sys = base_system();
         let pid = std::process::id();
-        let ok = CmdOutput { status: 0, stdout: String::new(), stderr: String::new() };
-        for cmd in [
-            format!("iptables -N fooX{}", pid),
-            format!("iptables -A fooX{} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", pid),
-            format!("iptables -A fooX{} -p tcp -m multiport --dports 21,22 -j ACCEPT", pid),
-            "iptables -t nat -L -n".to_string(),
-        ] {
-            sys.shell.insert(format!("{} > /dev/null 2>&1 < /dev/null", cmd), ok.clone());
+        for cmd in [format!("iptables -A fooX{} -p tcp -m multiport --dports 21,22 -j ACCEPT", pid), "iptables -t nat -L -n".to_string(), format!("iptables -A fooX{} -j ACCEPT -m comment --comment This is a comment", pid)] {
+            sys.commands.insert(cmd, ok());
         }
-        let e = ProbeEnv { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), sys: &sys };
-        let c = determine_capabilities(&e).unwrap();
-        assert!(c.have("MULTIPORT").unwrap());
-        assert!(c.have("NAT_ENABLED").unwrap());
-        assert!(!c.have("XMULTIPORT").unwrap());
-        assert_eq!(c.value("KERNELVERSION"), Some("612112"));
+        let c = determine_capabilities(&env(&sys)).unwrap();
+        assert!(c.have(Cap::Multiport));
+        assert!(c.have(Cap::NatEnabled));
+        assert!(!c.have(Cap::Xmultiport));
+        // the comment is one argument
+        assert!(c.have(Cap::Comments));
+        assert_eq!(c.value(Cap::Kernelversion), Some("612112"));
+        // without -w
+        assert!(!c.have(Cap::WaitOption));
+        let log = sys.log.borrow();
+        assert_eq!(log[0], "iptables -w 1 -n -L INPUT");
+        assert!(log[1..].iter().all(|l| !l.contains(" -w ")), "{:?}", log);
     }
 
     #[test]
-    fn tool_help_probes_pipe_into_grep() {
-        // Perl runs these with system(), not qt: a `< /dev/null` after the
-        // pipeline would be grep's input and the probe would always fail
+    fn the_wait_option_is_detected_once_and_used_everywhere() {
         let mut sys = FakeSystem::new();
         let pid = std::process::id();
-        let ok = CmdOutput { status: 0, stdout: String::new(), stderr: String::new() };
-        for cmd in [format!("iptables -N fooX{}", pid), format!("iptables -A fooX{} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", pid)] {
-            sys.shell.insert(format!("{} > /dev/null 2>&1 < /dev/null", cmd), ok.clone());
+        sys.commands.insert("/opt/x tables/iptables -w 1 -n -L INPUT".into(), ok());
+        for cmd in [format!("-N fooX{}", pid), format!("-N foo1X{}", pid), format!("-A fooX{} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", pid), "-t nat -L -n".into()] {
+            sys.commands.insert(format!("/opt/x tables/iptables -w 1 {}", cmd), ok());
         }
-        for cmd in ["/sbin/tc filter add flow help 2>&1 | grep -q ^Usage", "/sbin/tc filter add basic help 2>&1 | grep -q ^Usage", "/sbin/ip rule add help 2>&1 | grep -q /MASK"] {
-            sys.shell.insert(cmd.to_string(), ok.clone());
-        }
-        let e = ProbeEnv { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: "/sbin/tc".into(), ip: "/sbin/ip".into(), arptables: String::new(), sys: &sys };
+        let mut e = env(&sys);
+        // a program name with a space works: no shell
+        e.iptables = "/opt/x tables/iptables".into();
         let c = determine_capabilities(&e).unwrap();
-        assert!(c.have("FLOW_FILTER").unwrap());
-        assert!(c.have("BASIC_FILTER").unwrap());
-        assert!(c.have("FWMARK_RT_MASK").unwrap());
-        assert!(!c.have("CONNMARK_ACTION").unwrap());
+        assert!(c.have(Cap::WaitOption));
+        assert!(c.have(Cap::NatEnabled));
+        let log = sys.log.borrow();
+        let ipt: Vec<&String> = log.iter().filter(|l| l.starts_with("/opt/x tables/iptables ")).collect();
+        assert!(ipt.len() > 50, "{:?}", ipt);
+        assert!(ipt.iter().all(|l| l.starts_with("/opt/x tables/iptables -w 1 ")), "{:?}", ipt);
+        assert_eq!(ipt.iter().filter(|l| l.ends_with(" -n -L INPUT")).count(), 1);
+    }
+
+    #[test]
+    fn a_held_lock_is_an_error_not_an_absent_capability() {
+        // while detecting -w
+        let mut sys = FakeSystem::new();
+        sys.commands.insert("iptables -w 1 -n -L INPUT".into(), locked());
+        let e = determine_capabilities(&env(&sys)).unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Capability));
+        assert_eq!(
+            e.to_string(),
+            "Can't determine the capabilities: iptables -w 1 -n -L INPUT could not get the xtables lock within 1 seconds (another program is holding it)"
+        );
+        // nothing was created, so nothing else ran
+        assert_eq!(*sys.log.borrow(), ["iptables -w 1 -n -L INPUT"]);
+        // in the middle of the probe: the probe stops there and cleans up
+        let mut sys = base_system();
+        let pid = std::process::id();
+        let multiport = format!("iptables -A fooX{} -p tcp -m multiport --dports 21,22 -j ACCEPT", pid);
+        sys.commands.insert(multiport.clone(), locked());
+        let e = determine_capabilities(&env(&sys)).unwrap_err();
+        assert!(e.to_string().contains(&format!("{} could not get the xtables lock", multiport)), "{}", e);
+        let log = sys.log.borrow();
+        let at = log.iter().position(|l| *l == multiport).unwrap();
+        // only the cleanup follows
+        assert_eq!(log[at + 1..], [format!("iptables -F fooX{}", pid), format!("iptables -X fooX{}", pid), format!("iptables -F foo1X{}", pid), format!("iptables -X foo1X{}", pid)]);
+    }
+
+    #[test]
+    fn tool_help_probes_read_both_streams() {
+        // Perl: `TOOL ... help 2>&1 | grep -q PATTERN`
+        let mut sys = base_system();
+        let usage = |stdout: &str, stderr: &str| CmdOutput { status: 255, stdout: stdout.into(), stderr: stderr.into() };
+        sys.commands.insert("/sbin/tc filter add flow help".into(), usage("", "Usage: ... flow ...\n"));
+        sys.commands.insert("/sbin/tc filter add basic help".into(), usage("Usage: ... basic [ match EMATCH_TREE ]\n", ""));
+        sys.commands.insert("/sbin/tc action add connmark help".into(), usage("", "bad action\n"));
+        sys.commands.insert("/sbin/ip rule add help".into(), usage("", "Usage: ip rule ...\n  fwmark FWMARK[/MASK]\n"));
+        let mut e = env(&sys);
+        (e.tc, e.ip) = ("/sbin/tc".into(), "/sbin/ip".into());
+        let c = determine_capabilities(&e).unwrap();
+        assert!(c.have(Cap::FlowFilter));
+        assert!(c.have(Cap::BasicFilter));
+        assert!(c.have(Cap::BasicEmatch));
+        assert!(c.have(Cap::FwmarkRtMask));
+        assert!(!c.have(Cap::ConnmarkAction));
+    }
+
+    #[test]
+    fn scratch_objects_are_recorded_before_they_exist() {
+        // ipset and nfacct programs that work; record the registry as each
+        // object is created
+        let mut sys = base_system();
+        let pid = std::process::id();
+        let silly = format!("fooX{}", pid);
+        sys.programs.push("ipset".into());
+        for cmd in [format!("/usr/sbin/ipset -N {} hash:ip family inet", silly), format!("/usr/sbin/ipset -X {}", silly), format!("nfacct add {}", silly), format!("nfacct del {}", silly), "iptables -t mangle -L -n".into(), format!("iptables -t mangle -N {}", silly), "iptables -t raw -L -n".into(), format!("iptables -t raw -N {}", silly), format!("iptables -t raw -A {} -j CT --notrack", silly)] {
+            sys.commands.insert(cmd, ok());
+        }
+        let c = determine_capabilities(&env(&sys)).unwrap();
+        assert!(c.have(Cap::MangleEnabled) && c.have(Cap::CtTarget) && c.have(Cap::IpsetV5) && !c.have(Cap::NfacctMatch));
+        let log = sys.log.borrow();
+        // the cleanup at the end: filter chains, then the other tables in
+        // the order they were used; the set and the nfacct object were
+        // removed by their probes
+        let tail: Vec<&str> = log[log.len() - 8..].iter().map(String::as_str).collect();
+        assert_eq!(
+            tail,
+            [
+                format!("iptables -F {}", silly),
+                format!("iptables -X {}", silly),
+                format!("iptables -F foo1X{}", pid),
+                format!("iptables -X foo1X{}", pid),
+                format!("iptables -t mangle -F {}", silly),
+                format!("iptables -t mangle -X {}", silly),
+                format!("iptables -t raw -F {}", silly),
+                format!("iptables -t raw -X {}", silly),
+            ]
+        );
+        assert!(log.contains(&format!("nfacct del {}", silly)));
+    }
+
+    #[test]
+    fn the_cleanup_removes_every_recorded_object() {
+        let sys = FakeSystem::new();
+        let s = Scratch {
+            iptables: "/x/iptables".into(),
+            wait_option: true,
+            lock_wait: NO_WAIT,
+            silly: "fooX7".into(),
+            silly1: "foo1X7".into(),
+            tables: vec!["mangle", "nat"],
+            ipset: Some("/x/ipset".into()),
+            nfacct: true,
+        };
+        s.remove(&sys);
+        assert_eq!(
+            *sys.log.borrow(),
+            [
+                "/x/iptables -w 1 -F fooX7",
+                "/x/iptables -w 1 -X fooX7",
+                "/x/iptables -w 1 -F foo1X7",
+                "/x/iptables -w 1 -X foo1X7",
+                "/x/iptables -w 1 -t mangle -F fooX7",
+                "/x/iptables -w 1 -t mangle -X fooX7",
+                "/x/iptables -w 1 -t nat -F fooX7",
+                "/x/iptables -w 1 -t nat -X fooX7",
+                "/x/ipset -X fooX7",
+                "nfacct del fooX7",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_blocked_signal_waits_until_the_block_ends() {
+        let b = SignalBlock::new();
+        assert_eq!(b.pending(), None);
+        // SAFETY: a signal to this thread, which blocks it
+        unsafe { libc::pthread_kill(libc::pthread_self(), libc::SIGHUP) };
+        assert_eq!(b.pending(), Some(libc::SIGHUP));
+        // take it back before the block ends (it would end the test run)
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, libc::SIGHUP);
+            let ts = libc::timespec { tv_sec: 1, tv_nsec: 0 };
+            assert_eq!(libc::sigtimedwait(&set, std::ptr::null_mut(), &ts), libc::SIGHUP);
+        }
+        assert_eq!(b.pending(), None);
+    }
+
+    #[test]
+    fn a_capability_the_file_lacks_is_probed_when_needed() {
+        let pid = std::process::id();
+        let mut sys = base_system();
+        sys.commands.insert(format!("iptables -A fooX{} -p tcp -m multiport --dports 21,22 -j ACCEPT", pid), ok());
+        let sys = Rc::new(sys);
+        let text = include_str!("../../tests/fixtures/capabilities/ipv4.capabilities").replace("\nMULTIPORT=Yes\n", "\n").replace("\nXMULTIPORT=Yes\n", "\n");
+        let c = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
+        // without a probe they are absent, as the file reader always had it
+        assert!(!c.have(Cap::Multiport));
+        let lazy = LazyProbe { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, sys: sys.clone(), wait_option: Default::default() };
+        let mut c = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
+        c.probe_lacking(lazy);
+        assert!(sys.log.borrow().is_empty());
+        // listed: no probe
+        assert!(c.have(Cap::Comments));
+        assert!(sys.log.borrow().is_empty());
+        // not listed: probed once, with scratch chains of its own
+        assert!(c.have(Cap::Multiport));
+        assert!(c.have(Cap::Multiport));
+        assert!(!c.have(Cap::Xmultiport));
+        let log = sys.log.borrow().clone();
+        assert_eq!(log.iter().filter(|l| l.contains("--dports 21,22")).count(), 1);
+        assert_eq!(log.iter().filter(|l| l.ends_with(&format!("-N fooX{}", pid))).count(), 2);
+        assert_eq!(log.iter().filter(|l| l.ends_with(&format!("-X fooX{}", pid))).count(), 2);
+        // -w was looked for once
+        assert_eq!(log.iter().filter(|l| l.ends_with(" -n -L INPUT")).count(), 1);
+        assert!(c.take_probe_failure().is_none());
+        // a probe that fails: absent, and the failure is kept for the compile
+        let failing = Rc::new(FakeSystem::new());
+        let lazy = LazyProbe { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, sys: failing.clone(), wait_option: Default::default() };
+        let mut c = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
+        c.probe_lacking(lazy);
+        assert!(!c.have(Cap::Multiport));
+        let runs = failing.log.borrow().len();
+        // not tried again
+        assert!(!c.have(Cap::Xmultiport));
+        assert_eq!(failing.log.borrow().len(), runs);
+        let e = c.require(Cap::Multiport, "x", false, None).unwrap_err();
+        assert!(e.to_string().contains("do not include state match support"), "{}", e);
+        assert_eq!(c.take_probe_failure().unwrap().to_string(), e.to_string());
+        assert!(c.take_probe_failure().is_none());
     }
 }

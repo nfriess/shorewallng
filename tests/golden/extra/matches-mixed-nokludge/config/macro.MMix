@@ -1,0 +1,3 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER
+PARAM	-	-	-	-	-	-	2/sec	-	-	4 ;; -m mark --mark 0x30
+PARAM	-	-	udp	3020	-	-	-	-	0x31	-	-	-	sw5 ;; -m conntrack --ctstate NEW

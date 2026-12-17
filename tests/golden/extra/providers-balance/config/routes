@@ -1,0 +1,4 @@
+#PROVIDER	DEST		GATEWAY		DEVICE	OPTIONS
+ISP3		10.50.0.1	-		eth5	persistent
+main		10.0.0.0/8	192.168.1.1	eth2
+ISP1		10.60.0.0/16	unreachable

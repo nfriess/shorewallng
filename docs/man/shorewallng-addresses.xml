@@ -48,13 +48,18 @@
 
           <para>In IPv4, the format is <emphasis>i.j.k.l</emphasis> where
           <emphasis>i</emphasis> through <emphasis>l</emphasis> are decimal
-          numbers between 1 and 255.</para>
+          numbers between 1 and 255. A number may not have a leading zero:
+          10.1.1.1 is accepted, 010.1.1.1 is an error.</para>
 
           <para>In IPv6, the format is <emphasis>a:b:c:d:e:f:g:h</emphasis>
           where <emphasis>a</emphasis> through <emphasis>h</emphasis> consist
-          of 1 to 4 hexadecimal digits (leading zeros may be omitted). a
-          single series of 0 addresses may be omitted. For example
-          2001:227:e857:1:0:0:0:0:1 may be written 2001:227:e857:1::1.</para>
+          of 1 to 4 hexadecimal digits (leading zeros may be omitted). A
+          single series of one or more groups of 0 may be written as "::".
+          For example 2001:227:e857:1:0:0:0:1 may be written
+          2001:227:e857:1::1, and 0:2:3:4:5:6:7:8 may be written
+          ::2:3:4:5:6:7:8. The last two groups may be written as an IPv4
+          address, which must end the address and follows the IPv4 rules
+          (::ffff:192.0.2.1, or the NAT64 form 64:ff9b::192.0.2.1).</para>
         </listitem>
       </varlistentry>
 
@@ -78,7 +83,7 @@
 
           <para>IPv4: 192.168.1.0/24</para>
 
-          <para>IPv6: 2001:227:e857:1:0:0:0:0:1/64</para>
+          <para>IPv6: 2001:227:e857:1:0:0:0:0/64</para>
         </listitem>
       </varlistentry>
     </variablelist>
@@ -198,6 +203,11 @@
     address</emphasis>&gt;.</para>
 
     <para>Example: 192.168.1.5-192.168.1.12.</para>
+
+    <para>In IPv6, the high address must be greater than the low address.
+    The addresses are compared by their value, also when one is written
+    with an IPv4 part: ::ffff:192.0.2.1-::ffff:192.0.3.0 is a valid
+    range.</para>
   </refsect1>
 
   <refsect1>

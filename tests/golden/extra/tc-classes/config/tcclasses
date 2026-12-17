@@ -1,0 +1,12 @@
+#INTERFACE:CLASS	MARK	RATE		CEIL		PRIORITY	OPTIONS
+eth0			1	1mbit		full		1		default
+eth0			2	1mbit		full		2		pfifo,limit=10
+eth0:20			-	1mbit		full		1		occurs=2
+eth0:30			3	500kbit		full		1		occurs=2
+eth0:40			4	1mbit		full		3		fq_codel=ecn
+eth0:41			5	1mbit		full		3		fq_codel=noecn
+eth0:50			6	1mbit		full		2
+eth0:50:51		7	800kbit		full		2
+eth0:50:52		8	800kbit		full		2
+eth1:10			9	600kbit		full		1		default
+eth1:11			10	600kbit		full		2

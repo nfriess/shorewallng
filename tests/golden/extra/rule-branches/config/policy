@@ -1,0 +1,9 @@
+#SOURCE	DEST	POLICY			LOGLEVEL
+loc	loc	DROP
+br	br	ACCEPT
+dmz	net	NONE
+loc	net	ACCEPT
+$FW	all	ACCEPT
+all	net	REJECT:Broadcast(DROP)	info
+net	all	DROP			info
+all	all	REJECT			info

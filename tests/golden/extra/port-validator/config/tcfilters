@@ -1,0 +1,5 @@
+#INTERFACE:CLASS	SOURCE		DEST		PROTO	DPORT		SPORT
+eth0:11			-		-		tcp	0x50
+eth0:11			-		-		tcp	0x1000:0x1003
+eth0:11			-		-		udp	:0x10		https
+eth0:11			-		-		tcp	ssh:0x17

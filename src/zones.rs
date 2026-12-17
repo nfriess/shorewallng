@@ -1,47 +1,122 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Zones, interfaces and hosts (Perl: Zones.pm).
+//! Zones, interfaces and hosts: the ZoneModel stage (Perl: Zones.pm).
 //!
-//! Supported: firewall and `ip` zones, interfaces (including wildcards and the
-//! `physical=` option), host groups with exclusions. Bridge ports, `bport`,
-//! `ipsec`, `vserver`, `loopback` and `local` zones, ipsets and dynamic zones
-//! are reported as `Unsupported` rather than being mishandled.
+//! `determine_zones`, `validate_interfaces_file`, `validate_hosts_file` and
+//! `zone_report` fill a [`ZoneModel`] (see `compiler::determine_zone_model`).
+//! Once the stage is done the model is shared read-only.
 
+use crate::config::values::TriValue;
+use crate::config::capabilities::Cap;
 use crate::config::columns::{split_line, SplitOpts};
-use crate::config::conf::parse_numeric;
-use crate::config::reader::{opt, Item};
+use crate::config::values::parse_numeric;
+use crate::config::conf::DblFlags;
+use crate::config::reader::ReadOpts;
 use crate::context::Ctx;
 use crate::diag::{Error, ErrorKind, Result};
+use crate::domatch::OptionValue;
 use crate::family::Family;
 use crate::ipaddrs::{IpCtx, IPV4_MULTICAST, IPV6_MULTICAST};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
+use regex_lite::Regex;
 use std::path::Path;
 
-pub const FIREWALL: u32 = 1;
-pub const IP: u32 = 2;
-pub const BPORT: u32 = 4;
-pub const IPSEC: u32 = 8;
-pub const VSERVER: u32 = 16;
-pub const LOOPBACK: u32 = 32;
-pub const LOCAL: u32 = 64;
+/// The type of a zone (Perl: Zones.pm's `FIREWALL` ... `LOCAL`). A zone has
+/// exactly one type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoneType {
+    Firewall,
+    Ip,
+    Bport,
+    Ipsec,
+    Vserver,
+    Loopback,
+    Local,
+}
 
-pub const NO_UPDOWN: u32 = 1;
-pub const NO_SFILTER: u32 = 2;
+impl ZoneType {
+    /// The firewall zone or a vserver zone: the firewall itself is the
+    /// endpoint (Perl: `FIREWALL | VSERVER`).
+    pub fn is_firewall_or_vserver(self) -> bool {
+        matches!(self, ZoneType::Firewall | ZoneType::Vserver)
+    }
 
-/// Option sets of a zone (`in_out`, `in`, `out`). Values are `1` or the numeric value.
+    /// The name in the zone report and in the script's zone list.
+    // Perl: Zones.pm's %zonetypes
+    pub fn name(self, family: Family) -> &'static str {
+        match self {
+            ZoneType::Firewall => "firewall",
+            ZoneType::Ip => if family == Family::Ipv4 { "ipv4" } else { "ipv6" },
+            ZoneType::Bport => if family == Family::Ipv4 { "bport4" } else { "bport6" },
+            ZoneType::Ipsec => "ipsec4",
+            ZoneType::Vserver => "vserver",
+            ZoneType::Loopback => "loopback",
+            ZoneType::Local => "local",
+        }
+    }
+}
+
+bitflags::bitflags! {
+    /// The value of an interface's `ignore` option (Perl: Zones.pm
+    /// `NO_UPDOWN`, `NO_SFILTER`). Plain `ignore` is both.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct IfaceIgnore: u32 {
+        /// The interface is not handled by `up`/`down` (enable/disable).
+        const NO_UPDOWN = 1;
+        /// The interface gets no source filtering.
+        const NO_SFILTER = 2;
+    }
+}
+
+/// Option sets of a zone: the OPTIONS (`in_out`), IN_OPTIONS (`in_`) and
+/// OUT_OPTIONS (`out`) columns.
 #[derive(Debug, Clone, Default)]
 pub struct ZoneOptions {
-    pub in_out: IndexMap<String, String>,
-    pub in_: IndexMap<String, String>,
-    pub out: IndexMap<String, String>,
+    pub in_out: ZoneOptionSet,
+    pub in_: ZoneOptionSet,
+    pub out: ZoneOptionSet,
+}
+
+/// The options of one column of a zones entry (Perl: the option hashes of
+/// a zone).
+#[derive(Debug, Clone, Default)]
+pub struct ZoneOptionSet {
+    /// `mss=`: the value as written (`1` for `0`).
+    pub mss: Option<String>,
+    pub blacklist: bool,
+    pub nomark: bool,
+    pub dynamic_shared: bool,
+    /// Set by a host group with the `routeback` option (OPTIONS only).
+    pub routeback: bool,
+    /// The `-m policy` options of the IPsec options (Perl `{ipsec}`), each
+    /// followed by a space; empty when none.
+    pub ipsec: String,
+}
+
+/// The type of a host group: plain, or IPsec (in an `ipsec` zone or with
+/// the `ipsec` host option). Plain groups sort first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HostType {
+    Ip,
+    Ipsec,
+}
+
+impl HostType {
+    /// The `--pol` value of a policy match for the group.
+    pub fn policy(self) -> &'static str {
+        match self {
+            HostType::Ip => "none",
+            HostType::Ipsec => "ipsec",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct HostGroup {
     pub options: IndexMap<String, u32>,
     pub hosts: Vec<String>,
-    /// Policy match type: "ipsec" or "none".
-    pub ipsec: String,
+    /// Plain or IPsec; [`HostType::policy`] is its policy match.
+    pub htype: HostType,
     pub exclusions: Vec<String>,
     pub origin: String,
 }
@@ -49,7 +124,7 @@ pub struct HostGroup {
 #[derive(Debug, Clone)]
 pub struct Zone {
     pub name: String,
-    pub ztype: u32,
+    pub ztype: ZoneType,
     pub parents: Vec<String>,
     pub children: Vec<String>,
     pub bridge: String,
@@ -57,25 +132,14 @@ pub struct Zone {
     pub complex: bool,
     pub mark: Option<u64>,
     /// Interface names (logical).
-    pub interfaces: IndexMap<String, ()>,
-    /// type ("ip"/"ipsec") -> interface -> host groups
-    pub hosts: IndexMap<String, IndexMap<String, Vec<HostGroup>>>,
+    pub interfaces: IndexSet<String>,
+    /// type -> interface -> host groups
+    pub hosts: IndexMap<HostType, IndexMap<String, Vec<HostGroup>>>,
     pub destonly: bool,
     /// Set on non-ipsec parents of ipsec zones (Perl `super`).
     pub super_: bool,
 }
 
-impl ZoneOptions {
-    /// The `-m policy` options of a column (Perl `{ipsec}`), "" when none.
-    pub fn ipsec(&self, which: &str) -> &str {
-        let m = match which {
-            "in" => &self.in_,
-            "out" => &self.out,
-            _ => &self.in_out,
-        };
-        m.get("ipsec").map(String::as_str).unwrap_or("")
-    }
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct Interface {
@@ -91,7 +155,7 @@ pub struct Interface {
     pub zone: String,
     pub physical: String,
     pub base: String,
-    pub zones: IndexMap<String, ()>,
+    pub zones: IndexSet<String>,
     pub origin: String,
     pub wildcard: bool,
     pub physwild: bool,
@@ -106,11 +170,43 @@ impl Interface {
     pub fn opt(&self, name: &str) -> u32 {
         self.options.get(name).copied().unwrap_or(0)
     }
+
+    /// The `ignore` option.
+    pub fn ignore(&self) -> IfaceIgnore {
+        IfaceIgnore::from_bits_retain(self.opt("ignore"))
+    }
+
+    /// The `dbl` option: which directions are blacklisted.
+    pub fn dbl(&self) -> DblFlags {
+        DblFlags::from_bits_retain(self.opt("dbl"))
+    }
 }
 
-/// All zone, interface and host state.
+/// A handle on a zone: its position in [`ZoneModel::zones`]. Only
+/// [`ZoneModel::zone_id`] makes one, from a successful lookup by name, and zones
+/// are never removed, so a handle always names an existing zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZoneId(usize);
+
+/// A handle on an interface: its position in [`ZoneModel::interfaces`]. Only a
+/// successful lookup ([`ZoneModel::iface_id`], [`ZoneModel::lookup_id`]) or adding
+/// the interface makes one, and interfaces are never removed, so a handle
+/// always names an existing interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IfaceId(usize);
+
+/// The ZoneModel stage: zones, interfaces and hosts as read from the
+/// zones, interfaces and hosts files, and the zone report.
+///
+/// [`compiler::determine_zone_model`](crate::compiler::determine_zone_model)
+/// builds it; later stages only read it (`Ctx::zones` is an `Rc`). What a
+/// later stage derives about an interface is that stage's own output: the
+/// variable names it gives ([`VarBases`], continued in `Ctx::var_bases`),
+/// the ipsets of the tc filters (`TcState::ipsets`), the interfaces made
+/// optional by the providers file (`ProvState::iface_optional`) and the
+/// interface chains used by the zone matrix (`RulesState::iface_chains`).
 #[derive(Debug, Default)]
-pub struct Zones {
+pub struct ZoneModel {
     /// Zone names in the order established by `determine_zones` (sub-zones first).
     pub order: Vec<String>,
     pub zones: IndexMap<String, Zone>,
@@ -123,38 +219,42 @@ pub struct Zones {
     roots: IndexMap<String, String>,
     minroot: Option<usize>,
     pub loopback_interface: String,
-    basemap: IndexMap<String, String>,
-    mapbase: IndexMap<String, String>,
-    baseseq: u32,
-    zonemark: u64,
-    zonemarkincr: u64,
-    zonemarklimit: u64,
     pub have_ipsec: bool,
-    ip_seen: bool,
     pub bport_zones: Vec<String>,
     pub loopback_zones: Vec<String>,
     pub local_zones: Vec<String>,
     /// Ipsets created for dynamic zones (Perl: Config.pm `add_ipset`).
     pub ipsets: std::collections::BTreeSet<String>,
+    /// The lines of the zone report (also shown as progress messages).
+    pub report: Vec<String>,
+    /// The variable names given to interfaces while the interfaces and
+    /// hosts files were read. Later stages continue from a copy
+    /// (`Ctx::var_bases`), so that names stay unique.
+    pub var_bases: VarBases,
+}
+
+/// Shell variable names for interface names, unique within a compile
+/// (Perl: Zones.pm `%basemap`, `%mapbase`, `%basemap1`, `%mapbase1`,
+/// `$baseseq`).
+#[derive(Debug, Default, Clone)]
+pub struct VarBases {
+    basemap: IndexMap<String, String>,
+    mapbase: IndexMap<String, String>,
+    baseseq: u32,
     basemap1: IndexMap<String, String>,
     mapbase1: IndexMap<String, String>,
 }
 
+/// State used only while the zones file is read.
+struct ZonesFile {
+    zonemark: u64,
+    zonemarkincr: u64,
+    zonemarklimit: u64,
+    ip_seen: bool,
+}
+
 
 const RESERVED: &[&str] = &["all", "any", "none", "SOURCE", "DEST"];
-
-pub(crate) fn zone_type_name(t: u32, family: Family) -> &'static str {
-    match t {
-        FIREWALL => "firewall",
-        IP => if family == Family::Ipv4 { "ipv4" } else { "ipv6" },
-        BPORT => if family == Family::Ipv4 { "bport4" } else { "bport6" },
-        IPSEC => "ipsec4",
-        VSERVER => "vserver",
-        LOOPBACK => "loopback",
-        LOCAL => "local",
-        _ => "?",
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IfType {
@@ -242,7 +342,7 @@ fn default_if_option(o: &str) -> Option<u32> {
         "routefilter" => Some(1),
         "wait" => Some(60),
         "accept_ra" => Some(1),
-        "ignore" => Some(3),
+        "ignore" => Some(IfaceIgnore::all().bits()),
         "routeback" => Some(1),
         _ => None,
     }
@@ -253,7 +353,7 @@ fn max_if_option(o: &str) -> u64 {
         "routefilter" => 2,
         "mss" => 100000,
         "wait" => 300,
-        "ignore" => 3,
+        "ignore" => u64::from(IfaceIgnore::all().bits()),
         "accept_ra" => 2,
         _ => u64::MAX,
     }
@@ -268,12 +368,48 @@ pub fn split_list(list: &str, kind: &str) -> Result<Vec<String>> {
     Ok(list.split(',').map(str::to_string).collect())
 }
 
-impl Zones {
+impl ZoneModel {
     // ---- accessors -------------------------------------------------------
 
     // Perl: Zones.pm::find_zone
     pub fn find_zone(&self, z: &str) -> Option<&Zone> {
         self.zones.get(z)
+    }
+
+    /// The handle of a zone, by name.
+    pub fn zone_id(&self, name: &str) -> Option<ZoneId> {
+        self.zones.get_index_of(name).map(ZoneId)
+    }
+
+    pub fn zone(&self, id: ZoneId) -> &Zone {
+        &self.zones[id.0]
+    }
+
+    pub fn zone_mut(&mut self, id: ZoneId) -> &mut Zone {
+        &mut self.zones[id.0]
+    }
+
+    /// The handle of an interface, by logical name.
+    pub fn iface_id(&self, name: &str) -> Option<IfaceId> {
+        self.interfaces.get_index_of(name).map(IfaceId)
+    }
+
+    /// The handle of an interface, by logical or physical name (as [`lookup`](Self::lookup)).
+    pub fn lookup_id(&self, name: &str) -> Option<IfaceId> {
+        self.iface_id(name).or_else(|| self.aliases.get(name).and_then(|n| self.iface_id(n)))
+    }
+
+    pub fn iface(&self, id: IfaceId) -> &Interface {
+        &self.interfaces[id.0]
+    }
+
+    pub fn iface_mut(&mut self, id: IfaceId) -> &mut Interface {
+        &mut self.interfaces[id.0]
+    }
+
+    /// Add an interface under its logical name and return its handle.
+    fn add_interface(&mut self, i: Interface) -> IfaceId {
+        IfaceId(self.interfaces.insert_full(i.name.clone(), i).0)
     }
 
     // Perl: Zones.pm::all_zones
@@ -283,17 +419,12 @@ impl Zones {
 
     // Perl: Zones.pm::off_firewall_zones
     pub fn off_firewall_zones(&self) -> Vec<String> {
-        self.order.iter().filter(|z| self.zones[*z].ztype & (FIREWALL | VSERVER) == 0).cloned().collect()
-    }
-
-    // Perl: Zones.pm::on_firewall_zones
-    pub fn on_firewall_zones(&self) -> Vec<String> {
-        self.order.iter().filter(|z| self.zones[*z].ztype & (FIREWALL | VSERVER) != 0).cloned().collect()
+        self.order.iter().filter(|z| !self.zones[*z].ztype.is_firewall_or_vserver()).cloned().collect()
     }
 
     // Perl: Zones.pm::non_firewall_zones
     pub fn non_firewall_zones(&self) -> Vec<String> {
-        self.order.iter().filter(|z| self.zones[*z].ztype & FIREWALL == 0).cloned().collect()
+        self.order.iter().filter(|z| self.zones[*z].ztype != ZoneType::Firewall).cloned().collect()
     }
 
     // Perl: Zones.pm::firewall_zone
@@ -302,23 +433,18 @@ impl Zones {
     }
 
     // Perl: Zones.pm::zone_type
-    pub fn zone_type(&self, z: &str) -> u32 {
-        self.zones.get(z).map(|z| z.ztype).unwrap_or(0)
+    pub fn zone_type(&self, z: &str) -> Option<ZoneType> {
+        self.zones.get(z).map(|z| z.ztype)
     }
 
     // Perl: Zones.pm::vserver_zones
     pub fn vserver_zones(&self) -> Vec<String> {
-        self.order.iter().filter(|z| self.zones[*z].ztype & VSERVER != 0).cloned().collect()
+        self.order.iter().filter(|z| self.zones[*z].ztype == ZoneType::Vserver).cloned().collect()
     }
 
     // Perl: Zones.pm::all_parent_zones
     pub fn all_parent_zones(&self) -> Vec<String> {
         self.off_firewall_zones().into_iter().filter(|z| self.zones[z].parents.is_empty()).collect()
-    }
-
-    // Perl: Zones.pm::complex_zones
-    pub fn complex_zones(&self) -> Vec<String> {
-        self.order.iter().filter(|z| self.zones[*z].complex).cloned().collect()
     }
 
     /// An interface defined in the interfaces file (by logical or physical name).
@@ -331,6 +457,14 @@ impl Zones {
         if let Some(i) = self.lookup(interface) {
             return Some(i.clone());
         }
+        // a name matched by a wildcard entry is known only when it gives a
+        // valid physical name
+        self.wildcard_match(interface).filter(|i| physical_name_error(&i.physical).is_none())
+    }
+
+    /// The entry whose wildcard matches `interface`, with the physical name it
+    /// gives `interface` (not checked).
+    fn wildcard_match(&self, interface: &str) -> Option<Interface> {
         let minroot = self.minroot?;
         let mut iface = interface;
         while iface.len() >= minroot {
@@ -346,6 +480,20 @@ impl Zones {
         None
     }
 
+    /// Why an interface name from a column of another file (providers,
+    /// routes, tcdevices, ...) does not give a valid physical name, or
+    /// `None` when it does. An interface defined by that name in the
+    /// interfaces file was checked there (its logical name keeps its own
+    /// rules); a name matched by a wildcard entry is checked by the physical
+    /// name it maps to, and any other name as it is written.
+    pub fn interface_name_error(&self, name: &str) -> Option<String> {
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        let physical = self.wildcard_match(name).map(|i| i.physical).unwrap_or_else(|| name.to_string());
+        physical_name_error(&physical)
+    }
+
     // Perl: Zones.pm::find_interface
     pub fn find_interface(&self, interface: &str) -> Result<Interface> {
         self.known_interface(interface).ok_or_else(|| Error::config(ErrorKind::Undefined, format!("Unknown interface ({})", interface), None))
@@ -359,11 +507,6 @@ impl Zones {
     // Perl: Zones.pm::get_interface_option
     pub fn get_interface_option(&self, interface: &str, option: &str) -> Result<Option<u32>> {
         Ok(self.find_interface(interface)?.options.get(option).copied())
-    }
-
-    // Perl: Zones.pm::get_interface_origin
-    pub fn get_interface_origin(&self, interface: &str) -> Result<String> {
-        Ok(self.find_interface(interface)?.origin)
     }
 
     // Perl: Zones.pm::find_interfaces_by_option
@@ -407,7 +550,7 @@ impl Zones {
 
     // Perl: Zones.pm::interface_zones
     pub fn interface_zones(&self, interface: &str) -> Vec<String> {
-        self.lookup(interface).map(|i| i.zones.keys().cloned().collect()).unwrap_or_default()
+        self.lookup(interface).map(|i| i.zones.iter().cloned().collect()).unwrap_or_default()
     }
 
     // Perl: Zones.pm::interface_zone
@@ -417,9 +560,11 @@ impl Zones {
 
     // Perl: Zones.pm::zone_interfaces
     pub fn zone_interfaces(&self, zone: &str) -> Vec<String> {
-        self.zones.get(zone).map(|z| z.interfaces.keys().cloned().collect()).unwrap_or_default()
+        self.zones.get(zone).map(|z| z.interfaces.iter().cloned().collect()).unwrap_or_default()
     }
+}
 
+impl VarBases {
     // Perl: Zones.pm::var_base
     pub fn var_base(&mut self, var: &str) -> String {
         if let Some(n) = self.basemap.get(var) {
@@ -458,9 +603,7 @@ impl Zones {
         self.basemap.insert(key, name.clone());
         name
     }
-}
 
-impl Zones {
     // Perl: Zones.pm::var_base1
     pub fn var_base1(&mut self, var: &str) -> String {
         if let Some(n) = self.basemap1.get(var) {
@@ -494,9 +637,11 @@ impl Zones {
         self.basemap1.insert(key, name.clone());
         name
     }
+}
 
+impl ZoneModel {
     // Perl: Config.pm::add_ipset
-    pub fn add_ipset(&mut self, name: &str) {
+    fn add_ipset(&mut self, name: &str) {
         self.ipsets.insert(name.to_string());
     }
 
@@ -524,13 +669,13 @@ impl Zones {
     }
 
     // Perl: Zones.pm::find_zone_hosts_by_option
-    pub fn find_zone_hosts_by_option(&self, zone: &str, option: &str, test: bool) -> Vec<(String, String, String, Vec<String>, u32, String)> {
+    pub fn find_zone_hosts_by_option(&self, zone: &str, option: &str, test: bool) -> Vec<(String, HostType, String, Vec<String>, u32, String)> {
         let mut v = Vec::new();
         let Some(z) = self.zones.get(zone) else { return v };
-        if z.ztype & FIREWALL != 0 {
+        if z.ztype == ZoneType::Firewall {
             return v;
         }
-        let mut types: Vec<&String> = z.hosts.keys().collect();
+        let mut types: Vec<&HostType> = z.hosts.keys().collect();
         if test {
             types.sort();
         }
@@ -545,7 +690,7 @@ impl Zones {
                     let val = h.options.get(option).copied().unwrap_or(0);
                     if val != 0 {
                         for net in &h.hosts {
-                            v.push((i.clone(), h.ipsec.clone(), net.clone(), h.exclusions.clone(), val, h.origin.clone()));
+                            v.push((i.clone(), h.htype, net.clone(), h.exclusions.clone(), val, h.origin.clone()));
                         }
                     }
                 }
@@ -553,23 +698,36 @@ impl Zones {
         }
         v
     }
+}
 
-    // Perl: Zones.pm::find_zones_by_option
-    pub fn find_zones_by_option(&self, option: &str, in_out: &str) -> Vec<String> {
-        self.order
-            .iter()
-            .filter(|z| {
-                let o = &self.zones[*z].options;
-                let m = match in_out {
-                    "in" => &o.in_,
-                    "out" => &o.out,
-                    _ => &o.in_out,
-                };
-                m.get(option).is_some_and(|v| !v.is_empty() && v != "0")
-            })
-            .cloned()
-            .collect()
+/// The longest interface name the kernel accepts (IFNAMSIZ - 1).
+const MAX_IFNAME: usize = 15;
+
+/// A physical interface name (the `physical=` option, or the INTERFACE
+/// column when there is none) must be letters, digits, `.`, `_` and `-`,
+/// with `+` only as the trailing wildcard, not `.` or `..`, and at most
+/// 15 bytes. The name
+/// reaches iptables rules, `ip` and `tc` commands and `/proc` paths in the
+/// script.
+fn check_physical_name(ctx: &Ctx, name: &str) -> Result<()> {
+    match physical_name_error(name) {
+        Some(msg) => Err(ctx.err(ErrorKind::InvalidValue, msg)),
+        None => Ok(()),
     }
+}
+
+/// The message for a physical interface name that breaks the rule of
+/// [`check_physical_name`], or `None` when it is valid.
+pub fn physical_name_error(name: &str) -> Option<String> {
+    let root = name.strip_suffix('+').unwrap_or(name);
+    // the kernel also refuses the names `.` and `..`
+    if !root.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) || matches!(name, "." | "..") {
+        return Some(format!("Invalid physical interface name ({}): only letters, digits, '.', '_' and '-' are allowed, and '+' only as the last character", name));
+    }
+    if name.len() > MAX_IFNAME {
+        return Some(format!("Invalid physical interface name ({}): longer than {} bytes", name, MAX_IFNAME));
+    }
+    None
 }
 
 /// Perl: Zones.pm::map_physical
@@ -590,44 +748,37 @@ fn origin(ctx: &Ctx) -> String {
 }
 
 fn ipctx(ctx: &Ctx) -> IpCtx<'_> {
-    IpCtx::new(ctx.family, ctx.conf.flag("DEFER_DNS_RESOLUTION"), &*ctx.sys)
+    IpCtx::new(ctx.family, ctx.cfg.conf.defer_dns_resolution, &*ctx.sys)
 }
 
 // ---------------------------------------------------------------------------
 // Zones file
 // ---------------------------------------------------------------------------
 
-/// Valid zone options and the format of their values (Perl `%validzoneoptions`).
-fn zone_option_format(family: Family, name: &str) -> Option<&'static str> {
-    const NUMERIC: &str = "0x[0-9a-fA-F]+|[0-9]+";
+/// Valid zone options and the format of their values (Perl
+/// `%validzoneoptions`); `None` for an unknown option.
+fn zone_option_format(name: &str) -> Option<OptionValue> {
     Some(match name {
-        "mss" | "reqid" | "spi" => NUMERIC,
-        "nomark" | "blacklist" | "dynamic_shared" | "strict" | "next" => "",
-        "proto" => "ah|esp|ipcomp",
-        "mode" => "tunnel|transport",
-        // Perl: Zones.pm::NETWORK (the '.' and the IPv6 '\/d+' are reproduced as written)
-        "tunnel-src" | "tunnel-dst" => {
-            if family == Family::Ipv4 {
-                "[0-9]+.[0-9]+.[0-9]+.[0-9]+(/[0-9]+)?"
-            } else {
-                "(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?:/d+)?"
-            }
-        }
+        "mss" | "reqid" | "spi" => OptionValue::Matching(static_re!("^(0x[0-9a-fA-F]+|[0-9]+)$")),
+        "nomark" | "blacklist" | "dynamic_shared" | "strict" | "next" => OptionValue::Nothing,
+        "proto" => OptionValue::Matching(static_re!("^(ah|esp|ipcomp)$")),
+        "mode" => OptionValue::Matching(static_re!("^(tunnel|transport)$")),
+        "tunnel-src" | "tunnel-dst" => OptionValue::Network,
         _ => return None,
     })
 }
 
 // Perl: Zones.pm::parse_zone_option_list
-fn parse_zone_option_list(ctx: &Ctx, list: &str, ztype: u32, complex: &mut bool, column: &str, in_out: bool) -> Result<IndexMap<String, String>> {
-    let mut h = IndexMap::new();
+fn parse_zone_option_list(ctx: &Ctx, list: Option<&str>, ztype: ZoneType, complex: &mut bool, column: &str, in_out: bool) -> Result<ZoneOptionSet> {
+    let mut h = ZoneOptionSet::default();
     let mut options = String::new();
-    if list != "-" {
-        if ztype == LOOPBACK {
+    if let Some(list) = list {
+        if ztype == ZoneType::Loopback {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("The 'loopback' zone may not have {} OPTIONS", column)));
         }
-        let neg = crate::domatch::re(r"([\w-]+)!=(.+)");
-        let pos = crate::domatch::re(r"([\w-]+)=(.+)");
-        for e0 in split_list(list, "option").map_err(|e| e.locate(ctx.location.as_ref()))? {
+        let neg = static_re!(r"([\w-]+)!=(.+)");
+        let pos = static_re!(r"([\w-]+)=(.+)");
+        for e0 in split_list(list, "option")? {
             let (e, val, invert) = if let Some(c) = neg.captures(&e0) {
                 (c[1].to_string(), Some(c[2].to_string()), "! ")
             } else if let Some(c) = pos.captures(&e0) {
@@ -635,20 +786,20 @@ fn parse_zone_option_list(ctx: &Ctx, list: &str, ztype: u32, complex: &mut bool,
             } else {
                 (e0.clone(), None, "")
             };
-            let Some(fmt) = zone_option_format(ctx.family, &e) else {
+            let Some(fmt) = zone_option_format(&e) else {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid Option ({})", e)));
             };
-            if fmt.is_empty() {
+            if let OptionValue::Nothing = fmt {
                 if val.is_some() {
                     return Err(ctx.err(ErrorKind::InvalidValue, format!("Option \"{}\" does not take a value", e)));
                 }
             } else {
                 let v = val.as_deref().ok_or_else(|| ctx.err(ErrorKind::Missing, format!("Missing value for option \"{}\"", e)))?;
-                if !crate::domatch::re(&format!("^({})$", fmt)).is_match(v) {
-                    return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for option \"{}\"", v, e)));
+                if let Some(msg) = fmt.value_error(ctx.family, &e, v) {
+                    return Err(ctx.err(ErrorKind::InvalidValue, msg));
                 }
                 if e == "mss" {
-                    ctx.caps.require("TCPMSS_TARGET", &format!("mss={}", v), true, ctx.location.clone())?;
+                    ctx.cfg.caps.require(Cap::TcpmssTarget, &format!("mss={}", v), true, ctx.location.clone())?;
                 }
             }
             // Perl: %zonekey
@@ -662,7 +813,7 @@ fn parse_zone_option_list(ctx: &Ctx, list: &str, ztype: u32, complex: &mut bool,
             };
             match key {
                 Some((nofw, cplx, in_out_only)) => {
-                    if nofw && ztype & (FIREWALL | VSERVER) != 0 {
+                    if nofw && ztype.is_firewall_or_vserver() {
                         return Err(ctx.err(ErrorKind::InvalidValue, format!("Option '{}' not permitted with this zone type ", e)));
                     }
                     if in_out_only && !in_out {
@@ -671,14 +822,20 @@ fn parse_zone_option_list(ctx: &Ctx, list: &str, ztype: u32, complex: &mut bool,
                     if cplx {
                         *complex = true;
                     }
-                    let v = match &val {
-                        Some(v) if !v.is_empty() && v != "0" => v.clone(),
-                        _ => "1".to_string(),
-                    };
-                    h.insert(e, v);
+                    match e.as_str() {
+                        "mss" => {
+                            h.mss = Some(match &val {
+                                Some(v) if !v.is_empty() && v != "0" => v.clone(),
+                                _ => "1".to_string(),
+                            })
+                        }
+                        "blacklist" => h.blacklist = true,
+                        "nomark" => h.nomark = true,
+                        _ => h.dynamic_shared = true,
+                    }
                 }
                 None => {
-                    if ztype & IPSEC == 0 {
+                    if ztype != ZoneType::Ipsec {
                         return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option may only be specified for ipsec zones", e)));
                     }
                     options.push_str(invert);
@@ -691,12 +848,12 @@ fn parse_zone_option_list(ctx: &Ctx, list: &str, ztype: u32, complex: &mut bool,
             }
         }
     }
-    h.insert("ipsec".into(), if options.is_empty() { String::new() } else { format!("{} ", options) });
+    h.ipsec = if options.is_empty() { String::new() } else { format!("{} ", options) };
     Ok(h)
 }
 
 // Perl: Zones.pm::set_super
-fn set_super(zones: &mut Zones, zone: &str) {
+fn set_super(zones: &mut ZoneModel, zone: &str) {
     let parents = match zones.zones.get_mut(zone) {
         Some(z) if !z.super_ => {
             z.super_ = true;
@@ -709,119 +866,36 @@ fn set_super(zones: &mut Zones, zone: &str) {
     }
 }
 
+/// A line of the zones file. A column is `None` when omitted or `-`.
+struct ZoneLine {
+    zone: Option<String>,
+    ztype: Option<String>,
+    options: Option<String>,
+    in_options: Option<String>,
+    out_options: Option<String>,
+}
+
+impl ZoneLine {
+    fn parse(ctx: &mut Ctx, text: &str) -> Result<ZoneLine> {
+        let mut sp = split_line(text, "zones file", &["zone", "type", "options", "in_options", "out_options"], &SplitOpts::default())?;
+        for w in &sp.warnings {
+            ctx.warn(w);
+        }
+        let [zone, ztype, options, in_options, out_options] = sp.take();
+        Ok(ZoneLine { zone, ztype, options, in_options, out_options })
+    }
+}
+
 // Perl: Zones.pm::process_zone
-fn process_zone(ctx: &mut Ctx, cols: Vec<String>) -> Result<String> {
-    let (mut zone, ztype, options, in_options, out_options) = (cols[0].clone(), cols[1].clone(), cols[2].clone(), cols[3].clone(), cols[4].clone());
-    let mut parents: Vec<String> = Vec::new();
-    if zone == "-" {
-        return Err(ctx.err(ErrorKind::Missing, "ZONE must be specified"));
-    }
-    if let Some(c) = crate::domatch::re(r"(\w+):([\w,]+)").captures(&zone.clone()) {
-        zone = c[1].to_string();
-        parents = split_list(&c[2], "zone").map_err(|e| e.locate(ctx.location.as_ref()))?;
-    }
-    let name_ok = zone.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && zone.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !name_ok {
-        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone name ({})", zone)));
-    }
-    if zone.len() > ctx.conf.globals.max_zone_name_length as usize {
-        return Err(ctx.err(ErrorKind::InvalidValue, format!("Zone name ({}) too long", zone)));
-    }
-    if RESERVED.contains(&zone.as_str()) || zone.starts_with("all2") || zone.ends_with("2all") {
-        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone name ({})", zone)));
-    }
-    if ctx.zones.zones.contains_key(&zone) {
-        return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate zone name ({})", zone)));
-    }
-
-    let family = ctx.family;
-    let fam_digit = if family == Family::Ipv4 { "4" } else { "6" };
-    let lt = ztype.to_ascii_lowercase();
-    // the optional family digit after ip/ipsec/bport
-    let digit_ok = |rest: &str| rest.is_empty() || rest == fam_digit;
-    let digit_valid = |rest: &str| rest.is_empty() || rest == "4" || rest == "6";
-    let t: u32 = if lt == "ip" || lt == "ipv4" || lt == "ipv6" {
-        if lt != "ip" && !digit_ok(&lt[3..]) {
-            return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
-        }
-        ctx.zones.ip_seen = true;
-        IP
-    } else if lt.starts_with("ipsec") && digit_valid(&lt[5..]) {
-        if !digit_ok(&lt[5..]) {
-            return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
-        }
-        ctx.caps.require("POLICY_MATCH", "IPSEC zones", false, ctx.location.clone())?;
-        IPSEC
-    } else if lt.starts_with("bport") && digit_valid(&lt[5..]) {
-        if !digit_ok(&lt[5..]) {
-            return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
-        }
-        if parents.is_empty() && ctx.conf.num("ZONE_BITS") == 0 {
-            ctx.warn("Bridge Port zones should have a parent zone");
-        }
-        ctx.zones.bport_zones.push(zone.clone());
-        BPORT
-    } else if ztype == "firewall" {
-        if !parents.is_empty() {
-            return Err(ctx.err(ErrorKind::InvalidValue, "Firewall zone may not be nested"));
-        }
-        if !ctx.zones.firewall.is_empty() {
-            return Err(ctx.err(ErrorKind::Duplicate, format!("Only one firewall zone may be defined ({})", zone)));
-        }
-        ctx.zones.firewall = zone.clone();
-        ctx.vars.set("FW", zone.clone());
-        FIREWALL
-    } else if ztype == "vserver" {
-        if !parents.is_empty() {
-            return Err(ctx.err(ErrorKind::InvalidValue, "Vserver zones may not be nested"));
-        }
-        VSERVER
-    } else if ztype == "-" {
-        ctx.zones.ip_seen = true;
-        IP
-    } else if ztype == "local" {
-        ctx.zones.local_zones.push(zone.clone());
-        ctx.zones.ip_seen = true;
-        LOCAL
-    } else if ztype == "loopback" {
-        ctx.zones.loopback_zones.push(zone.clone());
-        LOOPBACK
-    } else {
-        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
-    };
-
-    for p in &parents {
-        if p.is_empty() {
-            return Err(ctx.err(ErrorKind::InvalidValue, "Invalid Parent List"));
-        }
-        let Some(pz) = ctx.zones.zones.get(p) else {
-            return Err(ctx.err(ErrorKind::Undefined, format!("Unknown parent zone ({})", p)));
-        };
-        let ptype = pz.ztype;
-        if ptype & VSERVER != 0 {
-            return Err(ctx.err(ErrorKind::InvalidValue, "Subzones of a Vserver zone not allowed"));
-        }
-        if ptype & FIREWALL != 0 {
-            return Err(ctx.err(ErrorKind::InvalidValue, "Subzones of firewall zone not allowed"));
-        }
-        if (t | ptype) & LOOPBACK != 0 && t != ptype && !ctx.opts.test {
-            return Err(ctx.err(ErrorKind::InvalidValue, "Loopback zones may only be subzones of other loopback zones"));
-        }
-        if (t | ptype) & LOCAL != 0 && t != ptype {
-            return Err(ctx.err(ErrorKind::InvalidValue, "Local zones may only be subzones of other local zones"));
-        }
-        if t & IPSEC != 0 && ptype & IPSEC == 0 {
-            set_super(&mut ctx.zones, p);
-        }
-        if let Some(pz) = ctx.zones.zones.get_mut(p) {
-            pz.children.push(zone.clone());
-        }
-    }
+fn process_zone(ctx: &mut Ctx, zm: &mut ZoneModel, zf: &mut ZonesFile, line: ZoneLine) -> Result<String> {
+    let (zone, parents) = zone_name(ctx, zm, line.zone)?;
+    let t = zone_type(ctx, zm, zf, &zone, line.ztype.as_deref(), &parents)?;
+    zone_parents(ctx, zm, &zone, t, &parents)?;
 
     let mut complex = false;
-    let in_out = parse_zone_option_list(ctx, &options, t, &mut complex, "", true)?;
-    let in_ = parse_zone_option_list(ctx, &in_options, t, &mut complex, "IN_OPTIONS", false)?;
-    let out = parse_zone_option_list(ctx, &out_options, t, &mut complex, "OUT_OPTIONS", false)?;
+    let in_out = parse_zone_option_list(ctx, line.options.as_deref(), t, &mut complex, "", true)?;
+    let in_ = parse_zone_option_list(ctx, line.in_options.as_deref(), t, &mut complex, "IN_OPTIONS", false)?;
+    let out = parse_zone_option_list(ctx, line.out_options.as_deref(), t, &mut complex, "OUT_OPTIONS", false)?;
 
     let mut z = Zone {
         name: zone.clone(),
@@ -830,24 +904,151 @@ fn process_zone(ctx: &mut Ctx, cols: Vec<String>) -> Result<String> {
         children: Vec::new(),
         bridge: String::new(),
         options: ZoneOptions { in_out, in_, out },
-        complex: t & IPSEC != 0 || complex,
+        complex: t == ZoneType::Ipsec || complex,
         mark: None,
-        interfaces: IndexMap::new(),
+        interfaces: IndexSet::new(),
         hosts: IndexMap::new(),
         destonly: false,
         super_: false,
     };
+    zone_mark(ctx, zf, &mut z)?;
+    zone_blacklist(ctx, &mut z);
 
-    if ctx.conf.num("ZONE_BITS") != 0 {
+    zm.zones.insert(zone.clone(), z);
+    Ok(zone)
+}
+
+/// The ZONE column (`zone[:parent,...]`): the zone's name and its parents.
+fn zone_name(ctx: &Ctx, zm: &ZoneModel, zone: Option<String>) -> Result<(String, Vec<String>)> {
+    let Some(mut zone) = zone else {
+        return Err(ctx.err(ErrorKind::Missing, "ZONE must be specified"));
+    };
+    let mut parents: Vec<String> = Vec::new();
+    if let Some(c) = static_re!(r"(\w+):([\w,]+)").captures(&zone.clone()) {
+        zone = c[1].to_string();
+        parents = split_list(&c[2], "zone")?;
+    }
+    let name_ok = zone.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && zone.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !name_ok {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone name ({})", zone)));
+    }
+    if zone.len() > ctx.cfg.conf.globals.max_zone_name_length as usize {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Zone name ({}) too long", zone)));
+    }
+    if RESERVED.contains(&zone.as_str()) || zone.starts_with("all2") || zone.ends_with("2all") {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone name ({})", zone)));
+    }
+    if zm.zones.contains_key(&zone) {
+        return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate zone name ({})", zone)));
+    }
+    Ok((zone, parents))
+}
+
+/// The TYPE column of a zones entry; `None` is an `ip` zone.
+fn zone_type(ctx: &mut Ctx, zm: &mut ZoneModel, zf: &mut ZonesFile, zone: &str, ztype: Option<&str>, parents: &[String]) -> Result<ZoneType> {
+    let Some(ztype) = ztype else {
+        zf.ip_seen = true;
+        return Ok(ZoneType::Ip);
+    };
+    let family = ctx.family;
+    let fam_digit = if family == Family::Ipv4 { "4" } else { "6" };
+    let lt = ztype.to_ascii_lowercase();
+    // the optional family digit after ip/ipsec/bport
+    let digit_ok = |rest: &str| rest.is_empty() || rest == fam_digit;
+    let digit_valid = |rest: &str| rest.is_empty() || rest == "4" || rest == "6";
+    let t = if lt == "ip" || lt == "ipv4" || lt == "ipv6" {
+        if lt != "ip" && !digit_ok(&lt[3..]) {
+            return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
+        }
+        zf.ip_seen = true;
+        ZoneType::Ip
+    } else if lt.starts_with("ipsec") && digit_valid(&lt[5..]) {
+        if !digit_ok(&lt[5..]) {
+            return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
+        }
+        ctx.cfg.caps.require(Cap::PolicyMatch, "IPSEC zones", false, ctx.location.clone())?;
+        ZoneType::Ipsec
+    } else if lt.starts_with("bport") && digit_valid(&lt[5..]) {
+        if !digit_ok(&lt[5..]) {
+            return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
+        }
+        if parents.is_empty() && u64::from(ctx.cfg.conf.zone_bits) == 0 {
+            ctx.warn("Bridge Port zones should have a parent zone");
+        }
+        zm.bport_zones.push(zone.to_string());
+        ZoneType::Bport
+    } else if ztype == "firewall" {
+        if !parents.is_empty() {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Firewall zone may not be nested"));
+        }
+        if !zm.firewall.is_empty() {
+            return Err(ctx.err(ErrorKind::Duplicate, format!("Only one firewall zone may be defined ({})", zone)));
+        }
+        zm.firewall = zone.to_string();
+        ctx.vars.set("FW", zone.to_string());
+        ZoneType::Firewall
+    } else if ztype == "vserver" {
+        if !parents.is_empty() {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Vserver zones may not be nested"));
+        }
+        ZoneType::Vserver
+    } else if ztype == "local" {
+        zm.local_zones.push(zone.to_string());
+        zf.ip_seen = true;
+        ZoneType::Local
+    } else if ztype == "loopback" {
+        zm.loopback_zones.push(zone.to_string());
+        ZoneType::Loopback
+    } else {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
+    };
+    Ok(t)
+}
+
+/// Check the parent zones and record the zone as their child.
+fn zone_parents(ctx: &Ctx, zm: &mut ZoneModel, zone: &str, t: ZoneType, parents: &[String]) -> Result<()> {
+    for p in parents {
+        if p.is_empty() {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Invalid Parent List"));
+        }
+        let Some(pz) = zm.zones.get(p) else {
+            return Err(ctx.err(ErrorKind::Undefined, format!("Unknown parent zone ({})", p)));
+        };
+        let ptype = pz.ztype;
+        if ptype == ZoneType::Vserver {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Subzones of a Vserver zone not allowed"));
+        }
+        if ptype == ZoneType::Firewall {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Subzones of firewall zone not allowed"));
+        }
+        if (t == ZoneType::Loopback || ptype == ZoneType::Loopback) && t != ptype && !ctx.cfg.opts.test {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Loopback zones may only be subzones of other loopback zones"));
+        }
+        if (t == ZoneType::Local || ptype == ZoneType::Local) && t != ptype {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Local zones may only be subzones of other local zones"));
+        }
+        if t == ZoneType::Ipsec && ptype != ZoneType::Ipsec {
+            set_super(zm, p);
+        }
+        if let Some(pz) = zm.zones.get_mut(p) {
+            pz.children.push(zone.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// The zone's mark (with ZONE_BITS).
+fn zone_mark(ctx: &mut Ctx, zf: &mut ZonesFile, z: &mut Zone) -> Result<()> {
+    if u64::from(ctx.cfg.conf.zone_bits) != 0 {
         let mark;
-        if t == FIREWALL {
+        if z.ztype == ZoneType::Firewall {
             mark = Some(0);
-        } else if !z.options.in_out.contains_key("nomark") {
-            if ctx.zones.zonemark >= ctx.zones.zonemarklimit {
+        } else if !z.options.in_out.nomark {
+            if zf.zonemark >= zf.zonemarklimit {
                 return Err(ctx.err(ErrorKind::InvalidValue, "Zone mark overflow - please increase the setting of ZONE_BITS"));
             }
-            mark = Some(ctx.zones.zonemark);
-            ctx.zones.zonemark += ctx.zones.zonemarkincr;
+            mark = Some(zf.zonemark);
+            zf.zonemark += zf.zonemarkincr;
             z.complex = true;
         } else {
             mark = None;
@@ -855,63 +1056,56 @@ fn process_zone(ctx: &mut Ctx, cols: Vec<String>) -> Result<String> {
         match mark {
             Some(m) => {
                 z.mark = Some(m);
-                ctx.diag.progress(&format!("   Zone {}:\tmark value 0x{:x}", zone, m));
+                ctx.diag.progress(&format!("   Zone {}:\tmark value 0x{:x}", z.name, m));
             }
-            None => ctx.diag.progress(&format!("   Zone {}:\tmark value not assigned", zone)),
+            None => ctx.diag.progress(&format!("   Zone {}:\tmark value not assigned", z.name)),
         }
     }
+    Ok(())
+}
 
-    if z.options.in_out.contains_key("blacklist") {
+/// The obsolete `blacklist` zone option.
+fn zone_blacklist(ctx: &mut Ctx, z: &mut Zone) {
+    if z.options.in_out.blacklist {
         ctx.warn("The 'blacklist' option is no longer supported");
         for which in ["in", "out"] {
             let m = if which == "in" { &mut z.options.in_ } else { &mut z.options.out };
-            if m.contains_key("blacklist") {
+            if m.blacklist {
                 let msg = format!("Redundant 'blacklist' in {}_OPTIONS", which.to_uppercase());
                 ctx.warn(&msg);
             } else {
-                m.insert("blacklist".into(), "1".into());
+                m.blacklist = true;
             }
         }
-    } else if z.options.in_.contains_key("blacklist") || z.options.out.contains_key("blacklist") {
+    } else if z.options.in_.blacklist || z.options.out.blacklist {
         ctx.warn("The 'blacklist' option is no longer supported");
     }
-
-    ctx.zones.zones.insert(zone.clone(), z);
-    Ok(zone)
 }
 
 /// Read the zones file and order the zones.
 // Perl: Zones.pm::determine_zones
-pub fn determine_zones(ctx: &mut Ctx) -> Result<()> {
-    let zone_offset = ctx.conf.globals.zone_offset;
-    ctx.zones.zonemark = 1u64.checked_shl(zone_offset).ok_or_else(|| ctx.err(ErrorKind::InvalidValue, "ZONE_OFFSET too large"))?;
-    ctx.zones.zonemarkincr = ctx.zones.zonemark;
-    ctx.zones.zonemarklimit = ctx
-        .zones
-        .zonemark
-        .checked_shl(ctx.conf.num("ZONE_BITS") as u32)
-        .ok_or_else(|| ctx.err(ErrorKind::InvalidValue, "ZONE_BITS too large"))?;
+pub fn determine_zones(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
+    let zone_offset = ctx.cfg.conf.globals.zone_offset;
+    let zonemark = 1u64.checked_shl(zone_offset).ok_or_else(|| ctx.err(ErrorKind::InvalidValue, "ZONE_OFFSET too large"))?;
+    let zonemarklimit = zonemark.checked_shl(u64::from(ctx.cfg.conf.zone_bits) as u32).ok_or_else(|| ctx.err(ErrorKind::InvalidValue, "ZONE_BITS too large"))?;
+    let mut zf = ZonesFile { zonemark, zonemarkincr: zonemark, zonemarklimit, ip_seen: false };
 
     let mut z: Vec<String> = Vec::new();
     if ctx.open_file("zones", 1, false, false, 1)? {
         ctx.reader.first_entry("Determining Zones...");
-        while let Some(item) = ctx.read(opt::NORMAL_READ)? {
-            let Item::Line(l) = item else { continue };
-            let sp = split_line(&l.text, "zones file", &["zone", "type", "options", "in_options", "out_options"], &SplitOpts::default()).map_err(|e| e.locate(ctx.location.as_ref()))?;
-            for w in &sp.warnings {
-                ctx.warn(w);
-            }
-            z.push(process_zone(ctx, sp.columns)?);
+        while let Some(l) = ctx.read_line(ReadOpts::NORMAL_READ)? {
+            let line = ZoneLine::parse(ctx, &l.text)?;
+            z.push(process_zone(ctx, zm, &mut zf, line)?);
         }
     } else {
         return Err(ctx.err(ErrorKind::File, "The 'zones' file does not exist or has zero size"));
     }
     ctx.location = None;
 
-    if ctx.zones.firewall.is_empty() {
+    if zm.firewall.is_empty() {
         return Err(ctx.err(ErrorKind::Missing, "No firewall zone defined"));
     }
-    if !ctx.zones.ip_seen {
+    if !zf.ip_seen {
         return Err(ctx.err(ErrorKind::Missing, "No IP zones defined"));
     }
     // Perl checks "Loopback zones and vserver zones are mutually exclusive" here, but
@@ -924,7 +1118,7 @@ pub fn determine_zones(ctx: &mut Ctx) -> Result<()> {
             if ordered.contains(zone) {
                 continue;
             }
-            if ctx.zones.zones[zone].children.iter().any(|c| !ordered.contains(c)) {
+            if zm.zones[zone].children.iter().any(|c| !ordered.contains(c)) {
                 continue;
             }
             ordered.push(zone.clone());
@@ -935,7 +1129,7 @@ pub fn determine_zones(ctx: &mut Ctx) -> Result<()> {
     if ordered.len() != z.len() {
         return Err(Error::config(ErrorKind::InvalidValue, "internal error: zone ordering failed", None));
     }
-    ctx.zones.order = ordered;
+    zm.order = ordered;
     Ok(())
 }
 
@@ -943,29 +1137,45 @@ pub fn determine_zones(ctx: &mut Ctx) -> Result<()> {
 // Interfaces file
 // ---------------------------------------------------------------------------
 
+/// Where `add_group_to_zone` puts a host group: the zone, the group's type
+/// (`Ip` or `Ipsec`), the interface and the networks; `inherit` gives the
+/// group the interface's maclist, nosmurfs and tcpflags options.
+struct NewGroup<'a> {
+    zid: ZoneId,
+    gtype: ZoneType,
+    iid: IfaceId,
+    networks: &'a [String],
+    inherit: bool,
+}
+
 // Perl: Zones.pm::add_group_to_zone
-fn add_group_to_zone(ctx: &mut Ctx, zone: &str, gtype: u32, interface: &str, networks: &[String], mut options: IndexMap<String, u32>, inherit: bool) -> Result<HostGroup> {
+fn add_group_to_zone(ctx: &mut Ctx, zm: &mut ZoneModel, g: &NewGroup, mut options: IndexMap<String, u32>) -> Result<HostGroup> {
+    let NewGroup { zid, gtype, iid, networks, inherit } = *g;
     let origin_s = origin(ctx);
     let family = ctx.family;
-    let zonetype = ctx.zones.zones[zone].ztype;
+    let zone = zm.zone(zid).name.clone();
+    let zone = zone.as_str();
+    let interface = zm.iface(iid).name.clone();
+    let interface = interface.as_str();
+    let zonetype = zm.zone(zid).ztype;
     let (iface_destonly, inherit_opts): (bool, Vec<(String, u32)>) = {
-        let i = &ctx.zones.interfaces[interface];
+        let i = zm.iface(iid);
         (i.opt("destonly") != 0, ["maclist", "nosmurfs", "tcpflags"].iter().filter_map(|k| i.options.get(*k).filter(|v| **v != 0).map(|v| ((*k).to_string(), *v))).collect())
     };
     {
-        let z = ctx.zones.zones.get_mut(zone).expect("zone");
-        z.interfaces.insert(interface.to_string(), ());
+        let z = zm.zone_mut(zid);
+        z.interfaces.insert(interface.to_string());
         z.destonly = z.destonly || iface_destonly;
     }
     if iface_destonly && options.get("destonly").copied().unwrap_or(0) == 0 {
         options.insert("destonly".into(), 1);
     }
-    if inherit && gtype == zonetype && gtype != IPSEC {
+    if inherit && gtype == zonetype && gtype != ZoneType::Ipsec {
         for (k, v) in inherit_opts {
             options.entry(k).or_insert(v);
         }
     }
-    ctx.zones.interfaces.get_mut(interface).expect("iface").zones.insert(zone.to_string(), ());
+    zm.iface_mut(iid).zones.insert(zone.to_string());
 
     let mut newnetworks: Vec<String> = Vec::new();
     let mut exclusions: Vec<String> = Vec::new();
@@ -974,7 +1184,7 @@ fn add_group_to_zone(ctx: &mut Ctx, zone: &str, gtype: u32, interface: &str, net
     let allip_s = family.allip();
 
     for host in networks {
-        ctx.zones.interfaces.get_mut(interface).expect("iface").nets += 1;
+        zm.iface_mut(iid).nets += 1;
         if host.is_empty() {
             return Err(ctx.err(ErrorKind::InvalidValue, "Invalid Host List"));
         }
@@ -987,23 +1197,23 @@ fn add_group_to_zone(ctx: &mut Ctx, zone: &str, gtype: u32, interface: &str, net
             host = h.to_string();
         }
         if host.starts_with('+') {
-            if !crate::domatch::re(r"^\+(6_)?[a-zA-Z][-\w]*$").is_match(&host) {
+            if !static_re!(r"^\+(6_)?[a-zA-Z][-\w]*$").is_match(&host) {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid ipset name ({})", host)));
             }
-            ctx.caps.require("IPSET_MATCH", "Ipset names in host lists", false, ctx.location.clone())?;
+            ctx.cfg.caps.require(Cap::IpsetMatch, "Ipset names in host lists", false, ctx.location.clone())?;
         } else {
-            host = ipctx(ctx).validate_host(&host, false).map_err(|e| e.locate(ctx.location.as_ref()))?;
+            host = ipctx(ctx).validate_host(&host, false)?.to_string();
         }
 
         if !switched && gtype == zonetype {
-            if ctx.zones.interfaces[interface].zone == zone {
+            if zm.iface(iid).zone == zone {
                 return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate Host Group ({}:{}) in zone {}", interface, host, zone)));
             }
             if host == allip_s {
                 if !newnetworks.is_empty() {
                     return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate Host Group ({}:{}) in zone {}", interface, host, zone)));
                 }
-                ctx.zones.interfaces.get_mut(interface).expect("iface").zone = zone.to_string();
+                zm.iface_mut(iid).zone = zone.to_string();
                 allip = true;
             }
         }
@@ -1016,13 +1226,13 @@ fn add_group_to_zone(ctx: &mut Ctx, zone: &str, gtype: u32, interface: &str, net
 
     let routeback = options.get("routeback").copied().unwrap_or(0) != 0;
     if routeback {
-        ctx.zones.zones.get_mut(zone).expect("zone").options.in_out.insert("routeback".into(), "1".into());
+        zm.zone_mut(zid).options.in_out.routeback = true;
     }
-    let gt = if gtype & IPSEC != 0 { "ipsec" } else { "ip" };
-    let hostref = HostGroup { options, hosts: newnetworks.clone(), ipsec: if gtype & IPSEC != 0 { "ipsec" } else { "none" }.to_string(), exclusions: exclusions.clone(), origin: origin_s };
+    let htype = if gtype == ZoneType::Ipsec { HostType::Ipsec } else { HostType::Ip };
+    let hostref = HostGroup { options, hosts: newnetworks.clone(), htype, exclusions: exclusions.clone(), origin: origin_s };
     {
-        let z = ctx.zones.zones.get_mut(zone).expect("zone");
-        let arr = z.hosts.entry(gt.into()).or_default().entry(interface.to_string()).or_default();
+        let z = zm.zone_mut(zid);
+        let arr = z.hosts.entry(htype).or_default().entry(interface.to_string()).or_default();
         if allip && !arr.is_empty() {
             return Err(Error::config(ErrorKind::Duplicate, format!("Duplicate Host Group ({}:{}) in zone {}", interface, allip_s, zone), ctx.location.clone()));
         }
@@ -1032,9 +1242,9 @@ fn add_group_to_zone(ctx: &mut Ctx, zone: &str, gtype: u32, interface: &str, net
         arr.push(hostref.clone());
     }
 
-    if gtype != IPSEC {
+    if gtype != ZoneType::Ipsec {
         let hopt = hostref.options.get("routeback").copied().unwrap_or(0);
-        let i = ctx.zones.interfaces.get_mut(interface).expect("iface");
+        let i = zm.iface_mut(iid);
         if i.opt("routeback") == 0 && hopt != 0 {
             i.options.insert("routeback".into(), hopt);
         }
@@ -1045,28 +1255,123 @@ fn add_group_to_zone(ctx: &mut Ctx, zone: &str, gtype: u32, interface: &str, net
     Ok(hostref)
 }
 
+/// One interfaces entry while `process_interface` works through it: the
+/// ZONE and INTERFACE columns, then what the options make of them.
+struct IfaceEntry {
+    /// The ZONE column; empty for `-` (a multi-zone interface).
+    zone: String,
+    zone_id: Option<ZoneId>,
+    zone_type: Option<ZoneType>,
+    /// The logical name (the port's, for a bridge port).
+    interface: String,
+    /// The bridge port, empty if the entry is not one.
+    port: String,
+    bridge: String,
+    wildcard: bool,
+    physwild: bool,
+    root: String,
+    physical: String,
+    broadcasts: Option<Vec<String>>,
+    ioptions: IndexMap<String, u32>,
+    /// The options that also apply to the zone's host group.
+    hostoptions: IndexMap<String, u32>,
+    /// The `sfilter` networks.
+    filter: Vec<String>,
+    nets: Option<Vec<String>>,
+    /// `nets=dynamic` was given (it needs a zone).
+    nets_dynamic: Option<ZoneId>,
+    /// `routeback` was set by default (from `bridge` or a bridge check),
+    /// not given in OPTIONS.
+    implicit_routeback: bool,
+}
+
+/// A line of the interfaces file. A column is `None` when omitted or `-`.
+/// BROADCAST is only in FORMAT 1; in FORMAT 2 it is `None`.
+struct InterfaceLine {
+    zone: Option<String>,
+    interface: Option<String>,
+    broadcast: Option<String>,
+    options: Option<String>,
+}
+
+impl InterfaceLine {
+    fn parse(ctx: &mut Ctx, text: &str, format: u32) -> Result<InterfaceLine> {
+        let colnames: &[&str] = if format == 1 { &["zone", "interface", "broadcast", "options"] } else { &["zone", "interface", "options"] };
+        let mut sp = split_line(text, "interfaces file", colnames, &SplitOpts::default())?;
+        for w in &sp.warnings {
+            ctx.warn(w);
+        }
+        Ok(if format == 1 {
+            let [zone, interface, broadcast, options] = sp.take();
+            InterfaceLine { zone, interface, broadcast, options }
+        } else {
+            let [zone, interface, options] = sp.take();
+            InterfaceLine { zone, interface, broadcast: None, options }
+        })
+    }
+}
+
 // Perl: Zones.pm::process_interface
-fn process_interface(ctx: &mut Ctx, cols: Vec<String>, format: u32, nextinum: u32, export: bool) -> Result<String> {
-    let family = ctx.family;
-    let (zone, original, bcasts, options) = if format == 1 {
-        (cols[0].clone(), cols[1].clone(), cols[2].clone(), cols[3].clone())
-    } else {
-        (cols[0].clone(), cols[1].clone(), "-".to_string(), cols[2].clone())
+fn process_interface(ctx: &mut Ctx, zm: &mut ZoneModel, line: InterfaceLine, nextinum: u32) -> Result<IfaceId> {
+    // an empty ZONE (only possible as `zone=""`) is the same as none
+    let zone = line.zone.unwrap_or_default();
+    let (zone_id, zone_type) = interface_zone(ctx, zm, &zone)?;
+    let (interface, port, bridge) = interface_names(ctx, zm, &zone, zone_id, zone_type, line.interface.as_deref())?;
+    let mut w = IfaceEntry {
+        zone,
+        zone_id,
+        zone_type,
+        physical: String::new(),
+        interface,
+        port,
+        bridge,
+        wildcard: false,
+        physwild: false,
+        root: String::new(),
+        broadcasts: None,
+        ioptions: IndexMap::new(),
+        hostoptions: IndexMap::new(),
+        filter: Vec::new(),
+        nets: None,
+        nets_dynamic: None,
+        implicit_routeback: false,
     };
-    let zone = if zone == "-" { String::new() } else { zone };
-    let mut zone_type = 0;
+    interface_root(ctx, zm, &mut w)?;
+    w.physical = w.interface.clone();
+    w.broadcasts = interface_broadcasts(ctx, line.broadcast.as_deref())?;
+    interface_options(ctx, zm, &mut w, line.options)?;
+    let unmanaged = interface_loopback_unmanaged(ctx, zm, &mut w)?;
+    let iid = add_interface_entry(ctx, zm, &mut w, nextinum);
+    interface_zone_groups(ctx, zm, w, iid, unmanaged)?;
+    ctx.diag.progress(&format!("  Interface \"{}\" Validated", ctx.location.as_ref().map(|_| "").unwrap_or("")));
+    Ok(iid)
+}
+
+/// The ZONE column of an interfaces entry: the zone and its type, `None`
+/// when the column is empty.
+fn interface_zone(ctx: &Ctx, zm: &ZoneModel, zone: &str) -> Result<(Option<ZoneId>, Option<ZoneType>)> {
+    let mut zone_id = None;
+    let mut zone_type = None;
     if !zone.is_empty() {
-        let Some(zr) = ctx.zones.zones.get(&zone) else {
+        let Some(zid) = zm.zone_id(zone) else {
             return Err(ctx.err(ErrorKind::Undefined, format!("Unknown zone ({})", zone)));
         };
-        zone_type = zr.ztype;
-        if zone_type == FIREWALL {
+        zone_id = Some(zid);
+        zone_type = Some(zm.zone(zid).ztype);
+        if zone_type == Some(ZoneType::Firewall) {
             return Err(ctx.err(ErrorKind::InvalidValue, "Firewall zone not allowed in ZONE column of interface record"));
         }
     }
-    if original == "-" {
+    Ok((zone_id, zone_type))
+}
+
+/// The INTERFACE column: (interface, bridge port, bridge). For a bridge
+/// port (`bridge:port`) the interface is the port; otherwise the port is
+/// empty and the bridge is the interface itself.
+fn interface_names(ctx: &Ctx, zm: &mut ZoneModel, zone: &str, zone_id: Option<ZoneId>, zone_type: Option<ZoneType>, original: Option<&str>) -> Result<(String, String, String)> {
+    let Some(original) = original else {
         return Err(ctx.err(ErrorKind::Missing, "INTERFACE must be specified"));
-    }
+    };
     let parts: Vec<&str> = original.splitn(3, ':').collect();
     let mut interface = parts[0].to_string();
     let port = parts.get(1).map(|s| s.to_string()).unwrap_or_default();
@@ -1081,427 +1386,481 @@ fn process_interface(ctx: &mut Ctx, cols: Vec<String>, format: u32, nextinum: u3
         if port.bytes().all(|c| c.is_ascii_digit()) {
             return Err(ctx.err(ErrorKind::InvalidValue, "\"Virtual\" interfaces are not supported -- see https://shorewall.org/Shorewall_and_Aliased_Interfaces.html"));
         }
-        ctx.caps.require("PHYSDEV_MATCH", "Bridge Ports", false, ctx.location.clone())?;
-        if !ctx.caps.have("KLUDGEFREE")? {
+        ctx.cfg.caps.require(Cap::PhysdevMatch, "Bridge Ports", false, ctx.location.clone())?;
+        if !ctx.cfg.caps.have(Cap::Kludgefree) {
             return Err(ctx.err(ErrorKind::Capability, "Your iptables is not recent enough to support bridge ports"));
         }
-        if !crate::domatch::re(r"^[\w.@%-]+\+?$").is_match(&port) {
+        if !static_re!(r"^[\w.@%-]+\+?$").is_match(&port) {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid Interface Name ({}:{})", interface, port)));
         }
-        if ctx.zones.lookup(&port).is_some() {
+        if zm.lookup(&port).is_some() {
             return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate Interface ({})", port)));
         }
-        if ctx.zones.lookup(&interface).is_none_or(|i| i.opt("bridge") == 0) {
-            return Err(ctx.err(ErrorKind::InvalidValue, format!("{} is not a defined bridge", interface)));
-        }
-        let bname = ctx.zones.lookup(&interface).map(|i| i.name.clone()).unwrap_or_default();
-        ctx.zones.interfaces.get_mut(&bname).expect("bridge").ports += 1;
-        if !zone.is_empty() && zone_type & BPORT == 0 {
+        let bridge_id = match zm.lookup_id(&interface) {
+            Some(b) if zm.iface(b).opt("bridge") != 0 => b,
+            _ => return Err(ctx.err(ErrorKind::InvalidValue, format!("{} is not a defined bridge", interface))),
+        };
+        zm.iface_mut(bridge_id).ports += 1;
+        if !zone.is_empty() && zone_type != Some(ZoneType::Bport) {
             return Err(ctx.err(ErrorKind::InvalidValue, "Bridge Ports may only be associated with 'bport' zones"));
         }
-        if !zone.is_empty() {
-            let zb = ctx.zones.zones[&zone].bridge.clone();
+        if let Some(zid) = zone_id {
+            let zb = zm.zone(zid).bridge.clone();
             if !zb.is_empty() {
                 if zb != interface {
                     return Err(ctx.err(ErrorKind::InvalidValue, "Bridge Port zones may only be associated with a single bridge"));
                 }
             } else {
-                ctx.zones.zones.get_mut(&zone).expect("zone").bridge = interface.clone();
+                zm.zone_mut(zid).bridge = interface.clone();
             }
-            if zone_type & VSERVER != 0 {
+            if zone_type == Some(ZoneType::Vserver) {
                 return Err(ctx.err(ErrorKind::InvalidValue, "Vserver zones may not be associated with bridge ports"));
             }
         }
         bridge = interface.clone();
         interface = port.clone();
     } else {
-        if ctx.zones.lookup(&interface).is_some() {
+        if zm.lookup(&interface).is_some() {
             return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate Interface ({})", interface)));
         }
-        if !zone.is_empty() && zone_type & BPORT != 0 {
+        if !zone.is_empty() && zone_type == Some(ZoneType::Bport) {
             return Err(ctx.err(ErrorKind::InvalidValue, "Zones of type 'bport' may only be associated with bridge ports"));
         }
-        if !zone.is_empty() && zone_type & VSERVER != 0 {
+        if !zone.is_empty() && zone_type == Some(ZoneType::Vserver) {
             return Err(ctx.err(ErrorKind::InvalidValue, "Vserver zones may not be associated with interfaces"));
         }
         bridge = interface.clone();
     }
+    Ok((interface, port, bridge))
+}
 
-    let mut wildcard = false;
-    let mut physwild = false;
-    let root;
-    if let Some(r) = interface.strip_suffix('+') {
-        wildcard = true;
-        physwild = true;
-        root = r.to_string();
-        ctx.zones.roots.insert(root.clone(), interface.clone());
-        let len = root.len();
-        ctx.zones.minroot = Some(ctx.zones.minroot.map_or(len, |m| m.min(len)));
+/// A wildcard interface name (`name+`): its root, recorded in the zone
+/// model.
+fn interface_root(ctx: &Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry) -> Result<()> {
+    if let Some(r) = w.interface.strip_suffix('+') {
+        w.wildcard = true;
+        w.physwild = true;
+        w.root = r.to_string();
+        zm.roots.insert(w.root.clone(), w.interface.clone());
+        let len = w.root.len();
+        zm.minroot = Some(zm.minroot.map_or(len, |m| m.min(len)));
     } else {
-        root = interface.clone();
+        w.root = w.interface.clone();
     }
-    if interface.contains('*') {
-        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid interface name ({})", interface)));
+    if w.interface.contains('*') {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid interface name ({})", w.interface)));
     }
+    Ok(())
+}
 
-    let mut physical = interface.clone();
+/// The BROADCAST column (FORMAT 1); kept only without Address Type Match.
+fn interface_broadcasts(ctx: &mut Ctx, bcasts: Option<&str>) -> Result<Option<Vec<String>>> {
     let mut broadcasts: Option<Vec<String>> = None;
-    if bcasts != "-" && bcasts != "detect" {
-        let list = split_list(&bcasts, "address").map_err(|e| e.locate(ctx.location.as_ref()))?;
+    if let Some(bcasts) = bcasts.filter(|b| *b != "detect") {
+        let list = split_list(bcasts, "address")?;
         for a in &list {
-            if !crate::domatch::re(r"^(\d+)\.(\d+)\.(\d+)\.(\d+)$").is_match(a) {
+            if !static_re!(r"^(\d+)\.(\d+)\.(\d+)\.(\d+)$").is_match(a) {
                 return Err(ctx.err(ErrorKind::InvalidValue, "Invalid BROADCAST address"));
             }
         }
-        if ctx.caps.have("ADDRTYPE")? {
+        if ctx.cfg.caps.have(Cap::Addrtype) {
             ctx.warn("Shorewall no longer uses broadcast addresses in rule generation when Address Type Match is available");
         } else {
             broadcasts = Some(list);
         }
     }
+    Ok(broadcasts)
+}
 
-    let mut ioptions: IndexMap<String, u32> = IndexMap::new();
-    if !port.is_empty() {
-        ioptions.insert("port".into(), 1);
+/// The OPTIONS column of an interfaces entry.
+fn interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry, options: Option<String>) -> Result<()> {
+    if !w.port.is_empty() {
+        w.ioptions.insert("port".into(), 1);
     }
-    ioptions.insert("dbl".into(), ctx.conf.globals.dbl);
-    let mut hostoptions: IndexMap<String, u32> = IndexMap::new();
-    let mut filter: Vec<String> = Vec::new();
-    let mut nets: Option<Vec<String>> = None;
-    let mut nets_dynamic = false;
+    w.ioptions.insert("dbl".into(), ctx.cfg.conf.globals.dbl.bits());
     let mut options = options;
 
-    if options == "ignore" {
-        if !zone.is_empty() {
+    if options.as_deref() == Some("ignore") {
+        if !w.zone.is_empty() {
             return Err(ctx.err(ErrorKind::InvalidValue, "Ignored interfaces may not be associated with a zone"));
         }
-        ioptions.insert("ignore".into(), NO_UPDOWN | NO_SFILTER);
-        options = "-".into();
+        w.ioptions.insert("ignore".into(), IfaceIgnore::all().bits());
+        options = None;
     }
 
-    if options != "-" {
-        hostoptions.insert("dynamic".into(), 0);
-        for optstr in crate::config::columns::split_list1(&options, "option", false).map_err(|e| e.locate(ctx.location.as_ref()))? {
-            // Perl: split /=/ (a second '=' and anything after it are dropped)
-            let mut it = optstr.split('=');
-            let option = it.next().unwrap_or("").to_string();
-            let value = it.next().map(str::to_string);
-            let Some(spec) = interface_option(family, &option) else {
-                return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid Interface option ({})", option)));
-            };
-            let hostopt = spec.host;
-            if !(spec.t == IfType::Binary && value.as_deref() == Some("0")) {
-                if !zone.is_empty() {
-                    if zone_type & VSERVER != 0 && !spec.vserver {
-                        return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option may not be specified for a Vserver zone\"", option)));
-                    }
-                } else if spec.zoneonly {
-                    return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option may not be specified on a multi-zone interface", option)));
-                }
-            }
-            if !port.is_empty() && !hostopt {
-                return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option is not allowed on a bridge port", option)));
-            }
-            match spec.t {
-                IfType::Simple => {
-                    if value.is_some() {
-                        return Err(ctx.err(ErrorKind::InvalidValue, format!("Option {} does not take a value", option)));
-                    }
-                    if option == "blacklist" {
-                        ctx.warn("The 'blacklist' interface option is no longer supported");
-                        if !zone.is_empty() {
-                            ctx.zones.zones.get_mut(&zone).expect("zone").options.in_.insert("blacklist".into(), "1".into());
-                        } else {
-                            ctx.warn("The 'blacklist' option is ignored on multi-zone interfaces");
-                        }
-                    } else if option == "nodbl" {
-                        ioptions.insert("dbl".into(), 0);
-                    } else {
-                        ioptions.insert(option.clone(), 1);
-                        if hostopt {
-                            hostoptions.insert(option.clone(), 1);
-                        }
-                    }
-                }
-                IfType::Binary => {
-                    let v = value.unwrap_or_else(|| "1".into());
-                    if v != "0" && v != "1" {
-                        return Err(ctx.err(ErrorKind::InvalidValue, format!("Option value for '{}' must be 0 or 1", option)));
-                    }
-                    let n: u32 = v.parse().unwrap_or(0);
-                    ioptions.insert(option.clone(), n);
-                    if hostopt {
-                        hostoptions.insert(option.clone(), n);
-                    }
-                }
-                IfType::Enum => {
-                    if option == "arp_ignore" {
-                        if physwild {
-                            return Err(ctx.err(ErrorKind::InvalidValue, "The 'arp_ignore' option may not be used with a wild-card interface name"));
-                        }
-                        let v = match value {
-                            Some(v) => {
-                                if v.len() == 1 && "123,8".contains(&v) {
-                                    v.parse().unwrap_or(1)
-                                } else {
-                                    return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for arp_ignore", v)));
-                                }
-                            }
-                            None => 1,
-                        };
-                        ioptions.insert("arp_ignore".into(), v);
-                    } else {
-                        let v = value.ok_or_else(|| ctx.err(ErrorKind::Missing, "The 'dbl' option requires a value"))?;
-                        if v == "none" {
-                            ioptions.insert("dbl".into(), 0);
-                        } else {
-                            let s = match v.as_str() {
-                                "src" => 1,
-                                "dst" => 2,
-                                "src-dst" => 3,
-                                _ => return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid setting ({}) for 'dbl'", v))),
-                            };
-                            *ioptions.entry("dbl".into()).or_insert(0) |= s;
-                        }
-                    }
-                }
-                IfType::Numeric => {
-                    let v = match value {
-                        Some(v) => v,
-                        None => default_if_option(&option).map(|n| n.to_string()).ok_or_else(|| ctx.err(ErrorKind::Missing, format!("The '{}' option requires a value", option)))?,
-                    };
-                    let n = parse_numeric(&v).filter(|n| *n <= max_if_option(&option)).ok_or_else(|| ctx.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for option {}", v, option)))?;
-                    if option == "mss" {
-                        ctx.caps.require("TCPMSS_TARGET", &format!("mss={}", v), true, ctx.location.clone())?;
-                    }
-                    if option == "routefilter" && n != 0 && !ctx.conf.flag("LOG_MARTIANS") {
-                        ioptions.insert("logmartians".into(), 1);
-                    }
-                    ioptions.insert(option.clone(), n as u32);
-                    if hostopt {
-                        hostoptions.insert(option.clone(), n as u32);
-                    }
-                }
-                IfType::IpList => {
-                    let v = value.ok_or_else(|| ctx.err(ErrorKind::Missing, format!("The '{}' option requires a value", option)))?;
-                    let v = if v.starts_with('!') { format!("{},{}", family.allip(), v) } else { v };
-                    if option == "nets" {
-                        if zone.is_empty() {
-                            return Err(ctx.err(ErrorKind::InvalidValue, "\"nets=\" may not be specified for a multi-zone interface"));
-                        }
-                        if nets.is_some() || nets_dynamic {
-                            return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate {} option", option)));
-                        }
-                        if v == "dynamic" {
-                            ctx.caps.require("IPSET_V5", "Dynamic nets", false, ctx.location.clone())?;
-                            hostoptions.insert("dynamic".into(), 1);
-                            nets_dynamic = true;
-                        } else {
-                            hostoptions.insert("multicast".into(), 1);
-                            nets = Some(split_list(&v, "address").map_err(|e| e.locate(ctx.location.as_ref()))?);
-                        }
-                        hostoptions.insert("broadcast".into(), 1);
-                    } else {
-                        filter = split_list(&v, "address").map_err(|e| e.locate(ctx.location.as_ref()))?;
-                        for a in &filter {
-                            ipctx(ctx).validate_net(a, false).map_err(|e| e.locate(ctx.location.as_ref()))?;
-                        }
-                    }
-                }
-                IfType::Str => {
-                    let v = value.filter(|s| !s.is_empty()).ok_or_else(|| ctx.err(ErrorKind::Missing, format!("The '{}' option requires a value", option)))?;
-                    if interface.chars().any(|c| "()[]*?%".contains(c)) {
-                        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid interface name ({})", interface)));
-                    }
-                    if v.rsplit_once(':').is_some_and(|(_, d)| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit())) {
-                        return Err(ctx.err(ErrorKind::InvalidValue, format!("Virtual interfaces ({}) are not supported", v)));
-                    }
-                    if ctx.zones.lookup(&v).is_some() && port.is_empty() {
-                        return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate physical interface name ({})", v)));
-                    }
-                    physwild = v.ends_with('+');
-                    if wildcard && !physwild {
-                        return Err(ctx.err(ErrorKind::InvalidValue, format!("The type of 'physical' name ({}) doesn't match the type of interface name ({})", v, interface)));
-                    }
-                    physical = v;
-                }
-                IfType::Obsolete => {
-                    ctx.warn(&format!("Support for the {} interface option has been removed from Shorewall", option));
-                }
-            }
+    if let Some(options) = options {
+        w.hostoptions.insert("dynamic".into(), 0);
+        for optstr in crate::config::columns::split_list1(&options, "option", false)? {
+            apply_interface_option(ctx, zm, w, &optstr)?;
         }
+        check_interface_options(ctx, zm, w)?;
+    } else {
+        check_physical_name(ctx, &w.physical)?;
+        let b = is_a_bridge(ctx, &w.physical) as u32;
+        w.hostoptions.insert("routeback".into(), b);
+        w.ioptions.insert("routeback".into(), b);
+        w.implicit_routeback = true;
+        w.ioptions.entry("ignore".into()).or_insert(0);
+    }
+    Ok(())
+}
 
-        let snap = ioptions.clone();
-        let has = |k: &str| snap.get(k).copied().unwrap_or(0) != 0;
-        if (has("required") && has("optional")) || (has("required") && has("ignore")) || (has("optional") && has("ignore")) {
-            return Err(ctx.err(ErrorKind::InvalidValue, "The 'required', 'optional' and 'ignore' options are mutually exclusive"));
-        }
-        if has("rpfilter") {
-            ctx.caps.require("RPFILTER_MATCH", "The 'rpfilter' option", true, ctx.location.clone())?;
-            if has("routefilter") || !filter.is_empty() {
-                return Err(ctx.err(ErrorKind::InvalidValue, "The 'routefilter', 'sfilter' and 'rpfilter' options are mutually exclusive"));
+/// One `option[=value]` of an interfaces entry.
+fn apply_interface_option(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry, optstr: &str) -> Result<()> {
+    let family = ctx.family;
+    // Perl: split /=/ (a second '=' and anything after it are dropped)
+    let mut it = optstr.split('=');
+    let option = it.next().unwrap_or("").to_string();
+    let value = it.next().map(str::to_string);
+    let Some(spec) = interface_option(family, &option) else {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid Interface option ({})", option)));
+    };
+    let hostopt = spec.host;
+    if !(spec.t == IfType::Binary && value.as_deref() == Some("0")) {
+        if !w.zone.is_empty() {
+            if w.zone_type == Some(ZoneType::Vserver) && !spec.vserver {
+                return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option may not be specified for a Vserver zone\"", option)));
             }
-        } else if has("routefilter") && !filter.is_empty() {
+        } else if spec.zoneonly {
+            return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option may not be specified on a multi-zone interface", option)));
+        }
+    }
+    if !w.port.is_empty() && !hostopt {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option is not allowed on a bridge port", option)));
+    }
+    match spec.t {
+        IfType::Simple => {
+            if value.is_some() {
+                return Err(ctx.err(ErrorKind::InvalidValue, format!("Option {} does not take a value", option)));
+            }
+            if option == "blacklist" {
+                ctx.warn("The 'blacklist' interface option is no longer supported");
+                if let Some(zid) = w.zone_id {
+                    zm.zone_mut(zid).options.in_.blacklist = true;
+                } else {
+                    ctx.warn("The 'blacklist' option is ignored on multi-zone interfaces");
+                }
+            } else if option == "nodbl" {
+                w.ioptions.insert("dbl".into(), 0);
+            } else {
+                w.ioptions.insert(option.clone(), 1);
+                if hostopt {
+                    w.hostoptions.insert(option.clone(), 1);
+                }
+            }
+        }
+        IfType::Binary => {
+            let v = value.unwrap_or_else(|| "1".into());
+            if v != "0" && v != "1" {
+                return Err(ctx.err(ErrorKind::InvalidValue, format!("Option value for '{}' must be 0 or 1", option)));
+            }
+            let n: u32 = v.parse().unwrap_or(0);
+            w.ioptions.insert(option.clone(), n);
+            if hostopt {
+                w.hostoptions.insert(option.clone(), n);
+            }
+        }
+        IfType::Enum => interface_enum_option(ctx, w, &option, value)?,
+        IfType::Numeric => {
+            let v = match value {
+                Some(v) => v,
+                None => default_if_option(&option).map(|n| n.to_string()).ok_or_else(|| ctx.err(ErrorKind::Missing, format!("The '{}' option requires a value", option)))?,
+            };
+            let n = parse_numeric(&v).filter(|n| *n <= max_if_option(&option)).ok_or_else(|| ctx.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for option {}", v, option)))?;
+            if option == "mss" {
+                ctx.cfg.caps.require(Cap::TcpmssTarget, &format!("mss={}", v), true, ctx.location.clone())?;
+            }
+            if option == "routefilter" && n != 0 && ctx.cfg.conf.log_martians == TriValue::Keep {
+                w.ioptions.insert("logmartians".into(), 1);
+            }
+            w.ioptions.insert(option.clone(), n as u32);
+            if hostopt {
+                w.hostoptions.insert(option.clone(), n as u32);
+            }
+        }
+        IfType::IpList => interface_list_option(ctx, w, &option, value)?,
+        IfType::Str => interface_physical_option(ctx, zm, w, &option, value)?,
+        IfType::Obsolete => {
+            ctx.warn(&format!("Support for the {} interface option has been removed from Shorewall", option));
+        }
+    }
+    Ok(())
+}
+
+/// `arp_ignore[=value]` and `dbl=value`.
+fn interface_enum_option(ctx: &Ctx, w: &mut IfaceEntry, option: &str, value: Option<String>) -> Result<()> {
+    if option == "arp_ignore" {
+        if w.physwild {
+            return Err(ctx.err(ErrorKind::InvalidValue, "The 'arp_ignore' option may not be used with a wild-card interface name"));
+        }
+        let v = match value {
+            Some(v) => {
+                if v.len() == 1 && "123,8".contains(&v) {
+                    v.parse().unwrap_or(1)
+                } else {
+                    return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for arp_ignore", v)));
+                }
+            }
+            None => 1,
+        };
+        w.ioptions.insert("arp_ignore".into(), v);
+    } else {
+        let v = value.ok_or_else(|| ctx.err(ErrorKind::Missing, "The 'dbl' option requires a value"))?;
+        if v == "none" {
+            w.ioptions.insert("dbl".into(), 0);
+        } else {
+            let s = match v.as_str() {
+                "src" => DblFlags::SRC,
+                "dst" => DblFlags::DST,
+                "src-dst" => DblFlags::SRC_DST,
+                _ => return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid setting ({}) for 'dbl'", v))),
+            };
+            *w.ioptions.entry("dbl".into()).or_insert(0) |= s.bits();
+        }
+    }
+    Ok(())
+}
+
+/// `nets=list` (or `nets=dynamic`) and `sfilter=list`.
+fn interface_list_option(ctx: &Ctx, w: &mut IfaceEntry, option: &str, value: Option<String>) -> Result<()> {
+    let v = value.ok_or_else(|| ctx.err(ErrorKind::Missing, format!("The '{}' option requires a value", option)))?;
+    let v = if v.starts_with('!') { format!("{},{}", ctx.family.allip(), v) } else { v };
+    if option == "nets" {
+        let Some(zid) = w.zone_id else {
+            return Err(ctx.err(ErrorKind::InvalidValue, "\"nets=\" may not be specified for a multi-zone interface"));
+        };
+        if w.nets.is_some() || w.nets_dynamic.is_some() {
+            return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate {} option", option)));
+        }
+        if v == "dynamic" {
+            ctx.cfg.caps.require(Cap::IpsetV5, "Dynamic nets", false, ctx.location.clone())?;
+            w.hostoptions.insert("dynamic".into(), 1);
+            w.nets_dynamic = Some(zid);
+        } else {
+            w.hostoptions.insert("multicast".into(), 1);
+            w.nets = Some(split_list(&v, "address")?);
+        }
+        w.hostoptions.insert("broadcast".into(), 1);
+    } else {
+        w.filter = split_list(&v, "address")?;
+        for a in &w.filter {
+            ipctx(ctx).validate_net(a, false)?;
+        }
+    }
+    Ok(())
+}
+
+/// `physical=name`.
+fn interface_physical_option(ctx: &Ctx, zm: &ZoneModel, w: &mut IfaceEntry, option: &str, value: Option<String>) -> Result<()> {
+    let v = value.filter(|s| !s.is_empty()).ok_or_else(|| ctx.err(ErrorKind::Missing, format!("The '{}' option requires a value", option)))?;
+    if w.interface.chars().any(|c| "()[]*?%".contains(c)) {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid interface name ({})", w.interface)));
+    }
+    if v.rsplit_once(':').is_some_and(|(_, d)| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit())) {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Virtual interfaces ({}) are not supported", v)));
+    }
+    if zm.lookup(&v).is_some() && w.port.is_empty() {
+        return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate physical interface name ({})", v)));
+    }
+    check_physical_name(ctx, &v)?;
+    w.physwild = v.ends_with('+');
+    if w.wildcard && !w.physwild {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("The type of 'physical' name ({}) doesn't match the type of interface name ({})", v, w.interface)));
+    }
+    w.physical = v;
+    Ok(())
+}
+
+/// The checks and defaults once every option of an entry has been read.
+fn check_interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry) -> Result<()> {
+    let family = ctx.family;
+    check_physical_name(ctx, &w.physical)?;
+
+    let snap = w.ioptions.clone();
+    let has = |k: &str| snap.get(k).copied().unwrap_or(0) != 0;
+    if (has("required") && has("optional")) || (has("required") && has("ignore")) || (has("optional") && has("ignore")) {
+        return Err(ctx.err(ErrorKind::InvalidValue, "The 'required', 'optional' and 'ignore' options are mutually exclusive"));
+    }
+    if has("rpfilter") {
+        ctx.cfg.caps.require(Cap::RpfilterMatch, "The 'rpfilter' option", true, ctx.location.clone())?;
+        if has("routefilter") || !w.filter.is_empty() {
             return Err(ctx.err(ErrorKind::InvalidValue, "The 'routefilter', 'sfilter' and 'rpfilter' options are mutually exclusive"));
         }
-        match ioptions.get("ignore") {
-            Some(0) => return Err(ctx.err(ErrorKind::InvalidValue, "Invalid value ignore=0")),
-            Some(_) => {}
-            None => {
-                ioptions.insert("ignore".into(), 0);
-            }
-        }
-        // Perl iterates `keys %options` (hash order); the warnings are sorted here
-        let mut keys: Vec<String> = ioptions.keys().cloned().collect();
-        keys.sort();
-        for k in keys {
-            if !root.is_empty() {
-                if physwild && is_proc_option(&k) {
-                    ctx.warn(&format!("The '{}' option is ignored when used with a wildcard physical name", k));
-                }
-            } else if !interface_option(family, &k).is_some_and(|s| s.wildok) {
-                ctx.warn(&format!("The '{}' option is ignored when used with interface name '+'", k));
-            }
-        }
-        if nets_dynamic {
-            let mut ipset = if family == Family::Ipv4 { zone.clone() } else { format!("6_{}", zone) };
-            if !ctx.zones.zones[&zone].options.in_out.contains_key("dynamic_shared") {
-                let b = ctx.zones.var_base1(&physical);
-                ipset = format!("{}_{}", ipset, b);
-            }
-            nets = Some(vec![format!("+{}", ipset)]);
-            ctx.zones.add_ipset(&ipset);
-        }
-        if has("bridge") {
-            ctx.caps.require("PHYSDEV_MATCH", "The \"bridge\" option", true, ctx.location.clone())?;
-            if physwild {
-                return Err(ctx.err(ErrorKind::InvalidValue, "Bridges may not have wildcard names"));
-            }
-            if !ioptions.contains_key("routeback") {
-                ioptions.insert("routeback".into(), 1);
-                hostoptions.insert("routeback".into(), 1);
-            }
-        }
-        if !export && !ioptions.contains_key("routeback") && !has("unmanaged") {
-            let b = is_a_bridge(ctx, &physical) as u32;
-            ioptions.insert("routeback".into(), b);
-            hostoptions.insert("routeback".into(), b);
-        }
-    } else {
-        if !export {
-            let b = is_a_bridge(ctx, &physical) as u32;
-            hostoptions.insert("routeback".into(), b);
-            ioptions.insert("routeback".into(), b);
-        }
-        ioptions.entry("ignore".into()).or_insert(0);
+    } else if has("routefilter") && !w.filter.is_empty() {
+        return Err(ctx.err(ErrorKind::InvalidValue, "The 'routefilter', 'sfilter' and 'rpfilter' options are mutually exclusive"));
     }
+    match w.ioptions.get("ignore") {
+        Some(0) => return Err(ctx.err(ErrorKind::InvalidValue, "Invalid value ignore=0")),
+        Some(_) => {}
+        None => {
+            w.ioptions.insert("ignore".into(), 0);
+        }
+    }
+    // Perl iterates `keys %options` (hash order); the warnings are sorted here
+    let mut keys: Vec<String> = w.ioptions.keys().cloned().collect();
+    keys.sort();
+    for k in keys {
+        if !w.root.is_empty() {
+            if w.physwild && is_proc_option(&k) {
+                ctx.warn(&format!("The '{}' option is ignored when used with a wildcard physical name", k));
+            }
+        } else if !interface_option(family, &k).is_some_and(|s| s.wildok) {
+            ctx.warn(&format!("The '{}' option is ignored when used with interface name '+'", k));
+        }
+    }
+    if let Some(zid) = w.nets_dynamic {
+        let mut ipset = if family == Family::Ipv4 { w.zone.clone() } else { format!("6_{}", w.zone) };
+        if !zm.zone(zid).options.in_out.dynamic_shared {
+            let b = zm.var_bases.var_base1(&w.physical);
+            ipset = format!("{}_{}", ipset, b);
+        }
+        w.nets = Some(vec![format!("+{}", ipset)]);
+        zm.add_ipset(&ipset);
+    }
+    if has("bridge") {
+        ctx.cfg.caps.require(Cap::PhysdevMatch, "The \"bridge\" option", true, ctx.location.clone())?;
+        if w.physwild {
+            return Err(ctx.err(ErrorKind::InvalidValue, "Bridges may not have wildcard names"));
+        }
+        if !w.ioptions.contains_key("routeback") {
+            w.ioptions.insert("routeback".into(), 1);
+            w.hostoptions.insert("routeback".into(), 1);
+            w.implicit_routeback = true;
+        }
+    }
+    if !w.ioptions.contains_key("routeback") && !has("unmanaged") {
+        let b = is_a_bridge(ctx, &w.physical) as u32;
+        w.ioptions.insert("routeback".into(), b);
+        w.hostoptions.insert("routeback".into(), b);
+        w.implicit_routeback = true;
+    }
+    Ok(())
+}
 
-    if ioptions.get("loopback").copied().unwrap_or(0) == 0 {
-        ioptions.insert("loopback".into(), (physical == "lo") as u32);
+/// The `loopback` and `unmanaged` options; returns whether the interface
+/// is unmanaged.
+fn interface_loopback_unmanaged(ctx: &Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry) -> Result<bool> {
+    if w.ioptions.get("loopback").copied().unwrap_or(0) == 0 {
+        w.ioptions.insert("loopback".into(), (w.physical == "lo") as u32);
     }
-    if ioptions["loopback"] != 0 {
-        if !ctx.zones.loopback_interface.is_empty() {
+    if w.ioptions["loopback"] != 0 {
+        if !zm.loopback_interface.is_empty() {
             return Err(ctx.err(ErrorKind::Duplicate, "Only one 'loopback' interface is allowed"));
         }
-        ctx.zones.loopback_interface = physical.clone();
+        zm.loopback_interface = w.physical.clone();
     }
 
-    let unmanaged = ioptions.get("unmanaged").copied().unwrap_or(0) != 0;
+    let unmanaged = w.ioptions.get("unmanaged").copied().unwrap_or(0) != 0;
     if unmanaged {
-        if ioptions["loopback"] != 0 && !ctx.zones.vserver_zones().is_empty() {
-            return Err(ctx.err(ErrorKind::InvalidValue, format!("The loopback interface ({}) may not be unmanaged when there are vserver zones", ctx.zones.loopback_interface)));
+        if w.ioptions["loopback"] != 0 && !zm.vserver_zones().is_empty() {
+            return Err(ctx.err(ErrorKind::InvalidValue, format!("The loopback interface ({}) may not be unmanaged when there are vserver zones", zm.loopback_interface)));
         }
-        let mut keys: Vec<&String> = ioptions.keys().collect();
+        let mut keys: Vec<&String> = w.ioptions.keys().collect();
         keys.sort();
         for k in keys {
             if prohibit_unmanaged(k) {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("The {} option may not be specified with 'unmanaged'", k)));
             }
         }
-    } else if !ioptions.contains_key("tcpflags") {
-        ioptions.insert("tcpflags".into(), 1);
-        hostoptions.insert("tcpflags".into(), 1);
+    } else if !w.ioptions.contains_key("tcpflags") {
+        w.ioptions.insert("tcpflags".into(), 1);
+        w.hostoptions.insert("tcpflags".into(), 1);
     }
+    Ok(unmanaged)
+}
 
-    let base = ctx.zones.var_base(&physical);
+/// Add the interface to the zone model (its root, filter and broadcasts
+/// move into it).
+fn add_interface_entry(ctx: &Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry, nextinum: u32) -> IfaceId {
+    let base = zm.var_bases.var_base(&w.physical);
     let orig = origin(ctx);
     let iface = Interface {
-        name: interface.clone(),
-        bridge: bridge.clone(),
-        filter,
+        name: w.interface.clone(),
+        bridge: w.bridge.clone(),
+        filter: std::mem::take(&mut w.filter),
         nets: 0,
         number: nextinum,
-        root,
-        broadcasts,
-        options: ioptions.clone(),
+        root: std::mem::take(&mut w.root),
+        broadcasts: w.broadcasts.take(),
+        options: w.ioptions.clone(),
         zone: String::new(),
-        physical: physical.clone(),
+        physical: w.physical.clone(),
         base,
-        zones: IndexMap::new(),
+        zones: IndexSet::new(),
         origin: orig,
-        wildcard,
-        physwild,
+        wildcard: w.wildcard,
+        physwild: w.physwild,
         ports: 0,
         ipsec: false,
         nodbl: Vec::new(),
     };
-    ctx.zones.interfaces.insert(interface.clone(), iface);
-    if physical != interface {
-        ctx.zones.aliases.insert(physical.clone(), interface.clone());
+    let iid = zm.add_interface(iface);
+    if w.physical != w.interface {
+        zm.aliases.insert(w.physical.clone(), w.interface.clone());
     }
+    iid
+}
 
-    if !zone.is_empty() {
+/// An interface with a ZONE: its host groups in the zone (all networks, or
+/// `nets=`, and the multicast networks with `nets=`).
+fn interface_zone_groups(ctx: &mut Ctx, zm: &mut ZoneModel, w: IfaceEntry, iid: IfaceId, unmanaged: bool) -> Result<()> {
+    let family = ctx.family;
+    let IfaceEntry { zone, zone_id, zone_type, interface, bridge, physical, ioptions, hostoptions, nets, implicit_routeback, .. } = w;
+    if let (Some(zid), Some(zone_type)) = (zone_id, zone_type) {
         if unmanaged {
             return Err(ctx.err(ErrorKind::InvalidValue, "Unmanaged interfaces may not be associated with a zone"));
         }
         if ioptions["loopback"] != 0 {
-            if !ctx.opts.test && zone_type != LOOPBACK {
+            if !ctx.cfg.opts.test && zone_type != ZoneType::Loopback {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("Only a loopback zone may be assigned to '{}'", physical)));
             }
             if bridge != interface {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid definition of '{}'", physical)));
             }
             for o in [
-                "arp_filter", "arp_ignore", "bridge", "detectnets", "dhcp", "maclist", "logmartians", "norfc1918", "nosmurts", "proxyarp", "routeback", "routefilter", "rpfilter", "sfilter", "sourceroute", "upnp", "upnpclient", "mss",
+                "arp_filter", "arp_ignore", "bridge", "detectnets", "dhcp", "maclist", "logmartians", "norfc1918", "nosmurfs", "proxyarp", "routeback", "routefilter", "rpfilter", "sfilter", "sourceroute", "upnp", "upnpclient", "mss",
             ] {
-                if ioptions.contains_key(o) {
-                    // Perl interpolates the undefined $config{LOOPBACK}
-                    return Err(ctx.err(ErrorKind::InvalidValue, format!("The '' interface may not specify the '{}' option", o)));
+                // Shorewall 5.2.9 also refuses the `routeback` set by default,
+                // so it never accepts a loopback zone here, it names the
+                // interface '' (an undefined variable), and its list has
+                // `nosmurts` for `nosmurfs`; `sfilter` is kept in the
+                // interface's filter list, not in its options
+                let given = match o {
+                    "routeback" => ioptions.contains_key(o) && !implicit_routeback,
+                    "sfilter" => !zm.iface(iid).filter.is_empty(),
+                    _ => ioptions.contains_key(o),
+                };
+                if given {
+                    return Err(ctx.err(ErrorKind::InvalidValue, format!("The '{}' interface may not specify the '{}' option", physical, o)));
                 }
             }
-        } else if zone_type == LOOPBACK {
+        } else if zone_type == ZoneType::Loopback {
             return Err(ctx.err(ErrorKind::InvalidValue, "A loopback zone may only be assigned to the loopback interface"));
         }
         let netsv = nets.clone().unwrap_or_else(|| vec![family.allip().to_string()]);
         let multicast = hostoptions.get("multicast").copied().unwrap_or(0) != 0;
-        add_group_to_zone(ctx, &zone, zone_type, &interface, &netsv, hostoptions, true)?;
-        if multicast && ctx.zones.interfaces[&interface].zone != zone {
+        add_group_to_zone(ctx, zm, &NewGroup { zid, gtype: zone_type, iid, networks: &netsv, inherit: true }, hostoptions)?;
+        if multicast && zm.iface(iid).zone != zone {
             let mc = if family == Family::Ipv4 { IPV4_MULTICAST } else { IPV6_MULTICAST };
             let mut o = IndexMap::new();
             o.insert("destonly".to_string(), 1);
-            add_group_to_zone(ctx, &zone, zone_type, &interface, &[mc.to_string()], o, false)?;
+            add_group_to_zone(ctx, zm, &NewGroup { zid, gtype: zone_type, iid, networks: &[mc.to_string()], inherit: false }, o)?;
         }
     }
-    ctx.diag.progress(&format!("  Interface \"{}\" Validated", ctx.location.as_ref().map(|_| "").unwrap_or("")));
-    Ok(interface)
+    Ok(())
 }
 
 /// Read the interfaces file.
 // Perl: Zones.pm::validate_interfaces_file
-pub fn validate_interfaces_file(ctx: &mut Ctx, export: bool) -> Result<()> {
+pub fn validate_interfaces_file(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
     let mut nextinum = 1;
-    let mut ifaces: Vec<String> = Vec::new();
+    let mut ifaces: Vec<IfaceId> = Vec::new();
     if ctx.open_file("interfaces", 2, false, false, 1)? {
         ctx.reader.first_entry("Validating interfaces file...");
-        while let Some(item) = ctx.read(opt::NORMAL_READ)? {
-            let Item::Line(l) = item else { continue };
+        while let Some(l) = ctx.read_line(ReadOpts::NORMAL_READ)? {
             let fmt = ctx.reader.file_format;
-            let colnames: &[&str] = if fmt == 1 { &["zone", "interface", "broadcast", "options"] } else { &["zone", "interface", "options"] };
-            let sp = split_line(&l.text, "interfaces file", colnames, &SplitOpts::default()).map_err(|e| e.locate(ctx.location.as_ref()))?;
-            for w in &sp.warnings {
-                ctx.warn(w);
-            }
-            ifaces.push(process_interface(ctx, sp.columns, fmt, nextinum, export)?);
+            let line = InterfaceLine::parse(ctx, &l.text, fmt)?;
+            ifaces.push(process_interface(ctx, zm, line, nextinum)?);
             nextinum += 1;
         }
     } else {
@@ -1509,39 +1868,40 @@ pub fn validate_interfaces_file(ctx: &mut Ctx, export: bool) -> Result<()> {
     }
     ctx.location = None;
     // bridge ports immediately precede their bridge
-    for interface in &ifaces {
-        if ctx.zones.interfaces[interface].opt("bridge") != 0 {
-            let ports: Vec<String> = ifaces.iter().filter(|p| ctx.zones.interfaces[*p].opt("port") != 0 && &ctx.zones.interfaces[*p].bridge == interface).cloned().collect();
+    for &iid in &ifaces {
+        let interface = zm.iface(iid).name.clone();
+        if zm.iface(iid).opt("bridge") != 0 {
+            let ports: Vec<String> = ifaces.iter().map(|&p| zm.iface(p)).filter(|p| p.opt("port") != 0 && p.bridge == interface).map(|p| p.name.clone()).collect();
             if ports.is_empty() {
-                ctx.zones.interfaces.get_mut(interface).expect("iface").options.insert("routeback".into(), 1);
+                zm.iface_mut(iid).options.insert("routeback".into(), 1);
             } else {
-                ctx.zones.order_if.extend(ports);
+                zm.order_if.extend(ports);
             }
         }
-        if ctx.zones.interfaces[interface].opt("port") == 0 {
-            ctx.zones.order_if.push(interface.clone());
+        if zm.iface(iid).opt("port") == 0 {
+            zm.order_if.push(interface);
         }
     }
-    if ctx.zones.order_if.is_empty() {
+    if zm.order_if.is_empty() {
         return Err(ctx.err(ErrorKind::Missing, "No network interfaces defined"));
     }
-    if ctx.zones.loopback_interface.is_empty() {
+    if zm.loopback_interface.is_empty() {
         let mut options = IndexMap::new();
         options.insert("loopback".to_string(), 1);
-        options.insert("ignore".to_string(), 1);
-        ctx.zones.interfaces.insert(
+        options.insert("ignore".to_string(), IfaceIgnore::NO_UPDOWN.bits());
+        zm.interfaces.insert(
             "lo".into(),
             Interface { name: "lo".into(), bridge: "lo".into(), number: nextinum, root: "lo".into(), options, physical: "lo".into(), ..Default::default() },
         );
         nextinum += 1;
-        ctx.zones.order_if.push("lo".into());
-        ctx.zones.loopback_interface = "lo".into();
+        zm.order_if.push("lo".into());
+        zm.loopback_interface = "lo".into();
     }
-    if !ctx.zones.vserver_zones().is_empty() {
+    if !zm.vserver_zones().is_empty() {
         let n = "%vserver%".to_string();
-        let lo = ctx.zones.loopback_interface.clone();
-        ctx.zones.interfaces.insert(n.clone(), Interface { name: n.clone(), bridge: n.clone(), number: nextinum, root: n.clone(), physical: lo, ..Default::default() });
-        ctx.zones.order_if.push(n);
+        let lo = zm.loopback_interface.clone();
+        zm.interfaces.insert(n.clone(), Interface { name: n.clone(), bridge: n.clone(), number: nextinum, root: n.clone(), physical: lo, ..Default::default() });
+        zm.order_if.push(n);
     }
     Ok(())
 }
@@ -1550,103 +1910,126 @@ pub fn validate_interfaces_file(ctx: &mut Ctx, export: bool) -> Result<()> {
 // Hosts file
 // ---------------------------------------------------------------------------
 
+/// A line of the hosts file. A column is `None` when omitted or `-`.
+struct HostLine {
+    zone: Option<String>,
+    hosts: Option<String>,
+    options: Option<String>,
+}
+
+impl HostLine {
+    fn parse(ctx: &mut Ctx, text: &str) -> Result<HostLine> {
+        let mut sp = split_line(text, "hosts file", &["zone", "hosts", "options"], &SplitOpts::default())?;
+        for w in &sp.warnings {
+            ctx.warn(w);
+        }
+        let [zone, hosts, options] = sp.take();
+        Ok(HostLine { zone, hosts, options })
+    }
+}
+
 // Perl: Zones.pm::process_host
-fn process_host(ctx: &mut Ctx, cols: Vec<String>) -> Result<bool> {
-    let (zone, hosts_col, options) = (cols[0].clone(), cols[1].clone(), cols[2].clone());
+fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<bool> {
     let mut ipsec = false;
-    if zone == "-" {
+    let Some(zone) = line.zone else {
         return Err(ctx.err(ErrorKind::Missing, "ZONE must be specified"));
-    }
-    if hosts_col == "-" {
+    };
+    let Some(hosts_col) = line.hosts else {
         return Err(ctx.err(ErrorKind::Missing, "HOSTS must be specified"));
-    }
-    let Some(zr) = ctx.zones.zones.get(&zone) else {
+    };
+    let Some(zid) = zm.zone_id(&zone) else {
         return Err(ctx.err(ErrorKind::Undefined, format!("Unknown ZONE ({})", zone)));
     };
-    let mut ztype = zr.ztype;
-    if ztype == FIREWALL {
+    let mut ztype = zm.zone(zid).ztype;
+    if ztype == ZoneType::Firewall {
         return Err(ctx.err(ErrorKind::InvalidValue, "Firewall zone not allowed in ZONE column of hosts record"));
     }
     let family = ctx.family;
-    let pats: &[&str] = if family == Family::Ipv4 {
-        &[r"^([\w.@%-]+\+?):(.*)$"]
+    let pats: Vec<&Regex> = if family == Family::Ipv4 {
+        vec![static_re!(r"^([\w.@%-]+\+?):(.*)$")]
     } else {
-        &[r"^([\w.@%-]+\+?):<(.*)>$", r"^([\w.@%-]+\+?):\[(.*)\]$", r"^([\w.@%-]+\+?):(!?\[.+\](?:/\d+)?)$", r"^([\w.@%-]+\+?):(!?\+.*)$", r"^([\w.@%-]+\+?):(dynamic)$"]
+        vec![
+            static_re!(r"^([\w.@%-]+\+?):<(.*)>$"),
+            static_re!(r"^([\w.@%-]+\+?):\[(.*)\]$"),
+            static_re!(r"^([\w.@%-]+\+?):(!?\[.+\](?:/\d+)?)$"),
+            static_re!(r"^([\w.@%-]+\+?):(!?\+.*)$"),
+            static_re!(r"^([\w.@%-]+\+?):(dynamic)$"),
+        ]
     };
-    let Some((interface, mut hosts)) = pats.iter().find_map(|p| crate::domatch::re(p).captures(&hosts_col).map(|c| (c[1].to_string(), c[2].to_string()))) else {
+    let Some((interface, mut hosts)) = pats.iter().find_map(|p| p.captures(&hosts_col).map(|c| (c[1].to_string(), c[2].to_string()))) else {
         return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid HOST(S) column contents: {}", hosts_col)));
     };
-    let name = match ctx.zones.lookup(&interface) {
-        Some(i) if !i.root.is_empty() => i.name.clone(),
+    let iid = match zm.lookup_id(&interface) {
+        Some(i) if !zm.iface(i).root.is_empty() => i,
         _ => return Err(ctx.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface))),
     };
-    let mut interface = name.clone();
+    let interface = zm.iface(iid).name.clone();
     // Perl tests $interfaceref->{unmanaged}, which is never set (the option is in {options})
-    let lo = ctx.zones.loopback_interface.clone();
-    if ctx.zones.interfaces[&name].physical == lo {
-        if !ctx.opts.test && ztype != LOOPBACK {
+    let lo = zm.loopback_interface.clone();
+    if zm.iface(iid).physical == lo {
+        if !ctx.cfg.opts.test && ztype != ZoneType::Loopback {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("Only a loopback zone may be associated with the loopback interface ({})", lo)));
         }
-    } else if ztype == LOOPBACK && !ctx.opts.test {
+    } else if ztype == ZoneType::Loopback && !ctx.cfg.opts.test {
         return Err(ctx.err(ErrorKind::InvalidValue, format!("Loopback zones may only be associated with the loopback interface ({})", lo)));
     }
     if hosts.starts_with('+') || hosts.starts_with("!+") {
-        ctx.zones.zones.get_mut(&zone).expect("zone").complex = true;
+        zm.zone_mut(zid).complex = true;
         if hosts.contains('[') || hosts.contains(']') {
             return Err(ctx.err(ErrorKind::InvalidValue, "ipset name qualification is disallowed in this file"));
         }
-        if !crate::domatch::re(r"^!?\+[a-zA-Z][-\w]*$").is_match(&hosts) {
+        if !static_re!(r"^!?\+[a-zA-Z][-\w]*$").is_match(&hosts) {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid ipset name ({})", hosts)));
         }
     }
-    if ztype & BPORT != 0 {
-        let zb = ctx.zones.zones[&zone].bridge.clone();
-        let ib = ctx.zones.interfaces[&name].bridge.clone();
+    if ztype == ZoneType::Bport {
+        let zb = zm.zone(zid).bridge.clone();
+        let ib = zm.iface(iid).bridge.clone();
         if zb.is_empty() {
-            if ctx.zones.interfaces[&name].opt("port") == 0 {
+            if zm.iface(iid).opt("port") == 0 {
                 return Err(ctx.err(ErrorKind::InvalidValue, "Bridge Port Zones may only be associated with bridge ports"));
             }
-            ctx.zones.zones.get_mut(&zone).expect("zone").bridge = ib;
+            zm.zone_mut(zid).bridge = ib;
         } else if zb != ib {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("Interface {} is not a port on bridge {}", interface, zb)));
         }
     }
     let mut hostopts: IndexMap<String, u32> = IndexMap::new();
     hostopts.insert("dynamic".into(), 0);
-    if options != "-" {
+    if let Some(options) = line.options {
         let valid: &[&str] = if family == Family::Ipv4 {
             &["blacklist", "maclist", "nosmurfs", "routeback", "tcpflags", "broadcast", "destonly", "sourceonly", "mss", "nodbl"]
         } else {
             &["blacklist", "maclist", "routeback", "tcpflags", "mss", "nodbl"]
         };
-        for option in split_list(&options, "option").map_err(|e| e.locate(ctx.location.as_ref()))? {
+        for option in split_list(&options, "option")? {
             if option == "ipsec" {
-                ctx.caps.require("POLICY_MATCH", "The 'ipsec' option", true, ctx.location.clone())?;
-                ztype = IPSEC;
-                ctx.zones.zones.get_mut(&zone).expect("zone").complex = true;
-                ctx.zones.interfaces.get_mut(&name).expect("iface").ipsec = true;
+                ctx.cfg.caps.require(Cap::PolicyMatch, "The 'ipsec' option", true, ctx.location.clone())?;
+                ztype = ZoneType::Ipsec;
+                zm.zone_mut(zid).complex = true;
+                zm.iface_mut(iid).ipsec = true;
                 ipsec = true;
             } else if option == "norfc1918" {
                 ctx.warn("The 'norfc1918' host option is no longer supported");
             } else if option == "blacklist" {
                 ctx.warn("The 'blacklist' option is no longer supported");
-                ctx.zones.zones.get_mut(&zone).expect("zone").options.in_.insert("blacklist".into(), "1".into());
-            } else if let Some(c) = crate::domatch::re(r"^mss=(\d+)$").captures(&option) {
+                zm.zone_mut(zid).options.in_.blacklist = true;
+            } else if let Some(c) = static_re!(r"^mss=(\d+)$").captures(&option) {
                 let n: u64 = c[1].parse().unwrap_or(0);
                 if n < 500 {
                     return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid mss ({})", &c[1])));
                 }
-                ctx.caps.require("TCPMSS_TARGET", &option, true, ctx.location.clone())?;
+                ctx.cfg.caps.require(Cap::TcpmssTarget, &option, true, ctx.location.clone())?;
                 hostopts.insert("mss".into(), n.min(u32::MAX as u64) as u32);
                 // Perl sets $zoneref->{options}{complex}, which nothing reads
             } else if option == "nodbl" {
-                if ztype & IP == 0 {
+                if ztype != ZoneType::Ip {
                     return Err(ctx.err(ErrorKind::InvalidValue, "The 'nodbl' option is only allowed in 'ip' zones"));
                 }
                 hostopts.insert("nodbl".into(), 1);
             } else if valid.contains(&option.as_str()) {
                 // Perl's IF_OPTION_VSERVER test against %validhostoptions (all 1) always rejects
-                if ztype & VSERVER != 0 {
+                if ztype == ZoneType::Vserver {
                     return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option is not allowed with Vserver zones", option)));
                 }
                 hostopts.insert(option, 1);
@@ -1654,7 +2037,7 @@ fn process_host(ctx: &mut Ctx, cols: Vec<String>) -> Result<bool> {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid option ({})", option)));
             }
         }
-        if ipsec && ctx.zones.zones[&zone].ztype & VSERVER != 0 {
+        if ipsec && zm.zone(zid).ztype == ZoneType::Vserver {
             return Err(ctx.err(ErrorKind::InvalidValue, "A host entry for a Vserver zone may not specify the 'ipsec' option"));
         }
     }
@@ -1666,50 +2049,49 @@ fn process_host(ctx: &mut Ctx, cols: Vec<String>) -> Result<bool> {
         hosts = format!("{}{}", family.allip(), hosts);
     }
     if hosts == "dynamic" {
-        if ztype & VSERVER != 0 {
+        if ztype == ZoneType::Vserver {
             return Err(ctx.err(ErrorKind::InvalidValue, "Vserver zones may not be dynamic"));
         }
-        ctx.caps.require("IPSET_MATCH", "Dynamic nets", false, ctx.location.clone())?;
+        ctx.cfg.caps.require(Cap::IpsetMatch, "Dynamic nets", false, ctx.location.clone())?;
         let mut set = if family == Family::Ipv4 { zone.clone() } else { format!("6_{}", zone) };
-        if !ctx.zones.zones[&zone].options.in_out.contains_key("dynamic_shared") {
-            let phys = ctx.zones.known_interface(&interface).map(|i| i.physical).unwrap_or_else(|| interface.clone());
-            let b = ctx.zones.var_base1(&phys);
+        if !zm.zone(zid).options.in_out.dynamic_shared {
+            let phys = zm.known_interface(&interface).map(|i| i.physical).unwrap_or_else(|| interface.clone());
+            let b = zm.var_bases.var_base1(&phys);
             set = format!("{}_{}", set, b);
         }
         hosts = format!("+{}", set);
         hostopts.insert("dynamic".into(), 1);
-        ctx.zones.add_ipset(&set);
+        zm.add_ipset(&set);
     }
-    if ztype & VSERVER != 0 {
-        interface = "%vserver%".into();
-    }
+    // the hosts of a vserver zone are on the `%vserver%` pseudo-interface
+    let group_iid = if ztype == ZoneType::Vserver {
+        zm.iface_id("%vserver%").ok_or_else(|| ctx.err(ErrorKind::Undefined, "internal error: no %vserver% interface"))?
+    } else {
+        iid
+    };
     let nodbl = hostopts.get("nodbl").copied().unwrap_or(0) != 0;
-    let list = split_list(&hosts, "host").map_err(|e| e.locate(ctx.location.as_ref()))?;
-    let hostref = add_group_to_zone(ctx, &zone, ztype, &interface, &list, hostopts, false)?;
+    let list = split_list(&hosts, "host")?;
+    let hostref = add_group_to_zone(ctx, zm, &NewGroup { zid, gtype: ztype, iid: group_iid, networks: &list, inherit: false }, hostopts)?;
     if nodbl {
-        ctx.zones.interfaces.get_mut(&name).expect("iface").nodbl.push(hostref);
+        zm.iface_mut(iid).nodbl.push(hostref);
     }
     Ok(ipsec)
 }
 
 /// Read the hosts file.
 // Perl: Zones.pm::validate_hosts_file
-pub fn validate_hosts_file(ctx: &mut Ctx) -> Result<()> {
+pub fn validate_hosts_file(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
     let mut ipsec = false;
     if ctx.open_file("hosts", 1, false, false, 1)? {
         ctx.reader.first_entry("Validating hosts file...");
-        while let Some(item) = ctx.read(opt::NORMAL_READ)? {
-            let Item::Line(l) = item else { continue };
-            let sp = split_line(&l.text, "hosts file", &["zone", "hosts", "options"], &SplitOpts::default()).map_err(|e| e.locate(ctx.location.as_ref()))?;
-            for w in &sp.warnings {
-                ctx.warn(w);
-            }
-            ipsec |= process_host(ctx, sp.columns)?;
+        while let Some(l) = ctx.read_line(ReadOpts::NORMAL_READ)? {
+            let line = HostLine::parse(ctx, &l.text)?;
+            ipsec |= process_host(ctx, zm, line)?;
         }
     }
     ctx.location = None;
-    ctx.zones.have_ipsec = ipsec || ctx.zones.zones.values().any(|z| z.ztype & IPSEC != 0);
-    for z in ctx.zones.zones.values_mut() {
+    zm.have_ipsec = ipsec || zm.zones.values().any(|z| z.ztype == ZoneType::Ipsec);
+    for z in zm.zones.values_mut() {
         z.complex = z.complex || z.interfaces.len() > 1;
     }
     Ok(())
@@ -1717,16 +2099,16 @@ pub fn validate_hosts_file(ctx: &mut Ctx) -> Result<()> {
 
 /// Lines of the zone report (also emitted as progress messages).
 // Perl: Zones.pm::zone_report
-pub fn zone_report(ctx: &mut Ctx) -> Result<Vec<String>> {
+pub fn zone_report(ctx: &mut Ctx, zm: &ZoneModel) -> Result<Vec<String>> {
     let mut out = Vec::new();
     ctx.diag.progress2("Determining Hosts in Zones...");
-    for zone in ctx.zones.order.clone() {
-        let z = ctx.zones.zones[&zone].clone();
-        out.push(format!("   {} ({})", zone, zone_type_name(z.ztype, ctx.family)));
+    for zone in zm.order.clone() {
+        let z = zm.zones[&zone].clone();
+        out.push(format!("   {} ({})", zone, z.ztype.name(ctx.family)));
         let mut printed = false;
         for ifs in z.hosts.values() {
             for (iface, groups) in ifs {
-                let phys = ctx.zones.interfaces[iface].physical.clone();
+                let phys = zm.interfaces[iface].physical.clone();
                 for g in groups {
                     if g.hosts.is_empty() {
                         continue;
@@ -1741,15 +2123,15 @@ pub fn zone_report(ctx: &mut Ctx) -> Result<Vec<String>> {
             }
         }
         for p in &z.parents {
-            let common = ctx.zones.zones[p].interfaces.keys().any(|pi| z.interfaces.keys().any(|ci| interface_match(&ctx.zones, pi, ci)));
+            let common = zm.zones[p].interfaces.iter().any(|pi| z.interfaces.iter().any(|ci| interface_match(zm, pi, ci)));
             if !common {
                 ctx.warn(&format!("Zone {} is defined as a sub-zone of {}, yet the two zones have no interface in common", zone, p));
             }
         }
-        if !printed && z.ztype & BPORT != 0 && z.bridge.is_empty() {
+        if !printed && z.ztype == ZoneType::Bport && z.bridge.is_empty() {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("No bridge has been associated with zone {}", zone)));
         }
-        if !printed && z.ztype != FIREWALL {
+        if !printed && z.ztype != ZoneType::Firewall {
             ctx.warn(&format!("*** {} is an EMPTY ZONE ***", zone));
         }
     }
@@ -1760,7 +2142,7 @@ pub fn zone_report(ctx: &mut Ctx) -> Result<Vec<String>> {
 }
 
 // Perl: Zones.pm::interface_match
-fn interface_match(z: &Zones, piface: &str, ciface: &str) -> bool {
+fn interface_match(z: &ZoneModel, piface: &str, ciface: &str) -> bool {
     if piface == ciface {
         return true;
     }
@@ -1808,9 +2190,143 @@ mod tests {
             std::fs::write(d.path().join(n), t).unwrap();
         }
         let mut c = Ctx::new(Options::new(Command::Check, family), Box::new(FakeSystem::new()), Diag::buffered(2));
-        c.config_path = crate::config::reader::ConfigPath { dirs: vec![d.path().to_path_buf()] };
-        c.conf.globals.max_zone_name_length = 10;
+        c.cfg_mut().config_path = crate::config::reader::ConfigPath { dirs: vec![d.path().to_path_buf()] };
+        c.cfg_mut().conf.globals.max_zone_name_length = 10;
         (c, d)
+    }
+
+    /// Physical interface names: letters, digits, `.`, `_`, `-`, a trailing
+    /// `+`, at most 15 bytes. A logical name with `physical=` is not checked.
+    #[test]
+    fn physical_interface_names() {
+        let check = |interfaces: &str| {
+            let (mut c, _d) = ctx_with(Family::Ipv4, &[("zones", "fw firewall\nnet ip\nloc ip\n"), ("interfaces", &format!("?FORMAT 2\n{}", interfaces))]);
+            let mut zm = ZoneModel::default();
+            determine_zones(&mut c, &mut zm).unwrap();
+            validate_interfaces_file(&mut c, &mut zm).map(|_| ()).map_err(|e| e.to_string())
+        };
+        for ok in [
+            "net eth0\nloc eth1.100\n",
+            "net abcdefghijklmno\nloc br-lan_2\n",
+            "net ppp+\nloc abcdefghijklmn+\n",
+            "net all physical=+,routeback\n",
+            "net NET@IF physical=eth0\nloc LOC_IF physical=wlan0-1\n",
+            "net ...\nloc .eth0\n",
+            "net NET_IF physical=.+\nloc LOC_IF physical=..+\n",
+        ] {
+            assert_eq!(check(ok), Ok(()), "{}", ok);
+        }
+        for (bad, name) in [
+            ("net eth0@x\n", "eth0@x"),
+            ("net eth+0\n", "eth+0"),
+            ("net eth0++\n", "eth0++"),
+            ("net abcdefghijklmnop\n", "abcdefghijklmnop"),
+            ("net abcdefghijklmno+\n", "abcdefghijklmno+"),
+            ("net NET_IF physical=eth0>x\n", "eth0>x"),
+            ("net NET_IF physical=a.very.long.name\n", "a.very.long.name"),
+            ("net all physical=eth!+\n", "eth!+"),
+            ("net .\n", "."),
+            ("net ..\n", ".."),
+            ("net NET_IF physical=.\n", "."),
+            ("net NET_IF physical=..\n", ".."),
+        ] {
+            let e = check(bad).unwrap_err();
+            assert!(e.contains(&format!("Invalid physical interface name ({})", name)) && e.contains("interfaces:2:"), "{}: {}", bad, e);
+        }
+    }
+
+    /// Names from the interface columns of other files: one defined in the
+    /// interfaces file is accepted as it is (also a logical name); one
+    /// matched by a wildcard entry is checked by the physical name it maps
+    /// to, which is then also the only way it is known; any other name is
+    /// checked as written.
+    #[test]
+    fn interface_names_of_other_files() {
+        let (mut c, _d) = ctx_with(
+            Family::Ipv4,
+            &[("zones", "fw firewall\nnet ip\nloc ip\n"), ("interfaces", "?FORMAT 2\nnet ppp+\nnet NET@IF physical=eth0\nloc LOC+ physical=wlan+\n")],
+        );
+        let mut zm = ZoneModel::default();
+        determine_zones(&mut c, &mut zm).unwrap();
+        validate_interfaces_file(&mut c, &mut zm).unwrap();
+        for ok in ["ppp+", "ppp0", "NET@IF", "eth0", "LOC1", "wlan+", "ifb0", "eth1.100", "abcdefghijklmno", "+"] {
+            assert_eq!(zm.interface_name_error(ok), None, "{}", ok);
+        }
+        assert_eq!(zm.known_interface("LOC1").map(|i| i.physical), Some("wlan1".to_string()));
+        for (bad, physical) in [
+            ("ppp0|x", "ppp0|x"),
+            ("ppp0>x", "ppp0>x"),
+            ("LOC@1", "wlan@1"),
+            ("ifb0$x", "ifb0$x"),
+            ("eth+0", "eth+0"),
+            ("..", ".."),
+            ("ppp0123456789abc", "ppp0123456789abc"),
+            ("LOC0123456789ab", "wlan0123456789ab"),
+        ] {
+            let e = zm.interface_name_error(bad).unwrap_or_else(|| panic!("{} accepted", bad));
+            assert!(e.starts_with(&format!("Invalid physical interface name ({})", physical)), "{}: {}", bad, e);
+        }
+        // a wildcard match with an invalid physical name is not a known interface
+        for bad in ["ppp0|x", "LOC@1", "LOC0123456789ab"] {
+            assert!(zm.known_interface(bad).is_none(), "{}", bad);
+            assert!(zm.find_interface(bad).is_err(), "{}", bad);
+        }
+    }
+
+    /// The check in each file that takes an interface name, at the line of
+    /// the entry.
+    #[test]
+    fn interface_names_in_configuration() {
+        use crate::compiler::tests_support::case_script_error as case_error;
+        let msg = "Invalid physical interface name";
+        for (case, file, line, name) in [
+            ("v4-tc-htb", "tcdevices", "ifb1|true\t-\t5mbit", "ifb1|true"),
+            ("v4-tc-htb", "tcdevices", "9:ifb1>x\t-\t5mbit", "ifb1>x"),
+            ("v4-tc-simple", "tcinterfaces", "eth4|x\t-\t-\t10mbit", "eth4|x"),
+            ("v4-tc-simple", "tcpri", "1\t-\t-\t-\t-\teth2|x", "eth2|x"),
+            ("v4-providers", "providers", "ISP4\t4\t4\t-\teth5|x\t-\t-", "eth5|x"),
+            ("v4-providers", "providers", "ISP4\t4\t4\tmain\teth3\t-\t-\teth2,eth|x", "eth|x"),
+            ("v4-providers", "routes", "ISP1\t10.11.0.0/16\t-\teth2|x", "eth2|x"),
+            ("v4-providers", "routes", "ISP1\t10.11.0.0/16\t-\tabcdefghijklmnop", "abcdefghijklmnop"),
+            ("v4-providers", "rtrules", "eth2|x\t-\tISP2\t11001", "eth2|x"),
+            ("v4-providers", "rtrules", "eth2>x:192.168.9.0/24\t-\tISP2\t11002", "eth2>x"),
+            ("v4-providers", "rtrules", "&eth2|x\t-\tISP2\t11003", "eth2|x"),
+            ("v4-nat", "proxyarp", "155.186.235.9\tLOC_IF\teth0|x", "eth0|x"),
+            ("v4-nat", "proxyarp", "155.186.235.9\teth1|x\tNET_IF", "eth1|x"),
+            ("v4-nat", "nat", "206.124.146.182\teth0|x\t192.168.1.7", "eth0|x"),
+            ("v4-nat", "netmap", "SNAT\t192.168.3.0/24\teth0|x\t10.10.11.0/24", "eth0|x"),
+            ("v4-maclist", "maclist", "ACCEPT\teth1|x\t00:A0:CC:63:66:90", "eth1|x"),
+            ("v4-mangle", "ecn", "eth0|x", "eth0|x"),
+            ("v4-mangle", "mangle", "MARK(18)\teth1|x\t-", "eth1|x"),
+            ("v4-arprules", "arprules", "DROP\teth0|x:10.0.0.2", "eth0|x"),
+            ("v4-arprules", "arprules", "DROP\t-\teth0|x:10.0.0.2", "eth0|x"),
+            ("v4-snat", "snat", "MASQUERADE\t192.168.27.0/24\tppp0|x", "ppp0|x"),
+            ("v4-snat", "snat", "MASQUERADE\teth1|x\teth0", "eth1|x"),
+            ("v4-rules", "rules", "ACCEPT\tnet:eth0|x\t$FW\ttcp\t22", "eth0|x"),
+            ("v4-rules", "rules", "ACCEPT\tnet\tloc:eth1>x\ttcp\t22", "eth1>x"),
+            ("v4-rules", "rules", "ACCEPT\tnet\t$FW:&eth0|x\ttcp\t22", "eth0|x"),
+            ("v4-rules", "blrules", "DROP\tnet:eth0|x\tall", "eth0|x"),
+            ("v4-rules", "stoppedrules", "ACCEPT\teth1|x\t-", "eth1|x"),
+            ("v4-rules", "conntrack", "NOTRACK:P\teth0|x\t-\tudp\t53", "eth0|x"),
+            ("v4-accounting", "accounting", "COUNT\t-\t-\teth0|x\ttcp\t80", "eth0|x"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(case).join("config").join(file);
+            let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(line);
+            text.push('\n');
+            let n = text.lines().count();
+            let e = case_error(case, &[(file, &text)]);
+            assert!(e.contains(&format!("{} ({})", msg, name)) && e.contains(&format!("/{}:{}:", file, n)), "{} {}: {}", case, line, e);
+        }
+        // proxyndp, and a name matched by a wildcard entry
+        let e = case_error("v6-ifopts", &[("proxyndp", "2001:db8::5\tbr0\teth0|x\n")]);
+        assert!(e.contains(&format!("{} (eth0|x)", msg)) && e.contains("/proxyndp:1:"), "{}", e);
+        let interfaces = "?FORMAT 2\nnet\teth0\ttcpflags\nnet\tppp+\toptional\nloc\teth1\n";
+        let e = case_error("v4-snat", &[("interfaces", interfaces), ("snat", "MASQUERADE\t192.168.1.0/24\tppp0123456789abc\n")]);
+        assert!(e.contains(&format!("{} (ppp0123456789abc): longer than 15 bytes", msg)) && e.contains("/snat:1:"), "{}", e);
     }
 
     #[test]
@@ -1819,15 +2335,16 @@ mod tests {
             Family::Ipv4,
             &[("zones", "fw firewall\nnet ipv4\nloc ip\n"), ("interfaces", "?FORMAT 2\nnet eth0 dhcp\nloc eth1 tcpflags=0\n")],
         );
-        determine_zones(&mut c).unwrap();
-        validate_interfaces_file(&mut c, false).unwrap();
-        validate_hosts_file(&mut c).unwrap();
-        let r = zone_report(&mut c).unwrap();
+        let mut zm = ZoneModel::default();
+        determine_zones(&mut c, &mut zm).unwrap();
+        validate_interfaces_file(&mut c, &mut zm).unwrap();
+        validate_hosts_file(&mut c, &mut zm).unwrap();
+        let r = zone_report(&mut c, &zm).unwrap();
         assert_eq!(r, vec!["   fw (firewall)", "   net (ipv4)", "      eth0:0.0.0.0/0", "   loc (ipv4)", "      eth1:0.0.0.0/0"]);
-        assert_eq!(c.zones.off_firewall_zones(), vec!["net", "loc"]);
-        assert_eq!(c.zones.lookup("eth1").unwrap().opt("tcpflags"), 0);
-        assert_eq!(c.zones.lookup("eth0").unwrap().opt("tcpflags"), 1);
-        assert_eq!(c.zones.loopback_interface, "lo");
+        assert_eq!(zm.off_firewall_zones(), vec!["net", "loc"]);
+        assert_eq!(zm.lookup("eth1").unwrap().opt("tcpflags"), 0);
+        assert_eq!(zm.lookup("eth0").unwrap().opt("tcpflags"), 1);
+        assert_eq!(zm.loopback_interface, "lo");
         assert_eq!(c.vars.get("FW"), Some("fw"));
     }
 
@@ -1841,22 +2358,47 @@ mod tests {
                 ("hosts", "loc eth1:10.0.0.0/8!10.1.0.0/16 routeback\n"),
             ],
         );
-        determine_zones(&mut c).unwrap();
-        validate_interfaces_file(&mut c, false).unwrap();
-        validate_hosts_file(&mut c).unwrap();
-        let r = zone_report(&mut c).unwrap();
+        let mut zm = ZoneModel::default();
+        determine_zones(&mut c, &mut zm).unwrap();
+        validate_interfaces_file(&mut c, &mut zm).unwrap();
+        validate_hosts_file(&mut c, &mut zm).unwrap();
+        let r = zone_report(&mut c, &zm).unwrap();
         assert!(r.contains(&"      eth1:10.0.0.0/8!10.1.0.0/16".to_string()), "{:?}", r);
-        assert!(c.zones.zones["loc"].complex);
+        assert!(zm.zones["loc"].complex);
     }
 
     #[test]
     fn wildcard_interfaces() {
         let (mut c, _d) = ctx_with(Family::Ipv4, &[("zones", "fw firewall\nnet ip\n"), ("interfaces", "?FORMAT 2\n- lo ignore\nnet all dhcp,physical=+,routeback\n")]);
-        determine_zones(&mut c).unwrap();
-        validate_interfaces_file(&mut c, false).unwrap();
-        assert_eq!(c.zones.lookup("all").unwrap().physical, "+");
-        assert_eq!(c.zones.loopback_interface, "lo");
-        assert_eq!(c.zones.get_physical("all").unwrap(), "+");
+        let mut zm = ZoneModel::default();
+        determine_zones(&mut c, &mut zm).unwrap();
+        validate_interfaces_file(&mut c, &mut zm).unwrap();
+        assert_eq!(zm.lookup("all").unwrap().physical, "+");
+        assert_eq!(zm.loopback_interface, "lo");
+        assert_eq!(zm.get_physical("all").unwrap(), "+");
+    }
+
+    /// Handles come from lookups by name; a physical name finds the same
+    /// interface as its logical name, and the zone and interface sets record
+    /// each other.
+    #[test]
+    fn zone_and_interface_handles() {
+        let (mut c, _d) = ctx_with(Family::Ipv4, &[("zones", "fw firewall\nnet ip\nloc ip\n"), ("interfaces", "?FORMAT 2\nnet NET_IF physical=eth0\nloc eth1\n")]);
+        let mut zm = ZoneModel::default();
+        determine_zones(&mut c, &mut zm).unwrap();
+        validate_interfaces_file(&mut c, &mut zm).unwrap();
+        let z = &zm;
+        assert_eq!(z.zone_id("nosuch"), None);
+        assert_eq!(z.iface_id("eth0"), None);
+        let net = z.zone_id("net").unwrap();
+        let ifc = z.iface_id("NET_IF").unwrap();
+        assert_eq!(z.lookup_id("eth0"), Some(ifc));
+        assert_eq!(z.lookup_id("NET_IF"), Some(ifc));
+        assert_eq!(z.zone(net).name, "net");
+        assert_eq!(z.iface(ifc).physical, "eth0");
+        assert!(z.zone(net).interfaces.contains("NET_IF"));
+        assert!(z.iface(ifc).zones.contains("net"));
+        assert_eq!(z.iface(ifc).zone, "net");
     }
 
     #[test]
@@ -1874,22 +2416,58 @@ mod tests {
             ("fw firewall\nnet ip\n", "net eth0 required,optional\n", "mutually exclusive"),
         ] {
             let (mut c, _d) = ctx_with(Family::Ipv4, &[("zones", zones), ("interfaces", &format!("?FORMAT 2\n{}", ifs))]);
-            let r = determine_zones(&mut c).and_then(|_| validate_interfaces_file(&mut c, false));
+            let mut zm = ZoneModel::default();
+            let r = determine_zones(&mut c, &mut zm).and_then(|_| validate_interfaces_file(&mut c, &mut zm));
             let e = r.expect_err(msg).to_string();
             assert!(e.contains(msg), "{} not in {}", msg, e);
+        }
+    }
+
+    /// A loopback zone on the loopback interface: the `routeback` set by
+    /// default does not count as given, an option given in OPTIONS is still
+    /// refused (naming the interface), and the zone gets the interface.
+    #[test]
+    fn loopback_zone_on_lo() {
+        let run = |interfaces: &str| {
+            let (mut c, _d) = ctx_with(Family::Ipv4, &[("zones", "fw firewall\nlb loopback\nnet ip\n"), ("interfaces", &format!("?FORMAT 2\n{}", interfaces))]);
+            let mut zm = ZoneModel::default();
+            determine_zones(&mut c, &mut zm).unwrap();
+            validate_interfaces_file(&mut c, &mut zm).map(|_| zm).map_err(|e| e.to_string())
+        };
+        for ok in ["lb lo\nnet eth0\n", "lb lo -\nnet eth0\n", "lb lo tcpflags=0\nnet eth0\n", "net eth0\nlb LO physical=lo\n"] {
+            let zm = run(ok).unwrap_or_else(|e| panic!("{}: {}", ok, e));
+            let lo = zm.lookup("lo").unwrap();
+            assert_eq!(lo.opt("loopback"), 1, "{}", ok);
+            assert_eq!(lo.opt("routeback"), 0, "{}", ok);
+            assert_eq!(zm.loopback_interface, "lo", "{}", ok);
+            assert_eq!(zm.loopback_zones, vec!["lb"], "{}", ok);
+            assert!(zm.zones["lb"].interfaces.contains(&lo.name), "{}", ok);
+        }
+        for (bad, msg) in [
+            ("lb lo routeback\nnet eth0\n", "The 'lo' interface may not specify the 'routeback' option"),
+            ("lb lo routeback=0\nnet eth0\n", "The 'lo' interface may not specify the 'routeback' option"),
+            ("lb lo dhcp\nnet eth0\n", "The 'lo' interface may not specify the 'dhcp' option"),
+            ("lb lo nosmurfs\nnet eth0\n", "The 'lo' interface may not specify the 'nosmurfs' option"),
+            ("net eth0\nlb LO physical=lo,sfilter=10.0.0.0/8\n", "The 'lo' interface may not specify the 'sfilter' option"),
+            ("net lo\nlb eth0\n", "Only a loopback zone may be assigned to 'lo'"),
+            ("lb eth0\nnet eth1\n", "A loopback zone may only be assigned to the loopback interface"),
+        ] {
+            let e = run(bad).map(|_| ()).expect_err(bad);
+            assert!(e.contains(msg) && e.contains("interfaces:"), "{}: {}", bad, e);
         }
     }
 
     #[test]
     fn subzones_are_ordered_first() {
         let (mut c, _d) = ctx_with(Family::Ipv4, &[("zones", "fw firewall\nparent ip\nchild:parent ip\n")]);
-        determine_zones(&mut c).unwrap();
-        assert_eq!(c.zones.all_zones(), vec!["fw", "child", "parent"]);
+        let mut zm = ZoneModel::default();
+        determine_zones(&mut c, &mut zm).unwrap();
+        assert_eq!(zm.all_zones(), vec!["fw", "child", "parent"]);
     }
 
     #[test]
     fn var_base_is_unique() {
-        let mut z = Zones::default();
+        let mut z = VarBases::default();
         assert_eq!(z.var_base("eth0"), "eth0");
         assert_eq!(z.var_base("eth0"), "eth0");
         assert_eq!(z.var_base("eth+"), "eth_plus");

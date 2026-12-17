@@ -1,21 +1,53 @@
-Changes made to the Shorewall 5.2.9 runtime files for shorewallng (plan R8).
+Changes made to the Shorewall 5.2.9 runtime files for shorewallng.
 Originals: Shorewall/Perl/lib.runtime, Shorewall/Perl/prog.footer,
 Shorewall-core/lib.common.
 
-lib.common   line 2   header path comment: /usr/share/shorewallng/runtime/lib.common
-prog.footer  line 2   header path comment: /usr/share/shorewallng/runtime/prog.footer
+lib.common   line 2   header path comment: the file name only (lib.common)
+prog.footer  line 2   header path comment: the file name only (prog.footer)
 prog.footer  line 51  usage text: "Shorewall" -> "Shorewallng"
-lib.runtime  line 52  header path comment
-lib.runtime  line 323 progress message: "Shorewall-generated" -> "Shorewallng-generated"
-lib.runtime  line 959 message: shorewall.conf -> shorewallng.conf
-lib.common   lines 350 and 404 (reload_kernel_modules, load_kernel_modules):
+lib.runtime  line 52  header path comment: the file name only (lib.runtime)
+lib.runtime  line 308 progress message: "Shorewall-generated" -> "Shorewallng-generated"
+lib.runtime  line 943 message: shorewall.conf -> shorewallng.conf
+lib.common   lines 333 and 387 (reload_kernel_modules, load_kernel_modules):
              the default MODULESDIR starts with /lib/modules/$uname, so modules
-             installed flat in that directory (OpenWrt) are found. Plan decision
-             S10, applied on every platform; the same change as OpenWrt's
+             installed flat in that directory (OpenWrt) are found. Applied on
+             every platform; the same change as OpenWrt's
              shorewall-core 110-lib.common.patch. The 44 test cases' Perl
              references keep the original line; the test harness accepts this
              one difference globally (tests/support/script_cmp.rs
              GLOBAL_ACCEPTED_COMMANDS).
+lib.common   lines 731-816 (mutex_on and its comment): when MUTEX_TIMEOUT
+             runs out without the lock, the script fails: "ERROR: Can't
+             lock <file>" on standard error, the same text (with the
+             command) to the system log through mylogger (daemon.err), exit
+             status 2. Shorewall printed "Giving up on lock file" and
+             carried on without the lock. With busybox lock (OpenWrt),
+             mutex_on tries "lock -n" once a second until MUTEX_TIMEOUT
+             instead of waiting for ever. A failure of busybox lock or of
+             procmail's lockfile now ends the same way: Shorewall called
+             fatal_error there, which stops or restores the firewall
+             (stop_firewall) while another process holds the lock and is
+             changing it; the firewall is now left alone. The test harness
+             accepts the changed lines globally (tests/support/script_cmp.rs
+             GLOBAL_ACCEPTED_BLOCKS).
+lib.common   lines 47-66 (startup_error), lib.runtime lines 55-86
+             (progress_message, progress_message2, progress_message3) and
+             420-431 (fatal_error), prog.footer line 148 (after initialize):
+             the start-up log is gone. Nothing is written to STARTUP_LOG
+             (LOG_VERBOSITY), and prog.footer no longer creates the file or
+             sends standard error to it (SHOREWALL_INIT_SCRIPT); the
+             compiler no longer sets STARTUP_LOG or LOG_VERBOSITY. The init
+             system keeps the output. When SW_SYSLOG_ERRORS is set (the CLI
+             sets it when its standard error is neither a terminal nor the
+             systemd journal), startup_error and fatal_error also send
+             their message to the system log through mylogger (daemon.err).
+             The "start failed" messages of startup_error stay. The test
+             harness accepts the changed lines globally
+             (tests/support/script_cmp.rs GLOBAL_ACCEPTED_BLOCKS).
+
+These files are built into the shorewallng binary and are not installed,
+so the header comments (and the "Functions imported from lib.common" banner
+that the compiler writes) name no installed path.
 
 Not changed on purpose: the netfilter chain named "shorewall" (used by the
 runtime to detect a running firewall) is emitted by the compiler and kept

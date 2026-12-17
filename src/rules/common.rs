@@ -3,28 +3,74 @@
 //! The common rules (Perl: Misc.pm::add_common_rules and friends) and the mangle skeleton
 //! (Perl: Tc.pm::setup_tc).
 
+use crate::config::values::{Clampmss, RouteFilter, TriValue};
+use crate::config::capabilities::Cap;
 use super::*;
-use crate::chains::{names, ChainId, Jump, Match, Table, DONT_DELETE, DONT_OPTIMIZE};
-use crate::config::conf::dbl;
-use crate::context::Ctx;
+use crate::chains::logging::LogRule;
+use crate::chains::{names, ChainId, Jump, Match, OptFlags, Restriction, Table};
+use crate::config::conf::DblFlags;
+use crate::ruleset::RuleBuilder;
+use crate::config::Config;
 use crate::diag::ErrorKind;
+use crate::zones::{HostGroup, HostType, Interface};
 
 /// A host entry as returned by `find_hosts_by_option`.
 #[derive(Debug, Clone)]
 pub struct HostEntry {
     pub interface: String,
-    /// "" (interface entry), "ipsec" or "none"
-    pub ipsec: String,
+    /// The host group's type; `None` for an interface entry.
+    pub ipsec: Option<HostType>,
     pub net: String,
     pub exclusions: Vec<String>,
     pub value: u32,
 }
 
-impl Ctx {
+/// The dynamic blacklisting chains and targets (`setup_dbl_chains`).
+struct DblChains {
+    /// The `dynamic` chain of classic blacklisting.
+    dynamic: Option<ChainId>,
+    /// The ipset of ipset blacklisting; Perl clears it once an interface
+    /// with one `nodbl` host has its jumps.
+    ipset: String,
+    src_target: String,
+    dst_target: String,
+}
+
+/// The targets of the sfilter rules (`setup_sfilter_chains`).
+struct Sfilter {
+    /// For the input option chains.
+    target: String,
+    /// For the forward option chains (`sfilter1` with IPSEC zones).
+    target1: String,
+    jump1: Jump,
+    /// The policy match of packets that did not arrive encrypted (empty
+    /// without IPSEC zones).
+    ipsec_in: Vec<Match>,
+}
+
+/// An interface's option chains.
+struct OptionChains {
+    fwd: ChainId,
+    input: ChainId,
+    output: ChainId,
+}
+
+/// Where an interface's blacklisting rules go: its option chains, or the
+/// `nodbl` chains that replace them, and the policy matches to add.
+struct DblJumps {
+    input: ChainId,
+    fwd: ChainId,
+    output: ChainId,
+    classic_target: Option<ChainId>,
+    in_policy: Vec<Match>,
+    out_policy: Vec<Match>,
+}
+
+impl RuleBuilder<'_> {
     /// Interface name used as the base of per-interface chain names.
     pub fn ibase(&self, interface: &str) -> String {
-        if self.conf.flag("USE_PHYSICAL_NAMES") {
-            self.zones.lookup(interface).map(|i| i.base.clone()).unwrap_or_else(|| interface.to_string())
+        if self.cx.cfg.conf.use_physical_names {
+            self.cx.zones.lookup(interface).map(|i| i.base.clone()).unwrap_or_else(|| interface.to_string())
         } else {
             interface.to_string()
         }
@@ -33,34 +79,34 @@ impl Ctx {
     /// `all_real_interfaces`
     // Perl: Zones.pm::all_real_interfaces
     pub fn real_interfaces(&self) -> Vec<String> {
-        self.zones.all_real_interfaces()
+        self.cx.zones.all_real_interfaces()
     }
 
     /// Perl: Zones.pm::find_hosts_by_option
     pub fn find_hosts_by_option(&self, option: &str) -> Vec<HostEntry> {
         let mut v = Vec::new();
         let mut done: Vec<String> = Vec::new();
-        for n in &self.zones.order_if {
-            let i = &self.zones.interfaces[n];
+        for n in &self.cx.zones.order_if {
+            let i = &self.cx.zones.interfaces[n];
             let val = i.opt(option);
             if i.zone.is_empty() && val != 0 {
-                v.push(HostEntry { interface: n.clone(), ipsec: String::new(), net: self.family.allip().to_string(), exclusions: Vec::new(), value: val });
+                v.push(HostEntry { interface: n.clone(), ipsec: None, net: self.cx.family.allip().to_string(), exclusions: Vec::new(), value: val });
                 done.push(n.clone());
             }
         }
-        for z in self.zones.all_zones() {
-            let Some(zone) = self.zones.find_zone(&z) else { continue };
-            if zone.ztype & crate::zones::FIREWALL != 0 {
+        for z in self.cx.zones.all_zones() {
+            let Some(zone) = self.cx.zones.find_zone(&z) else { continue };
+            if zone.ztype == crate::zones::ZoneType::Firewall {
                 continue;
             }
-            let mut types: Vec<&String> = zone.hosts.keys().collect();
-            if self.opts.test {
+            let mut types: Vec<&HostType> = zone.hosts.keys().collect();
+            if self.cx.cfg.opts.test {
                 types.sort();
             }
             for t in types {
                 let ifs = &zone.hosts[t];
                 let mut names: Vec<&String> = ifs.keys().collect();
-                if self.opts.test {
+                if self.cx.cfg.opts.test {
                     names.sort();
                 }
                 for i in names {
@@ -71,7 +117,7 @@ impl Ctx {
                         let val = h.options.get(option).copied().unwrap_or(0);
                         if val != 0 {
                             for net in &h.hosts {
-                                v.push(HostEntry { interface: i.clone(), ipsec: h.ipsec.clone(), net: net.clone(), exclusions: h.exclusions.clone(), value: val });
+                                v.push(HostEntry { interface: i.clone(), ipsec: Some(h.htype), net: net.clone(), exclusions: h.exclusions.clone(), value: val });
                             }
                         }
                     }
@@ -89,7 +135,7 @@ impl Ctx {
         let table = self.chains.get(target).table;
         let name = self.chains.new_exclusion_name(table);
         let c = self.chains.new_chain(table, &name)?;
-        self.chains.set_optflags(c, crate::chains::DONT_MOVE);
+        self.chains.set_optflags(c, OptFlags::DONT_MOVE);
         for e in exclusions {
             let m = self.imatch_source_net(e)?;
             self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
@@ -101,30 +147,74 @@ impl Ctx {
     /// Perl: Rules.pm::process_reject_action (the REJECT_ACTION is always an inline action)
     fn process_reject_action(&mut self, action: &str, rejectref: ChainId) -> Result<()> {
         let save = self.rules.section;
-        self.rules.section = super::POLICYACTION_SECTION;
+        self.rules.section = Some(super::Section::PolicyAction);
         let file = self.rules.actions.get(action).map(|a| a.file.clone()).unwrap_or_default();
-        self.diag.progress2(&format!("Processing {} for chain reject...", file));
-        self.process_inline(action, rejectref, Vec::new(), Vec::new(), "", "", super::Cols::dashes())?;
+        self.cx.diag.progress2(&format!("Processing {} for chain reject...", file));
+        self.process_inline(action, rejectref, "", super::actions::Invocation { matches: Vec::new(), matches1: Vec::new(), param: "", c: super::Cols::default() })?;
         // Perl sets $section = '' afterwards
         self.rules.section = save;
         Ok(())
     }
 
+    /// The common rules: the reject chain, Docker, the dynamic blacklisting
+    /// chains, MSS clamping, FASTACCEPT, the sfilter, blacklisting and
+    /// FASTACCEPT rules of each interface, rpfilter, smurfs, DHCP, tcpflags,
+    /// UPnP and the SYN-flood chains, in that order.
     /// Perl: Misc.pm::add_common_rules
     pub fn add_common_rules(&mut self) -> Result<()> {
-        let family = self.family;
-        let state: Vec<Match> = self.state_imatch(&self.conf.globals.blacklist_states.clone());
-        let faststate = if self.conf.str("RELATED_DISPOSITION") == "ACCEPT" && self.conf.str("RELATED_LOG_LEVEL").is_empty() { "ESTABLISHED,RELATED" } else { "ESTABLISHED" };
+        let state: Vec<Match> = self.state_imatch(&self.cx.cfg.conf.globals.blacklist_states.clone());
+        let faststate = if self.cx.cfg.conf.related_disposition.as_str() == "ACCEPT" && self.cx.cfg.conf.related_log_level.is_empty() { "ESTABLISHED,RELATED" } else { "ESTABLISHED" };
+        self.setup_reject_chain()?;
+        // Perl: Misc.pm::create_docker_rules (early in the builtin chains)
+        if self.cx.cfg.conf.docker {
+            let bridge = self.cx.cfg.conf.docker_bridge.clone();
+            let iref = self.cx.zones.known_interface(&bridge);
+            let est = self.state_imatch("ESTABLISHED,RELATED");
+            self.chains.create_docker_rules(&bridge, iref.is_some(), iref.as_ref().is_some_and(|i| i.opt("routeback") != 0), est)?;
+        }
+        let mut dbl = self.setup_dbl_chains()?;
+
+        self.setup_mss()?;
+
+        if self.cx.cfg.conf.fastaccept {
+            let out = self.chains.id(Table::Filter, "OUTPUT")?;
+            let m = self.state_imatch(faststate);
+            self.chains.add_ijump(out, Jump::J, "ACCEPT", m)?;
+        }
+
+        let sf = self.setup_sfilter_chains()?;
+        for interface in self.real_interfaces() {
+            self.add_interface_common_rules(&interface, &sf, &mut dbl, &state, faststate)?;
+        }
+        for n in ["sfilter", "sfilter1"] {
+            if let Some(c) = self.chains.find(Table::Filter, n) {
+                if self.chains.get(c).references.is_empty() {
+                    self.chains.get_mut(c).referenced = false;
+                }
+            }
+        }
+        self.setup_rpfilter(&sf.ipsec_in)?;
+        self.setup_smurfs()?;
+        self.setup_dhcp()?;
+        self.setup_tcpflags()?;
+        self.setup_upnp()?;
+        self.setup_syn_flood_chains()?;
+        Ok(())
+    }
+
+    /// The `reject` chain: the REJECT_ACTION, or the standard rules.
+    fn setup_reject_chain(&mut self) -> Result<()> {
+        let family = self.cx.family;
         let rejectref = self.chains.id(Table::Filter, "reject")?;
-        let reject_action = self.conf.str("REJECT_ACTION").to_string();
+        let reject_action = self.cx.cfg.conf.reject_action.clone();
         if !reject_action.is_empty() {
             self.process_reject_action(&reject_action, rejectref)?;
             if !self.chains.terminating_chain(rejectref) {
                 return Err(self.err(ErrorKind::InvalidValue, format!("The REJECT_ACTION ({}) is not terminating", reject_action)));
             }
         } else {
-            if self.caps.have("ADDRTYPE")? {
-                self.chains.add_ijump(rejectref, Jump::J, "DROP", vec![Match::new("addrtype", "--src-type BROADCAST")])?;
+            if self.cx.cfg.caps.have(Cap::Addrtype) {
+                self.chains.add_ijump(rejectref, Jump::J, "DROP", vec![Match::module("addrtype", "--src-type BROADCAST")])?;
             } else {
                 let all_casts = if family == Family::Ipv4 { "$ALL_BCASTS" } else { "$ALL_ACASTS" };
                 self.chains.add_commands(rejectref, &[&format!("for address in {}; do", all_casts)]);
@@ -137,7 +227,7 @@ impl Ctx {
             self.chains.add_ijump(rejectref, Jump::J, "DROP", vec![Match::s(mcast)])?;
             self.chains.add_ijump(rejectref, Jump::J, "DROP", vec![Match::p("2")])?;
             self.chains.add_ijump(rejectref, Jump::J, "REJECT --reject-with tcp-reset", vec![Match::p("6")])?;
-            if self.caps.have("ENHANCED_REJECT")? {
+            if self.cx.cfg.caps.have(Cap::EnhancedReject) {
                 self.chains.add_ijump(rejectref, Jump::J, "REJECT", vec![Match::p("17")])?;
                 if family == Family::Ipv4 {
                     self.chains.add_ijump(rejectref, Jump::J, "REJECT --reject-with icmp-host-unreachable", vec![Match::p("1")])?;
@@ -150,89 +240,90 @@ impl Ctx {
                 self.chains.add_ijump(rejectref, Jump::J, "REJECT", vec![])?;
             }
         }
-        // Perl: Misc.pm::create_docker_rules (early in the builtin chains)
-        if self.conf.flag("DOCKER") {
-            let bridge = self.conf.str("DOCKER_BRIDGE").to_string();
-            let iref = self.zones.known_interface(&bridge);
-            let est = self.state_imatch("ESTABLISHED,RELATED");
-            self.chains.create_docker_rules(&bridge, iref.is_some(), iref.as_ref().is_some_and(|i| i.opt("routeback") != 0), est)?;
-        }
+        Ok(())
+    }
 
-        let dbl_v = self.conf.globals.dbl;
-        let mut dynamicref: Option<ChainId> = None;
-        let mut dbl_ipset = String::new();
-        let mut dbl_src_target = String::new();
-        let mut dbl_dst_target = String::new();
-        if dbl_v != 0 {
-            if dbl_v & dbl::CLASSIC != 0 {
-                let level = self.conf.str("BLACKLIST_LOG_LEVEL").to_string();
-                let tag = self.conf.globals.blacklist_log_tag.clone();
+    /// The chains of DYNAMIC_BLACKLIST: `logdrop`, `logreject` and
+    /// `dynamic` (classic), and the ipset targets.
+    fn setup_dbl_chains(&mut self) -> Result<DblChains> {
+        let dbl_v = self.cx.cfg.conf.globals.dbl;
+        let mut dbl = DblChains { dynamic: None, ipset: String::new(), src_target: String::new(), dst_target: String::new() };
+        if !dbl_v.is_empty() {
+            if dbl_v.contains(DblFlags::CLASSIC) {
+                let level = self.cx.cfg.conf.blacklist_log_level.clone();
+                let tag = self.cx.cfg.conf.globals.blacklist_log_tag.clone();
                 let ld = self.chains.new_standard_chain("logdrop")?;
-                self.chains.set_optflags(ld, DONT_OPTIMIZE | DONT_DELETE);
+                self.chains.set_optflags(ld, OptFlags::DONT_OPTIMIZE | OptFlags::DONT_DELETE);
                 self.add_rule_pair(ld, "DROP", &level, &tag)?;
                 let lr = self.chains.new_standard_chain("logreject")?;
-                self.chains.set_optflags(lr, DONT_OPTIMIZE | DONT_DELETE);
+                self.chains.set_optflags(lr, OptFlags::DONT_OPTIMIZE | OptFlags::DONT_DELETE);
                 self.add_rule_pair(lr, "reject", &level, &tag)?;
                 let d = self.chains.new_standard_chain("dynamic")?;
-                self.chains.set_optflags(d, DONT_OPTIMIZE);
+                self.chains.set_optflags(d, OptFlags::DONT_OPTIMIZE);
                 self.chains.add_commands(d, &["[ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3"]);
-                dynamicref = Some(d);
+                dbl.dynamic = Some(d);
             }
-            if dbl_v & dbl::IPSET != 0 {
+            if dbl_v.contains(DblFlags::IPSET) {
                 // ipset-based blacklisting - not mutually exclusive with the classic type
-                dbl_ipset = self.conf.globals.dbl_ipset_name.clone();
-                let dbl_level = self.conf.globals.dbl_level.clone();
-                let dbl_tag = self.conf.globals.dbl_tag.clone();
-                let dbl_timeout = self.conf.globals.dbl_timeout;
-                if dbl_timeout != 0 {
-                    dbl_src_target = if dbl_v & dbl::SRC_DST == dbl::SRC_DST { "dbl_src".into() } else { "dbl_log".into() };
-                    let c = self.chains.new_standard_chain(&dbl_src_target)?;
-                    self.chains.log_irule_limit(&dbl_level, c, "dbl_log", "DROP", &[], &dbl_tag, false, vec![])?;
-                    if dbl_v & dbl::NOUPDATE == 0 {
-                        let t = format!("SET --add-set {} src --exist --timeout {}", dbl_ipset, dbl_timeout);
-                        self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
-                    }
-                    self.chains.add_ijump(c, Jump::J, "DROP", vec![])?;
-                    if dbl_src_target == "dbl_src" {
-                        dbl_dst_target = "dbl_dst".into();
-                        let c = self.chains.new_standard_chain("dbl_dst")?;
-                        self.chains.log_irule_limit(&dbl_level, c, "dbl_log", "DROP", &[], &dbl_tag, false, vec![])?;
-                        let t = format!("SET --add-set {} dst --exist --timeout {}", dbl_ipset, dbl_timeout);
-                        self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
-                        self.chains.add_ijump(c, Jump::J, "DROP", vec![])?;
-                    } else {
-                        dbl_dst_target = dbl_src_target.clone();
-                    }
-                } else if !dbl_level.is_empty() {
-                    dbl_src_target = "dbl_log".into();
-                    dbl_dst_target = "dbl_log".into();
-                    let c = self.chains.new_standard_chain("dbl_log")?;
-                    self.chains.log_irule_limit(&dbl_level, c, "dbl_log", "DROP", &[], &dbl_tag, false, vec![])?;
-                    self.chains.add_ijump(c, Jump::J, "DROP", vec![])?;
-                } else {
-                    dbl_src_target = "DROP".into();
-                    dbl_dst_target = "DROP".into();
-                }
+                dbl.ipset = self.cx.cfg.conf.globals.dbl_ipset_name.clone();
+                self.setup_dbl_ipset_chains(&mut dbl)?;
             }
         }
+        Ok(dbl)
+    }
 
-        self.setup_mss()?;
-
-        if self.conf.flag("FASTACCEPT") {
-            let out = self.chains.id(Table::Filter, "OUTPUT")?;
-            let m = self.state_imatch(faststate);
-            self.chains.add_ijump(out, Jump::J, "ACCEPT", m)?;
+    /// The targets of ipset blacklisting: `dbl_src`/`dbl_dst` or `dbl_log`
+    /// (with a timeout or a log level), else DROP.
+    fn setup_dbl_ipset_chains(&mut self, dbl: &mut DblChains) -> Result<()> {
+        let dbl_v = self.cx.cfg.conf.globals.dbl;
+        let dbl_level = self.cx.cfg.conf.globals.dbl_level.clone();
+        let dbl_tag = self.cx.cfg.conf.globals.dbl_tag.clone();
+        let dbl_timeout = self.cx.cfg.conf.globals.dbl_timeout;
+        if dbl_timeout != 0 {
+            dbl.src_target = if dbl_v.contains(DblFlags::SRC_DST) { "dbl_src".into() } else { "dbl_log".into() };
+            let c = self.chains.new_standard_chain(&dbl.src_target)?;
+            self.chains.log_irule_limit(&mut self.cx.here(), c, &LogRule::new(&dbl_level, "dbl_log", "DROP", &dbl_tag), vec![])?;
+            if !dbl_v.contains(DblFlags::NOUPDATE) {
+                let t = format!("SET --add-set {} src --exist --timeout {}", dbl.ipset, dbl_timeout);
+                self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
+            }
+            self.chains.add_ijump(c, Jump::J, "DROP", vec![])?;
+            if dbl.src_target == "dbl_src" {
+                dbl.dst_target = "dbl_dst".into();
+                let c = self.chains.new_standard_chain("dbl_dst")?;
+                self.chains.log_irule_limit(&mut self.cx.here(), c, &LogRule::new(&dbl_level, "dbl_log", "DROP", &dbl_tag), vec![])?;
+                let t = format!("SET --add-set {} dst --exist --timeout {}", dbl.ipset, dbl_timeout);
+                self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
+                self.chains.add_ijump(c, Jump::J, "DROP", vec![])?;
+            } else {
+                dbl.dst_target = dbl.src_target.clone();
+            }
+        } else if !dbl_level.is_empty() {
+            dbl.src_target = "dbl_log".into();
+            dbl.dst_target = "dbl_log".into();
+            let c = self.chains.new_standard_chain("dbl_log")?;
+            self.chains.log_irule_limit(&mut self.cx.here(), c, &LogRule::new(&dbl_level, "dbl_log", "DROP", &dbl_tag), vec![])?;
+            self.chains.add_ijump(c, Jump::J, "DROP", vec![])?;
+        } else {
+            dbl.src_target = "DROP".into();
+            dbl.dst_target = "DROP".into();
         }
+        Ok(())
+    }
 
-        // sfilter
-        let policy_raw = self.conf.str("SFILTER_DISPOSITION").to_string();
-        let level = self.conf.str("SFILTER_LOG_LEVEL").to_string();
-        let tag = self.conf.str("SFILTER_LOG_TAG").to_string();
+    /// The `sfilter` and `sfilter1` chains (SFILTER_DISPOSITION and
+    /// SFILTER_LOG_LEVEL), and the targets the interface rules jump to.
+    fn setup_sfilter_chains(&mut self) -> Result<Sfilter> {
+        let policy_raw = self.cx.cfg.conf.sfilter_disposition.clone();
+        let level = self.cx.cfg.conf.sfilter_log_level.clone();
+        // Shorewall 5.2.9 drops the tag of SFILTER_LOG_LEVEL; it is kept
+        // here, as for the other log levels
+        let tag = self.cx.cfg.conf.globals.sfilter_log_tag.clone();
         let audit = policy_raw.starts_with("A_");
         let policy = policy_raw.trim_start_matches("A_").to_string();
         let target: String = if !level.is_empty() || audit {
             let c = self.chains.new_standard_chain("sfilter")?;
-            self.chains.log_irule_limit(&level, c, "sfilter", &policy, &[], &tag, false, vec![])?;
+            self.chains.log_irule_limit(&mut self.cx.here(), c, &LogRule::new(&level, "sfilter", &policy, &tag), vec![])?;
             if audit {
                 let t = format!("AUDIT --type {}", policy.to_lowercase());
                 self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
@@ -244,14 +335,14 @@ impl Ctx {
         } else {
             policy.clone()
         };
-        let have_ipsec = self.zones.have_ipsec;
-        let ipsec_in: Vec<Match> = if have_ipsec { vec![Match::new("policy", "--pol none --dir in")] } else { Vec::new() };
+        let have_ipsec = self.cx.zones.have_ipsec;
+        let ipsec_in: Vec<Match> = if have_ipsec { vec![Match::module("policy", "--pol none --dir in")] } else { Vec::new() };
         let target1: String = if have_ipsec {
             // sfilter1 is used in the FORWARD chain where traffic entering the interface may
             // leave it encrypted ('--dir out' cannot be used in the input chain)
             let c = self.chains.new_standard_chain("sfilter1")?;
-            self.chains.add_ijump(c, Jump::J, "RETURN", vec![Match::new("policy", "--pol ipsec --dir out")])?;
-            self.chains.log_irule_limit(&level, c, "sfilter1", &policy, &[], &tag, false, vec![])?;
+            self.chains.add_ijump(c, Jump::J, "RETURN", vec![Match::module("policy", "--pol ipsec --dir out")])?;
+            self.chains.log_irule_limit(&mut self.cx.here(), c, &LogRule::new(&level, "sfilter1", &policy, &tag), vec![])?;
             if audit {
                 let t = format!("AUDIT --type {}", policy.to_lowercase());
                 self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
@@ -261,324 +352,371 @@ impl Ctx {
         } else {
             target.clone()
         };
-        let j1 = if have_ipsec { Jump::J } else { Jump::G };
+        let jump1 = if have_ipsec { Jump::J } else { Jump::G };
+        Ok(Sfilter { target, target1, jump1, ipsec_in })
+    }
 
-        for interface in self.real_interfaces() {
-            let base = self.ibase(&interface);
-            for n in [names::forward_chain(&base), names::input_chain(&base), names::output_chain(&base), names::forward_option_chain(&base), names::input_option_chain(&base), names::output_option_chain(&base)] {
-                self.chains.ensure_chain(Table::Filter, &n)?;
-            }
-            let iface = self.zones.find_interface(&interface)?;
-            if iface.physical == "lo" {
-                continue;
-            }
-            let fop = self.chains.id(Table::Filter, &names::forward_option_chain(&base))?;
-            let iop = self.chains.id(Table::Filter, &names::input_option_chain(&base))?;
-            let oop = self.chains.id(Table::Filter, &names::output_option_chain(&base))?;
-            if iface.opt("ignore") & crate::zones::NO_SFILTER == 0 && iface.opt("rpfilter") == 0 {
-                if !iface.filter.is_empty() {
-                    for f in &iface.filter {
-                        let mut m = self.imatch_source_net(f)?;
-                        m.extend(ipsec_in.clone());
-                        self.chains.add_ijump(fop, j1, target1.as_str(), m)?;
-                        self.chains.get_mut(fop).filtered += 1;
-                    }
-                } else if iface.bridge == interface && self.conf.str("ROUTE_FILTER") != "on" && iface.opt("routeback") == 0 && iface.opt("routefilter") == 0 && iface.physical != "+" {
-                    let mut m = self.imatch_dest_dev(&interface)?;
-                    m.extend(ipsec_in.clone());
-                    self.chains.add_ijump(fop, j1, target1.as_str(), m)?;
-                    self.chains.get_mut(fop).filtered += 1;
-                }
-                for f in &iface.filter {
-                    let mut m = self.imatch_source_net(f)?;
-                    m.extend(ipsec_in.clone());
-                    self.chains.add_ijump(iop, Jump::G, target.as_str(), m)?;
-                    self.chains.get_mut(iop).filtered += 1;
+    /// The interface's chains, then (except for `lo`) its sfilter,
+    /// blacklisting and FASTACCEPT rules.
+    fn add_interface_common_rules(&mut self, interface: &str, sf: &Sfilter, dbl: &mut DblChains, state: &[Match], faststate: &str) -> Result<()> {
+        let base = self.ibase(interface);
+        for n in [names::forward_chain(&base), names::input_chain(&base), names::output_chain(&base), names::forward_option_chain(&base), names::input_option_chain(&base), names::output_option_chain(&base)] {
+            self.chains.ensure_chain(Table::Filter, &n)?;
+        }
+        let iface = self.cx.zones.find_interface(interface)?;
+        if iface.physical == "lo" {
+            return Ok(());
+        }
+        let ops = OptionChains {
+            fwd: self.chains.id(Table::Filter, &names::forward_option_chain(&base))?,
+            input: self.chains.id(Table::Filter, &names::input_option_chain(&base))?,
+            output: self.chains.id(Table::Filter, &names::output_option_chain(&base))?,
+        };
+        if !iface.ignore().contains(crate::zones::IfaceIgnore::NO_SFILTER) && iface.opt("rpfilter") == 0 {
+            self.add_sfilter_rules(interface, &iface, sf, &ops)?;
+        }
+        if !iface.dbl().is_empty() {
+            self.add_dbl_rules(&iface, &base, &ops, dbl, state)?;
+        }
+        if self.cx.cfg.conf.fastaccept {
+            for c in [ops.fwd, ops.input] {
+                let m = self.state_imatch(faststate);
+                if let Some(i) = self.chains.add_ijump(c, Jump::J, "ACCEPT", m)? {
+                    self.chains.get_mut(c).rules[i].comment = String::new();
                 }
             }
-            let setting = iface.opt("dbl");
-            if setting != dbl::NONE {
-                let (mut in_c, mut fwd_c, mut out_c) = (iop, fop, oop);
-                let mut classic_target = dynamicref;
-                let mut in_policy: Vec<Match> = if have_ipsec { vec![Match::new("policy", "--pol none --dir in")] } else { Vec::new() };
-                let mut out_policy: Vec<Match> = if have_ipsec { vec![Match::new("policy", "--pol none --dir out")] } else { Vec::new() };
-                let nodbl = iface.nodbl.clone();
-                if let Some(first) = nodbl.first() {
-                    if nodbl.len() > 1 || first.hosts.len() > 1 {
-                        // complex case - an intermediate chain
-                        let c = self.chains.new_standard_chain(&format!("{}_nobl", base))?;
-                        for h in &nodbl {
-                            for net in &h.hosts {
-                                let m = self.imatch_source_net(net)?;
-                                self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
-                            }
-                        }
-                        self.chains.add_ijump(in_c, Jump::J, c, in_policy.clone())?;
-                        self.chains.add_ijump(fwd_c, Jump::J, c, in_policy.clone())?;
-                        in_c = c;
-                        fwd_c = c;
-                        if dbl_src_target != dbl_dst_target {
-                            let c = self.chains.new_standard_chain(&format!("{}_ndbl", base))?;
-                            for h in &nodbl {
-                                for net in &h.hosts {
-                                    let m = self.imatch_dest_net(net)?;
-                                    self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
-                                }
-                            }
-                            // Perl adds these jumps from the (already replaced) forward chain
-                            self.chains.add_ijump(fwd_c, Jump::J, c, out_policy.clone())?;
-                            self.chains.add_ijump(out_c, Jump::J, c, out_policy.clone())?;
-                            out_c = c;
-                        }
-                        in_policy.clear();
-                        out_policy.clear();
-                    } else if !dbl_ipset.is_empty() {
-                        let ipset = dbl_ipset.clone();
-                        // easy case
-                        let excl = |ctx: &mut Ctx, chain: ChainId, target: &str, src: bool, pol: &[Match]| -> Result<()> {
-                            for net in &first.hosts {
-                                let mut m = if src { ctx.imatch_source_net(&format!("!{}", net))? } else { ctx.imatch_dest_net(&format!("!{}", net))? };
-                                m.extend(state.clone());
-                                m.extend(pol.iter().cloned());
-                                m.push(Match::new("set", format!("--match-set {} {}", ipset, if src { "src" } else { "dst" })));
-                                ctx.chains.add_ijump(chain, Jump::J, target, m)?;
-                            }
-                            Ok(())
-                        };
-                        if setting & dbl::SRC != 0 {
-                            excl(self, in_c, &dbl_src_target, true, &in_policy)?;
-                            excl(self, fwd_c, &dbl_src_target, true, &in_policy)?;
-                        }
-                        if setting & dbl::DST != 0 {
-                            excl(self, fwd_c, &dbl_dst_target, false, &out_policy)?;
-                            excl(self, out_c, &dbl_dst_target, false, &out_policy)?;
-                        }
-                        // Perl clears the shared $dbl_ipset here ("All ipset jumps have been
-                        // added"), so later interfaces get no ipset blacklisting at all
-                        dbl_ipset.clear();
-                    }
-                    if setting & dbl::CLASSIC != 0 {
-                        let c = self.chains.new_standard_chain(&format!("{}_ncbl", base))?;
-                        for h in &nodbl {
-                            for net in &h.hosts {
-                                let m = self.imatch_source_net(net)?;
-                                self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
-                            }
-                        }
-                        let d = dynamicref.ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: dynamic chain"))?;
-                        self.chains.add_ijump(c, Jump::J, d, vec![])?;
-                        classic_target = Some(c);
-                    }
-                }
-                if !dbl_ipset.is_empty() {
-                    let ipset = dbl_ipset.clone();
-                    let add = |ctx: &mut Ctx, chain: ChainId, target: &str, dir: &str, pol: &[Match]| -> Result<()> {
-                        let mut m = state.clone();
+        }
+        Ok(())
+    }
+
+    /// The sfilter rules of an interface: its `sfilter` networks, or on a
+    /// bridge without route filtering the packets that leave by the same
+    /// interface.
+    fn add_sfilter_rules(&mut self, interface: &str, iface: &Interface, sf: &Sfilter, ops: &OptionChains) -> Result<()> {
+        if !iface.filter.is_empty() {
+            for f in &iface.filter {
+                let mut m = self.imatch_source_net(f)?;
+                m.extend(sf.ipsec_in.clone());
+                self.chains.add_ijump(ops.fwd, sf.jump1, sf.target1.as_str(), m)?;
+                self.chains.get_mut(ops.fwd).filtered += 1;
+            }
+        } else if iface.bridge == interface && self.cx.cfg.conf.route_filter != RouteFilter::Tri(TriValue::On) && iface.opt("routeback") == 0 && iface.opt("routefilter") == 0 && iface.physical != "+" {
+            let mut m = self.imatch_dest_dev(interface)?;
+            m.extend(sf.ipsec_in.clone());
+            self.chains.add_ijump(ops.fwd, sf.jump1, sf.target1.as_str(), m)?;
+            self.chains.get_mut(ops.fwd).filtered += 1;
+        }
+        for f in &iface.filter {
+            let mut m = self.imatch_source_net(f)?;
+            m.extend(sf.ipsec_in.clone());
+            self.chains.add_ijump(ops.input, Jump::G, sf.target.as_str(), m)?;
+            self.chains.get_mut(ops.input).filtered += 1;
+        }
+        Ok(())
+    }
+
+    /// The dynamic blacklisting rules of an interface with the `dbl`
+    /// option, its `nodbl` hosts excepted.
+    fn add_dbl_rules(&mut self, iface: &Interface, base: &str, ops: &OptionChains, dbl: &mut DblChains, state: &[Match]) -> Result<()> {
+        let setting = iface.dbl();
+        let have_ipsec = self.cx.zones.have_ipsec;
+        let mut d = DblJumps {
+            input: ops.input,
+            fwd: ops.fwd,
+            output: ops.output,
+            classic_target: dbl.dynamic,
+            in_policy: if have_ipsec { vec![Match::module("policy", "--pol none --dir in")] } else { Vec::new() },
+            out_policy: if have_ipsec { vec![Match::module("policy", "--pol none --dir out")] } else { Vec::new() },
+        };
+        let nodbl = iface.nodbl.clone();
+        if let Some(first) = nodbl.first() {
+            if nodbl.len() > 1 || first.hosts.len() > 1 {
+                self.add_nodbl_chains(&nodbl, base, dbl, &mut d)?;
+            } else if !dbl.ipset.is_empty() {
+                // easy case
+                let ipset = dbl.ipset.clone();
+                let excl = |ctx: &mut RuleBuilder, chain: ChainId, target: &str, src: bool, pol: &[Match]| -> Result<()> {
+                    for net in &first.hosts {
+                        let mut m = if src { ctx.imatch_source_net(&format!("!{}", net))? } else { ctx.imatch_dest_net(&format!("!{}", net))? };
+                        m.extend(state.iter().cloned());
                         m.extend(pol.iter().cloned());
-                        m.push(Match::new("set", format!("--match-set {} {}", ipset, dir)));
+                        m.push(Match::module("set", format!("--match-set {} {}", ipset, if src { "src" } else { "dst" })));
                         ctx.chains.add_ijump(chain, Jump::J, target, m)?;
-                        Ok(())
-                    };
-                    if setting & dbl::SRC != 0 {
-                        add(self, in_c, &dbl_src_target, "src", &in_policy)?;
-                        add(self, fwd_c, &dbl_src_target, "src", &in_policy)?;
                     }
-                    if setting & dbl::DST != 0 {
-                        add(self, fwd_c, &dbl_dst_target, "dst", &out_policy)?;
-                        add(self, out_c, &dbl_dst_target, "dst", &out_policy)?;
-                    }
+                    Ok(())
+                };
+                if setting.contains(DblFlags::SRC) {
+                    excl(self, d.input, &dbl.src_target, true, &d.in_policy)?;
+                    excl(self, d.fwd, &dbl.src_target, true, &d.in_policy)?;
                 }
-                if setting & dbl::CLASSIC != 0 {
-                    let d = classic_target.ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: dynamic chain"))?;
-                    let mut m = state.clone();
-                    m.extend(in_policy.clone());
-                    self.chains.add_ijump(in_c, Jump::J, d, m.clone())?;
-                    self.chains.add_ijump(fwd_c, Jump::J, d, m)?;
+                if setting.contains(DblFlags::DST) {
+                    excl(self, d.fwd, &dbl.dst_target, false, &d.out_policy)?;
+                    excl(self, d.output, &dbl.dst_target, false, &d.out_policy)?;
                 }
+                // Perl clears the shared $dbl_ipset here ("All ipset jumps have been
+                // added"), so later interfaces get no ipset blacklisting at all
+                dbl.ipset.clear();
             }
-            if self.conf.flag("FASTACCEPT") {
-                for c in [fop, iop] {
-                    let m = self.state_imatch(faststate);
-                    if let Some(i) = self.chains.add_ijump(c, Jump::J, "ACCEPT", m)? {
-                        self.chains.get_mut(c).rules[i].comment = String::new();
+            if setting.contains(DblFlags::CLASSIC) {
+                let c = self.chains.new_standard_chain(&format!("{}_ncbl", base))?;
+                for h in &nodbl {
+                    for net in &h.hosts {
+                        let m = self.imatch_source_net(net)?;
+                        self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
                     }
                 }
-            }
-        }
-        for n in ["sfilter", "sfilter1"] {
-            if let Some(c) = self.chains.find(Table::Filter, n) {
-                if self.chains.get(c).references.is_empty() {
-                    self.chains.get_mut(c).referenced = false;
-                }
+                let dy = dbl.dynamic.ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: dynamic chain"))?;
+                self.chains.add_ijump(c, Jump::J, dy, vec![])?;
+                d.classic_target = Some(c);
             }
         }
-        // rpfilter
-        let list = self.zones.find_interfaces_by_option("rpfilter", false);
-        if !list.is_empty() {
-            let policy_raw = self.conf.str("RPFILTER_DISPOSITION").to_string();
-            let level = self.conf.str("RPFILTER_LOG_LEVEL").to_string();
-            let tag = self.conf.globals.rpfilter_log_tag.clone();
-            let audit = policy_raw.starts_with("A_");
-            let policy = policy_raw.trim_start_matches("A_").to_string();
-            let target: String = if !level.is_empty() || audit {
-                let c = self.chains.ensure_mangle_chain("rplog")?;
-                self.chains.log_irule_limit(&level, c, "rplog", &policy, &[], &tag, false, vec![])?;
-                if audit {
-                    let t = format!("AUDIT --type {}", policy.to_lowercase());
-                    self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
-                }
-                self.chains.add_ijump(c, Jump::G, if policy == "REJECT" { "reject" } else { policy.as_str() }, vec![])?;
-                "rplog".into()
-            } else if policy == "REJECT" {
-                "reject".into()
-            } else {
-                policy.clone()
+        if !dbl.ipset.is_empty() {
+            let ipset = dbl.ipset.clone();
+            let add = |ctx: &mut RuleBuilder, chain: ChainId, target: &str, dir: &str, pol: &[Match]| -> Result<()> {
+                let mut m = state.to_vec();
+                m.extend(pol.iter().cloned());
+                m.push(Match::module("set", format!("--match-set {} {}", ipset, dir)));
+                ctx.chains.add_ijump(chain, Jump::J, target, m)?;
+                Ok(())
             };
-            let rp = self.chains.ensure_mangle_chain("rpfilter")?;
-            if family == Family::Ipv4 {
-                for i in &list {
-                    if self.zones.get_interface_option(i, "dhcp")?.unwrap_or(0) != 0 {
-                        self.chains.add_ijump(rp, Jump::J, "RETURN", vec![Match::s("0.0.0.0"), Match::p("17"), Match::new("dport", "67"), Match::new("sport", "68")])?;
-                        break;
-                    }
+            if setting.contains(DblFlags::SRC) {
+                add(self, d.input, &dbl.src_target, "src", &d.in_policy)?;
+                add(self, d.fwd, &dbl.src_target, "src", &d.in_policy)?;
+            }
+            if setting.contains(DblFlags::DST) {
+                add(self, d.fwd, &dbl.dst_target, "dst", &d.out_policy)?;
+                add(self, d.output, &dbl.dst_target, "dst", &d.out_policy)?;
+            }
+        }
+        if setting.contains(DblFlags::CLASSIC) {
+            let dy = d.classic_target.ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: dynamic chain"))?;
+            let mut m = state.to_vec();
+            m.extend(d.in_policy.clone());
+            self.chains.add_ijump(d.input, Jump::J, dy, m.clone())?;
+            self.chains.add_ijump(d.fwd, Jump::J, dy, m)?;
+        }
+        Ok(())
+    }
+
+    /// Several `nodbl` hosts: the `_nobl` chain (and `_ndbl` when source
+    /// and destination blacklisting differ) returns for them, and the
+    /// blacklisting rules move there.
+    fn add_nodbl_chains(&mut self, nodbl: &[HostGroup], base: &str, dbl: &DblChains, d: &mut DblJumps) -> Result<()> {
+        // complex case - an intermediate chain
+        let c = self.chains.new_standard_chain(&format!("{}_nobl", base))?;
+        for h in nodbl {
+            for net in &h.hosts {
+                let m = self.imatch_source_net(net)?;
+                self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
+            }
+        }
+        self.chains.add_ijump(d.input, Jump::J, c, d.in_policy.clone())?;
+        self.chains.add_ijump(d.fwd, Jump::J, c, d.in_policy.clone())?;
+        d.input = c;
+        d.fwd = c;
+        if dbl.src_target != dbl.dst_target {
+            let c = self.chains.new_standard_chain(&format!("{}_ndbl", base))?;
+            for h in nodbl {
+                for net in &h.hosts {
+                    let m = self.imatch_dest_net(net)?;
+                    self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
                 }
             }
-            let mut m = vec![Match::new("rpfilter", "--validmark --invert")];
-            m.extend(self.state_imatch("NEW,RELATED,INVALID"));
-            m.extend(ipsec_in.clone());
-            self.chains.add_ijump(rp, Jump::J, target.as_str(), m)?;
+            // Perl adds these jumps from the (already replaced) forward chain
+            self.chains.add_ijump(d.fwd, Jump::J, c, d.out_policy.clone())?;
+            self.chains.add_ijump(d.output, Jump::J, c, d.out_policy.clone())?;
+            d.output = c;
         }
+        d.in_policy.clear();
+        d.out_policy.clear();
+        Ok(())
+    }
 
-        // smurfs
+    /// The `rpfilter` chain (mangle table) of the interfaces with the
+    /// `rpfilter` option, and `rplog` (RPFILTER_DISPOSITION and
+    /// RPFILTER_LOG_LEVEL).
+    fn setup_rpfilter(&mut self, ipsec_in: &[Match]) -> Result<()> {
+        let list = self.cx.zones.find_interfaces_by_option("rpfilter", false);
+        if list.is_empty() {
+            return Ok(());
+        }
+        let policy_raw = self.cx.cfg.conf.rpfilter_disposition.clone();
+        let level = self.cx.cfg.conf.rpfilter_log_level.clone();
+        let tag = self.cx.cfg.conf.globals.rpfilter_log_tag.clone();
+        let audit = policy_raw.starts_with("A_");
+        let policy = policy_raw.trim_start_matches("A_").to_string();
+        let target: String = if !level.is_empty() || audit {
+            let c = self.chains.ensure_mangle_chain("rplog")?;
+            self.chains.log_irule_limit(&mut self.cx.here(), c, &LogRule::new(&level, "rplog", &policy, &tag), vec![])?;
+            if audit {
+                let t = format!("AUDIT --type {}", policy.to_lowercase());
+                self.chains.add_ijump(c, Jump::J, t.as_str(), vec![])?;
+            }
+            // DROP: the option rejects REJECT, which the mangle table cannot do
+            self.chains.add_ijump(c, Jump::G, policy.as_str(), vec![])?;
+            "rplog".into()
+        } else {
+            policy.clone()
+        };
+        let rp = self.chains.ensure_mangle_chain("rpfilter")?;
+        if self.cx.family == Family::Ipv4 {
+            for i in &list {
+                if self.cx.zones.get_interface_option(i, "dhcp")?.unwrap_or(0) != 0 {
+                    self.chains.add_ijump(rp, Jump::J, "RETURN", vec![Match::s("0.0.0.0"), Match::p("17"), Match::dport("67"), Match::sport("68")])?;
+                    break;
+                }
+            }
+        }
+        let mut m = vec![Match::module("rpfilter", "--validmark --invert")];
+        m.extend(self.state_imatch("NEW,RELATED,INVALID"));
+        m.extend(ipsec_in.iter().cloned());
+        self.chains.add_ijump(rp, Jump::J, target.as_str(), m)?;
+        Ok(())
+    }
+
+    /// The `smurfs` chain (and `smurflog`) for the hosts with `nosmurfs`.
+    fn setup_smurfs(&mut self) -> Result<()> {
+        let family = self.cx.family;
         let list = self.find_hosts_by_option("nosmurfs");
-        if !list.is_empty() {
-            let c = self.chains.new_standard_chain("smurfs")?;
-            let mut smurfdest = self.conf.str("SMURF_DISPOSITION").to_string();
-            if !self.conf.str("SMURF_LOG_LEVEL").is_empty() {
-                let sl = self.chains.new_chain(Table::Filter, "smurflog")?;
-                let lv = self.conf.str("SMURF_LOG_LEVEL").to_string();
-                let tag = self.conf.globals.smurf_log_tag.clone();
-                self.chains.log_irule_limit(&lv, sl, "smurfs", "DROP", &[], &tag, false, vec![])?;
-                if smurfdest == "A_DROP" {
-                    self.chains.add_ijump(sl, Jump::J, "AUDIT --type drop", vec![])?;
-                }
-                self.chains.add_ijump(sl, Jump::J, "DROP", vec![])?;
-                smurfdest = "smurflog".into();
-            } else if smurfdest == "A_DROP" {
-                self.verify_audit(&smurfdest, None, None)?;
+        if list.is_empty() {
+            return Ok(());
+        }
+        let c = self.chains.new_standard_chain("smurfs")?;
+        let mut smurfdest = self.cx.cfg.conf.smurf_disposition.clone();
+        if !self.cx.cfg.conf.smurf_log_level.is_empty() {
+            let sl = self.chains.new_chain(Table::Filter, "smurflog")?;
+            let lv = self.cx.cfg.conf.smurf_log_level.clone();
+            let tag = self.cx.cfg.conf.globals.smurf_log_tag.clone();
+            self.chains.log_irule_limit(&mut self.cx.here(), sl, &LogRule::new(&lv, "smurfs", "DROP", &tag), vec![])?;
+            if smurfdest == "A_DROP" {
+                self.chains.add_ijump(sl, Jump::J, "AUDIT --type drop", vec![])?;
             }
-            let (zero, cast, mcast) = if family == Family::Ipv4 { ("0.0.0.0", "$ALL_BCASTS", "224.0.0.0/4") } else { ("::", "$ALL_ACASTS", "ff00::/8") };
-            if self.caps.have("ADDRTYPE")? {
-                self.chains.add_ijump(c, Jump::J, "RETURN", vec![Match::s(zero)])?;
-                self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::new("addrtype", "--src-type BROADCAST")])?;
-            } else {
-                self.chains.add_commands(c, &[&format!("for address in {}; do", cast)]);
-                self.chains.incr_cmd_level(c);
-                self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::s("$address")])?;
-                self.chains.decr_cmd_level(c);
-                self.chains.add_commands(c, &["done"]);
-            }
-            self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::s(mcast)])?;
-            let st = if self.caps.have("RAW_TABLE")? { "NEW,INVALID,UNTRACKED" } else { "NEW,INVALID" };
-            for h in &list {
-                let t = self.source_exclusion_name(&h.exclusions, c)?;
-                let base = self.ibase(&h.interface);
-                for n in [names::forward_option_chain(&base), names::input_option_chain(&base)] {
-                    let oc = self.chains.id(Table::Filter, &n)?;
-                    let mut m = self.state_imatch(st);
-                    m.extend(self.imatch_source_net(&h.net)?);
-                    if !h.ipsec.is_empty() && have_ipsec {
-                        m.push(Match::new("policy", format!("--pol {} --dir in", h.ipsec)));
-                    }
-                    self.chains.add_ijump(oc, Jump::J, t, m)?;
+            self.chains.add_ijump(sl, Jump::J, "DROP", vec![])?;
+            smurfdest = "smurflog".into();
+        } else if smurfdest == "A_DROP" {
+            self.verify_audit(&smurfdest, None, None)?;
+        }
+        let (zero, cast, mcast) = if family == Family::Ipv4 { ("0.0.0.0", "$ALL_BCASTS", "224.0.0.0/4") } else { ("::", "$ALL_ACASTS", "ff00::/8") };
+        if self.cx.cfg.caps.have(Cap::Addrtype) {
+            self.chains.add_ijump(c, Jump::J, "RETURN", vec![Match::s(zero)])?;
+            self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::module("addrtype", "--src-type BROADCAST")])?;
+        } else {
+            self.chains.add_commands(c, &[&format!("for address in {}; do", cast)]);
+            self.chains.incr_cmd_level(c);
+            self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::s("$address")])?;
+            self.chains.decr_cmd_level(c);
+            self.chains.add_commands(c, &["done"]);
+        }
+        self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::s(mcast)])?;
+        let st = if self.cx.cfg.caps.have(Cap::RawTable) { "NEW,INVALID,UNTRACKED" } else { "NEW,INVALID" };
+        let st = self.state_imatch(st);
+        self.add_host_option_jumps(&list, c, &st)
+    }
+
+    /// The jumps from the input and forward option chains of each host
+    /// entry to `chain` (or to its exclusion chain), for the packets that
+    /// `first` matches from the host.
+    fn add_host_option_jumps(&mut self, list: &[HostEntry], chain: ChainId, first: &[Match]) -> Result<()> {
+        let have_ipsec = self.cx.zones.have_ipsec;
+        for h in list {
+            let t = self.source_exclusion_name(&h.exclusions, chain)?;
+            let base = self.ibase(&h.interface);
+            for n in [names::forward_option_chain(&base), names::input_option_chain(&base)] {
+                let oc = self.chains.id(Table::Filter, &n)?;
+                let mut m = first.to_vec();
+                m.extend(self.imatch_source_net(&h.net)?);
+                if let Some(t) = h.ipsec.filter(|_| have_ipsec) {
+                    m.push(Match::module("policy", format!("--pol {} --dir in", t.policy())));
                 }
+                self.chains.add_ijump(oc, Jump::J, t, m)?;
             }
         }
+        Ok(())
+    }
 
-        // DHCP
-        let dh = self.zones.find_interfaces_by_option("dhcp", false);
-        if !dh.is_empty() {
-            let ports = if family == Family::Ipv4 { "67:68" } else { "546:547" };
-            for interface in dh {
-                let base = self.ibase(&interface);
-                for n in [names::input_option_chain(&base), names::output_option_chain(&base)] {
-                    let c = self.chains.id(Table::Filter, &n)?;
-                    if let Some(i) = self.chains.add_ijump(c, Jump::J, "ACCEPT", vec![Match::p(format!("udp --dport {}", ports))])? {
-                        self.chains.get_mut(c).rules[i].dhcp = true;
-                    }
-                }
-                let iface = self.zones.find_interface(&interface)?;
-                if iface.opt("bridge") != 0 {
-                    let fop = self.chains.id(Table::Filter, &names::forward_option_chain(&base))?;
-                    let mut m = vec![Match::p(format!("udp --dport {}", ports))];
-                    m.extend(self.imatch_dest_dev(&interface)?);
-                    self.chains.add_ijump(fop, Jump::J, "ACCEPT", m)?;
-                }
-                if family == Family::Ipv4 && iface.opt("allip") == 0 {
-                    let ic = self.chains.id(Table::Filter, &names::input_chain(&base))?;
-                    self.chains.add_ijump(ic, Jump::J, "ACCEPT", vec![Match::p(format!("udp --dport {}", ports)), Match::s("0.0.0.0/32")])?;
+    /// The DHCP rules of the interfaces with the `dhcp` option.
+    fn setup_dhcp(&mut self) -> Result<()> {
+        let family = self.cx.family;
+        let dh = self.cx.zones.find_interfaces_by_option("dhcp", false);
+        if dh.is_empty() {
+            return Ok(());
+        }
+        let ports = if family == Family::Ipv4 { "67:68" } else { "546:547" };
+        for interface in dh {
+            let base = self.ibase(&interface);
+            for n in [names::input_option_chain(&base), names::output_option_chain(&base)] {
+                let c = self.chains.id(Table::Filter, &n)?;
+                if let Some(i) = self.chains.add_ijump(c, Jump::J, "ACCEPT", vec![Match::p(format!("udp --dport {}", ports))])? {
+                    self.chains.get_mut(c).rules[i].dhcp = true;
                 }
             }
+            let iface = self.cx.zones.find_interface(&interface)?;
+            if iface.opt("bridge") != 0 {
+                let fop = self.chains.id(Table::Filter, &names::forward_option_chain(&base))?;
+                let mut m = vec![Match::p(format!("udp --dport {}", ports))];
+                m.extend(self.imatch_dest_dev(&interface)?);
+                self.chains.add_ijump(fop, Jump::J, "ACCEPT", m)?;
+            }
+            if family == Family::Ipv4 && iface.opt("allip") == 0 {
+                let ic = self.chains.id(Table::Filter, &names::input_chain(&base))?;
+                self.chains.add_ijump(ic, Jump::J, "ACCEPT", vec![Match::p(format!("udp --dport {}", ports)), Match::s("0.0.0.0/32")])?;
+            }
         }
+        Ok(())
+    }
 
-        // tcpflags
+    /// The `tcpflags` chain (and `logflags`) for the hosts with `tcpflags`.
+    fn setup_tcpflags(&mut self) -> Result<()> {
         let list = self.find_hosts_by_option("tcpflags");
-        if !list.is_empty() {
-            let level = self.conf.str("TCP_FLAGS_LOG_LEVEL").to_string();
-            let tag = self.conf.globals.tcp_flags_log_tag.clone();
-            let mut disposition = self.conf.str("TCP_FLAGS_DISPOSITION").to_string();
-            let audit = disposition.starts_with("A_");
-            let c = self.chains.new_standard_chain("tcpflags")?;
-            if !level.is_empty() {
-                let lf = self.chains.new_standard_chain("logflags")?;
-                let save = self.chains.log.logparms.clone();
-                self.chains.log.logparms = format!("{}--log-ip-options ", save);
-                self.chains.log_irule_limit(&level, lf, "logflags", &disposition, &[], &tag, false, vec![])?;
-                self.chains.log.logparms = save;
-                if audit {
-                    disposition = disposition[2..].to_string();
-                    let t = format!("AUDIT --type {}", disposition.to_lowercase());
-                    self.chains.add_ijump(lf, Jump::J, t.as_str(), vec![])?;
-                }
-                if disposition == "REJECT" {
-                    self.chains.add_ijump(lf, Jump::J, "REJECT --reject-with tcp-reset", vec![Match::p("6")])?;
-                } else {
-                    self.chains.add_ijump(lf, Jump::J, disposition.as_str(), vec![])?;
-                }
-                disposition = "logflags".into();
-            } else if audit {
-                self.require_capability("AUDIT_TARGET", &format!("TCP_FLAGS_DISPOSITION={}", disposition), true)?;
-                self.verify_audit(&disposition, None, None)?;
-            }
-            for flags in ["tcp --tcp-flags ALL FIN,URG,PSH", "tcp --tcp-flags ALL NONE", "tcp --tcp-flags SYN,RST SYN,RST", "tcp --tcp-flags FIN,RST FIN,RST", "tcp --tcp-flags SYN,FIN SYN,FIN", "tcp --tcp-flags ACK,PSH,FIN PSH,FIN", "tcp --syn --sport 0"] {
-                self.chains.add_ijump(c, Jump::G, disposition.as_str(), vec![Match::p(flags)])?;
-            }
-            for h in &list {
-                let t = self.source_exclusion_name(&h.exclusions, c)?;
-                let base = self.ibase(&h.interface);
-                for n in [names::forward_option_chain(&base), names::input_option_chain(&base)] {
-                    let oc = self.chains.id(Table::Filter, &n)?;
-                    let mut m = vec![Match::p("tcp")];
-                    m.extend(self.imatch_source_net(&h.net)?);
-                    if !h.ipsec.is_empty() && have_ipsec {
-                        m.push(Match::new("policy", format!("--pol {} --dir in", h.ipsec)));
-                    }
-                    self.chains.add_ijump(oc, Jump::J, t, m)?;
-                }
-            }
+        if list.is_empty() {
+            return Ok(());
         }
-        // upnp
+        let level = self.cx.cfg.conf.tcp_flags_log_level.clone();
+        let tag = self.cx.cfg.conf.globals.tcp_flags_log_tag.clone();
+        let mut disposition = self.cx.cfg.conf.tcp_flags_disposition.clone();
+        let audit = disposition.starts_with("A_");
+        let c = self.chains.new_standard_chain("tcpflags")?;
+        if !level.is_empty() {
+            let lf = self.chains.new_standard_chain("logflags")?;
+            let save = self.chains.log.logparms.clone();
+            self.chains.log.logparms = format!("{}--log-ip-options ", save);
+            self.chains.log_irule_limit(&mut self.cx.here(), lf, &LogRule::new(&level, "logflags", &disposition, &tag), vec![])?;
+            self.chains.log.logparms = save;
+            if audit {
+                disposition = disposition[2..].to_string();
+                let t = format!("AUDIT --type {}", disposition.to_lowercase());
+                self.chains.add_ijump(lf, Jump::J, t.as_str(), vec![])?;
+            }
+            if disposition == "REJECT" {
+                self.chains.add_ijump(lf, Jump::J, "REJECT --reject-with tcp-reset", vec![Match::p("6")])?;
+            } else {
+                self.chains.add_ijump(lf, Jump::J, disposition.as_str(), vec![])?;
+            }
+            disposition = "logflags".into();
+        } else if audit {
+            self.require_capability(Cap::AuditTarget, &format!("TCP_FLAGS_DISPOSITION={}", disposition), true)?;
+            self.verify_audit(&disposition, None, None)?;
+        }
+        for flags in ["tcp --tcp-flags ALL FIN,URG,PSH", "tcp --tcp-flags ALL NONE", "tcp --tcp-flags SYN,RST SYN,RST", "tcp --tcp-flags FIN,RST FIN,RST", "tcp --tcp-flags SYN,FIN SYN,FIN", "tcp --tcp-flags ACK,PSH,FIN PSH,FIN", "tcp --syn --sport 0"] {
+            self.chains.add_ijump(c, Jump::G, disposition.as_str(), vec![Match::p(flags)])?;
+        }
+        self.add_host_option_jumps(&list, c, &[Match::p("tcp")])
+    }
+
+    /// The `UPnP` (and MINIUPNPD) nat chains of the interfaces with `upnp`,
+    /// and the rules of those with `upnpclient`.
+    fn setup_upnp(&mut self) -> Result<()> {
         let mut announced = false;
-        let list = self.zones.find_interfaces_by_option("upnp", false);
+        let list = self.cx.zones.find_interfaces_by_option("upnp", false);
         if !list.is_empty() {
-            self.diag.progress2("Compiling UPnP");
+            self.cx.diag.progress2("Compiling UPnP");
             let c = self.chains.new_nat_chain("UPnP")?;
-            self.chains.set_optflags(c, DONT_OPTIMIZE);
+            self.chains.set_optflags(c, OptFlags::DONT_OPTIMIZE);
             self.chains.add_commands(c, &["[ -s /${VARDIR}/.UPnP ] && cat ${VARDIR}/.UPnP >&3"]);
             let mut c1 = None;
-            if self.conf.flag("MINIUPNPD") {
+            if self.cx.cfg.conf.miniupnpd {
                 let m = self.chains.new_nat_chain("MINIUPNPD-POSTROUTING")?;
-                self.chains.set_optflags(m, DONT_OPTIMIZE);
+                self.chains.set_optflags(m, OptFlags::DONT_OPTIMIZE);
                 // Perl adds the restore command to the UPnP chain, not to MINIUPNPD-POSTROUTING
                 self.chains.add_commands(c, &["[ -s /${VARDIR}/.MINIUPNPD-POSTROUTING ] && cat ${VARDIR}/.MINIUPNPD-POSTROUTING >&3"]);
                 c1 = Some(m);
@@ -597,17 +735,17 @@ impl Ctx {
             }
         }
         // upnp client
-        let list = self.zones.find_interfaces_by_option("upnpclient", false);
+        let list = self.cx.zones.find_interfaces_by_option("upnpclient", false);
         if !list.is_empty() {
             if !announced {
-                self.diag.progress2("Compiling UPnP");
+                self.cx.diag.progress2("Compiling UPnP");
             }
             for i in &list {
                 let base = self.ibase(i);
                 let c = self.chains.id(Table::Filter, &names::input_option_chain(&base))?;
-                let physical = self.zones.find_interface(i)?.physical.clone();
-                let vbase = self.zones.var_base(&physical).to_ascii_uppercase();
-                let optional = self.zones.find_interface(i)?.opt("optional") != 0;
+                let physical = self.cx.zones.find_interface(i)?.physical.clone();
+                let vbase = self.cx.var_bases.var_base(&physical).to_ascii_uppercase();
+                let optional = self.iface_optional(&self.cx.zones.find_interface(i)?);
                 let variable = self.get_interface_gateway(i, !optional)?;
                 let mut m = self.imatch_source_dev(i)?;
                 m.push(Match::s(&variable));
@@ -623,29 +761,29 @@ impl Ctx {
                 }
             }
         }
-        self.setup_syn_flood_chains()?;
         Ok(())
     }
 
     // Perl: Misc.pm::setup_syn_flood_chains
     fn setup_syn_flood_chains(&mut self) -> Result<()> {
-        let nzones = self.zones.non_firewall_zones().len();
+        let nzones = self.cx.zones.non_firewall_zones().len();
         for c in self.rules.policy_chains.clone() {
-            let ch = self.chains.get(c).clone();
-            let limit = ch.synparams.clone();
-            let name = format!("@{}", ch.synchain);
-            if limit.is_empty() || self.chains.find(Table::Filter, &name).is_some() {
+            let ch = self.chains.get(c);
+            let Some(syn) = ch.synflood() else { continue };
+            let name = format!("@{}", syn.chain);
+            if self.chains.find(Table::Filter, &name).is_some() {
                 continue;
             }
-            let level = ch.loglevel.clone();
-            let (cname, logname) = if nzones > 1 { (name.clone(), ch.synlog.clone()) } else { (format!("@{}", ch.name), format!("@{}", ch.logname)) };
+            let limit = syn.params.clone();
+            let level = ch.as_policy().map(|p| p.loglevel.clone()).unwrap_or_default();
+            let (cname, logname) = if nzones > 1 { (name.clone(), syn.log.clone()) } else { (format!("@{}", ch.name), format!("@{}", ch.logname)) };
             let sc = self.chains.new_chain(Table::Filter, &cname)?;
             self.chains.get_mut(sc).logname = logname.clone();
-            let m = self.parse_matches(&limit)?;
+            let m = self.merge_matches(&limit.into())?;
             self.chains.add_ijump(sc, Jump::J, "RETURN", m)?;
             if !level.is_empty() {
-                let limit: Vec<Match> = if self.chains.log.loglimit.is_empty() { vec![Match::new("limit", "--limit 5/min --limit-burst 5")] } else { self.chains.log.loglimit.clone() };
-                self.chains.log_irule_limit(&level, sc, &logname, "DROP", &limit, "", false, vec![])?;
+                let limit: Vec<Match> = if self.chains.log.loglimit.is_empty() { vec![Match::module("limit", "--limit 5/min --limit-burst 5")] } else { self.chains.log.loglimit.clone() };
+                self.chains.log_irule_limit(&mut self.cx.here(), sc, &LogRule { limit: &limit, ..LogRule::new(&level, &logname, "DROP", "") }, vec![])?;
             }
             self.chains.add_ijump(sc, Jump::J, "DROP", vec![])?;
         }
@@ -656,7 +794,7 @@ impl Ctx {
     fn add_rule_pair(&mut self, c: ChainId, target: &str, level: &str, tag: &str) -> Result<()> {
         if !level.is_empty() {
             let name = self.chains.get(c).name.clone();
-            self.chains.log_irule_limit(level, c, &name, &target.to_ascii_uppercase(), &[], tag, false, vec![])?;
+            self.chains.log_irule_limit(&mut self.cx.here(), c, &LogRule::new(level, &name, &target.to_ascii_uppercase(), tag), vec![])?;
         }
         self.chains.add_ijump(c, Jump::J, target, vec![])?;
         Ok(())
@@ -664,39 +802,39 @@ impl Ctx {
 
     // Perl: Misc.pm::setup_mss
     fn setup_mss(&mut self) -> Result<()> {
-        let clamp = self.conf.str("CLAMPMSS").to_string();
-        let clampmss = !clamp.is_empty() && !clamp.eq_ignore_ascii_case("no");
-        let have_ipsec = self.zones.have_ipsec;
-        let tcpmss_match = self.caps.have("TCPMSS_MATCH")?;
+        let clamp = self.cx.cfg.conf.clampmss.clone();
+        let clampmss = clamp != Clampmss::No;
+        let have_ipsec = self.cx.zones.have_ipsec;
+        let tcpmss_match = self.cx.cfg.caps.have(Cap::TcpmssMatch);
         let mut m = Vec::new();
         let mut option = String::new();
         if clampmss {
-            if clamp.eq_ignore_ascii_case("yes") {
-                option = "--clamp-mss-to-pmtu".to_string();
-            } else {
+            if let Clampmss::Mss(mss) = &clamp {
                 if tcpmss_match {
-                    m.push(Match::new("tcpmss", format!("--mss {}:", clamp)));
+                    m.push(Match::module("tcpmss", format!("--mss {}:", mss)));
                 }
-                option = format!("--set-mss {}", clamp);
+                option = format!("--set-mss {}", mss);
+            } else {
+                option = "--clamp-mss-to-pmtu".to_string();
             }
             if have_ipsec {
-                m.push(Match::new("policy", "--pol none --dir out"));
+                m.push(Match::module("policy", "--pol none --dir out"));
             }
         }
         let mut chain = self.chains.id(Table::Mangle, "FORWARD")?;
-        let interfaces = self.zones.find_interfaces_by_option("mss", false);
+        let interfaces = self.cx.zones.find_interfaces_by_option("mss", false);
         if !interfaces.is_empty() {
             chain = self.chains.new_chain(Table::Filter, "settcpmss")?;
             let fwd = self.chains.id(Table::Filter, "FORWARD")?;
             self.chains.add_ijump(fwd, Jump::J, chain, vec![Match::p("tcp --tcp-flags SYN,RST SYN")])?;
             let (in_match, out_match) = if have_ipsec {
-                (vec![Match::new("policy", "--pol none --dir in")], vec![Match::new("policy", "--pol none --dir out")])
+                (vec![Match::module("policy", "--pol none --dir in")], vec![Match::module("policy", "--pol none --dir out")])
             } else {
                 (Vec::new(), Vec::new())
             };
             for i in &interfaces {
-                let mss = self.zones.get_interface_option(i, "mss")?.unwrap_or(0);
-                let mssmatch = if tcpmss_match { vec![Match::new("tcpmss", format!("--mss {}:", mss))] } else { Vec::new() };
+                let mss = self.cx.zones.get_interface_option(i, "mss")?.unwrap_or(0);
+                let mssmatch = if tcpmss_match { vec![Match::module("tcpmss", format!("--mss {}:", mss))] } else { Vec::new() };
                 let source = self.imatch_source_dev(i)?;
                 let dest = self.imatch_dest_dev(i)?;
                 let target = format!("TCPMSS --set-mss {}", mss);
@@ -728,23 +866,25 @@ impl Ctx {
 
     /// Perl: Tc.pm::setup_tc (mangle skeleton only)
     pub fn setup_tc(&mut self) -> Result<()> {
-        if self.conf.flag("MANGLE_ENABLED") {
-            use super::mangle as mg;
-            let pre = self.chains.ensure_mangle_chain_n("tcpre", mg::PREROUTING, crate::chains::PREROUTE_RESTRICT)?;
-            let out = self.chains.ensure_mangle_chain_n("tcout", mg::OUTPUT, crate::chains::OUTPUT_RESTRICT)?;
-            let mf = self.caps.have("MANGLE_FORWARD")?;
-            let (mut tcfor, mut tcpost, mut tcin) = (None, None, None);
-            if mf {
-                tcfor = Some(self.chains.ensure_mangle_chain_n("tcfor", mg::FORWARD, crate::chains::NO_RESTRICT)?);
-                tcpost = Some(self.chains.ensure_mangle_chain_n("tcpost", mg::POSTROUTING, crate::chains::POSTROUTE_RESTRICT)?);
-                tcin = Some(self.chains.ensure_mangle_chain_n("tcin", mg::INPUT, crate::chains::INPUT_RESTRICT)?);
-            }
+        if self.cx.cfg.conf.mangle_enabled {
+            use crate::chains::MangleChains as MC;
+            let pre = self.chains.ensure_mangle_chain_n("tcpre", MC::PREROUTING, Restriction::PREROUTE)?;
+            let out = self.chains.ensure_mangle_chain_n("tcout", MC::OUTPUT, Restriction::OUTPUT)?;
+            // tcfor, tcpost and tcin, with MANGLE_FORWARD
+            let forward_chains = if self.cx.cfg.caps.have(Cap::MangleForward) {
+                let tcfor = self.chains.ensure_mangle_chain_n("tcfor", MC::FORWARD, Restriction::empty())?;
+                let tcpost = self.chains.ensure_mangle_chain_n("tcpost", MC::POSTROUTING, Restriction::POSTROUTE)?;
+                let tcin = self.chains.ensure_mangle_chain_n("tcin", MC::INPUT, Restriction::INPUT)?;
+                Some((tcfor, tcpost, tcin))
+            } else {
+                None
+            };
             let prerouting = self.chains.id(Table::Mangle, "PREROUTING")?;
             let output = self.chains.id(Table::Mangle, "OUTPUT")?;
             let mut mark_part = vec![];
-            if !self.prov.routemarked_interfaces.is_empty() && !self.conf.flag("TC_EXPERT") {
-                mark_part.push(Match::new("mark", format!("--mark 0/0x{:x}", self.conf.globals.provider_mask)));
-                if !self.conf.flag("TRACK_PROVIDERS") {
+            if !self.prov.routemarked_interfaces.is_empty() && !self.cx.cfg.conf.tc_expert {
+                mark_part.push(Match::module("mark", format!("--mark 0/0x{:x}", self.cx.cfg.conf.globals.provider_mask)));
+                if !self.cx.cfg.conf.track_providers {
                     // Perl: "overloading TRACK_PROVIDERS a bit"
                     for i in self.prov.routemarked_interfaces.clone() {
                         let m = self.imatch_source_dev(&i)?;
@@ -754,63 +894,64 @@ impl Ctx {
             }
             self.chains.add_ijump(prerouting, Jump::J, pre, mark_part.clone())?;
             self.chains.add_ijump(output, Jump::J, out, mark_part)?;
-            if mf {
-                let mask = if self.caps.have("EXMARK")? && self.caps.have("FWMARK_RT_MASK")? { format!("/0x{:x}", self.conf.globals.provider_mask) } else { String::new() };
+            if let Some((tcfor, tcpost, tcin)) = forward_chains {
+                let mask = if self.cx.cfg.caps.have(Cap::Exmark) && self.cx.cfg.caps.have(Cap::FwmarkRtMask) { format!("/0x{:x}", self.cx.cfg.conf.globals.provider_mask) } else { String::new() };
                 let fwd = self.chains.id(Table::Mangle, "FORWARD")?;
-                if self.conf.flag("FORWARD_CLEAR_MARK") {
+                if self.cx.cfg.conf.forward_clear_mark {
                     self.chains.add_ijump(fwd, Jump::J, format!("MARK --set-mark 0{}", mask).as_str(), vec![])?;
                 }
-                self.chains.add_ijump(fwd, Jump::J, tcfor.unwrap(), vec![])?;
+                self.chains.add_ijump(fwd, Jump::J, tcfor, vec![])?;
                 let post = self.chains.id(Table::Mangle, "POSTROUTING")?;
-                self.chains.add_ijump(post, Jump::J, tcpost.unwrap(), vec![])?;
+                self.chains.add_ijump(post, Jump::J, tcpost, vec![])?;
                 let inp = self.chains.id(Table::Mangle, "INPUT")?;
-                self.chains.add_ijump(inp, Jump::J, tcin.unwrap(), vec![])?;
+                self.chains.add_ijump(inp, Jump::J, tcin, vec![])?;
             }
         }
         self.setup_tc_script()?;
-        if self.conf.flag("MANGLE_ENABLED") {
+        if self.cx.cfg.conf.mangle_enabled {
             self.process_mangle_files()?;
         }
         Ok(())
     }
+}
 
-    /// True if the file exists and contains something other than comments and blank lines.
-    /// Legacy files that Shorewall 5.2 converts with `shorewall update` are
-    /// errors (README: dropped features).
-    pub fn check_legacy_files(&self) -> Result<()> {
-        for (f, new) in [("masq", "snat"), ("tcrules", "mangle"), ("blacklist", "blrules"), ("routestopped", "stoppedrules"), ("notrack", "conntrack"), ("tos", "mangle")] {
-            if self.file_has_entries(f) {
-                let p = self.config_path.find_file(f);
-                return Err(Error::config(
-                    ErrorKind::Dropped,
-                    format!("the {} file ({}) is no longer supported; convert it to a {} file with Shorewall 5.2 ('shorewall update') (see the list of dropped features in README.md)", f, p.display(), new),
-                    None,
-                ));
-            }
+/// Legacy files that Shorewall 5.2 converts with `shorewall update` are
+/// errors (README: dropped features).
+pub fn check_legacy_files(cfg: &Config) -> Result<()> {
+    for (f, new) in [("masq", "snat"), ("tcrules", "mangle"), ("blacklist", "blrules"), ("routestopped", "stoppedrules"), ("notrack", "conntrack"), ("tos", "mangle")] {
+        if file_has_entries(cfg, f) {
+            let p = cfg.config_path.find_file(f);
+            return Err(Error::config(
+                ErrorKind::Dropped,
+                format!("the {} file ({}) is no longer supported; convert it to a {} file with Shorewall 5.2 ('shorewall update') (see the list of dropped features in README.md)", f, p.display(), new),
+                None,
+            ));
         }
-        // Perl: Compiler.pm::compiler and Misc.pm::add_common_rules (run_user_exit):
-        // these two user exits are Perl code run inside the compiler
-        for f in ["compile", "initdone"] {
-            if self.file_has_entries(f) {
-                let p = self.config_path.find_file(f);
-                return Err(Error::config(
-                    ErrorKind::Dropped,
-                    format!("the {} user exit ({}) is Perl code run by the compiler; embedded Perl is no longer supported (see the list of dropped features in README.md)", f, p.display()),
-                    None,
-                ));
-            }
-        }
-        Ok(())
     }
-
-    pub fn file_has_entries(&self, name: &str) -> bool {
-        let p = self.config_path.find_file(name);
-        match std::fs::read_to_string(&p) {
-            Ok(t) => t.lines().any(|l| {
-                let l = l.trim();
-                !l.is_empty() && !l.starts_with('#') && !l.starts_with("?FORMAT")
-            }),
-            Err(_) => false,
+    // Perl: Compiler.pm::compiler and Misc.pm::add_common_rules (run_user_exit):
+    // these two user exits are Perl code run inside the compiler
+    for f in ["compile", "initdone"] {
+        if file_has_entries(cfg, f) {
+            let p = cfg.config_path.find_file(f);
+            return Err(Error::config(
+                ErrorKind::Dropped,
+                format!("the {} user exit ({}) is Perl code run by the compiler; embedded Perl is no longer supported (see the list of dropped features in README.md)", f, p.display()),
+                None,
+            ));
         }
+    }
+    Ok(())
+}
+
+/// True if the file exists and contains something other than comments and blank lines.
+fn file_has_entries(cfg: &Config, name: &str) -> bool {
+    let p = cfg.config_path.find_file(name);
+    match std::fs::read_to_string(&p) {
+        Ok(t) => t.lines().any(|l| {
+            let l = l.trim();
+            !l.is_empty() && !l.starts_with('#') && !l.starts_with("?FORMAT")
+        }),
+        Err(_) => false,
     }
 }
+

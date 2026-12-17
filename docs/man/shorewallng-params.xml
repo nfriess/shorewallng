@@ -46,14 +46,27 @@
     processed by <filename>/bin/sh</filename>, so the full range of shell
     capabilities may be used.</para>
 
+    <para>This file (or the environment) is the place for your own
+    variables. <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+    holds only options: a name there that is not an option is an error for
+    the commands that compile the configuration.</para>
+
     <para>It is suggested that variable names begin with an upper case letter
     to distinguish them from variables used internally within the shorewallng
     programs</para>
 
-    <para>The following variable names are reserved and may not be set in this file:</para>
+    <para>The following variable names are reserved and may not be set in
+    this file. A variable counts as set by the file only when the file
+    creates it or changes its value: <literal>PATH=$PATH</literal>, or
+    <literal>export HOME</literal>, sets nothing. An error names the line of
+    the assignment; when the shell ran the file and no line of the form
+    <literal>NAME=</literal> or <literal>export NAME=</literal> assigns the
+    variable, it names only the file.</para>
 
     <simplelist>
-      <member><emphasis role="bold">Any option from <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry></emphasis></member>
+      <member><emphasis role="bold">Any option from <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+      unless the environment has a variable of that name (such as
+      PATH)</emphasis></member>
 
       <member><emphasis role="bold">COMMAND</emphasis></member>
 
@@ -67,6 +80,14 @@
       <member><emphasis role="bold">VARDIR</emphasis></member>
 
     </simplelist>
+
+    <para>The variables are also set in the compiled script, so the user
+    exits can use them when the firewall starts. Each one gets exactly the
+    value that the params file assigned: a back-quote,
+    <literal>$(...)</literal> or <literal>$VAR</literal> in that value is not
+    run or expanded again when the firewall starts. The same holds for the
+    values from <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+    that are copied into the script (for example PATH and MODULESDIR).</para>
 
     <para>Example params file:</para>
 
@@ -84,6 +105,107 @@ net     $NET_IF         $NET_BCAST      $NET_OPTIONS</programlisting>
 
     <programlisting>ZONE    INTERFACE       BROADCAST       OPTIONS
 net     eth0            130.252.100.255 routefilter</programlisting>
+  </refsect1>
+
+  <refsect1>
+    <title>Where variables come from</title>
+
+    <para>A <literal>$NAME</literal> in a configuration file, in a value of
+    <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+    in an <literal>?IF</literal> or <literal>?ELSIF</literal> expression or
+    in this file is looked up in this order, the first that has it
+    winning:</para>
+
+    <orderedlist>
+      <listitem>
+        <para>the built-in variables: CONFDIR, SHAREDIR, VARDIR, PRODUCT,
+        CONFIG_PATH, FW (the firewall zone), SW_DBL_IPSET and
+        SW_DBL_TIMEOUT;</para>
+      </listitem>
+
+      <listitem>
+        <para>the variables set by this file and by
+        <literal>?SET</literal>;</para>
+      </listitem>
+
+      <listitem>
+        <para>the options of
+        <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+        (and, in expressions, the capabilities);</para>
+      </listitem>
+
+      <listitem>
+        <para>the environment shorewallng was started with.</para>
+      </listitem>
+    </orderedlist>
+
+    <para>An environment variable with the name of a built-in variable, an
+    option or a capability is not visible in the configuration files:
+    <command>AUTOHELPERS=No shorewallng restart</command> does not change
+    the AUTOHELPERS option, and the PATH of the environment is not the PATH
+    option. This file itself sees the whole environment, as the shell does
+    (<literal>MYPATH=$PATH</literal> is the PATH of the environment). An
+    environment variable can be used anywhere else, also in a value of
+    shorewallng.conf (<literal>LOGLIMIT=$MY_LIMIT</literal>). The
+    <literal>?RESET</literal> directive removes a variable whatever it comes
+    from.</para>
+
+    <para>Example: a rule that exists only while the Internet interface has
+    an address, switched by the script that brings the interface up (for
+    example an OpenWrt hotplug script or a DHCP client hook):</para>
+
+    <programlisting>?IF $WAN_HAS_IP
+ACCEPT          net             $FW             tcp     22
+?ENDIF</programlisting>
+
+    <programlisting>WAN_HAS_IP=1 shorewallng restart</programlisting>
+
+    <para>To set such a variable at boot, put it in
+    <filename>/etc/default/shorewallng</filename>
+    (<filename>/etc/default/shorewallng6</filename>): the systemd unit and
+    the SysV init script export every variable that file sets. OpenWrt's
+    init script reads no such file; pass the variable on the command line
+    there, as above. A variable that the configuration uses but that
+    nothing sets is empty in <literal>?IF</literal> (false) and, with
+    IGNOREUNKNOWNVARIABLES=No (the default), an error in a column.</para>
+
+    <para>With AUTOMAKE (see
+    <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    the compiled script records every environment variable the compile
+    looked up, with its value or as not set, in a header line; the next
+    start, restart or reload compiles again when one of them has another
+    value, so that <command>WAN_HAS_IP=1 shorewallng restart</command> takes
+    effect.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>Shell code and the environment</title>
+
+    <para><command>check</command> and <command>compile</command> (and the
+    commands that compile: <command>start</command>,
+    <command>restart</command>, <command>reload</command>,
+    <command>try</command> and the <command>safe-</command> commands) run
+    shell code from the configuration: this file when it is not a list of
+    simple assignments, <literal>?BEGIN SHELL</literal> blocks and
+    <literal>SHELL</literal> lines. The code runs with the environment
+    shorewallng was started with. AUTOMAKE cannot know which variables that
+    code reads, so a configuration that runs shell code at compile time is
+    compiled again on every start, restart and reload, even when nothing has
+    changed.</para>
+
+    <para>Shell code at compile time, and any rule that uses an environment
+    variable, can give different results depending on how shorewallng was
+    started. The init system (systemd, SysV init, procd), a root login
+    shell, <command>sudo</command> and a hotplug script each start it with a
+    different environment: PATH, HOME, the locale, and whatever the caller
+    set. Test a change with the environment the boot will use, for
+    example</para>
+
+    <programlisting>env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin shorewallng check</programlisting>
+
+    <para>or with <command>systemd-run</command>, and set the variables that
+    matter explicitly, in <filename>/etc/default/shorewallng</filename> or
+    on the command line.</para>
   </refsect1>
 
   <refsect1>

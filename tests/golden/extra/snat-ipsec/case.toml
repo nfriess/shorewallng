@@ -1,0 +1,4 @@
+# Golden-only case: the snat IPSEC column with `yes` and `no` (any case),
+# which give the policy match without options, next to an option list.
+family = 4
+capabilities = "full"

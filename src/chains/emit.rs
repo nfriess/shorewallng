@@ -2,38 +2,70 @@
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! Rendering rules and the `--preview` output (Perl: Chains.pm::format_rule, preview_netfilter_load).
 
-use super::{Chain, Chains, Match, Rule, Table, BUILTINS};
+use super::heredoc::{literal, Load, Quote, Sink};
+use super::{Chain, Chains, Match, Rule, Table};
 
+/// Write one match as iptables text (with a leading space). This,
+/// [`matches_text`] and [`format_rule`] are the only places where matches
+/// become text.
 pub fn format_match(m: &Match, out: &mut String) {
-    if m.is_unique() {
-        let mut v = m.value.as_str();
-        if let Some(r) = v.strip_prefix("! ") {
-            out.push_str(" !");
-            v = r;
+    let bang = |invert: bool| if invert { " !" } else { "" };
+    match m {
+        Match::Header { opt, invert, value } => {
+            let k = opt.key();
+            let dash = if k.len() == 1 { "-" } else { "--" };
+            out.push_str(&format!("{} {}{} {}", bang(*invert), dash, k, value));
         }
-        if m.name.len() == 1 {
-            out.push_str(&format!(" -{} {}", m.name, v));
-        } else {
-            out.push_str(&format!(" --{} {}", m.name, v));
+        Match::Conntrack { option, invert, value } => {
+            out.push_str(&format!(" -m conntrack {}{} {}", if *invert { "! " } else { "" }, option, value.trim_end()));
         }
-    } else {
-        out.push_str(&format!(" -m {} {}", m.name, m.value.trim_end()));
+        Match::Module { module, args } => out.push_str(&format!(" -m {} {}", module, args.trim_end())),
     }
 }
 
-/// Render one rule as iptables-restore input.
+/// Matches as iptables text, with a trailing space (for the commands of the
+/// script that take a rule's matches).
+pub fn matches_text(v: &[Match]) -> String {
+    let mut s = String::new();
+    for m in v {
+        format_match(m, &mut s);
+    }
+    if s.is_empty() {
+        s
+    } else {
+        format!("{} ", s.trim_start())
+    }
+}
+
+/// The log prefix text at the end of a log rule's target options (see
+/// `Rule::logprefix`) and where it starts, or None.
+pub fn log_prefix(r: &Rule) -> Option<(usize, &str)> {
+    if !r.logprefix {
+        return None;
+    }
+    // The text before the prefix is a validated log level and its options,
+    // so the first `-prefix "` is the prefix's own.
+    let start = r.targetopts.find("-prefix \"")? + "-prefix \"".len();
+    let text = r.targetopts.get(start..)?.strip_suffix('"')?;
+    Some((start, text))
+}
+
+/// Render one rule as iptables-restore input. `quote` says how the rule's
+/// comment and log prefix, which are text from the configuration, are
+/// written; the rest of the rule is written as it is, so that it keeps its
+/// run-time expansions (`$address`, `$SW_ETH0_ADDRESS`, ...).
 // Perl: Chains.pm::format_rule
-pub fn format_rule(chain: &Chain, r: &Rule) -> String {
+pub fn format_rule(chain: &Chain, r: &Rule, quote: Quote) -> String {
     if let Some(c) = &r.cmd {
         return c.clone();
     }
     let mut s = format!("-A {}", chain.name);
     // `set` and `geoip` matches are "expensive": emitted last unless nfacct/recent are present.
-    let has_special = r.matches.iter().any(|m| m.name == "nfacct" || m.name == "recent");
-    let expensive = |m: &Match| m.name == "set" || m.name == "geoip";
+    let has_special = r.matches.iter().any(|m| matches!(m.opttype(), super::OptType::Nfacct | super::OptType::Recent));
+    let expensive = |m: &Match| m.is_expensive();
     for m in &r.matches {
         // `t` (the SAME timeout) is a CONTROL item in Perl: never rendered.
-        if m.name == "t" || (expensive(m) && !has_special) {
+        if m.is_control() || (expensive(m) && !has_special) {
             continue;
         }
         format_match(m, &mut s);
@@ -52,12 +84,19 @@ pub fn format_rule(chain: &Chain, r: &Rule) -> String {
             s.push_str(&format!(" -{} {}", flag, r.target));
             if !r.targetopts.is_empty() {
                 s.push(' ');
-                s.push_str(&r.targetopts);
+                match log_prefix(r) {
+                    Some((start, text)) => {
+                        s.push_str(&r.targetopts[..start]);
+                        s.push_str(&literal(text, quote));
+                        s.push('"');
+                    }
+                    None => s.push_str(&r.targetopts),
+                }
             }
         }
     }
     if !r.comment.is_empty() {
-        s.push_str(&format!(" -m comment --comment \"{}\"", r.comment));
+        s.push_str(&format!(" -m comment --comment \"{}\"", literal(&r.comment, quote)));
     }
     s
 }
@@ -79,19 +118,12 @@ pub fn valid_tables(raw: bool, nat: bool, mangle: bool) -> Vec<Table> {
     v
 }
 
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum Mode {
-    Null,
-    Cat,
-    Cmd,
-}
-
-struct Emitter {
+/// The `--preview` text (Perl's `*_mode1` functions and `emitstd`).
+struct Preview {
     out: String,
-    mode: Mode,
 }
 
-impl Emitter {
+impl Preview {
     fn line(&mut self, indent: usize, s: &str) {
         // emitstd turns each 8 columns of indentation into a tab
         for _ in 0..indent / 8 {
@@ -103,35 +135,30 @@ impl Emitter {
         self.out.push_str(s);
         self.out.push('\n');
     }
+}
 
-    fn enter_cat(&mut self) {
+impl Sink for Preview {
+    const PREVIEW: bool = true;
+
+    fn open(&mut self) {
         self.out.push('\n');
         self.line(4, "cat << __EOF__ >&3");
-        self.mode = Mode::Cat;
     }
 
-    fn enter_cmd(&mut self) {
-        if self.mode == Mode::Cat {
-            self.out.push_str("__EOF__\n\n");
-        }
-        self.mode = Mode::Cmd;
+    fn close(&mut self) {
+        self.out.push_str("__EOF__\n\n");
     }
 
-    fn ensure_cat(&mut self) {
-        if self.mode != Mode::Cat {
-            self.enter_cat();
-        }
+    fn text(&mut self, line: &str) {
+        self.out.push_str(line);
+        self.out.push('\n');
     }
 
-    fn ensure_cmd(&mut self) {
-        if self.mode != Mode::Cmd {
-            self.enter_cmd();
-        }
+    fn command(&mut self, level: u32, line: &str) {
+        self.line(4 + 4 * level as usize, line);
     }
 }
 
-/// The text of `--preview`: the iptables-restore input for every table.
-// Perl: Chains.pm::preview_netfilter_load
 /// The conditional declaration of a chain created by Docker (DOCKER=Yes), or
 /// None for any other chain. `preview` reproduces the misspelled
 /// `$g_dockeisostage` test of Perl's preview_netfilter_load.
@@ -154,64 +181,21 @@ pub fn docker_chain_decl(name: &str, preview: bool) -> Option<String> {
     Some(format!("[ {} ] && echo \":{} - [0:0]\" >&3", var, name))
 }
 
+/// The text of `--preview`: the iptables-restore input for every table.
+// Perl: Chains.pm::preview_netfilter_load
 pub fn preview_netfilter_load(chains: &Chains, tables: &[Table], test: bool) -> String {
-    let mut e = Emitter { out: String::new(), mode: Mode::Null };
-    e.enter_cat();
-    e.out.push_str("#\n");
+    let mut l = Load::new(Preview { out: String::new() });
+    l.enter_cat();
+    l.text("#");
     if !test {
-        e.out.push_str("# Generated by Shorewall\n");
+        l.text("# Generated by Shorewall");
     }
-    e.out.push_str("#\n");
-    for &t in tables {
-        e.out.push_str(&format!("*{}\n", t.name()));
-        let mut list = Vec::new();
-        for b in BUILTINS {
-            if let Some(id) = chains.find(t, b) {
-                let c = chains.get(id);
-                e.out.push_str(&format!(":{} {} [0:0]\n", b, c.policy));
-                list.push(id);
-            }
-        }
-        for id in chains.referenced_sorted(t) {
-            let c = chains.get(id);
-            if !c.builtin {
-                if let Some(d) = docker_chain_decl(&c.name, true) {
-                    e.ensure_cmd();
-                    e.out.push_str(&d);
-                    e.out.push('\n');
-                } else {
-                    e.ensure_cat();
-                    e.out.push_str(&format!(":{} - [0:0]\n", c.name));
-                }
-                list.push(id);
-            }
-        }
-        e.ensure_cat();
-        for id in list {
-            let c = chains.get(id);
-            for r in &c.rules {
-                if r.cmd.is_none() && r.cmdlevel == 0 {
-                    e.ensure_cat();
-                    e.out.push_str(&format_rule(c, r));
-                    e.out.push('\n');
-                } else {
-                    e.ensure_cmd();
-                    match &r.cmd {
-                        Some(cmd) => e.line(4, cmd),
-                        None => {
-                            let rule = format_rule(c, r).replace('"', "\\\"");
-                            e.line(4 + 4 * r.cmdlevel as usize, &format!("echo \"{}\" >&3", rule));
-                        }
-                    }
-                }
-            }
-        }
-        e.ensure_cat();
-        e.out.push_str("COMMIT\n");
-    }
-    e.enter_cmd();
-    e.out.push('\n');
-    e.out
+    l.text("#");
+    l.tables(chains, tables, false);
+    l.enter_cmd();
+    let mut out = l.into_sink().out;
+    out.push('\n');
+    out
 }
 
 #[cfg(test)]
@@ -227,17 +211,45 @@ mod tests {
         let f = c.new_standard_chain("fw-net").unwrap();
         c.add_ijump(f, Jump::J, "ACCEPT", vec![Match::state("ESTABLISHED,RELATED")]).unwrap();
         let mut rule = c.get(f).rules[0].clone();
-        assert_eq!(format_rule(c.get(f), &rule), "-A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT");
+        assert_eq!(format_rule(c.get(f), &rule, Quote::Raw), "-A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT");
         c.get_mut(f).complete = false;
-        c.add_ijump(f, Jump::J, "DROP", vec![Match::p("udp"), Match::new("dport", "67:68"), Match::s("! 1.2.3.4"), Match::new("set", "x"), Match::new("limit", "--limit 1/s")]).unwrap();
+        c.add_ijump(f, Jump::J, "DROP", vec![Match::p("udp"), Match::dport("67:68"), Match::s("! 1.2.3.4"), Match::module("set", "x"), Match::module("limit", "--limit 1/s")]).unwrap();
         rule = c.get(f).rules[1].clone();
-        assert_eq!(format_rule(c.get(f), &rule), "-A fw-net -p udp --dport 67:68 ! -s 1.2.3.4 -m limit --limit 1/s -m set x -j DROP");
+        assert_eq!(format_rule(c.get(f), &rule, Quote::Raw), "-A fw-net -p udp --dport 67:68 ! -s 1.2.3.4 -m limit --limit 1/s -m set x -j DROP");
         let mut r2 = rule.clone();
         r2.target = "REJECT".into();
         r2.targetopts = "--reject-with tcp-reset".into();
         r2.comment = "Ping".into();
         r2.matches.clear();
-        assert_eq!(format_rule(c.get(f), &r2), "-A fw-net -j REJECT --reject-with tcp-reset -m comment --comment \"Ping\"");
+        assert_eq!(format_rule(c.get(f), &r2, Quote::Raw), "-A fw-net -j REJECT --reject-with tcp-reset -m comment --comment \"Ping\"");
+    }
+
+    /// The comment and a log prefix are text from the configuration: for the
+    /// script they are escaped for iptables-restore and the here-document;
+    /// the preview shows them as they are.
+    #[test]
+    fn comment_and_log_prefix_quoting() {
+        let mut c = Chains::new(Family::Ipv4, true);
+        c.initialize_chain_table(false, false, false).unwrap();
+        c.log.logformat = "q\"$`\\%s:".into();
+        let f = c.new_standard_chain("fw-net").unwrap();
+        c.comment = "a \"b\" $(id) `id` \\c".into();
+        c.log_irule_limit(&mut crate::diag::Here { diag: &mut crate::diag::Diag::buffered(1), location: None }, f, &crate::chains::logging::LogRule::new("6", "fw-net", "DROP", ""), vec![]).unwrap();
+        let r = c.get(f).rules[0].clone();
+        assert_eq!(log_prefix(&r).map(|(_, t)| t), Some("q\"$`\\fw-net:"));
+        assert_eq!(format_rule(c.get(f), &r, Quote::Raw), r#"-A fw-net -j LOG --log-level 6 --log-prefix "q"$`\fw-net:" -m comment --comment "a "b" $(id) `id` \c""#);
+        assert_eq!(format_rule(c.get(f), &r, Quote::Script), r#"-A fw-net -j LOG --log-level 6 --log-prefix "q\\"\$\`\\\\fw-net:" -m comment --comment "a \\"b\\" \$(id) \`id\` \\\\c""#);
+        // a rule whose target options merely look like a log prefix
+        let mut r2 = r.clone();
+        r2.logprefix = false;
+        r2.comment.clear();
+        assert_eq!(format_rule(c.get(f), &r2, Quote::Script), r#"-A fw-net -j LOG --log-level 6 --log-prefix "q"$`\fw-net:""#);
+        // ordinary text is unchanged
+        c.comment = "Ping".into();
+        c.log.logformat = "%s %s ".into();
+        c.log_irule_limit(&mut crate::diag::Here { diag: &mut crate::diag::Diag::buffered(1), location: None }, f, &crate::chains::logging::LogRule::new("6", "fw-net", "DROP", ""), vec![]).unwrap();
+        let r3 = c.get(f).rules[1].clone();
+        assert_eq!(format_rule(c.get(f), &r3, Quote::Script), format_rule(c.get(f), &r3, Quote::Raw));
     }
 
     #[test]

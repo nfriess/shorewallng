@@ -6,9 +6,12 @@
 #     Copyright 2011 Jonathan Underwood <jonathan.underwood@gmail.com>
 #     Copyright 2015 Tom Eastep <teastep@shorewall.net>
 #
-#     Installed but not enabled. Configure /etc/shorewallng6 first (set
-#     STARTUP_ENABLED=Yes in shorewallng6.conf), then
-#     'systemctl enable --now shorewallng6'.
+#     Installed but not enabled: the firewall starts at boot only once
+#     this unit is enabled. Configure /etc/shorewallng6 and run
+#     'shorewallng6 check' first, then 'systemctl enable --now shorewallng6'.
+#
+#     The journal keeps the output of start, reload and stop: read it with
+#     'journalctl -u shorewallng6'.
 #
 [Unit]
 Description=Shorewallng IPv6 firewall

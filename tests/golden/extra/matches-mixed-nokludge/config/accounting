@@ -1,0 +1,7 @@
+#ACTION	CHAIN	SOURCE	DEST	PROTO	DPORT	SPORT	USER	MARK	IPSEC	HEADERS
+?SECTION INPUT
+COUNT		-	NET_IF	-	tcp	80	-	-	0x1	mode=tunnel ;; -m conntrack --ctstate NEW
+?SECTION OUTPUT
+COUNT		-	-	NET_IF	tcp	-	-	0	-	- ;; -m mark --mark 0x3
+?SECTION FORWARD
+COUNT		-	eth0:1.2.3.0/24	eth1	udp	53	1024:	-	!0x2/0xff	- ;; -m set --match-set s11 src

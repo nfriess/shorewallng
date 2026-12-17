@@ -1,0 +1,5 @@
+# Golden-only case: ?BUILTIN outside an action file is an error at its
+# line. Here it is the first line of shorewallng.conf, where it used to end
+# the reading without a message, so that every option after it was ignored.
+family = 4
+capabilities = "ipv4"

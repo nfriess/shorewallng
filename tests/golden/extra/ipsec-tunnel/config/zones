@@ -1,0 +1,5 @@
+#ZONE	TYPE	OPTIONS			IN OPTIONS				OUT OPTIONS
+fw	firewall
+net	ipv4
+loc	ipv4
+vpn	ipsec	mode=tunnel		tunnel-src=192.0.2.1			tunnel-dst=192.0.2.0/24

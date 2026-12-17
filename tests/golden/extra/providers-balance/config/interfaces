@@ -1,0 +1,12 @@
+?FORMAT 2
+#ZONE	INTERFACE	OPTIONS
+net	eth0		optional
+net	eth1		tcpflags,proxyarp=1
+loc	eth2		routeback
+dmz	eth3		optional
+net	eth5		optional,upnpclient
+net	ppp+		optional
+net	eth6		-
+net	eth7		-
+net	eth8		optional
+net	eth9		-

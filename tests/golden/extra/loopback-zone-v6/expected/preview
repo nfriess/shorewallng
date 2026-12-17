@@ -1,0 +1,143 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:lb_dnat - [0:0]
+-A OUTPUT -o lo -s ::1 -j RETURN
+-A OUTPUT -o lo -j lb_dnat
+-A lb_dnat -p 6 --dport 2227 -j REDIRECT --to-port 2226
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A INPUT -j tcin
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:all-all - [0:0]
+:dynamic - [0:0]
+:fw-all - [0:0]
+:fw-self - [0:0]
+:lb-fw - [0:0]
+:lb_frwd - [0:0]
+:lo_fwd - [0:0]
+:lo_in - [0:0]
+:lo_out - [0:0]
+:loc-fw - [0:0]
+:loc-net - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logreject - [0:0]
+:net-all - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:self-fw - [0:0]
+:self_frwd - [0:0]
+:sfilter - [0:0]
+:tcpflags - [0:0]
+-A INPUT -i lo -j lo_in
+-A INPUT -i eth0 -j net-all
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -g reject
+-A FORWARD -i lo -j lo_fwd
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -g reject
+-A OUTPUT -o lo -j lo_out
+-A OUTPUT -o eth0 -j fw-all
+-A OUTPUT -o eth1 -j fw-all
+-A OUTPUT -j ACCEPT
+-A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -g reject
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A fw-all -j ACCEPT
+-A fw-self -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-self -p 6 --dport 23 -j DROP
+-A fw-self -g fw-all
+-A lb-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A lb-fw -p 58 --icmpv6-type 128 -j ACCEPT
+-A lb-fw -p 6 --dport 2226 -m conntrack --ctorigdstport 2227 -j ACCEPT
+-A lb-fw -j LOG --log-level 6 --log-prefix "Shorewall:lb-fw:DROP:"
+-A lb-fw -j DROP
+-A lb_frwd -o lo -d ::1 -j all-all
+-A lo_fwd -s ::1 -j self_frwd
+-A lo_fwd -j lb_frwd
+-A lo_in -s ::1 -j self-fw
+-A lo_in -j lb-fw
+-A lo_out -d ::1 -j fw-self
+-A lo_out -j fw-all
+-A loc-fw -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 6 --dport 22 -j ACCEPT
+-A loc-fw -g all-all
+-A loc-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-net -j ACCEPT
+-A loc_frwd -o eth1 -g sfilter
+-A loc_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j loc-net
+-A logdrop -j DROP
+-A logreject -j reject
+-A net-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A net-all -p tcp -j tcpflags
+-A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j DROP
+-A net_frwd -o eth0 -g sfilter
+-A net_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -j net-all
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s ff00::/8 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 58 -j REJECT --reject-with icmp6-addr-unreachable
+-A reject -j REJECT --reject-with icmp6-adm-prohibited
+-A self-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A self-fw -p 6 --dport 22 -j ACCEPT
+-A self-fw -g all-all
+-A self_frwd -o lo -j all-all
+-A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
+-A tcpflags -p tcp --tcp-flags ALL NONE -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -j DROP
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -j DROP
+-A tcpflags -p tcp --syn --sport 0 -j DROP
+COMMIT
+__EOF__
+
+

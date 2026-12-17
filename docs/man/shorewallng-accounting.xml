@@ -686,7 +686,11 @@
               role="bold">tunnel-src=</emphasis><emphasis>address</emphasis>[/<emphasis>mask</emphasis>]</term>
 
               <listitem>
-                <para>only available with mode=tunnel</para>
+                <para>only available with mode=tunnel. The
+                <emphasis>address</emphasis> is an IP address of the
+                configuration's family, written without brackets (not a host
+                name), and <emphasis>mask</emphasis> is a VLSM (0-32 for
+                IPv4, 0-128 for IPv6). Any other value is an error.</para>
               </listitem>
             </varlistentry>
 
@@ -695,7 +699,11 @@
               role="bold">tunnel-dst=</emphasis><emphasis>address</emphasis>[/<emphasis>mask</emphasis>]</term>
 
               <listitem>
-                <para>only available with mode=tunnel</para>
+                <para>only available with mode=tunnel. The
+                <emphasis>address</emphasis> is an IP address of the
+                configuration's family, written without brackets (not a host
+                name), and <emphasis>mask</emphasis> is a VLSM (0-32 for
+                IPv4, 0-128 for IPv6). Any other value is an error.</para>
               </listitem>
             </varlistentry>
 

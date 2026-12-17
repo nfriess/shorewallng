@@ -24,8 +24,10 @@
 #     changed for IPv6; PRODUCT selects the family (shorewallng6 is IPv6).
 #     SBINDIR and SYSCONFDIR are also set by 'make install'.
 #
-#     The firewall does not start until STARTUP_ENABLED=Yes is set in
-#     /etc/shorewallng/shorewallng.conf (/etc/shorewallng6/shorewallng6.conf).
+#     Not enabled at installation: the firewall starts at boot only once
+#     the script is enabled (update-rc.d shorewallng enable, or chkconfig).
+#     Configure /etc/shorewallng (/etc/shorewallng6) and run
+#     'shorewallng check' first.
 #
 #     Commands: start, stop, reload, force-reload, restart, status.
 #
@@ -52,9 +54,11 @@ SYSCONFDIR=/etc/default
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
+# An unknown command or none: exit status 2 (LSB: invalid or excess
+# arguments). The other commands exit with the status of the CLI.
 usage() {
     echo "Usage: $0 start|stop|reload|force-reload|restart|status" >&2
-    exit 1
+    exit 2
 }
 
 # Removed but not purged: do nothing.
@@ -67,18 +71,19 @@ if [ -r /lib/lsb/init-functions ]; then
 fi
 
 # Start-up options; the defaults file overrides them.
-OPTIONS="-v0"
+OPTIONS="--verbosity=0"
 STARTOPTIONS=""
 RESTARTOPTIONS=""
 RELOADOPTIONS=""
 
+# Every variable the defaults file sets is exported, as systemd's
+# EnvironmentFile= does: the configuration can use it (for example
+# WAN_HAS_IP=1 for ?if $WAN_HAS_IP; see shorewallng-params(5)).
 if [ -r "$SYSCONFDIR/$PRODUCT" ]; then
+    set -a
     . "$SYSCONFDIR/$PRODUCT"
+    set +a
 fi
-
-# The generated script sends its output to STARTUP_LOG (shorewallng.conf).
-SHOREWALL_INIT_SCRIPT=1
-export SHOREWALL_INIT_SCRIPT
 
 # The option variables are deliberately unquoted: each holds a
 # space-separated list of options.

@@ -1,0 +1,36 @@
+#
+# Shorewall - Sample Rules File for two-interface configuration.
+# Copyright (C) 2006-2015 by the Shorewall Team
+#
+# This library is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License, or (at your option) any later version.
+#
+# See the file README.txt for further details.
+#------------------------------------------------------------------------------
+# For information about entries in this file, type "man shorewall-rules"
+######################################################################################################################################################################################################
+#ACTION		SOURCE		DEST		PROTO	DEST	SOURCE		ORIGINAL	RATE		USER/	MARK	CONNLIMIT	TIME		HEADERS		SWITCH		HELPER
+#							PORT	PORT(S)		DEST		LIMIT		GROUP
+?SECTION ALL
+?SECTION ESTABLISHED
+?SECTION RELATED
+?SECTION INVALID
+?SECTION UNTRACKED
+?SECTION NEW
+
+Invalid(DROP)	net		all		tcp
+DNS(ACCEPT)	$FW		net
+Ping(ACCEPT)	loc		$FW
+?if $WAN_HAS_IP
+SSH(ACCEPT)	net		$FW
+?endif
+?if $NOT_SET
+ACCEPT		net		$FW		tcp	23
+?endif
+?if $OPTIMIZE eq '8' || $CONFDIR eq '/nowhere'
+ACCEPT		net		$FW		tcp	24
+?endif
+ACCEPT		net		$FW		tcp	$WEB
+ACCEPT		loc:$LAN_NET	$FW		tcp	80

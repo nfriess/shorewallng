@@ -1,0 +1,29 @@
+?FORMAT 2
+SNAT(10.0.0.20)		192.168.30.0/24	eth0 ;;+-m length --length 100
+mysnat+			-		eth0
+NFLOG(1)		192.168.31.0/24	eth0
+SNAT(10.0.0.21)		192.168.32.0/24	eth0:1:10.3.0.0/16
+SNAT(10.0.0.22)		192.168.33.0/24	eth0:
+SNAT(10.0.0.25)		192.168.36.0/24	eth0	-	-	-	mode=tunnel,reqid=1
+SNAT(10.0.0.26)		-		$FW
+SNAT(10.0.0.27)		-		$FW
+MASQUERADE		-		eth1
+MASQUERADE		192.168.37.0/24	eth1
+mysnati			192.168.38.0/24	eth0:10.4.0.0/16
+psnat			192.168.39.0/24	eth0
+psnat			192.168.40.0/24	eth0	tcp	25
+ljsnat:info		192.168.41.0/24	eth0
+outsnat			-		eth0
+SNAT(detect)		192.168.42.0/24	ppp0
+SNAT(1.1.1.1)		10.5.1.0/24	eth0	-	-	-	-	-	-	-	-	-
+SNAT(1.1.1.2)		10.5.2.0/24 ; dest=eth0 proto="" port="" sport="" ipsec="" mark="" user="" switch="" origdest="" probability=""
+SNAT(1.1.1.3)		10.5.3.0/24	eth0	tcp,-,udp
+MASQUERADE(2000)	10.5.4.0/24	eth0	tcp
+SNAT(1.1.1.4)		10.5.5.0/24	eth0	-	-	-	no
+SNAT(1.1.1.5)		10.5.6.0/24	eth0	-	-	-	-	-	-	-	10.0.0.1
+psnat			10.5.7.0/24	eth0	-	-
+mysnati2		10.5.8.0/24	eth0
+mysnati2		10.5.9.0/24	eth0:-
+mysnati2		10.5.10.0/24	$FW
+mysnati2		10.5.11.0/24	eth0	-	-	-	yes	1	root	sw1
+mysnati3		10.5.12.0/24	eth1

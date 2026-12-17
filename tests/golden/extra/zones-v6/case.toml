@@ -1,0 +1,5 @@
+# Golden-only case: an IPv6 bridge with a Bridge Port zone that has no
+# parent zone (ZONE_BITS=0), and a provider with a bracketed gateway and a
+# MAC address on a proxyndp interface.
+family = 6
+capabilities = "full6"

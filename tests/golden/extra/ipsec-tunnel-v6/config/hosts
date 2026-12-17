@@ -1,0 +1,3 @@
+#ZONE	HOSTS
+vpn	eth0:[2001:db8:8::]/48
+nat	eth0:[2001:db8:9::]/48

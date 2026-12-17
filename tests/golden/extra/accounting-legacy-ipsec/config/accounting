@@ -1,0 +1,6 @@
+#ACTION		CHAIN		SOURCE	DEST	PROTO	DPORT	SPORT	USER	MARK	IPSEC
+COUNT		accipsecin	-	-	-	-	-	-	-	mode=tunnel
+COUNT		accipsecin	-	-	tcp	-	-	-	-	mode=transport
+ipjump:COUNT	accipsecin	-	-	udp
+COUNT		newchain	NET_IF	-
+COUNT		-		NET_IF	-	tcp	22

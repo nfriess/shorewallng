@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Shared pieces of the reporting commands (plan 5.3, phase 12): the
+//! Shared pieces of the reporting commands: the
 //! context they run in ([`Rep`]: the shell CLI's `g_*` globals for show,
 //! dump, hits and logwatch) and the text filters that lib.cli builds from
 //! awk, sed, sort and `read` loops, as pure functions over recorded tool
@@ -200,6 +200,7 @@ impl<'a> Rep<'a> {
             verbosity: self.verbosity.min(2),
             flags: RunFlags { debugging: self.g.debugging, noroutes: self.g.noroutes, timestamp: self.g.timestamp, ..RunFlags::default() },
             restorefile: self.cc.restorefile.clone(),
+            syslog_errors: false,
         }
     }
 
@@ -281,7 +282,7 @@ pub fn brief_output(text: &str) -> String {
     let mut lines = text.lines();
     let (mut h1, mut h2) = (String::new(), String::new());
     let mut printed = false;
-    let zero = regex_lite::Regex::new(r"^ +0 +0 ").unwrap();
+    let zero = static_re!(r"^ +0 +0 ");
     while let Some(l) = lines.next() {
         if l.starts_with("Chain ") {
             h1 = l.to_string();
@@ -317,7 +318,7 @@ pub fn brief_output(text: &str) -> String {
 pub fn blacklist_chains(text: &str) -> String {
     let mut out = String::new();
     let mut prnt = false;
-    let tilde = regex_lite::Regex::new(r"Chain .*~ ").unwrap();
+    let tilde = static_re!(r"Chain .*~ ");
     for l in text.lines() {
         if l.is_empty() {
             if prnt {
@@ -466,14 +467,14 @@ pub fn spd_filter(text: &str, family: Family) -> String {
 /// show_ipsec's SAD listing without the keys (`egrep -v
 /// '[[:space:]]+(auth-trunc|enc )'`).
 pub fn sad_filter(text: &str) -> String {
-    let re = regex_lite::Regex::new(r"[ \t\n\r\f\v]+(auth-trunc|enc )").unwrap();
+    let re = static_re!(r"[ \t\n\r\f\v]+(auth-trunc|enc )");
     text.lines().filter(|l| !re.is_match(l)).map(|l| format!("{}\n", l)).collect()
 }
 
 /// lib.cli show_event: the entries of one xt_recent list of the family,
 /// with the ages of their packets.
 pub fn show_event(text: &str, family: Family, currenttime: i64) -> String {
-    let triple = regex_lite::Regex::new(r"([0-9]{3}) ").unwrap();
+    let triple = static_re!(r"([0-9]{3}) ");
     let mut out = String::new();
     for l in text.lines() {
         let f = read_fields(l, 8);
@@ -559,7 +560,7 @@ fn key_1_2(line: &str) -> &str {
 /// lines kept with their action), sorted by action name.
 pub fn sort_actions(text: &str) -> String {
     const SEP: &str = "##";
-    let ifre = regex_lite::Regex::new(r"^\?(if|IF|If)").unwrap();
+    let ifre = static_re!(r"^\?(if|IF|If)");
     let mut recs: Vec<String> = Vec::new();
     let mut action = String::new();
     let mut ifrec = String::new();
@@ -625,6 +626,12 @@ pub fn family_view(text: &str, family: Family) -> String {
     };
     let mut stack: Vec<Option<Fam>> = Vec::new();
     let emitting = |stack: &[Option<Fam>]| stack.iter().all(|s| s.is_none_or(|f| f.active));
+    // replace the innermost block (the callers have just seen it)
+    let set_top = |stack: &mut [Option<Fam>], v: Option<Fam>| {
+        if let Some(t) = stack.last_mut() {
+            *t = v;
+        }
+    };
     let mut out = String::new();
     for l in text.lines() {
         if let Some((word, arg)) = directive(l) {
@@ -655,17 +662,17 @@ pub fn family_view(text: &str, family: Family) -> String {
                                 "else" => {
                                     f.active = !f.taken;
                                     f.taken = true;
-                                    *stack.last_mut().unwrap() = Some(f);
+                                    set_top(&mut stack, Some(f));
                                 }
                                 _ => match known(&arg) {
                                     Some(v) => {
                                         f.active = !f.taken && v;
                                         f.taken |= v;
-                                        *stack.last_mut().unwrap() = Some(f);
+                                        set_top(&mut stack, Some(f));
                                     }
                                     None if f.taken => {
                                         f.active = false;
-                                        *stack.last_mut().unwrap() = Some(f);
+                                        set_top(&mut stack, Some(f));
                                     }
                                     None => {
                                         // the rest of the block becomes a kept
@@ -673,7 +680,7 @@ pub fn family_view(text: &str, family: Family) -> String {
                                         if parent {
                                             out.push_str(&format!("?if{}\n", arg));
                                         }
-                                        *stack.last_mut().unwrap() = None;
+                                        set_top(&mut stack, None);
                                     }
                                 },
                             }
@@ -755,9 +762,9 @@ pub fn iptaccount_tables(text: &str) -> Vec<String> {
 
 /// IPv6 conntrack entries from /proc as show_connections prints them.
 pub fn shorten_v6(text: &str) -> String {
-    let a = regex_lite::Regex::new("0000:").unwrap();
-    let b = regex_lite::Regex::new(":::+").unwrap();
-    let c = regex_lite::Regex::new(":0+").unwrap();
+    let a = static_re!("0000:");
+    let b = static_re!(":::+");
+    let c = static_re!(":0+");
     text.lines()
         .map(|l| {
             let l = a.replace_all(l, ":");
@@ -805,8 +812,8 @@ pub fn bre(pattern: &str) -> String {
             '[' => {
                 in_bracket = true;
                 out.push(c);
-                if chars.peek() == Some(&'^') {
-                    out.push(chars.next().unwrap());
+                if let Some(c) = chars.next_if_eq(&'^') {
+                    out.push(c);
                 }
                 if chars.peek() == Some(&']') {
                     out.push_str("\\]");
@@ -822,7 +829,15 @@ pub fn bre(pattern: &str) -> String {
 /// A regular expression from user input: a BRE if it compiles, else the
 /// literal text.
 pub fn user_regex(pattern: &str) -> regex_lite::Regex {
-    regex_lite::Regex::new(&bre(pattern)).unwrap_or_else(|_| regex_lite::Regex::new(&regex_lite::escape(pattern)).unwrap())
+    regex_lite::Regex::new(&bre(pattern)).unwrap_or_else(|_| valid_regex(&regex_lite::escape(pattern)))
+}
+
+/// Compile a pattern that is valid by construction: a fixed pattern, or one
+/// whose variable parts went through `regex_lite::escape`.
+pub fn valid_regex(pattern: &str) -> regex_lite::Regex {
+    // invariant: callers pass only fixed patterns (exercised by the unit
+    // tests) and escaped text; a size limit is out of reach for these
+    regex_lite::Regex::new(pattern).expect("pattern valid by construction")
 }
 
 #[cfg(test)]

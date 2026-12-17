@@ -1,0 +1,5 @@
+# Golden-only case: a name in another file that matches a wildcard entry of
+# the interfaces file (ppp+) is checked by the physical name it gives: here
+# ppp0 is accepted and ppp0|reboot is an error at its line of the snat file.
+family = 4
+capabilities = "ipv4"

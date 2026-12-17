@@ -2,48 +2,72 @@
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! Variable expansion: `$VAR`, `${VAR}`, `$1` and `@1`, `@{name}` in actions.
 
-use super::capabilities::Capabilities;
-use super::conf::Conf;
+use super::capabilities::{Cap, Capabilities};
+use super::conf::OptionSource;
+use super::environment::{hidden, Environment};
 use super::expr;
 use crate::diag::{Error, ErrorKind, Location, Result};
 use crate::family::Family;
 use indexmap::IndexMap;
+use std::rc::Rc;
 
-/// Shell-like variables: environment, shorewallrc, params and configuration options.
+/// Shell-like variables: the built-in variables, params and `?SET` in
+/// their own map, then the environment ([`Environment`], shared by every
+/// copy, which records what is read from it). The options are looked up
+/// separately ([`OptionSource`]).
 #[derive(Debug, Default, Clone)]
 pub struct Variables {
     map: IndexMap<String, String>,
+    env: Rc<Environment>,
+    /// Names that `?RESET` removed while the environment has them: the
+    /// environment is not consulted for them until they are set again.
+    reset: Vec<String>,
 }
 
 impl Variables {
-    pub fn from_env() -> Variables {
-        let mut map = IndexMap::new();
-        let mut pairs: Vec<(String, String)> = std::env::vars().collect();
-        pairs.sort();
-        for (k, v) in pairs {
-            map.insert(k, v);
-        }
-        Variables { map }
-    }
-
+    /// No variables and an empty environment.
     pub fn new() -> Variables {
         Variables::default()
     }
 
+    /// No variables yet, on top of `env`.
+    pub fn with_environment(env: Rc<Environment>) -> Variables {
+        Variables { env, ..Variables::default() }
+    }
+
+    /// A variable that the compiler, params or `?SET` set (not the
+    /// environment).
     pub fn get(&self, name: &str) -> Option<&str> {
         self.map.get(name).map(String::as_str)
     }
 
-    pub fn contains(&self, name: &str) -> bool {
-        self.map.contains_key(name)
+    /// The environment's value for a name that is not set otherwise (None
+    /// for a hidden or reset name); the lookup is recorded.
+    pub fn from_environment(&self, name: &str) -> Option<&str> {
+        if self.reset.iter().any(|n| n == name) {
+            return None;
+        }
+        self.env.get(name)
     }
 
     pub fn set(&mut self, name: &str, value: impl Into<String>) {
+        self.reset.retain(|n| n != name);
         self.map.insert(name.to_string(), value.into());
     }
 
+    /// `?RESET`: false if the variable does not exist.
     pub fn remove(&mut self, name: &str) -> bool {
-        self.map.shift_remove(name).is_some()
+        let set = self.map.shift_remove(name).is_some();
+        let from_env = !self.reset.iter().any(|n| n == name) && !hidden(name) && self.env.contains(name);
+        if from_env {
+            self.reset.push(name.to_string());
+        }
+        set || from_env
+    }
+
+    /// The environment these variables started from.
+    pub fn environment(&self) -> &Rc<Environment> {
+        &self.env
     }
 }
 
@@ -100,7 +124,8 @@ pub struct ExpandEnv<'a> {
     pub family: Family,
     pub vars: &'a mut Variables,
     pub act: &'a mut ActParams,
-    pub conf: &'a Conf,
+    /// The options: as read while shorewallng.conf is read, validated afterwards.
+    pub conf: &'a dyn OptionSource,
     pub caps: &'a Capabilities,
 }
 
@@ -164,7 +189,7 @@ pub fn expand_variables(line: &str, env: &mut ExpandEnv, loc: &Location) -> Resu
             if !in_action {
                 return Err(err(ErrorKind::Undefined, format!("action parameters (${}) may only be referenced within the body of an action", var), loc));
             }
-            if env.conf.flag("IGNOREUNKNOWNVARIABLES") {
+            if env.conf.ignore_unknown_variables() {
                 if var.len() > 1 && var.starts_with('0') {
                     return Err(err(ErrorKind::InvalidValue, format!("invalid action parameter (${})", var), loc));
                 }
@@ -183,11 +208,15 @@ pub fn expand_variables(line: &str, env: &mut ExpandEnv, loc: &Location) -> Resu
                 env.act.used_caller = true;
             }
             v
+        } else if let Some(opt) = env.conf.lookup(&var) {
+            env.conf.text(opt).into_owned()
+        } else if let Some(v) = env.vars.from_environment(&var) {
+            v.to_string()
         } else {
-            if !(env.conf.flag("IGNOREUNKNOWNVARIABLES") || env.conf.exists(&var)) {
+            if !env.conf.ignore_unknown_variables() {
                 return Err(err(ErrorKind::Undefined, format!("undefined shell variable (${})", var), loc));
             }
-            env.conf.get(&var).unwrap_or("").to_string()
+            String::new()
         };
         line.replace_range(s..e, &val);
         count += 1;
@@ -247,17 +276,17 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
             }
         } else if let Some(v) = env.vars.get(&var) {
             v.to_string()
-        } else if env.conf.exists(&var) {
+        } else if let Some(opt) = env.conf.lookup(&var) {
             // Perl adds %config to %variables after reading the configuration
-            env.conf.get(&var).unwrap_or("").to_string()
-        } else if Capabilities::is_known(&var) {
-            if env.caps.have(&var)? {
-                env.caps.value(&var).filter(|v| *v != "1").unwrap_or("1").to_string()
+            env.conf.text(opt).into_owned()
+        } else if let Some(cap) = Cap::from_name(&var) {
+            if env.caps.have_known(cap)? {
+                env.caps.value(cap).unwrap_or("1").to_string()
             } else {
                 String::new()
             }
         } else {
-            String::new()
+            env.vars.from_environment(&var).unwrap_or("").to_string()
         };
         let (first, rest) = (expression[..s].to_string(), expression[e..].to_string());
         expression = join_parts(&first, &val, &rest, just_expand);
@@ -294,9 +323,9 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
     // __CAPABILITY, __IPV4, __IPV6
     while let Some((s, e)) = find_cap(&expression) {
         let inner = expression[s + 2..e].trim_start_matches('{').trim_end_matches('}').to_string();
-        let val = if Capabilities::is_known(&inner) {
-            if env.caps.have(&inner)? {
-                let v = env.caps.value(&inner).unwrap_or("1");
+        let val = if let Some(cap) = Cap::from_name(&inner) {
+            if env.caps.have_known(cap)? {
+                let v = env.caps.value(cap).unwrap_or("1");
                 if v.bytes().all(|c| c.is_ascii_digit()) {
                     v.to_string()
                 } else {
@@ -376,8 +405,11 @@ mod tests {
     }
 
     fn run<T>(act: &mut ActParams, vars: &Variables, f: impl FnOnce(&mut ExpandEnv) -> T) -> T {
+        run_with(super::super::conf::Conf::for_tests(Family::Ipv4), act, vars, f)
+    }
+
+    fn run_with<T>(conf: super::super::conf::Conf, act: &mut ActParams, vars: &Variables, f: impl FnOnce(&mut ExpandEnv) -> T) -> T {
         let mut vars = vars.clone();
-        let conf = Conf::for_tests(Family::Ipv4);
         let c = caps();
         let mut env = ExpandEnv { family: Family::Ipv4, vars: &mut vars, act, conf: &conf, caps: &c };
         f(&mut env)
@@ -397,9 +429,33 @@ mod tests {
     fn undefined_variable_is_error_unless_ignored() {
         let v = Variables::new();
         let mut act = ActParams::new();
-        let e = run(&mut act, &v, |e| expand_variables("$NOPE", e, &loc()));
-        // IGNOREUNKNOWNVARIABLES defaults to Yes in the test conf, so this expands to empty
-        assert_eq!(e.unwrap(), "");
+        // IGNOREUNKNOWNVARIABLES defaults to No: an error that names the variable
+        let e = run(&mut act, &v, |e| expand_variables("x $NOPE y", e, &loc())).unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Undefined));
+        assert!(e.to_string().contains("undefined shell variable ($NOPE)"), "{}", e);
+        // an option of this family is a variable
+        let r = run(&mut act, &v, |e| expand_variables("$VERBOSE_MESSAGES", e, &loc())).unwrap();
+        assert_eq!(r, "Yes");
+        // with IGNOREUNKNOWNVARIABLES=Yes it expands to empty
+        let conf = super::super::conf::Conf::for_tests_ignoring_unknown(Family::Ipv4, true);
+        let r = run_with(conf, &mut act, &v, |e| expand_variables("x $NOPE y", e, &loc())).unwrap();
+        assert_eq!(r, "x  y");
+    }
+
+    #[test]
+    fn undefined_action_parameter_is_error_unless_ignored() {
+        let v = Variables::new();
+        let mut act = ActParams::new();
+        act.active = true;
+        act.action = "Foo".into();
+        act.set("chain", "Foo");
+        act.set("1", "ACCEPT");
+        let e = run(&mut act, &v, |e| expand_variables("$1 $2", e, &loc())).unwrap_err();
+        assert_eq!(e.kind(), Some(ErrorKind::Undefined));
+        assert!(e.to_string().contains("undefined parameter ($2)"), "{}", e);
+        let conf = super::super::conf::Conf::for_tests_ignoring_unknown(Family::Ipv4, true);
+        let r = run_with(conf, &mut act, &v, |e| expand_variables("$1 $2", e, &loc())).unwrap();
+        assert_eq!(r, "ACCEPT ");
     }
 
     #[test]

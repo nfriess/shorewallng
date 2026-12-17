@@ -1,0 +1,4 @@
+# DEFAULT parameter and PARAM with a log level
+DEFAULT	ACCEPT
+PARAM:info	-	-	tcp	3021
+PARAM	-	-	udp	3022

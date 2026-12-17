@@ -1,0 +1,57 @@
+#ACTION		SOURCE		DEST		PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER
+?SECTION ALL
+?SECTION ESTABLISHED
+?SECTION RELATED
+?SECTION INVALID
+?SECTION UNTRACKED
+ACCEPT		net		$FW		udp	9008
+?SECTION NEW
+# wildcard rules: the ! suffix, rules that match the policy, a NONE policy, bridge ports
+ACCEPT!		all		all		tcp	9001
+ACCEPT		all		all		tcp	9002
+DROP:info	all		all		tcp	9003
+DROP:6		all		all		tcp	9024
+ACCEPT		all		br		tcp	9023
+# early matches
+ACCEPT		loc		$FW		tcp	9004 ;;+-m length --length 100
+AUDIT		loc		net		tcp	9005
+IPTABLES	loc		$FW		tcp	9006
+HELPER		loc		net		tcp	21	-	-	-	-	-	-	-	-	-	ftp
+DNAT		net		loc:192.168.1.7	tcp	21	-	-	-	-	-	-	-	-	-	ftp
+DNAT-		net		192.168.1.8	tcp	2526
+DNAT-		net		192.168.1.9:80	tcp	8080
+DNAT		net		loc:192.168.1.10	tcp	8081	-	all
+DNAT		net		loc:192.168.1.11	tcp	8082	-	+myset
+REDIRECT	loc		-		tcp	3129
+ACCEPT		net		$FW		tcp	9007	-	1.2.3.4
+ACCEPT		dst		net		tcp	9009
+HelpAct		loc		net
+OuterAct	loc		net
+RedirAct	loc		net
+# nonat
+ACCEPT+		net		loc:192.168.1.0/24
+NONAT		$FW		net:1.2.3.0/24
+NONAT		sub		net:5.5.5.0/24	-	-	-	detect
+# expand_rule
+LOG:none	loc		net		tcp	9010
+ACCEPT		net:!1.2.3.4	$FW		tcp	9011
+ACCEPT		loc		net:!5.6.7.8	tcp	9012
+CONTINUE	net:10.0.0.0/8!10.1.0.0/16	$FW:192.168.1.0/24!192.168.1.1	tcp	9021	-	1.2.3.0/24!1.2.3.4
+ACCEPT:info	net:10.0.0.0/8!10.1.0.0/16	$FW	tcp	9013
+OuterAct	net:10.0.0.0/8!10.1.0.0/16	$FW
+ACCEPT		loc		net:1.0.0.0/8!1.2.0.0/16	tcp	9014
+ACCEPT		net		$FW		tcp	9015	-	1.2.3.0/24!1.2.3.4
+LOG:info	net:10.0.0.0/8!10.1.0.0/16	$FW	tcp	9016
+CONTINUE:info	loc		net		tcp	9017
+ACCEPT		loc		net:%{MYGW}	tcp	9018
+ACCEPT		net:~00-11-22-33-44-55	$FW	tcp	9020
+ACCEPT		loc		dmz:%DMZ_IF	tcp	9027
+ACCEPT:info	net:10.0.0.0/8!&DMZ_IF	$FW	tcp	9025
+CONTINUE	net:10.0.0.0/8!&DMZ_IF	$FW	tcp	9026
+CONTINUE	loc		net:1.0.0.0/8!&DMZ_IF	tcp	9028
+ACCEPT:info	loc		net:1.0.0.0/8!&DMZ_IF	tcp	9029
+ACCEPT:info	net:&DMZ_IF!1.2.3.4	$FW	tcp	9030
+ACCEPT:info	net		$FW		tcp	9031	-	&DMZ_IF!1.2.3.4
+CONTINUE	net		$FW		tcp	9032	-	1.2.3.0/24!&DMZ_IF
+ACCEPT:info	net		$FW		tcp	9033	-	1.2.3.0/24!&DMZ_IF
+NONAT:info	loc		net

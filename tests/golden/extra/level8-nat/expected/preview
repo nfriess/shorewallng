@@ -1,0 +1,117 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:~comb0 - [0:0]
+-A PREROUTING -i eth0 -j ~comb0
+-A PREROUTING -i eth1 -j ~comb0
+-A PREROUTING -i eth3 -j ~comb0
+-A ~comb0 -p 6 --dport 80 -j DNAT --to-destination 10.0.2.5
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A INPUT -j tcin
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:all-all - [0:0]
+:dmz_frwd - [0:0]
+:fw-all - [0:0]
+:loc_frwd - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:tcpflags - [0:0]
+:vpn_frwd - [0:0]
+:~comb0 - [0:0]
+-A INPUT -i eth0 -j all-all
+-A INPUT -i eth1 -j all-all
+-A INPUT -i eth3 -j all-all
+-A INPUT -i eth2 -j all-all
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -g reject
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -i eth3 -j vpn_frwd
+-A FORWARD -i eth2 -j dmz_frwd
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j fw-all
+-A OUTPUT -o eth1 -j fw-all
+-A OUTPUT -o eth3 -j fw-all
+-A OUTPUT -o eth2 -j fw-all
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+-A all-all -p tcp -j tcpflags
+-A all-all -p tcp -j tcpflags
+-A all-all -p tcp -j tcpflags
+-A all-all -p tcp -j tcpflags
+-A all-all -g reject
+-A dmz_frwd -o eth2 -g sfilter
+-A dmz_frwd -p tcp -j tcpflags
+-A dmz_frwd -o eth0 -j all-all
+-A dmz_frwd -o eth1 -j all-all
+-A dmz_frwd -o eth3 -j all-all
+-A fw-all -j ACCEPT
+-A loc_frwd -o eth1 -g sfilter
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j all-all
+-A loc_frwd -o eth3 -j all-all
+-A loc_frwd -o eth2 -j ~comb0
+-A net_frwd -o eth0 -g sfilter
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -j all-all
+-A net_frwd -o eth3 -j all-all
+-A net_frwd -o eth2 -j ~comb0
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
+-A tcpflags -p tcp --tcp-flags ALL NONE -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -j DROP
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -j DROP
+-A tcpflags -p tcp --syn --sport 0 -j DROP
+-A vpn_frwd -o eth3 -g sfilter
+-A vpn_frwd -p tcp -j tcpflags
+-A vpn_frwd -o eth0 -j all-all
+-A vpn_frwd -o eth1 -j all-all
+-A vpn_frwd -o eth2 -j ~comb0
+-A ~comb0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A ~comb0 -d 10.0.2.5 -p 6 --dport 80 -j ACCEPT
+-A ~comb0 -g all-all
+COMMIT
+__EOF__
+
+

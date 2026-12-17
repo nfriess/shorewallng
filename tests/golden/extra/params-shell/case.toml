@@ -1,0 +1,6 @@
+# Golden-only case: a params file that needs the shell fallback and a
+# ?BEGIN SHELL block in the rules. The shell runs with the harness's
+# environment (PATH only). The script's header marks it as compiled with
+# shell code, which AUTOMAKE always recompiles.
+family = 4
+capabilities = "ipv4"
