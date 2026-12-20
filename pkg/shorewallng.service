@@ -13,11 +13,16 @@
 #     The journal keeps the output of start, reload and stop: read it with
 #     'journalctl -u shorewallng'.
 #
+#     Starts after nftables.service: its /etc/nftables.conf begins with
+#     'flush ruleset', which would delete the firewall's table if it ran
+#     later. Disable nftables.service anyway (MIGRATION.md, "Other
+#     nftables rules"): its tables of other families stay loaded.
+#
 [Unit]
 Description=Shorewallng IPv4 firewall
 Documentation=man:shorewallng(8)
 Wants=network-online.target
-After=network-online.target
+After=network-online.target nftables.service
 Conflicts=iptables.service firewalld.service
 
 [Service]

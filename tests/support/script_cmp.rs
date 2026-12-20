@@ -317,6 +317,22 @@ pub const GLOBAL_ACCEPTED_BLOCKS: &[GlobalAcceptedBlock] = &[
         ],
         rust: &[],
     },
+    // DISABLE_IPV6 is not an option of shorewallng: clear no longer resets
+    // the ip6tables policies that disable_ipv6 set.
+    GlobalAcceptedBlock {
+        family: 4,
+        function: "clear_firewall",
+        perl: &[
+            r#"if [ -n "$DISABLE_IPV6" ]; then"#,
+            r#"if [ -x $IP6TABLES ]; then"#,
+            r#"$IP6TABLES -P INPUT ACCEPT 2> /dev/null"#,
+            r#"$IP6TABLES -P OUTPUT ACCEPT 2> /dev/null"#,
+            r#"$IP6TABLES -P FORWARD ACCEPT 2> /dev/null"#,
+            r#"fi"#,
+            r#"fi"#,
+        ],
+        rust: &[],
+    },
     // prog.footer, at the top level after the last function definition
     GlobalAcceptedBlock {
         family: 0,
@@ -333,6 +349,31 @@ pub const GLOBAL_ACCEPTED_BLOCKS: &[GlobalAcceptedBlock] = &[
         rust: &[],
     },
 ];
+
+/// Runtime functions of every generated script of a family (4 or 6, 0 for
+/// both) that shorewallng does not have (share/runtime/CHANGES): removed
+/// from the Perl script before comparing.
+pub const GLOBAL_REMOVED_FUNCTIONS: &[(u8, &str)] = &[
+    // DISABLE_IPV6 is not an option of shorewallng
+    (4, "disable_ipv6"),
+];
+
+/// Variables that the Perl scripts of both families set in `initialize`
+/// from an option that shorewallng does not have: every `NAME=...` line of
+/// them is removed from the Perl script before comparing.
+pub const GLOBAL_REMOVED_VARIABLES: &[&str] = &["DISABLE_IPV6"];
+
+/// Remove the `GLOBAL_REMOVED_FUNCTIONS` and the `GLOBAL_REMOVED_VARIABLES`
+/// settings from the Perl script (a function of the other family is not in
+/// it).
+fn apply_global_removals(p: &mut Functions) {
+    p.retain(|(name, _)| !GLOBAL_REMOVED_FUNCTIONS.iter().any(|(_, n)| n == name));
+    for (name, lines) in p.iter_mut() {
+        if name == "initialize" {
+            lines.retain(|l| !GLOBAL_REMOVED_VARIABLES.iter().any(|v| l.starts_with(&format!("{}=", v))));
+        }
+    }
+}
 
 /// The start-up log writes of progress_message, progress_message2 and
 /// progress_message3 (Perl side).
@@ -397,6 +438,16 @@ pub fn global_accepted_unused(perl: &str, env: &Env, family: u8) -> Vec<String> 
             unused.push(format!("{}: {}", b.function, from[0]));
         }
     }
+    for (_, f) in GLOBAL_REMOVED_FUNCTIONS.iter().filter(|(f, _)| *f == 0 || *f == family) {
+        if !p.iter().any(|(name, _)| name == f) {
+            unused.push(format!("removed function {}", f));
+        }
+    }
+    for v in GLOBAL_REMOVED_VARIABLES {
+        if !p.iter().any(|(name, lines)| name == "initialize" && lines.iter().any(|l| l.starts_with(&format!("{}=", v)))) {
+            unused.push(format!("removed variable {}", v));
+        }
+    }
     unused
 }
 
@@ -417,13 +468,23 @@ pub fn compare_accepting(perl: &str, rust: &str, env: &Env, accepted: &[Accepted
         }
     }
     apply_global_blocks(&mut p);
+    apply_global_removals(&mut p);
     for (from, to) in accepted {
         let (from, to) = (normalize_ws(from), normalize_ws(to));
         let mut used = false;
-        for line in p.iter_mut().flat_map(|f| f.1.iter_mut()) {
-            if *line == from {
-                *line = to.clone();
-                used = true;
+        for (_, lines) in p.iter_mut() {
+            let before = lines.len();
+            if to.is_empty() {
+                // an empty Rust side: the Rust script has no such line
+                lines.retain(|l| *l != from);
+                used |= lines.len() != before;
+                continue;
+            }
+            for line in lines.iter_mut() {
+                if *line == from {
+                    *line = to.clone();
+                    used = true;
+                }
             }
         }
         if !used {
@@ -514,6 +575,12 @@ mod tests {
         let stale = vec![("no such line".to_string(), "x".to_string())];
         let d = compare_accepting(a, a, &env(), &stale).unwrap();
         assert!(d.contains("matches no Perl command"), "{}", d);
+        // an empty Rust side: the line is gone from the Rust script
+        let gone = vec![("echo x".to_string(), String::new())];
+        assert_eq!(compare_accepting(a, &b.replace("    echo x\n", ""), &env(), &acc.iter().cloned().chain(gone.clone()).collect::<Vec<_>>()), None);
+        assert!(compare_accepting(a, b, &env(), &acc.iter().cloned().chain(gone.clone()).collect::<Vec<_>>()).is_some());
+        let d = compare_accepting(b, b, &env(), &[("no such line".to_string(), String::new())]).unwrap();
+        assert!(d.contains("matches no Perl command"), "{}", d);
     }
 
     #[test]
@@ -526,16 +593,26 @@ mod tests {
             GLOBAL_ACCEPTED_BLOCKS.iter().map(|b| format!("{}()\n{{\n    true\n\t{}\n    false\n}}\n", b.function, side(b).join("\n\t"))).collect()
         };
         let (pb, rb) = (blocks(&|b| b.perl), blocks(&|b| b.rust));
+        // the removed functions of a family and the removed variables, and
+        // what is left of them on the Rust side
+        let removed_functions = |family: u8| GLOBAL_REMOVED_FUNCTIONS.iter().filter(|(f, _)| *f == 0 || *f == family).map(|(_, n)| format!("{}()\n{{\n    true\n}}\n", n)).collect::<String>();
+        let pv: String = GLOBAL_REMOVED_VARIABLES.iter().map(|v| format!("\t{}=\"x\"\n", v)).collect();
+        let (pr, rr) = (format!("initialize()\n{{\n    true\n{}}}\n", pv), "initialize()\n{\n    true\n}\n");
+        let removals = |family: u8| GLOBAL_REMOVED_FUNCTIONS.iter().filter(|(f, _)| *f == 0 || *f == family).count() + GLOBAL_REMOVED_VARIABLES.len();
         for family in [4, 6] {
-            let a = body(&|g| g.perl, family) + &pb;
-            let b = body(&|g| g.rust, family) + &rb;
+            let a = body(&|g| g.perl, family) + &pb + &removed_functions(family) + &pr;
+            let b = body(&|g| g.rust, family) + &rb + rr;
             assert_eq!(compare(&a, &b, &env()), None);
             assert!(global_accepted_unused(&a, &env(), family).is_empty());
-            // the other family's entry is missing from this script
-            assert_eq!(global_accepted_unused(&a, &env(), 10 - family).len(), 1, "{}", family);
+            // the other family's entries are missing from this script
+            let other = GLOBAL_REMOVED_FUNCTIONS.iter().filter(|(f, _)| *f == 10 - family).count();
+            assert_eq!(global_accepted_unused(&a, &env(), 10 - family).len(), 1 + other, "{}", family);
+            // a removed function or variable on the Rust side is a difference
+            assert!(compare(&a, &(b.clone() + &pr), &env()).is_some());
         }
+        assert!(compare("disable_ipv6()\n{\n    true\n}\n", "", &env()).is_none());
         let commands = GLOBAL_ACCEPTED_COMMANDS.iter().filter(|g| g.family != 6).count();
-        let n = commands + GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family != 6).count();
+        let n = commands + GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family != 6).count() + removals(4);
         assert_eq!(global_accepted_unused("foo()\n{\n    true\n}\n", &env(), 4).len(), n);
         let a = body(&|g| g.perl, 4);
         // the old line on the Rust side is still a difference
@@ -544,11 +621,11 @@ mod tests {
         assert!(compare(&pb, &pb, &env()).is_some());
         let moved = pb.replace("mutex_on()", "other()");
         assert!(compare(&moved, &rb.replace("mutex_on()", "other()"), &env()).is_some());
-        assert_eq!(global_accepted_unused(&moved, &env(), 4).len(), commands + 1);
+        assert_eq!(global_accepted_unused(&moved, &env(), 4).len(), commands + 1 + removals(4));
         // a block of the other family is not required
-        let n6 = GLOBAL_ACCEPTED_COMMANDS.iter().filter(|g| g.family != 4).count() + GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family != 4).count();
+        let n6 = GLOBAL_ACCEPTED_COMMANDS.iter().filter(|g| g.family != 4).count() + GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family != 4).count() + removals(6);
         assert_eq!(global_accepted_unused("foo()\n{\n    true\n}\n", &env(), 6).len(), n6);
-        assert!(n6 < GLOBAL_ACCEPTED_COMMANDS.len() + GLOBAL_ACCEPTED_BLOCKS.len());
+        assert!(n6 < GLOBAL_ACCEPTED_COMMANDS.len() + GLOBAL_ACCEPTED_BLOCKS.len() + GLOBAL_REMOVED_FUNCTIONS.len() + GLOBAL_REMOVED_VARIABLES.len());
     }
 
     #[test]

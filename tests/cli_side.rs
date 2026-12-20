@@ -865,7 +865,8 @@ fn write_config(dir: &Path, files: &BTreeMap<String, String>, caps: &str, old: b
             (name, text)
         } else if n.starts_with("shorewallng") && n.ends_with(".conf") {
             // shorewallng refuses the options it has removed
-            (n.clone(), cases::drop_removed_options(t))
+            // (and with BACKEND=iptables unless the case sets BACKEND)
+            (n.clone(), cases::with_backend(&cases::drop_removed_options(t)))
         } else {
             (n.clone(), t.clone())
         };
@@ -1420,10 +1421,34 @@ fn accepted_stdout(label: &str, _family: u32, a: String, b: String) -> (String, 
         // `show capabilities` and the same report in every form of `dump`:
         // Shorewall 5.2.9 misspells four labels (two capability names, a
         // missing space, a missing name); shorewallng spells them correctly.
-        // Accepted: the old output with those labels corrected.
-        l if l == "show capabilities" || l.split_whitespace().any(|w| w == "dump") => (corrected_capability_labels(&a), b),
+        // Accepted: the old output with those labels corrected. shorewallng
+        // also reports whether iptables is available (IPTABLES_AVAILABLE)
+        // and the nftables capabilities, which 5.2.9 does not probe.
+        l if l == "show capabilities" || l.split_whitespace().any(|w| w == "dump") => (corrected_capability_labels(&a), without_nftables_capabilities(&b)),
         _ => (a, b),
     }
+}
+
+/// The capability report in `t` without what Shorewall 5.2.9 does not
+/// report: the IPTABLES_AVAILABLE line and the nftables part (its heading
+/// and its indented lines).
+fn without_nftables_capabilities(t: &str) -> String {
+    let mut out = String::new();
+    let mut in_nft = false;
+    for l in t.split_inclusive('\n') {
+        if l.trim_end().ends_with("has detected the following nftables capabilities:") {
+            in_nft = true;
+            continue;
+        }
+        if in_nft && l.starts_with("   ") {
+            continue;
+        }
+        in_nft = false;
+        if !l.contains("(IPTABLES_AVAILABLE): ") {
+            out.push_str(l);
+        }
+    }
+    out
 }
 
 /// The capability report in `t` with Shorewall 5.2.9's misspelt labels
@@ -1582,6 +1607,12 @@ fn normalisation() {
     assert_eq!(drop_loaded_modules(&modules("nf_conntrack 1 2\nxt_TRACE 3 0\n")), want);
     assert_eq!(drop_loaded_modules(&modules("nf_conntrack 1 2\n")), want);
     assert_eq!(drop_loaded_modules(&modules("")), want);
+}
+
+#[test]
+fn the_nftables_capabilities_are_left_out_of_the_comparison() {
+    let report = "X has detected the following iptables/netfilter capabilities:\n   NAT (NAT_ENABLED): Available\n   iptables (IPTABLES_AVAILABLE): Available\n   Kernel Version (KERNELVERSION): 61200\nX has detected the following nftables capabilities:\n   nft (NFT_AVAILABLE): Available\n   nft Version (NFT_VERSION): 1.0.9\n\nNext\n";
+    assert_eq!(without_nftables_capabilities(report), "X has detected the following iptables/netfilter capabilities:\n   NAT (NAT_ENABLED): Available\n   Kernel Version (KERNELVERSION): 61200\n\nNext\n");
 }
 
 #[test]

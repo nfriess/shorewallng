@@ -1,0 +1,152 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:divert - [0:0]
+:rplog - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A PREROUTING -p 6 --dport 1005 ! --tcp-flags FIN,SYN,RST,ACK SYN -m socket --transparent -i eth1 -g divert
+-A PREROUTING -p 6 --dport 1005 -i eth1 -j TPROXY --on-port 3128 --tproxy-mark 0x2000000/0x2000000
+-A PREROUTING -i eth1 -m rpfilter --validmark --invert -m conntrack --ctstate NEW,RELATED,INVALID -j rplog
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-mark 0/0xff0000
+-A divert -j MARK --set-mark 0x2000000/0x2000000
+-A divert -j ACCEPT
+-A rplog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:rplog:DROP:"
+-A rplog -j DROP
+-A tcpre -p 6 --dport 1001 -i eth1 -j MARK --set-mark 0x7/0xff
+-A tcpre -p 6 --dport 1001 -i eth1 -j CONNMARK --set-mark 0x30000/0xff0000
+-A tcpre -p 6 --dport 1001 -i eth1 -j CONNMARK --set-mark 0x500/0xff00
+-A tcpre -p 6 --dport 1001 -i eth1 -j CONNMARK --restore-mark --mask 0xff00
+-A tcpre -p 6 --dport 1003 -i eth1 -j MARK --set-mark 0x605/0xffff
+-A tcpre -p 6 --dport 1003 -i eth1 -j CONNMARK --set-mark 0x70000/0xff0000
+-A tcpre -p 6 --dport 1003 -i eth1 -j CONNMARK --save-mark --mask 0xff00
+-A tcpre -p 6 --dport 1003 -i eth1 -j MARK --set-mark 0/0xffff
+-A tcpre -p 6 --dport 1003 -i eth1 -j CONNMARK --restore-mark --mask 0xffff00
+-A tcpre -s 192.168.1.2 -p 6 --dport 1004 -i eth1 -j MARK --set-mark 0x102
+-A tcpre -s 192.168.1.3 -p 6 --dport 1004 -i eth1 -j MARK --set-mark 0x103
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:dynamic - [0:0]
+:loc-fw - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logflags - [0:0]
+:logreject - [0:0]
+:net-fw - [0:0]
+:net-loc - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:smurflog - [0:0]
+:smurfs - [0:0]
+:tcpflags - [0:0]
+:~comb0 - [0:0]
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -g reject
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j ~comb0
+-A OUTPUT -o eth1 -j ~comb0
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+-A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+-A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+-A OUTPUT -g reject
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 1 --icmp-type 8 -j ACCEPT -m comment --comment "Ping"
+-A loc-fw -p 6 --dport 1001 -m mark --mark 0x507/0xffffff -j ACCEPT
+-A loc-fw -p 6 --dport 1003 -m mark --mark 0x70600/0xffffff -j ACCEPT
+-A loc-fw -p 6 --dport 1004 -m mark --mark 0x103/0xffff -j ACCEPT
+-A loc-fw -p 6 --dport 1005 -j ACCEPT
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -g reject
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j ACCEPT
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "Shorewall:logflags:DROP:"
+-A logflags -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net-fw -p tcp -j tcpflags
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -j DROP
+-A net_frwd -o eth0 -g sfilter
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -j net-loc
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j DROP
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:smurfs:DROP:"
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+-A ~comb0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A ~comb0 -m addrtype --dst-type BROADCAST -j DROP
+-A ~comb0 -m addrtype --dst-type ANYCAST -j DROP
+-A ~comb0 -m addrtype --dst-type MULTICAST -j DROP
+-A ~comb0 -g reject
+COMMIT
+__EOF__
+
+

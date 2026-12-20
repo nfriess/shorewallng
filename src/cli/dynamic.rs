@@ -5,6 +5,8 @@
 //! the `dynamic` chain, and its ipset form, an ipset with a timeout),
 //! open/close (ACCEPT rules at the top of the `dynamic` chain), add/delete
 //! (the ipsets of dynamic zones) and iptrace/noiptrace (raw-table TRACE).
+//! With BACKEND=nftables the commands of the child module `nft`
+//! (`dynamic_nft.rs`) change shorewallng's table instead.
 //!
 //! Perl/shell: lib.cli shorewall_cli (the per-command preambles), block,
 //! drop_command, logdrop_command, reject_command, blacklist_command,
@@ -277,6 +279,9 @@ pub fn check_arguments(command: &str, args: &[String], family: Family) -> Result
 
 fn dispatch(d: &Dyn, command: &str, args: &[String], out: &mut Output) -> Result<u8, CliError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if d.rep.nftables() {
+        return nft::dispatch(d, command, &args, out);
+    }
     match command {
         "drop" | "logdrop" | "reject" | "logreject" => block_command(d, command, &args, out),
         "blacklist" | "blacklist!" => blacklist(d, command == "blacklist!", &args, out),
@@ -588,26 +593,26 @@ fn open_close(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Result
     Err(CliError::fatal(format!("Connections {} are not currently opened", desc)))
 }
 
-/// One host of add/delete: the ipset (or the zone's set) and the member.
+/// One host of add/delete: the interface and the member.
 struct HostEntry {
     interface: String,
     host: String,
 }
 
-/// `add`/`delete <iface>[:<hosts>] ... <zone>` or `<ipset> <hosts> ...`:
-/// change the members of a dynamic zone's ipset.
+/// The hosts of add/delete: of a zone (`<iface>[:<hosts>] ... <zone>`),
+/// each with the set of its interface, or of a set named on the command
+/// line (`<ipset> <hosts> ...`).
+enum ZoneHosts {
+    Zone { zone: String, entries: Vec<(String, HostEntry)> },
+    Set { set: String, hosts: Vec<String> },
+}
+
+/// Read the arguments of add/delete.
 // Perl/shell: lib.cli add_command, delete_command
-fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
-    if !d.started() {
-        return Err(CliError::fatal(format!("{} Not Started", d.product())));
-    }
-    // determine_ipset_version: only the IPSET lookup matters here
-    let ipset_prog = d.ipset()?;
+fn zone_hosts(d: &Dyn, args: &[&str]) -> ZoneHosts {
     let v4 = d.v4();
     let mut warn = |w: String| d.err(&w);
     let mut hostlist: Vec<String> = Vec::new();
-    let zone: Option<&str>;
-    let mut set_name = String::new();
     if args.first().is_some_and(|a| a.contains(':')) {
         let n = args.len();
         for a in &args[..n - 1] {
@@ -624,20 +629,8 @@ fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
                 }
             }
         }
-        zone = args.last().copied();
-    } else {
-        if let Some(s) = args.first() {
-            set_name = s.to_string();
-        }
-        for a in args.iter().skip(1) {
-            hostlist.extend(separate_list(a, &mut warn));
-        }
-        zone = None;
-    }
-    let (verb, prep) = if add { ("-A", "added to") } else { ("-D", "deleted from") };
-    match zone.filter(|z| !z.is_empty()) {
-        Some(zone) => {
-            let entries: Vec<HostEntry> = hostlist
+        if let Some(zone) = args.last().filter(|z| !z.is_empty()) {
+            let entries = hostlist
                 .iter()
                 .map(|h| {
                     // IPv4: the interface is everything before the last
@@ -645,11 +638,35 @@ fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
                     // first colon
                     let interface = if v4 { h.rsplit_once(':').map(|x| x.0) } else { h.split_once(':').map(|x| x.0) }.unwrap_or(h).to_string();
                     let host = h.split_once(':').map(|x| x.1).unwrap_or(h).to_string();
-                    HostEntry { interface, host }
+                    let set = if v4 { format!("{}_{}", zone, interface) } else { format!("6_{}_{}", zone, interface) }.replace('.', "_");
+                    (set, HostEntry { interface, host })
                 })
                 .collect();
-            for e in entries {
-                let set = if v4 { format!("{}_{}", zone, e.interface) } else { format!("6_{}_{}", zone, e.interface) }.replace('.', "_");
+            return ZoneHosts::Zone { zone: zone.to_string(), entries };
+        }
+        return ZoneHosts::Set { set: String::new(), hosts: hostlist };
+    }
+    let set = args.first().map(|s| s.to_string()).unwrap_or_default();
+    for a in args.iter().skip(1) {
+        hostlist.extend(separate_list(a, &mut warn));
+    }
+    ZoneHosts::Set { set, hosts: hostlist }
+}
+
+/// `add`/`delete <iface>[:<hosts>] ... <zone>` or `<ipset> <hosts> ...`:
+/// change the members of a dynamic zone's ipset.
+// Perl/shell: lib.cli add_command, delete_command
+fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
+    if !d.started() {
+        return Err(CliError::fatal(format!("{} Not Started", d.product())));
+    }
+    // determine_ipset_version: only the IPSET lookup matters here
+    let ipset_prog = d.ipset()?;
+    let hosts = zone_hosts(d, args);
+    let (verb, prep) = if add { ("-A", "added to") } else { ("-D", "deleted from") };
+    match hosts {
+        ZoneHosts::Zone { zone, entries } => {
+            for (set, e) in entries {
                 let list: &[&str] = if add { &["-L", &set] } else { &["-L", &set, "-n"] };
                 if !d.qt_prog(&ipset_prog, list) {
                     return Err(CliError::fatal(format!("Zone {}, interface {} does not have a dynamic host list", zone, e.interface)));
@@ -667,7 +684,7 @@ fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
                 }
             }
         }
-        None => {
+        ZoneHosts::Set { set: set_name, hosts: hostlist } => {
             // `qt $IPSET -L $ipset`: an empty name is no argument at all
             let mut list: Vec<&str> = vec!["-L"];
             if !set_name.is_empty() {
@@ -713,6 +730,9 @@ fn iptrace(d: &Dyn, on: bool, args: &[&str], out: &mut Output) -> Result<u8, Cli
     }
     Ok(super::own_status(status))
 }
+
+#[path = "dynamic_nft.rs"]
+mod nft;
 
 #[cfg(test)]
 #[path = "dynamic_tests.rs"]

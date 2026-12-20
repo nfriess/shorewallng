@@ -341,6 +341,16 @@
             </listitem>
 
             <listitem>
+              <para><option>NFT</option>(<replaceable>statement</replaceable>)</para>
+
+              <para><option>BACKEND=nftables</option> only. A statement as
+              nftables text (e.g., "NFT(notrack)"), written after the
+              entry's matches and its counter. Matches as nftables text may
+              also follow ';;nft' at the end of an entry. See "iptables and
+              nftables Text" in <citerefentry><refentrytitle>shorewallng-files</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+            </listitem>
+
+            <listitem>
               <para><option>LOG</option></para>
 
               <para>Added in Shoreawll 4.6.0. Logs the packet using the

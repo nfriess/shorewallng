@@ -1,0 +1,11 @@
+#ACTION		SOURCE			DEST		PROTO	DPORT
+?SECTION NEW
+ACCEPT		loc:+admins		$FW		tcp	22
+ACCEPT		net:+svc[src,dst,dst]	$FW
+ACCEPT		net:+ifs		$FW		tcp	8080
+ACCEPT		net:+marks		$FW		tcp	9090
+REJECT		loc			net:+admins	tcp	25
+ADD(+seen:src:300)	net		$FW		tcp	80
+DEL(+seen:src)	net			$FW		tcp	81
+DROP		net:+seen		$FW
+ACCEPT		dyn			$FW		tcp	22

@@ -44,7 +44,7 @@
 # Default-Stop:      0 1 6
 # Short-Description: shorewallng IPv4 firewall
 # Description:       Starts and stops the shorewallng packet filtering
-#                    firewall (iptables).
+#                    firewall (nftables, or iptables).
 ### END INIT INFO
 
 PRODUCT=shorewallng

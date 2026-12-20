@@ -1,0 +1,5 @@
+#ZONE	TYPE	OPTIONS
+fw	firewall
+net	ipv6
+loc	ipv6
+dyn	ipv6

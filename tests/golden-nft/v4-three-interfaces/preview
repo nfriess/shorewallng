@@ -1,0 +1,176 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip shorewallng
+add set ip shorewallng hashlimit.lograte { type ipv4_addr; flags dynamic,timeout; timeout 10s; size 65535; }
+add chain ip shorewallng nat/POSTROUTING { type nat hook postrouting priority srcnat; policy accept; }
+add chain ip shorewallng nat/NET_IF_masq
+add rule ip shorewallng nat/POSTROUTING oifname "eth0" counter jump nat/NET_IF_masq
+add rule ip shorewallng nat/NET_IF_masq ip saddr { 10.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } counter masquerade
+add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add rule ip shorewallng mangle/FORWARD tcp flags & (syn|rst) == syn counter tcp option maxseg size set rt mtu
+add rule ip shorewallng mangle/FORWARD counter meta mark set meta mark & 0xffffff00
+add chain ip shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip shorewallng dmz-fw
+add chain ip shorewallng dmz-loc
+add chain ip shorewallng dmz-net
+add chain ip shorewallng dmz_frwd
+add chain ip shorewallng .kdynamic
+add chain ip shorewallng fw-dmz
+add chain ip shorewallng fw-loc
+add chain ip shorewallng fw-net
+add chain ip shorewallng loc-dmz
+add chain ip shorewallng loc-fw
+add chain ip shorewallng loc_frwd
+add chain ip shorewallng .klogdrop
+add chain ip shorewallng .klogflags
+add chain ip shorewallng .klogreject
+add chain ip shorewallng net-dmz
+add chain ip shorewallng net-fw
+add chain ip shorewallng net-loc
+add chain ip shorewallng net_frwd
+add chain ip shorewallng .kreject
+add chain ip shorewallng .ksmurflog
+add chain ip shorewallng .ksmurfs
+add chain ip shorewallng .ktcpflags
+add rule ip shorewallng INPUT iifname "eth0" counter jump net-fw
+add rule ip shorewallng INPUT iifname "eth1" counter jump loc-fw
+add rule ip shorewallng INPUT iifname "eth2" counter jump dmz-fw
+add rule ip shorewallng INPUT meta iiftype loopback counter accept
+add rule ip shorewallng INPUT fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng INPUT update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "INPUT REJECT " level info
+add rule ip shorewallng INPUT counter goto .kreject
+add rule ip shorewallng FORWARD iifname "eth0" counter jump net_frwd
+add rule ip shorewallng FORWARD iifname "eth1" counter jump loc_frwd
+add rule ip shorewallng FORWARD iifname "eth2" counter jump dmz_frwd
+add rule ip shorewallng FORWARD fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng FORWARD update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "FORWARD REJECT " level info
+add rule ip shorewallng FORWARD counter goto .kreject
+add rule ip shorewallng OUTPUT oifname "eth0" counter jump fw-net
+add rule ip shorewallng OUTPUT oifname "eth1" counter jump fw-loc
+add rule ip shorewallng OUTPUT oifname "eth2" counter jump fw-dmz
+add rule ip shorewallng OUTPUT meta oiftype loopback counter accept
+add rule ip shorewallng OUTPUT fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng OUTPUT update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "OUTPUT REJECT " level info
+add rule ip shorewallng OUTPUT counter goto .kreject
+add rule ip shorewallng dmz-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng dmz-fw ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng dmz-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng dmz-fw ct state established,related counter accept
+add rule ip shorewallng dmz-fw icmp type 8 counter accept comment "Ping"
+add rule ip shorewallng dmz-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng dmz-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "dmz-fw REJECT " level info
+add rule ip shorewallng dmz-fw counter goto .kreject
+add rule ip shorewallng dmz-loc ct state established,related counter accept
+add rule ip shorewallng dmz-loc icmp type 8 counter accept comment "Ping"
+add rule ip shorewallng dmz-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng dmz-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "dmz-loc REJECT " level info
+add rule ip shorewallng dmz-loc counter goto .kreject
+add rule ip shorewallng dmz-net ct state established,related counter accept
+add rule ip shorewallng dmz-net udp dport 53 counter accept comment "DNS"
+add rule ip shorewallng dmz-net tcp dport 53 counter accept comment "DNS"
+add rule ip shorewallng dmz-net icmp type 8 counter accept comment "Ping"
+add rule ip shorewallng dmz-net fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng dmz-net update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "dmz-net REJECT " level info
+add rule ip shorewallng dmz-net counter goto .kreject
+add rule ip shorewallng dmz_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng dmz_frwd ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng dmz_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng dmz_frwd oifname "eth0" counter jump dmz-net
+add rule ip shorewallng dmz_frwd oifname "eth1" counter jump dmz-loc
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip shorewallng fw-dmz ct state established,related counter accept
+add rule ip shorewallng fw-dmz meta l4proto 1 counter accept
+add rule ip shorewallng fw-dmz fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng fw-dmz update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "fw-dmz REJECT " level info
+add rule ip shorewallng fw-dmz counter goto .kreject
+add rule ip shorewallng fw-loc ct state established,related counter accept
+add rule ip shorewallng fw-loc meta l4proto 1 counter accept
+add rule ip shorewallng fw-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng fw-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "fw-loc REJECT " level info
+add rule ip shorewallng fw-loc counter goto .kreject
+add rule ip shorewallng fw-net udp dport 67-68 counter accept
+add rule ip shorewallng fw-net ct state established,related counter accept
+add rule ip shorewallng fw-net udp dport 53 counter accept comment "DNS"
+add rule ip shorewallng fw-net tcp dport 53 counter accept comment "DNS"
+add rule ip shorewallng fw-net meta l4proto 1 counter accept
+add rule ip shorewallng fw-net fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng fw-net update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "fw-net REJECT " level info
+add rule ip shorewallng fw-net counter goto .kreject
+add rule ip shorewallng loc-dmz ct state established,related counter accept
+add rule ip shorewallng loc-dmz tcp dport 22 counter accept comment "SSH"
+add rule ip shorewallng loc-dmz icmp type 8 counter accept comment "Ping"
+add rule ip shorewallng loc-dmz fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng loc-dmz update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "loc-dmz REJECT " level info
+add rule ip shorewallng loc-dmz counter goto .kreject
+add rule ip shorewallng loc-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc-fw ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng loc-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc-fw ct state established,related counter accept
+add rule ip shorewallng loc-fw tcp dport 22 counter accept comment "SSH"
+add rule ip shorewallng loc-fw icmp type 8 counter accept comment "Ping"
+add rule ip shorewallng loc-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng loc-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "loc-fw REJECT " level info
+add rule ip shorewallng loc-fw counter goto .kreject
+add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc_frwd oifname "eth0" counter accept
+add rule ip shorewallng loc_frwd oifname "eth2" counter jump loc-dmz
+add rule ip shorewallng .klogdrop counter drop
+add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
+add rule ip shorewallng .klogflags counter drop
+add rule ip shorewallng .klogreject counter jump .kreject
+add rule ip shorewallng net-dmz ct state established,related counter accept
+add rule ip shorewallng net-dmz ct state invalid meta l4proto 6 counter drop
+add rule ip shorewallng net-dmz fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-dmz update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-dmz DROP " level info
+add rule ip shorewallng net-dmz counter drop
+add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng net-fw udp dport 67-68 counter accept
+add rule ip shorewallng net-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net-fw ct state established,related counter accept
+add rule ip shorewallng net-fw ct state invalid meta l4proto 6 counter drop
+add rule ip shorewallng net-fw icmp type 8 counter drop comment "Ping"
+add rule ip shorewallng net-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-fw DROP " level info
+add rule ip shorewallng net-fw counter drop
+add rule ip shorewallng net-loc ct state established,related counter accept
+add rule ip shorewallng net-loc ct state invalid meta l4proto 6 counter drop
+add rule ip shorewallng net-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-loc DROP " level info
+add rule ip shorewallng net-loc counter drop
+add rule ip shorewallng net_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net_frwd ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng net_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net_frwd oifname "eth1" counter jump net-loc
+add rule ip shorewallng net_frwd oifname "eth2" counter jump net-dmz
+add rule ip shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip shorewallng .kreject ip saddr 224.0.0.0/4 counter drop
+add rule ip shorewallng .kreject meta l4proto 2 counter drop
+add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .kreject meta l4proto 17 counter reject
+add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
+add rule ip shorewallng .kreject counter reject with icmp host-prohibited
+add rule ip shorewallng .ksmurflog update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "smurfs DROP " level info
+add rule ip shorewallng .ksmurflog counter drop
+add rule ip shorewallng .ksmurfs ip saddr 0.0.0.0 counter return
+add rule ip shorewallng .ksmurfs fib saddr type broadcast counter goto .ksmurflog
+add rule ip shorewallng .ksmurfs ip saddr 224.0.0.0/4 counter goto .ksmurflog
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter goto .klogflags
+__EOF__
+
+

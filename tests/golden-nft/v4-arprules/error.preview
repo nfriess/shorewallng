@@ -1,0 +1,1 @@
+The nftables back end (BACKEND=nftables) does not support bridge ports (-m physdev: bport zones, the physdev interface options) (filter chain br0_fwd); set BACKEND=iptables to compile this configuration

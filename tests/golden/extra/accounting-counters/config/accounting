@@ -1,0 +1,24 @@
+#ACTION		CHAIN	SOURCE	DEST	PROTO	DPORT	SPORT	USER	MARK
+# Each counting rule of the sections, in the mangle table
+# (ACCOUNTING_TABLE=mangle). make test-packets compares which of them
+# counted the probes with each back end.
+?SECTION PREROUTING
+COUNT		-	eth1	-	icmp
+COUNT		-	eth0	-	tcp	8080
+?SECTION INPUT
+COUNT		-	eth1	-	tcp	22
+DONE		-	eth1	-	tcp	22
+# not reached: DONE ends the chain for these packets
+COUNT		-	eth1	-	tcp	22
+web:COUNT	-	eth0	-	tcp	80
+COUNT		web	-	-	tcp	443
+?SECTION OUTPUT
+COUNT		-	-	eth1	tcp	-	22	root
+COUNT		-	-	eth0	udp
+?SECTION FORWARD
+fwd:JUMP	-	eth1	eth0
+COUNT		fwd	-	-	tcp	80
+COUNT		fwd	-	-	udp	53
+COUNT		-	eth0	eth1
+?SECTION POSTROUTING
+COUNT		-	-	eth0	tcp	-	-	-	0/0xff

@@ -1,0 +1,137 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-mark 0/0xff0000
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:Broadcast - [0:0]
+:dynamic - [0:0]
+:eth0_mac - [0:0]
+:eth0_rec - [0:0]
+:eth1_mac - [0:0]
+:eth1_rec - [0:0]
+:loc-fw - [0:0]
+:loc_frwd - [0:0]
+:logdrop - [0:0]
+:logflags - [0:0]
+:logreject - [0:0]
+:net-fw - [0:0]
+:net-loc - [0:0]
+:net_frwd - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:tcpflags - [0:0]
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -j Broadcast
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -g reject
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -j Broadcast
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -g reject
+-A Broadcast -m addrtype --dst-type BROADCAST -j DROP
+-A Broadcast -m addrtype --dst-type ANYCAST -j DROP
+__EOF__
+
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A eth0_mac -s ff80::/10 -j RETURN
+-A eth0_mac -d ff80::/10 -j RETURN
+-A eth0_mac -d ff00::/8 -j RETURN
+-A eth0_mac -m recent --rcheck --seconds 60 --name eth0_mac -j RETURN
+-A eth0_mac -j eth0_rec
+-A eth0_mac -m recent --update --name eth0_mac -j RETURN
+-A eth0_mac -m recent --set --name eth0_mac
+-A eth0_rec -m mac --mac-source 02:00:00:00:01:99 -j RETURN
+-A eth0_rec -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:eth0_rec:REJECT:"
+-A eth0_rec -j reject
+-A eth1_mac -s ff80::/10 -j RETURN
+-A eth1_mac -d ff80::/10 -j RETURN
+-A eth1_mac -d ff00::/8 -j RETURN
+-A eth1_mac -m recent --rcheck --seconds 60 --name eth1_mac -j RETURN
+-A eth1_mac -j eth1_rec
+-A eth1_mac -m recent --update --name eth1_mac -j RETURN
+-A eth1_mac -m recent --set --name eth1_mac
+-A eth1_rec -m mac --mac-source 02:00:00:00:02:02 -s 2001:db8:2::2 -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:eth1_mac:ACCEPT:"
+-A eth1_rec -m mac --mac-source 02:00:00:00:02:02 -s 2001:db8:2::2 -j RETURN
+-A eth1_rec -s 2001:db8:2::3 -j reject
+-A eth1_rec -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:eth1_rec:REJECT:"
+-A eth1_rec -j reject
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate NEW,UNTRACKED -j eth1_mac
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 58 --icmpv6-type 8 -j ACCEPT -m comment --comment "Ping"
+-A loc-fw -p 6 --dport 22 -j ACCEPT
+-A loc-fw -j Broadcast
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -g reject
+-A loc_frwd -o eth1 -g sfilter
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -m conntrack --ctstate NEW,UNTRACKED -j eth1_mac
+-A loc_frwd -o eth0 -j ACCEPT
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "Shorewall:logflags:DROP:"
+-A logflags -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net-fw -p tcp -j tcpflags
+-A net-fw -m conntrack --ctstate NEW,UNTRACKED -j eth0_mac
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -p 6 --dport 22 -j ACCEPT
+-A net-fw -j Broadcast
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -j Broadcast
+-A net-loc -j DROP
+-A net_frwd -o eth0 -g sfilter
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -m conntrack --ctstate NEW,UNTRACKED -j eth0_mac
+-A net_frwd -o eth1 -j net-loc
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s ff00::/8 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 58 -j REJECT --reject-with icmp6-addr-unreachable
+-A reject -j REJECT --reject-with icmp6-adm-prohibited
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+COMMIT
+__EOF__
+
+

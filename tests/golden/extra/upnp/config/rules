@@ -1,0 +1,5 @@
+#
+# Golden-only case upnp
+#
+forwardUPnP	net	loc
+ACCEPT	loc	$FW	tcp	22

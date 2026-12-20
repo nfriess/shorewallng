@@ -1,0 +1,8 @@
+# Golden-only case: the IPv6 form of extra/mark-masks (marks copied with
+# masks, marks by source address and IPMARK from the last 32 bits of the
+# source address, TPROXY, DIVERT and rpfilter), with the same effects for
+# the probes of make test-packets.
+family = 6
+capabilities = "full6"
+topology = "eth0 2001:db8:1::1/64 2001:db8:1::2 default"
+topology = "eth1 2001:db8:2::1/64 2001:db8:2::2 2001:db8:2::3"

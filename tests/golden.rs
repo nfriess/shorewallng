@@ -8,7 +8,14 @@
 //!   fails stores its error message instead.
 //! * Warnings and progress messages are not stored: their order is not part
 //!   of the output. The warnings listed in `WARNINGS` must be shown, each
-//!   at its location, by the runs of their case.
+//!   at its location, by the runs of their case. No run shows a warning
+//!   about BACKEND=nftables, which no case sets.
+//! * With BACKEND=nftables, the same outputs of every case go to a second
+//!   snapshot, `tests/golden-nft/<case>/` (`tests/golden-nft/extra/<name>/`
+//!   for the extra cases), most of them still the nftables writer's error
+//!   for a feature it does not support. A run gives each of its warnings
+//!   once (the settings that the back end ignores), and a case that the
+//!   iptables back end refuses fails with the same error.
 //! * Every generated script must pass `sh -n`, `bash -n` and `busybox ash -n`.
 //! * In `extra/quoting`, the params block of the script, run on its own by
 //!   each of those shells, gives every variable exactly its params value.
@@ -24,8 +31,9 @@
 //! lib.common) becomes one line with its SHA-1.
 //!
 //! A mismatch fails with a unified diff. `SW_GOLDEN_UPDATE=1` (`make
-//! golden-update`) rewrites the snapshot instead; review the diff of
-//! `tests/golden/` before committing it. `SW_CASES=a,b` limits the cases.
+//! golden-update`) rewrites both snapshots instead; review the diff of
+//! `tests/golden/` and `tests/golden-nft/` before committing it.
+//! `SW_CASES=a,b` limits the cases.
 
 #[path = "support/cases.rs"]
 mod cases;
@@ -33,6 +41,7 @@ mod cases;
 mod restore_args;
 
 use cases::{root, share_parent, Case, CaseFamily};
+use shorewallng::backend::NFTABLES_IGNORES;
 use shorewallng::context::Ctx;
 use shorewallng::diag::Diag;
 use shorewallng::family::Family;
@@ -519,8 +528,18 @@ fn options(case: &Case, cfg: &Path, command: Command) -> Options {
 /// name, normalized text), and the raw script. The normalized diagnostics of
 /// the two runs go to `diags` (preview, then script).
 fn run_case(case: &Case, cfg: &Path, diags: &mut Vec<String>) -> (Vec<(String, String)>, Option<String>) {
+    run_case_with(case, cfg, case.capabilities_file(), diags)
+}
+
+/// [`run_case`] with the capabilities file `caps`.
+fn run_case_with(case: &Case, cfg: &Path, caps: PathBuf, diags: &mut Vec<String>) -> (Vec<(String, String)>, Option<String>) {
     let n = |t: &str| normalize(t, Some(cfg));
     let mut files = Vec::new();
+    let options = |case: &Case, cfg: &Path, command: Command| {
+        let mut o = options(case, cfg, command);
+        o.capabilities = Some(caps.clone());
+        o
+    };
 
     let mut opts = options(case, cfg, Command::Check);
     opts.preview = true;
@@ -671,13 +690,16 @@ fn golden_cases() {
         .map(|c| (c, golden_dir().join(&c.name), c.name.clone()))
         .chain(extra.iter().map(|c| (c, c.dir.join("expected"), format!("extra/{}", c.name))))
     {
-        // the cases of tests/cases keep the removed options for Perl; the
-        // extra cases are compiled as committed
-        let copy = main.iter().any(|m| std::ptr::eq(m, case)).then(|| case.config_copy());
-        let cfg = copy.as_ref().map_or_else(|| case.config_dir(), |c| c.path().to_path_buf());
+        // a copy: the cases of tests/cases keep the removed options for
+        // Perl, and every case gets BACKEND=iptables (cases::with_backend)
+        let copy = case.config_copy();
         let mut diags = Vec::new();
-        let (files, raw) = run_case(case, &cfg, &mut diags);
+        let (files, raw) = run_case(case, copy.path(), &mut diags);
         snap.failures.extend(missing_warnings(&label, &diags));
+        // BACKEND=iptables ignores no setting
+        if diags.iter().any(|d| d.contains(NFTABLES_IGNORES)) {
+            snap.failures.push(format!("{}: a warning about BACKEND=nftables without it:\n{}", label, diags.join("")));
+        }
         let mut produced = BTreeSet::new();
         for (name, text) in &files {
             snap.check(&out_dir, name, text);
@@ -728,6 +750,117 @@ fn golden_cases() {
     snap.finish("the compiler cases");
 }
 
+fn golden_nft_dir() -> PathBuf {
+    root().join("tests/golden-nft")
+}
+
+/// The nftables snapshot: every case of `tests/cases` and
+/// `tests/golden/extra`, compiled with BACKEND=nftables
+/// ([`ConfigCopy::set_backend`]) and the nftables capabilities
+/// ([`Case::nftables_capabilities_file`]), into `tests/golden-nft/<case>/`
+/// and `tests/golden-nft/extra/<name>/`, as [`golden_cases`] does for the
+/// iptables back end. A case that the iptables back end refuses fails with
+/// the same error; every run gives each warning about a setting that the
+/// back end ignores once; every script passes the shells' syntax checks. `SW_GOLDEN_UPDATE=1`
+/// rewrites this snapshot too.
+#[test]
+fn golden_nftables_cases() {
+    let mut snap = Snapshot::new();
+    let scripts_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("golden-nft-scripts");
+    let _ = std::fs::remove_dir_all(&scripts_dir);
+    std::fs::create_dir_all(&scripts_dir).unwrap();
+    let main = Case::all(&cases::cases_dir());
+    let extra = Case::all(&extra_dir());
+    let filtered = std::env::var("SW_CASES").is_ok();
+    let (mut written, mut shell_checked) = (0, 0);
+    for (case, out_dir, ipt_dir, label) in main
+        .iter()
+        .map(|c| (c, golden_nft_dir().join(&c.name), golden_dir().join(&c.name), c.name.clone()))
+        .chain(extra.iter().map(|c| (c, golden_nft_dir().join("extra").join(&c.name), c.dir.join("expected"), format!("extra/{}", c.name))))
+    {
+        let copy = case.config_copy();
+        copy.set_backend("nftables");
+        let mut diags = Vec::new();
+        let (files, raw) = run_case_with(case, copy.path(), case.nftables_capabilities_file(), &mut diags);
+        for (run, d) in ["check -r", "compile"].iter().zip(&diags) {
+            let ignored: Vec<&str> = d.lines().filter(|l| l.contains(NFTABLES_IGNORES)).collect();
+            if ignored.iter().collect::<BTreeSet<_>>().len() != ignored.len() {
+                snap.failures.push(format!("{}: {}: a warning about an ignored setting is given more than once:\n{}", label, run, d));
+            }
+        }
+        let mut produced = BTreeSet::new();
+        for (name, text) in &files {
+            written += usize::from(!name.starts_with("error."));
+            // what the iptables back end refuses, this one refuses the same way
+            if let Ok(ipt_error) = std::fs::read_to_string(ipt_dir.join(format!("error.{}", name.trim_start_matches("error.")))) {
+                if &ipt_error != text {
+                    snap.failures.push(format!("{}: {}: the iptables back end fails with\n{}but the nftables back end gives\n{}", label, name, ipt_error, text));
+                }
+            }
+            snap.check(&out_dir, name, text);
+            produced.insert(name.clone());
+        }
+        snap.stale_files(&out_dir, &produced);
+        if let Some(raw) = raw {
+            let path = scripts_dir.join(format!("{}.sh", label.replace('/', "-")));
+            std::fs::write(&path, &raw).unwrap();
+            for e in shell_syntax_errors(&path) {
+                snap.failures.push(format!("{}: shell syntax: {}", label, e));
+            }
+            shell_checked += 1;
+        }
+    }
+    if !filtered {
+        let mut known: BTreeSet<PathBuf> = main.iter().map(|c| golden_nft_dir().join(&c.name)).collect();
+        known.extend(extra.iter().map(|c| golden_nft_dir().join("extra").join(&c.name)));
+        let mut dirs = Vec::new();
+        for d in [golden_nft_dir(), golden_nft_dir().join("extra")] {
+            if let Ok(rd) = std::fs::read_dir(&d) {
+                dirs.extend(rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir() && *p != golden_nft_dir().join("extra") && *p != golden_nft_dir().join("cli")));
+            }
+        }
+        dirs.sort();
+        for d in dirs {
+            if !known.contains(&d) {
+                if snap.update {
+                    std::fs::remove_dir_all(&d).unwrap();
+                    snap.updated.push(format!("{} (removed)", Snapshot::rel(&d)));
+                } else {
+                    snap.failures.push(format!("{}: snapshot of a case that no longer exists", Snapshot::rel(&d)));
+                }
+            }
+        }
+    }
+    eprintln!("golden-nft: {} case(s), {} file(s) written, {} script(s) syntax-checked", main.len() + extra.len(), written, shell_checked);
+    snap.finish("the nftables cases");
+}
+
+/// The capability fixtures are capabilities files as older versions wrote
+/// them, without the nftables capabilities: every golden case compiles with
+/// one. With the nftables capabilities added
+/// ([`Case::nftables_capabilities_file`]), the iptables back end writes
+/// exactly the same.
+#[test]
+fn nftables_capabilities_do_not_change_iptables_output() {
+    let mut failures = Vec::new();
+    for case in Case::all(&cases::cases_dir()) {
+        let copy = case.config_copy();
+        let run = |caps: PathBuf| -> Result<String, String> {
+            let mut opts = options(&case, copy.path(), Command::Check);
+            opts.preview = true;
+            opts.capabilities = Some(caps);
+            let mut ctx = Ctx::new(opts, Box::new(RealSystem::with_environment(case.environment())), Diag::buffered(1));
+            shorewallng::compiler::compile_to_preview(&mut ctx).map_err(|e| e.to_string())
+        };
+        let old = case.capabilities_file();
+        assert!(!std::fs::read_to_string(&old).unwrap().contains("NFT_AVAILABLE"), "{}", old.display());
+        if run(old) != run(case.nftables_capabilities_file()) {
+            failures.push(case.name.clone());
+        }
+    }
+    assert!(failures.is_empty(), "the nftables capabilities change the output of: {}", failures.join(", "));
+}
+
 // ---------------------------------------------------------------------------
 // The CLI
 
@@ -748,12 +881,20 @@ fn cli_scratch() -> PathBuf {
     dir
 }
 
+/// The capabilities file of `@CAPS@`: the `ipv4` fixture with the nftables
+/// capabilities, for both back ends: `@CFG@` (a [`cases::copy_config`])
+/// sets BACKEND=iptables, and `@BROKEN@` (compiled as committed) uses the
+/// default, nftables.
+fn cli_capabilities() -> PathBuf {
+    Case::load(&cases::cases_dir(), "v4-two-interfaces").nftables_capabilities_file()
+}
+
 /// Expand the placeholders of a command line.
 fn expand(arg: &str, scratch: &Path) -> String {
     let r = root();
     arg.replace("@RC@", &format!("--rc={}", scratch.join("rc").display()))
         .replace("@SHARE@", &format!("--share-dir={}", r.join("share").display()))
-        .replace("@CAPS@", &format!("--capabilities={}", r.join("tests/fixtures/capabilities/ipv4.capabilities").display()))
+        .replace("@CAPS@", &format!("--capabilities={}", cli_capabilities().display()))
         .replace("@CFG@", &scratch.join("cfg").display().to_string())
         .replace("@BROKEN@", &extra_dir().join("broken/config").display().to_string())
         .replace("@TMP@", &scratch.display().to_string())
@@ -929,6 +1070,81 @@ fn golden_cli() {
     snap.finish("the CLI");
 }
 
+/// The reports of `show` and `dump` with BACKEND=nftables, run as root
+/// against recorded nft output ([`shorewallng::system::FakeSystem`]): nft
+/// 1.0.9's listing of v4-two-interfaces' table
+/// (`tests/fixtures/nft-json/nft-1.0.9`), with some counters made non-zero
+/// for `-b`. Into `tests/golden-nft/cli/reports.txt`: each command line,
+/// its exit status and its standard output.
+#[test]
+fn golden_nftables_reports() {
+    use shorewallng::cli::{run_command, Globals, Output};
+    use shorewallng::system::{CmdOutput, FakeSystem};
+    let fixtures = root().join("tests/fixtures/nft-json/nft-1.0.9");
+    let mut listing = std::fs::read_to_string(fixtures.join("v4-two-interfaces.table.txt")).unwrap();
+    for rule in ["iifname \"lo\" counter packets 0 bytes 0", "tcp dport 22 counter packets 0 bytes 0", "oifname \"eth0\" counter packets 0 bytes 0 jump nat"] {
+        listing = listing.replacen(rule, &rule.replace("packets 0 bytes 0", "packets 5 bytes 300"), 1);
+    }
+    let chains = std::fs::read_to_string(fixtures.join("v4-two-interfaces.chains.json")).unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let (etc, var) = (d.path().join("etc/shorewallng"), d.path().join("var/shorewallng"));
+    std::fs::create_dir_all(&etc).unwrap();
+    std::fs::create_dir_all(&var).unwrap();
+    std::fs::write(etc.join("shorewallng.conf"), format!("BACKEND=nftables\nCONFIG_PATH={}\nLOGFORMAT=\nVERBOSITY=1\nTC_ENABLED=No\n", etc.display())).unwrap();
+    for f in ["restore-nft", "old-iptables"] {
+        let f = std::fs::File::create(var.join(f)).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_799_000_000)).unwrap();
+    }
+    let rc = d.path().join("rc");
+    std::fs::write(&rc, format!("CONFDIR={0}/etc\nVARLIB={0}/var\n", d.path().display())).unwrap();
+    let ok = |s: &str| CmdOutput { status: 0, stdout: s.to_string(), stderr: String::new() };
+    let mut sys = FakeSystem::new();
+    sys.uid = 0;
+    sys.programs = ["nft", "ip"].iter().map(|s| s.to_string()).collect();
+    sys.commands.insert("date".into(), ok("DATE\n"));
+    sys.commands.insert("/usr/sbin/nft list table ip shorewallng".into(), ok(&listing));
+    sys.commands.insert("/usr/sbin/nft -j list chains ip".into(), ok(&chains));
+    sys.commands.insert("/usr/sbin/nft list chain ip shorewallng .knosuch".into(), CmdOutput { status: 1, stdout: String::new(), stderr: "Error: No such file or directory\n".into() });
+    sys.commands.insert("/usr/sbin/nft list counters table ip shorewallng".into(), ok("table ip shorewallng {\n\tcounter nfacct.web {\n\t\tpackets 3 bytes 180\n\t}\n}\n"));
+    sys.commands.insert("/usr/sbin/nft list chain ip shorewallng .kshorewall".into(), ok(""));
+    sys.contents.insert(var.join("restarted"), "RESTARTED\n".into());
+    sys.contents.insert(var.join("restore-nft"), String::new());
+    sys.contents.insert(var.join("old-iptables"), String::new());
+    sys.contents.insert(var.join("state"), "Started DATE\n".into());
+    sys.contents.insert(PathBuf::from("/var/log/messages"), "Dec  1 09:00:00 gw kernel: [ 1.0] net-fw DROP IN=eth0 OUT= SRC=203.0.113.5 DST=10.1.0.2 LEN=60 PROTO=TCP SPT=4 DPT=22\n".into());
+    let g = Globals { rc: Some(rc), nopager: true, ..Globals::default() };
+    let host = format!(" at {} - ", shorewallng::cli::env::hostname());
+    let mut text = String::new();
+    for args in [
+        &["show"][..],
+        &["show", "nat"],
+        &["show", "mangle"],
+        &["show", "-b"],
+        &["show", "chain", "INPUT", "reject"],
+        &["show", "-t", "nat", "chain", "POSTROUTING"],
+        &["show", "chain", "nosuch"],
+        &["show", "net-fw", "Broadcast"],
+        &["show", "nosuch"],
+        &["show", "bl"],
+        &["show", "nfacct"],
+        &["show", "saves"],
+        &["dump"],
+    ] {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let mut out = Output::default();
+        let st = match run_command("shorewallng", &g, &args[0], &args[1..], &sys, &mut out) {
+            Ok(st) => st.to_string(),
+            Err(e) => format!("{} ({})", e.status(), e.msg),
+        };
+        let stdout = out.contents().replace(&host, " at @HOST@ - ").replace(&d.path().display().to_string(), "@TMP@");
+        text.push_str(&format!("$ shorewallng {}\nstatus: {}\n{}\n", args.join(" "), st, normalize(&stdout, None)));
+    }
+    let mut snap = Snapshot::new();
+    snap.check(&golden_nft_dir().join("cli"), "reports.txt", &text);
+    snap.stale_files(&golden_nft_dir().join("cli"), &BTreeSet::from(["reports.txt".to_string()]));
+    snap.finish("the nftables reports");
+}
+
 fn is_root() -> bool {
     std::process::Command::new("id").arg("-u").output().map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0").unwrap_or(false)
 }
@@ -951,11 +1167,13 @@ fn table_block(preview: &str, table: &str) -> String {
     rest[..end].to_string()
 }
 
-/// The preview and the script of an extra case.
+/// The preview and the script of an extra case (from a copy with
+/// BACKEND=iptables, as [`golden_cases`] compiles it).
 fn level8_outputs(name: &str) -> (String, String) {
     let case = Case::load(&extra_dir(), name);
+    let copy = case.config_copy();
     let mut diags = Vec::new();
-    let (files, _) = run_case(&case, &case.config_dir(), &mut diags);
+    let (files, _) = run_case(&case, copy.path(), &mut diags);
     let get = |n: &str| files.iter().find(|(f, _)| f == n).map(|(_, t)| t.clone()).unwrap_or_else(|| panic!("{}: no {} ({:?})", name, n, files));
     (get("preview"), get("script"))
 }
@@ -1274,6 +1492,32 @@ mod case_toml_tests {
         assert!(CaseToml::parse("novalue\n").is_err());
     }
 
+    /// The copies compile for iptables unless they say otherwise:
+    /// `BACKEND=iptables` is added when the main configuration file sets no
+    /// BACKEND; `set_backend` replaces it in place and `use_default_backend`
+    /// blanks it out, so that the other lines keep their numbers.
+    #[test]
+    fn copies_set_the_back_end() {
+        assert_eq!(with_backend("A=1\n"), "A=1\nBACKEND=iptables\n");
+        assert_eq!(with_backend("A=1"), "A=1\nBACKEND=iptables\n");
+        assert_eq!(with_backend(""), "BACKEND=iptables\n");
+        assert_eq!(with_backend("BACKEND=\nA=1\n"), "BACKEND=\nA=1\nBACKEND=iptables\n");
+        for set in ["BACKEND=nftables\n", "BACKEND=\"iptables\"\n", "  BACKEND=nft\n"] {
+            assert_eq!(with_backend(set), set);
+        }
+        let case = Case::load(&cases_dir(), "v4-two-interfaces");
+        let original = drop_removed_options(&std::fs::read_to_string(case.config_dir().join("shorewallng.conf")).unwrap());
+        let copy = case.config_copy();
+        let read = || std::fs::read_to_string(copy.path().join("shorewallng.conf")).unwrap();
+        assert_eq!(read(), format!("{}BACKEND=iptables\n", original));
+        copy.set_backend("nftables");
+        assert_eq!(read(), format!("{}BACKEND=nftables\n", original));
+        copy.use_default_backend();
+        assert_eq!(read(), format!("{}\n", original));
+        copy.set_backend("iptables");
+        assert_eq!(read(), format!("{}\nBACKEND=iptables\n", original));
+    }
+
     #[test]
     fn removed_options_are_dropped_from_copies() {
         let text = "# STARTUP_ENABLED=Yes\nSTARTUP_ENABLED=No\n  PERL=/usr/bin/perl\nLOG_LEVEL=info\nPAGER=\nPAGERX=1\nFIREWALL";
@@ -1286,8 +1530,9 @@ mod case_toml_tests {
             assert_ne!(drop_removed_options(&original), original, "{}", c.name);
             let copy = c.config_copy();
             let copied = std::fs::read_to_string(copy.path().join(conf)).unwrap();
-            assert_eq!(copied, drop_removed_options(&original), "{}", c.name);
-            assert_eq!(copied.lines().count(), original.lines().count(), "{}", c.name);
+            // and BACKEND=iptables as an extra last line
+            assert_eq!(copied, format!("{}BACKEND=iptables\n", drop_removed_options(&original)), "{}", c.name);
+            assert_eq!(copied.lines().count(), original.lines().count() + 1, "{}", c.name);
             let names = |d: &std::path::Path| {
                 let mut v: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name()).collect();
                 v.sort();
@@ -1307,5 +1552,71 @@ mod case_toml_tests {
             assert!(c.capabilities_file().is_file(), "{}", c.name);
             assert_eq!(c.family() == CaseFamily::V6, c.name.starts_with("v6-"), "{}", c.name);
         }
+    }
+
+    #[test]
+    fn topology_lines() {
+        let l = TopologyLink::parse("eth0 203.0.113.1/24 203.0.113.2 198.51.100.7 default").unwrap();
+        assert_eq!(l.interface, "eth0");
+        assert_eq!(l.firewall.to_string(), "203.0.113.1");
+        assert_eq!(l.prefix, 24);
+        assert_eq!(l.hosts.len(), 2);
+        assert!(l.default_route);
+        assert!(l.on_link(l.hosts[0]) && !l.on_link(l.hosts[1]));
+        let l = TopologyLink::parse("  eth1   2001:db8:2::1/64 2001:db8:2::2 ").unwrap();
+        assert!(!l.default_route && l.on_link(l.hosts[0]) && l.prefix == 64);
+        for bad in [
+            "",
+            "eth0",
+            "eth0 10.0.0.1 10.0.0.2",
+            "eth0 10.0.0.1/33 10.0.0.2",
+            "eth0 10.0.0.1/24",
+            "eth0 10.0.0.1/24 default",
+            "eth0 10.0.0.1/24 10.0.0.2 default 10.0.0.3",
+            "eth0 10.0.0.1/24 10.0.0.1",
+            "eth0 10.0.0.1/24 10.0.0.2 10.0.0.2",
+            "eth0 10.0.0.1/24 2001:db8::2",
+            "eth0 10.0.0.1/24 192.0.2.7 10.0.0.2",
+            "eth0 10.0.0.1/24 192.0.2.7 default",
+            "an-interface-name-too-long 10.0.0.1/24 10.0.0.2",
+            "eth0 10.0.0.1/24 host",
+        ] {
+            assert!(TopologyLink::parse(bad).is_err(), "{:?}", bad);
+        }
+    }
+
+    /// Every topology reads, and names an interface of the case's
+    /// `interfaces` file (as the physical name, which may be a wildcard
+    /// such as `eth+` or `+`).
+    #[test]
+    fn every_topology_reads() {
+        let mut n = 0;
+        for base in [cases_dir(), root().join("tests/golden/extra")] {
+            for c in Case::all(&base) {
+                let links = c.topology().unwrap_or_else(|e| panic!("{}", e));
+                if links.is_empty() {
+                    continue;
+                }
+                n += 1;
+                let interfaces = std::fs::read_to_string(c.config_dir().join("interfaces")).unwrap();
+                for l in &links {
+                    let named = interfaces.lines().filter(|x| !x.trim_start().starts_with('#')).any(|x| {
+                        x.split_whitespace().any(|w| w == l.interface)
+                            || x.split(|ch: char| ch.is_whitespace() || ch == ',').filter_map(|w| w.strip_prefix("physical=")).any(|p| p == l.interface || p.strip_suffix('+').is_some_and(|prefix| l.interface.starts_with(prefix)))
+                    });
+                    assert!(named, "{}: {} is not in the interfaces file", c.name, l.interface);
+                }
+            }
+        }
+        assert!(n >= 4, "only {} cases with a topology", n);
+        let mut t = Case::load(&cases_dir(), "v4-two-interfaces");
+        t.toml = CaseToml::parse("topology = \"eth0 2001:db8::1/64 2001:db8::2\"").unwrap();
+        assert!(t.topology().is_err());
+        t.toml = CaseToml::parse("topology = \"eth0 10.0.0.1/24 10.0.0.2 default\"\ntopology = \"eth1 10.1.0.1/24 10.1.0.2 default\"").unwrap();
+        assert!(t.topology().is_err());
+        t.toml = CaseToml::parse("topology = \"eth0 10.0.0.1/24 10.0.0.2\"\ntopology = \"eth0 10.1.0.1/24 10.1.0.2\"").unwrap();
+        assert!(t.topology().is_err());
+        t.toml = CaseToml::parse("topology = \"eth0 10.0.0.1/24 10.0.0.2\"\ntopology = \"eth1 10.1.0.1/24 10.0.0.2\"").unwrap();
+        assert!(t.topology().is_err());
     }
 }

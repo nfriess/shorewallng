@@ -552,6 +552,7 @@ impl RuleBuilder<'_> {
                 w.action = String::new();
             }
             "IPTABLES" | "IP6TABLES" => self.iptables_target(w, &bt)?,
+            "NFT" => self.nft_target(w)?,
             "MARK" => w.action = self.handle_mark("MARK", &w.param, MarkType::High)?,
             "TARPIT" => self.tarpit_target(w)?,
             _ => {
@@ -634,6 +635,15 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
+    /// NFT: the parameter is nftables text, the statements and verdict of
+    /// the rule (BACKEND=nftables only).
+    fn nft_target(&self, w: &mut RuleWork) -> Result<()> {
+        w.action = nft_action(self.cx, &w.param)?;
+        // the log prefix names the action without its text
+        w.log_action = "NFT".into();
+        Ok(())
+    }
+
     /// The protocol number of the PROTO column; 0 when it is not given or
     /// unknown.
     fn rule_protocol(&self, c: &Cols) -> u32 {
@@ -673,6 +683,8 @@ impl RuleBuilder<'_> {
         let Some(flags) = flags.filter(|f| static_re!(r"^(dst|src)(,(dst|src)){0,5}$").is_match(f)) else {
             return Err(self.err(ErrorKind::InvalidValue, format!("Invalid flags ({})", flags.unwrap_or(""))));
         };
+        let timeout = parts.get(2).is_some_and(|t| !t.is_empty());
+        self.check_set_reference(&setname, flags.split(',').count(), Some(timeout))?;
         let x = if w.basictarget == "ADD" { "add-set" } else { "del-set" };
         let mut action = format!("SET --{} {} {}", x, setname, flags);
         w.log_action = format!("{}({})", w.basictarget, setname);
@@ -1144,7 +1156,7 @@ impl RuleBuilder<'_> {
         if state == "ALL" || state == "-" {
             return Vec::new();
         }
-        if self.cx.cfg.caps.have(Cap::ConntrackMatch) {
+        if self.cx.cfg.caps.feature(Cap::ConntrackMatch) {
             vec![Match::state(state)]
         } else {
             vec![Match::of("state", &format!("--state {}", state))]

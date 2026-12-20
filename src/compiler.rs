@@ -87,8 +87,8 @@ fn zone_files(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
 /// Build the chain table for the loaded configuration.
 // Perl: Compiler.pm::compiler (initialize_chain_table)
 fn init_chains(cfg: &Config) -> Result<Chains> {
-    let mut chains = Chains::new(cfg.family, cfg.caps.have(Cap::GotoTarget));
-    chains.kludgefree = cfg.caps.have(Cap::Kludgefree);
+    let mut chains = Chains::new(cfg.family, cfg.caps.feature(Cap::GotoTarget));
+    chains.kludgefree = cfg.caps.feature(Cap::Kludgefree);
     chains.log = crate::chains::logging::LogCfg {
         logformat: cfg.conf.logformat.clone(),
         logparms: String::new(),
@@ -98,8 +98,8 @@ fn init_chains(cfg: &Config) -> Result<Chains> {
     };
     chains.log_zone = cfg.conf.log_zone.as_str().to_string();
     chains.zone2zone = cfg.conf.zone2zone.clone();
-    let nat_input = cfg.caps.have(Cap::NatInputChain);
-    let mf = cfg.caps.have(Cap::MangleForward);
+    let nat_input = cfg.caps.feature(Cap::NatInputChain);
+    let mf = cfg.caps.feature(Cap::MangleForward);
     chains.initialize_chain_table(true, nat_input, mf)?;
     if cfg.conf.docker {
         chains.init_docker_chains(true)?;
@@ -110,7 +110,7 @@ fn init_chains(cfg: &Config) -> Result<Chains> {
 /// Tables that exist for this configuration, `filter` last.
 // Perl: Chains.pm::valid_tables
 pub fn valid_tables(cfg: &Config) -> Result<Vec<crate::chains::Table>> {
-    Ok(crate::chains::emit::valid_tables(cfg.caps.have(Cap::RawTable), cfg.caps.have(Cap::NatEnabled), cfg.conf.mangle_enabled && cfg.caps.have(Cap::MangleEnabled)))
+    Ok(crate::chains::emit::valid_tables(cfg.caps.feature(Cap::RawTable), cfg.caps.feature(Cap::NatEnabled), cfg.conf.mangle_enabled && cfg.caps.feature(Cap::MangleEnabled)))
 }
 
 /// Remove unreferenced chains and run the optimizer selected by OPTIMIZE.
@@ -124,7 +124,7 @@ pub fn optimize(rb: &mut RuleBuilder) -> Result<()> {
             let tables = valid_tables(&rb.cx.cfg)?;
             let cfg = crate::chains::optimize::OptConfig {
                 optimize,
-                conntrack_match: rb.cx.cfg.caps.have(Cap::ConntrackMatch),
+                conntrack_match: rb.cx.cfg.caps.feature(Cap::ConntrackMatch),
                 rename_combined: rb.cx.cfg.conf.rename_combined,
             };
             rb.chains.optimize_ruleset(&tables, cfg);
@@ -150,6 +150,7 @@ pub fn rule_set(ctx: &mut Ctx) -> Result<RuleSet> {
 fn rule_files(ctx: &mut Ctx) -> Result<RuleSet> {
     let mut rb = RuleBuilder::new(ctx);
     rb.chains = init_chains(&rb.cx.cfg)?;
+    rb.read_sets()?;
     rb.process_actions()?;
     rb.process_policies()?;
     rb.add_common_rules()?;
@@ -175,6 +176,7 @@ fn rule_files(ctx: &mut Ctx) -> Result<RuleSet> {
     rb.setup_ecn()?;
     rb.generate_matrix()?;
     optimize(&mut rb)?;
+    rb.finish_sets();
     let tables = valid_tables(&rb.cx.cfg)?;
     Ok(rb.finish(tables))
 }
@@ -206,36 +208,32 @@ fn probe_failure_first<T>(ctx: &Ctx, r: Result<T>) -> Result<T> {
     }
 }
 
-/// The `--preview` text of a rule set: the iptables-restore input, then
-/// the arptables part.
+/// The `--preview` text of a rule set, written by the back end's writer
+/// (for iptables: the iptables-restore input, then the arptables part).
 // Perl: Compiler.pm::compiler (preview)
-pub fn preview(cfg: &Config, rs: &RuleSet, compiletime: &str) -> String {
-    let mut out = crate::chains::emit::preview_netfilter_load(&rs.chains, &rs.tables, cfg.opts.test);
-    if let Some(a) = &rs.rules.arp {
-        out.push_str(&a.preview(cfg.opts.test, compiletime));
-    }
-    out
+pub fn preview(cfg: &Config, rs: &RuleSet, compiletime: &str) -> Result<String> {
+    crate::backend::preview(cfg, rs, compiletime)
 }
 
 /// Compile a configuration as far as the ruleset and return the `--preview` text.
 // Perl: Compiler.pm::compiler
 pub fn compile_to_preview(ctx: &mut Ctx) -> Result<String> {
     let rs = build_ruleset(ctx)?;
-    Ok(preview(&ctx.cfg, &rs, &ctx.compiletime))
+    preview(&ctx.cfg, &rs, &ctx.compiletime)
 }
 
 /// Compile a configuration and return the text of the firewall script.
 // Perl: Compiler.pm::compiler
 pub fn compile_to_script(ctx: &mut Ctx) -> Result<String> {
     let rs = build_ruleset(ctx)?;
-    let r = crate::script::generate_script(ctx, &rs);
+    let r = crate::backend::script(ctx, &rs).map(|s| s.text);
     probe_failure_first(ctx, r)
 }
 
 /// `compile_to_script`, then `check_script_syntax`.
 pub fn compile_to_checked_script(ctx: &mut Ctx) -> Result<String> {
     let rs = build_ruleset(ctx)?;
-    let r = crate::script::gen::generate(ctx, &rs);
+    let r = crate::backend::script(ctx, &rs);
     let script = probe_failure_first(ctx, r)?;
     check_script_syntax(ctx, &script)?;
     Ok(script.text)
@@ -552,7 +550,9 @@ pub mod tests_support {
     }
 
     /// `case_ctx` on a copy of a case's configuration with some files replaced
-    /// (an empty text removes the file).
+    /// (an empty text removes the file). A replaced main configuration file
+    /// gets `BACKEND=iptables` too when it sets no BACKEND
+    /// ([`cases::with_backend`]).
     pub fn case_ctx_with(name: &str, files: &[(&str, &str)]) -> (Ctx, tempfile::TempDir) {
         let case = Case::load(&cases_dir(), name);
         let d = tempfile::tempdir().unwrap();
@@ -560,11 +560,38 @@ pub mod tests_support {
         for (n, t) in files {
             if t.is_empty() {
                 let _ = std::fs::remove_file(d.path().join(n));
+            } else if matches!(*n, "shorewallng.conf" | "shorewallng6.conf") {
+                std::fs::write(d.path().join(n), super::cases::with_backend(t)).unwrap();
             } else {
                 std::fs::write(d.path().join(n), t).unwrap();
             }
         }
         (ctx_in(&case, d.path()), d)
+    }
+
+    /// [`case_ctx`] for the nftables back end
+    /// ([`Case::config_copy_nftables`]).
+    pub fn case_ctx_nftables(name: &str) -> CaseCtx {
+        let case = Case::load(&cases_dir(), name);
+        let config = case.config_copy_nftables();
+        let mut ctx = ctx_in(&case, config.path());
+        ctx.cfg_mut().opts.capabilities = Some(case.nftables_capabilities_file());
+        CaseCtx { ctx, _config: config }
+    }
+
+    /// The error message of compiling a modified case to a preview with
+    /// BACKEND=nftables (and the case's nftables capabilities).
+    pub fn case_error_nftables(name: &str, files: &[(&str, &str)]) -> String {
+        let case = Case::load(&cases_dir(), name);
+        let (mut c, d) = case_ctx_with(name, files);
+        let conf = d.path().join(c.cfg.opts.family.conf_name());
+        let text = std::fs::read_to_string(&conf).unwrap();
+        std::fs::write(&conf, format!("{}\nBACKEND=nftables\n", text)).unwrap();
+        c.cfg_mut().opts.capabilities = Some(case.nftables_capabilities_file());
+        match crate::compiler::compile_to_preview(&mut c) {
+            Ok(_) => panic!("{}: compiled without error", name),
+            Err(e) => e.to_string(),
+        }
     }
 
     /// The error message of compiling a modified case to a preview.
@@ -600,6 +627,286 @@ pub mod tests_support {
 mod tests {
     use super::tests_support::*;
     use super::*;
+
+    /// The start of the nftables writer's error for what it does not
+    /// support (after the configuration line, when there is one).
+    const NFT_REFUSED: &str = "The nftables back end (BACKEND=nftables) does not support ";
+
+    /// BACKEND=nftables: no warning of its own; the whole configuration
+    /// read, then the preview and the script, in both families; for a
+    /// rule that the writer does not support, its error, for the preview
+    /// and for the script.
+    #[test]
+    fn nftables_back_end_writes_or_refuses() {
+        for name in ["v4-two-interfaces", "v6-two-interfaces"] {
+            let mut c = case_ctx_nftables(name);
+            let preview = compile_to_preview(&mut c).unwrap();
+            assert!(preview.contains(&format!("add table {} shorewallng\n", if name.starts_with("v4") { "ip" } else { "ip6" })), "{}", preview);
+            assert!(!c.diag.captured().contains("BACKEND"), "{}: {}", name, c.diag.captured());
+            let mut c = case_ctx_nftables(name);
+            let script = compile_to_script(&mut c).unwrap();
+            assert!(script.contains("setup_netfilter()"), "{}", name);
+            assert!(!c.diag.captured().contains("BACKEND"), "{}: {}", name, c.diag.captured());
+        }
+        // NAT
+        for (name, what) in [("v4-nat", "add rule ip shorewallng nat/PREROUTING ip daddr 206.124.146.179 counter dnat to 192.168.1.4\n"), ("v6-snat", " counter snat to ")] {
+            let mut c = case_ctx_nftables(name);
+            let preview = compile_to_preview(&mut c).unwrap();
+            assert!(preview.contains(what), "{}: {}", name, preview);
+        }
+        // cases with a rule that the nftables back end does not support
+        for (name, what) in [("v4-snat", "the condition match (-m condition: the SWITCH column) (nat chain eth0_masq)"), ("v4-builtins", "the hit count of the recent match (-m recent --hitcount) (nat chain net_dnat)")] {
+            // the message, with the configuration copy's directory as @CFG@
+            let message = |c: &Ctx, e: &crate::diag::Error| e.to_string().replace(&c.cfg.opts.directory.clone().unwrap().display().to_string(), "@CFG@");
+            let mut c = case_ctx_nftables(name);
+            let e = compile_to_preview(&mut c).unwrap_err();
+            assert!(e.to_string().contains(NFT_REFUSED) && e.to_string().contains(what), "{}: {}", name, e);
+            assert_eq!(e.kind(), Some(ErrorKind::Unsupported));
+            // the rule files were read: the zones are known
+            assert!(c.zones.zones.len() > 1, "{}", name);
+            let e = message(&c, &e);
+            let mut c = case_ctx_nftables(name);
+            let s = compile_to_script(&mut c).unwrap_err();
+            assert_eq!(message(&c, &s), e, "{}", name);
+            let mut c = case_ctx_nftables(name);
+            let s = compile_to_checked_script(&mut c).unwrap_err();
+            assert_eq!(message(&c, &s), e, "{}", name);
+        }
+    }
+
+    /// nftables is the default back end: a configuration that sets no
+    /// BACKEND, or sets it empty, compiles for nftables, the same as with
+    /// BACKEND=nftables; with the iptables capabilities only, it is refused
+    /// with the capabilities error.
+    #[test]
+    fn nftables_is_the_default_back_end() {
+        for name in ["v4-two-interfaces", "v6-two-interfaces"] {
+            let mut c = case_ctx_nftables(name);
+            let expected = compile_to_preview(&mut c).unwrap();
+            for setting in [None, Some("")] {
+                // the copy without its BACKEND=nftables line (blanked out)
+                let without = || {
+                    let c = case_ctx_nftables(name);
+                    let conf = c.cfg.opts.directory.clone().unwrap().join(c.cfg.opts.family.conf_name());
+                    let text: String = std::fs::read_to_string(&conf).unwrap().lines().map(|l| if l.starts_with("BACKEND=") { String::from("\n") } else { format!("{}\n", l) }).collect();
+                    std::fs::write(&conf, setting.map_or_else(|| text.clone(), |v| format!("{}BACKEND={}\n", text, v))).unwrap();
+                    c
+                };
+                let mut c = without();
+                assert_eq!(compile_to_preview(&mut c).unwrap(), expected, "{}: {:?}", name, setting);
+                assert!(!c.diag.captured().contains("BACKEND"), "{}: {}", name, c.diag.captured());
+                let mut c = without();
+                let script = compile_to_script(&mut c).unwrap();
+                assert!(script.lines().take(10).any(|l| l == crate::backend::NFTABLES_HEADER), "{}: {:?}", name, setting);
+                // the iptables capabilities fixture has no nftables capabilities
+                let mut c = without();
+                let case = super::cases::Case::load(&super::cases::cases_dir(), name);
+                c.cfg_mut().opts.capabilities = Some(case.capabilities_file());
+                let e = compile_to_preview(&mut c).unwrap_err();
+                assert!(e.to_string().contains("has no nftables capabilities"), "{}: {}", name, e);
+            }
+        }
+    }
+
+    /// `$BACKEND` in `?if` is the back end in use: `nftables` also when
+    /// the option is not set or empty.
+    #[test]
+    fn backend_variable_is_the_back_end_in_use() {
+        for setting in [None, Some(""), Some("nftables"), Some("iptables")] {
+            let c = case_ctx_nftables("v4-two-interfaces");
+            let dir = c.cfg.opts.directory.clone().unwrap();
+            let conf = dir.join("shorewallng.conf");
+            let text: String = std::fs::read_to_string(&conf).unwrap().lines().filter(|l| !l.starts_with("BACKEND=")).map(|l| format!("{}\n", l)).collect();
+            std::fs::write(&conf, setting.map_or_else(|| text.clone(), |v| format!("{}BACKEND={}\n", text, v))).unwrap();
+            let rules = std::fs::read_to_string(dir.join("rules")).unwrap();
+            std::fs::write(dir.join("rules"), format!("{}?if $BACKEND eq 'nftables'\nACCEPT net $FW tcp 4242\n?else\nACCEPT net $FW tcp 4343\n?endif\n", rules)).unwrap();
+            let mut c = c;
+            if setting == Some("iptables") {
+                let case = super::cases::Case::load(&super::cases::cases_dir(), "v4-two-interfaces");
+                c.cfg_mut().opts.capabilities = Some(case.capabilities_file());
+            }
+            let preview = compile_to_preview(&mut c).unwrap();
+            let nft = setting != Some("iptables");
+            assert_eq!((preview.contains("4242"), preview.contains("4343")), (nft, !nft), "{:?}", setting);
+        }
+    }
+
+    /// BACKEND=nftables ignores the settings of the iptables programs: a
+    /// warning at each one that is set, once, also when a command has
+    /// shown it before it compiles; the capability probe and the script do
+    /// not use them (the script has no IPSET line). BACKEND=iptables
+    /// gives no such warning.
+    #[test]
+    fn nftables_back_end_ignores_the_iptables_programs() {
+        for (name, opts) in [("v4-two-interfaces", &["IPTABLES", "ARPTABLES", "IPSET"][..]), ("v6-two-interfaces", &["IP6TABLES", "IPSET"][..])] {
+            let settings: String = opts.iter().map(|o| format!("{}=/nonexistent/{}\n", o, o.to_lowercase())).collect();
+            let append = |c: &Ctx| {
+                let conf = c.cfg.opts.directory.clone().unwrap().join(c.cfg.opts.family.conf_name());
+                let text = std::fs::read_to_string(&conf).unwrap();
+                std::fs::write(&conf, format!("{}{}", text, settings)).unwrap();
+                (conf.display().to_string(), text.lines().count() as u32)
+            };
+            let warnings = |file: &str, first: u32| -> Vec<crate::diag::Warning> {
+                opts.iter().enumerate().map(|(i, o)| crate::diag::Warning { location: Some(crate::diag::Location::new(file.to_string(), first + 1 + i as u32)), message: crate::backend::ignored_message(crate::config::conf::Opt::from_name(o).unwrap()) }).collect()
+            };
+            let mut c = case_ctx_nftables(name);
+            let (file, last) = append(&c);
+            let script = compile_to_script(&mut c).unwrap();
+            for w in warnings(&file, last) {
+                assert_eq!(c.diag.captured().matches(&format!("{}\n", w)).count(), 1, "{}: {}", name, c.diag.captured());
+            }
+            assert!(!script.contains("IPSET=") && !script.contains("nonexistent"), "{}", name);
+            // a command that warned itself (the lifecycle commands)
+            let mut c = case_ctx_nftables(name);
+            let (file, last) = append(&c);
+            for w in warnings(&file, last) {
+                c.diag.shown_by_caller(w);
+            }
+            compile_to_preview(&mut c).unwrap();
+            assert!(!c.diag.captured().contains("BACKEND=nftables"), "{}: {}", name, c.diag.captured());
+            // BACKEND=iptables: no warning (the probe is not run: a capabilities file)
+            let mut c = case_ctx(name);
+            append(&c);
+            compile_to_preview(&mut c).unwrap();
+            assert!(!c.diag.captured().contains("BACKEND=nftables"), "{}: {}", name, c.diag.captured());
+        }
+    }
+
+    /// Every shipped macro and action, used in a rule of the two-interfaces
+    /// case (with parameters where it needs them; BLACKLIST in the blrules
+    /// file), compiles with BACKEND=nftables, in both families, except:
+    /// those that also fail with BACKEND=iptables, with the same error
+    /// (the IPv4-only ones in IPv6), and those that use `-m recent
+    /// --hitcount`, which the nftables back end does not support.
+    #[test]
+    fn shipped_macros_and_actions_with_nftables() {
+        use super::cases::Case;
+        let share = share_parent().join("shorewallng");
+        let mut names = Vec::new();
+        for (dir, prefix) in [("Macros", "macro."), ("Actions", "action.")] {
+            for e in std::fs::read_dir(share.join(dir)).unwrap() {
+                let file = e.unwrap().file_name().to_string_lossy().into_owned();
+                if let Some(name) = file.strip_prefix(prefix) {
+                    if !["template", "mangletemplate"].contains(&name) {
+                        names.push((prefix == "macro.", name.to_string()));
+                    }
+                }
+            }
+        }
+        names.sort();
+        assert!(names.len() > 150, "{}", names.len());
+        let hitcount = ["AutoBL", "IfEvent", "Limit"];
+        // the IPv4-only macros, and the actions that actions.std declares
+        // for IPv4 only
+        let ipv4_only = ["A_AllowICMPs", "Rfc1918", "VRRP", "A_REJECT", "A_REJECT!", "DNSAmp", "GlusterFS", "Limit", "allowinUPnP"];
+        for case_name in ["v4-two-interfaces", "v6-two-interfaces"] {
+            let case = Case::load(&super::cases::cases_dir(), case_name);
+            let compile = |backend: &str, macro_: bool, name: &str| {
+                let rules_path = case.config_dir().join("rules");
+                let mut rules = std::fs::read_to_string(&rules_path).unwrap();
+                let mut blrules = String::new();
+                let invocation = match name {
+                    _ if macro_ => format!("{}(ACCEPT)", name),
+                    "AutoBL" => "AutoBL(SSH)".into(),
+                    "AutoBLL" => "AutoBLL(EV,DROP,info)".into(),
+                    "IfEvent" => "IfEvent(EV,ACCEPT,10,3)".into(),
+                    "Limit" => "Limit(LIM,5,60)".into(),
+                    "ResetEvent" => "ResetEvent(EV)".into(),
+                    "SetEvent" => "SetEvent(EV,ACCEPT)".into(),
+                    _ => name.to_string(),
+                };
+                if name == "BLACKLIST" {
+                    blrules = "BLACKLIST\tnet\tall\tudp\t53\nBLACKLIST(DROP,60)\tnet\tall\ttcp\t22\n".into();
+                } else {
+                    rules.push_str(&format!("{}\tloc\t$FW\n", invocation));
+                }
+                let mut files = vec![("rules", rules.as_str())];
+                if !blrules.is_empty() {
+                    files.push(("blrules", blrules.as_str()));
+                }
+                let (mut c, d) = case_ctx_with(case_name, &files);
+                let conf = d.path().join(c.cfg.opts.family.conf_name());
+                let text = std::fs::read_to_string(&conf).unwrap();
+                std::fs::write(&conf, format!("{}\nBACKEND={}\n", drop_removed_options(&text), backend)).unwrap();
+                // all the capabilities (for the AUDIT target of A_REJECT)
+                let fixtures = share_parent().join("shorewallng/../tests/fixtures/capabilities");
+                let mut caps = std::fs::read_to_string(fixtures.join(if case_name.starts_with("v4") { "full.capabilities" } else { "full6.capabilities" })).unwrap();
+                if backend == "nftables" {
+                    caps.push_str(&std::fs::read_to_string(fixtures.join("nftables.capabilities")).unwrap());
+                }
+                std::fs::write(d.path().join("caps"), caps).unwrap();
+                c.cfg_mut().opts.capabilities = Some(d.path().join("caps"));
+                compile_to_preview(&mut c).map_err(|e| e.to_string().replace(&d.path().display().to_string(), "@CFG@"))
+            };
+            let mut failures = Vec::new();
+            for (macro_, name) in &names {
+                let Err(e) = compile("nftables", *macro_, name) else { continue };
+                if hitcount.contains(&name.as_str()) && e.contains("the hit count of the recent match (-m recent --hitcount)") && e.contains(NFT_REFUSED) {
+                    continue;
+                }
+                match compile("iptables", *macro_, name) {
+                    Err(ipt) if ipt == e && case_name.starts_with("v6") && ipv4_only.contains(&name.as_str()) => {}
+                    other => failures.push(format!("{} {}: {} (with BACKEND=iptables: {:?})", case_name, name, e, other.map(|_| "compiles"))),
+                }
+            }
+            assert!(failures.is_empty(), "{}", failures.join("\n"));
+        }
+    }
+
+    /// With the nftables back end, port lists, per-address log rate limits
+    /// and the UNTRACKED state need no iptables capability: a host without
+    /// iptables compiles a configuration that uses them.
+    #[test]
+    fn nftables_back_end_without_iptables_capabilities() {
+        let caps = "IPTABLES_AVAILABLE=None\nNFT_AVAILABLE=Yes\nNFT_NAT=Yes\nNFT_LOG_PREFIX_MAX=126\nKERNELVERSION=61200\nCAPVERSION=50207\n";
+        let conf = "LOGLIMIT=s:1/sec:10\nBLACKLIST=NEW,INVALID,UNTRACKED\n";
+        for backend in ["nftables", "iptables"] {
+            let (mut c, d) = case_ctx_with("v4-two-interfaces", &[("rules", "?SECTION NEW\nACCEPT\tloc\t$FW\ttcp\t22,80,443\n")]);
+            let file = d.path().join("shorewallng.conf");
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, format!("{}{}BACKEND={}\n", drop_removed_options(&text), conf, backend)).unwrap();
+            std::fs::write(d.path().join("caps"), caps).unwrap();
+            c.cfg_mut().opts.capabilities = Some(d.path().join("caps"));
+            match (backend, compile_to_preview(&mut c)) {
+                ("nftables", Ok(p)) => {
+                    assert!(p.contains("tcp dport { 22, 80, 443 } counter accept"), "{}", p);
+                    assert!(p.contains("update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets }"), "{}", p);
+                    assert!(p.contains("ct state new,invalid,untracked counter jump .kdynamic"), "{}", p);
+                }
+                ("iptables", Err(e)) => assert!(e.to_string().contains("IPTABLES_AVAILABLE=None"), "{}", e),
+                (b, r) => panic!("{}: {:?}", b, r.map(|_| ())),
+            }
+        }
+    }
+
+    /// A configuration error comes before the nftables writer's error.
+    #[test]
+    fn nftables_back_end_reports_configuration_errors_first() {
+        let (mut c, _d) = case_ctx_with("v4-two-interfaces", &[("rules", "ACCEPT\tnosuchzone\tfw\n")]);
+        let conf = c.cfg.opts.directory.clone().unwrap().join("shorewallng.conf");
+        let text = std::fs::read_to_string(&conf).unwrap();
+        std::fs::write(&conf, format!("{}BACKEND=nftables\n", drop_removed_options(&text))).unwrap();
+        c.cfg_mut().opts.capabilities = Some(super::cases::Case::load(&super::cases::cases_dir(), "v4-two-interfaces").nftables_capabilities_file());
+        let e = compile_to_preview(&mut c).unwrap_err().to_string();
+        assert!(e.contains("rules:1") && e.contains("nosuchzone"), "{}", e);
+    }
+
+    /// The iptables back end gives no back-end warning, whether BACKEND is
+    /// not set, empty or `iptables`.
+    #[test]
+    fn iptables_back_end_does_not_warn() {
+        for v in [None, Some("iptables")] {
+            let (mut c, _d) = case_ctx_with("v4-two-interfaces", &[]);
+            if let Some(v) = v {
+                let conf = c.cfg.opts.directory.clone().unwrap().join("shorewallng.conf");
+                let text = std::fs::read_to_string(&conf).unwrap();
+                std::fs::write(&conf, format!("{}BACKEND={}\n", drop_removed_options(&text), v)).unwrap();
+            }
+            let text = compile_to_preview(&mut c).unwrap();
+            assert!(text.contains("*filter"), "{:?}", v);
+            assert!(!c.diag.captured().contains("BACKEND"), "{:?}: {}", v, c.diag.captured());
+        }
+    }
 
     #[test]
     fn preview_of_one_interface_case() {
@@ -883,10 +1190,10 @@ mod tests {
         let stopped = "ACCEPT\tLOC_IF:+myset\t-\ttcp\t22\n";
         let (mut c, _d) = case_ctx_with("v4-rules", &[("stoppedrules", stopped)]);
         let rs = build_ruleset(&mut c).unwrap();
-        let before = preview(&c.cfg, &rs, &c.compiletime);
+        let before = preview(&c.cfg, &rs, &c.compiletime).unwrap();
         assert_eq!(rs.ms.ipset_rules, 0);
         let first = crate::script::generate_script(&mut c, &rs).unwrap();
-        assert_eq!(preview(&c.cfg, &rs, &c.compiletime), before);
+        assert_eq!(preview(&c.cfg, &rs, &c.compiletime).unwrap(), before);
         assert_eq!(rs.ms.ipset_rules, 0);
         let stop = &first[first.find("stop_firewall() {").unwrap()..];
         assert!(stop.contains("-A FORWARD -p 6 --dport 22 -i eth1 -m set --match-set myset src -j ACCEPT"), "{}", stop);
@@ -1011,6 +1318,59 @@ mod tests {
         std::fs::remove_file(&out).unwrap();
         assert!(std::process::Command::new("mkfifo").args(["-m", "0755"]).arg(&out).status().unwrap().success());
         assert!(write_script(&mut ctx, &out, "#!/bin/sh\n").unwrap_err().to_string().contains("is not a compiled script"));
+    }
+
+    /// The nftables back end compiles the same script on a host without
+    /// iptables: each case that compiles for it, with its capabilities and
+    /// with them as the probe gives them without iptables
+    /// (IPTABLES_AVAILABLE None and every iptables capability empty). The
+    /// features of its writer go by the nftables capabilities
+    /// ([`Capabilities::feature`](crate::config::capabilities::Capabilities::feature)),
+    /// and so do the preprocessor's tests of them (`?if __ADDRTYPE` in
+    /// Broadcast and Multicast, `?if __CT_TARGET` in the helper macros).
+    #[test]
+    fn nftables_output_does_not_depend_on_iptables() {
+        use crate::config::capabilities::{Cap, CapGroup};
+        let d = tempfile::tempdir().unwrap();
+        let compile = |name: &str, file: &std::path::Path| -> Result<String> {
+            let mut c = case_ctx_nftables(name);
+            c.cfg_mut().opts.capabilities = Some(file.to_path_buf());
+            let dir = c.cfg.opts.directory.clone().unwrap().display().to_string();
+            compile_to_script(&mut c).map(|s| s.replace(&dir, "@CFG@"))
+        };
+        // the capabilities file with each line changed by `f`
+        let write = |name: &str, text: &str, f: &dyn Fn(Cap) -> Option<&'static str>| -> std::path::PathBuf {
+            let out: String = text
+                .lines()
+                .map(|l| match l.split_once('=').and_then(|(n, _)| Cap::ALL.iter().find(|c| c.name() == n)).and_then(|&c| f(c).map(|v| (c, v))) {
+                    Some((c, v)) => format!("{}={}\n", c.name(), v),
+                    None => format!("{}\n", l),
+                })
+                .collect();
+            let file = d.path().join(name);
+            std::fs::write(&file, out).unwrap();
+            file
+        };
+        let without_iptables = |c: Cap| match c {
+            Cap::IptablesAvailable => Some("None"),
+            c if c.group() == CapGroup::Iptables => Some(""),
+            _ => None,
+        };
+        let mut compared = 0;
+        let mut differ = Vec::new();
+        for case in super::cases::Case::all(&super::cases::cases_dir()) {
+            let file = case.nftables_capabilities_file();
+            let Ok(with) = compile(&case.name, &file) else { continue };
+            let text = std::fs::read_to_string(&file).unwrap();
+            match compile(&case.name, &write(&format!("{}-without", case.name), &text, &without_iptables)) {
+                Ok(s) if s == with => {}
+                Ok(_) => differ.push(case.name.clone()),
+                Err(e) => differ.push(format!("{}: {}", case.name, e)),
+            }
+            compared += 1;
+        }
+        assert!(compared > 25, "{}", compared);
+        assert!(differ.is_empty(), "{:#?}", differ);
     }
 
     /// The `compile` and `initdone` user exits were Perl run by the compiler:

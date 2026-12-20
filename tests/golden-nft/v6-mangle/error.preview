@@ -1,0 +1,1 @@
+@CFG@/secmarks:1: The nftables back end (BACKEND=nftables) does not support CONNSECMARK on this kernel: it needs secmark support (NFT_SECMARK, nftables Secmark Objects), which the kernel or nft does not have (mangle chain INPUT); set BACKEND=iptables to compile this configuration

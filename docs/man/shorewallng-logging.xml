@@ -327,6 +327,12 @@ REJECT(icmp-proto-unreachable):notice:IPv6,tunneling loc             net        
 
     <para>See the <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry> for further information about how LOGTAGONLY=Yes can be
     used.</para>
+
+    <para>With BACKEND=nftables (see <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    the rules log with nft's <literal>log</literal> statement, to the same
+    log backends, and the log prefix is an nft string: a log tag or a
+    LOGFORMAT with a double quote or a <literal>$</literal> is an
+    error.</para>
   </refsect1>
 
   <refsect1>

@@ -445,6 +445,9 @@ pub fn which_in<I: IntoIterator<Item = PathBuf>>(name: &str, dirs: I) -> Option<
 pub struct FakeSystem {
     /// Canned output by `program args...` (joined with spaces).
     pub commands: HashMap<String, CmdOutput>,
+    /// Canned output by program, for its commands that `commands` has no
+    /// entry for (a program that answers everything the same way).
+    pub program_output: HashMap<String, CmdOutput>,
     /// Canned results for `run_sh`, keyed by the script text and its
     /// arguments joined with spaces (`script arg ...`), or by the script
     /// text alone.
@@ -485,6 +488,7 @@ impl System for FakeSystem {
         self.log.borrow_mut().push(key.clone());
         self.commands
             .get(&key)
+            .or_else(|| self.program_output.get(program))
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("fake: no command {}", key)))
     }

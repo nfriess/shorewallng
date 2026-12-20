@@ -1,0 +1,1 @@
+@ROOT@/target/test-share/shorewallng/Actions/action.IfEvent:39 (action IfEvent used at @CFG@/rules:14): The nftables back end (BACKEND=nftables) does not support the hit count of the recent match (-m recent --hitcount) (nat chain net_dnat); set BACKEND=iptables to compile this configuration

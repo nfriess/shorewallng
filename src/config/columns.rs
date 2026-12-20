@@ -278,8 +278,10 @@ pub struct SplitOpts<'a> {
     pub nopad: &'a [(&'a str, usize)],
     /// Maximum number of columns (default: the number of named columns).
     pub maxcolumns: Option<usize>,
-    /// Look for `;;` raw iptables input.
+    /// Look for `;;` raw iptables input (and `;;nft` nftables text).
     pub inline: bool,
+    /// nftables text after `;;nft` is allowed (BACKEND=nftables).
+    pub nft: bool,
     /// `?COMMENT` is allowed in this file (for `comment=` pairs).
     pub comments_allowed: bool,
     /// The COMMENTS capability is available.
@@ -293,7 +295,8 @@ pub struct Split {
     /// columns. The typed line structs of the files take them apart with
     /// [`Split::take`].
     pub columns: Vec<String>,
-    /// Text after `;;` (raw iptables input).
+    /// Text after `;;` (raw iptables input), with the text after `;;nft`
+    /// in its iptables-text form ([`nft_text_match`]).
     pub inline_matches: String,
     /// A `comment=` pair applies to this rule only.
     pub comment: Option<String>,
@@ -356,6 +359,133 @@ pub fn check_raw_iptables(text: &str) -> Result<()> {
     Err(Error::config(ErrorKind::InvalidValue, format!("Invalid iptables text ({}): {}", text.trim(), reason), None))
 }
 
+/// nftables text from the configuration (the text after `;;nft`, and the
+/// text of `NFT(...)`) goes into the ruleset as written, like raw iptables
+/// text ([`check_raw_iptables`]), and is checked the same way; besides, a
+/// `;` (which ends an nft command) and a `#` (which starts an nft comment)
+/// are allowed only inside double quotes.
+pub fn check_nft_text(text: &str) -> Result<()> {
+    let reason = if text.trim().is_empty() {
+        "no text"
+    } else if text.contains("$(") {
+        "'$(' is not allowed; only $NAME and ${NAME} may be used"
+    } else if text.contains('`') {
+        "back-quotes are not allowed"
+    } else if !quotes_balanced(text) {
+        "unbalanced quotes"
+    } else if text.trim_end().ends_with('\\') {
+        "a backslash at the end is not allowed"
+    } else if let Some(c) = unquoted(text).find(|c| *c == ';' || *c == '#') {
+        if c == ';' {
+            "';' is only allowed inside double quotes"
+        } else {
+            "'#' is only allowed inside double quotes"
+        }
+    } else {
+        return Ok(());
+    };
+    Err(Error::config(ErrorKind::InvalidValue, format!("Invalid nftables text ({}): {}", text.trim(), reason), None))
+}
+
+/// The characters of `text` outside double quotes (a backslash inside
+/// them escapes the next character).
+fn unquoted(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut quoted = false;
+    let mut escaped = false;
+    text.chars().filter(move |&c| {
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        match c {
+            '"' => {
+                quoted = !quoted;
+                false
+            }
+            '\\' if quoted => {
+                escaped = true;
+                false
+            }
+            _ => !quoted,
+        }
+    })
+}
+
+/// The name that nftables text from the configuration has in iptables
+/// text: `-m ;;nft <word>` among the matches, `;;nft <word>` as a target,
+/// `<word>` being the text with its white space and `%` written as `%XX`
+/// ([`nft_text_word`]). The configuration cannot give it, as `;;` cannot
+/// appear in a column or in the text after `;;`, so the text goes through
+/// macros, actions and the merging of matches like any iptables text, and
+/// only the nftables writer reads it back ([`nft_text_of_words`]).
+pub const NFT_TEXT: &str = ";;nft";
+
+/// nftables text as one word of iptables text (see [`NFT_TEXT`]).
+pub fn nft_text_word(text: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in text.trim().chars().enumerate() {
+        if c.is_whitespace() || c == '%' || !c.is_ascii() || (i == 0 && (c == '-' || c == '!')) {
+            let mut buf = [0u8; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The nftables text of the words given by [`nft_text_word`] (several
+/// when matches were joined), one space between their texts.
+pub fn nft_text_of_words(words: &str) -> String {
+    let word = |w: &str| {
+        let mut bytes = Vec::new();
+        let b = w.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            match (b[i], w.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+                (b'%', Some(v)) => {
+                    bytes.push(v);
+                    i += 3;
+                }
+                (c, _) => {
+                    bytes.push(c);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    words.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// nftables text as a match of iptables text (see [`NFT_TEXT`]).
+pub fn nft_text_match(text: &str) -> String {
+    format!("-m {} {}", NFT_TEXT, nft_text_word(text))
+}
+
+/// nftables text as a target of iptables text (see [`NFT_TEXT`]).
+pub fn nft_text_target(text: &str) -> String {
+    format!("{} {}", NFT_TEXT, nft_text_word(text))
+}
+
+/// The text after `;;` of a line: the iptables text, and the nftables text
+/// after `;;nft` as a match ([`nft_text_match`]) before the iptables
+/// text's `-j`/`-g`, if it has one, or after it.
+fn inline_text(iptables: Option<&str>, nft: Option<&str>) -> String {
+    let ipt = iptables.unwrap_or("");
+    let Some(nft) = nft else { return ipt.to_string() };
+    let m = nft_text_match(nft);
+    if ipt.trim().is_empty() {
+        return format!(" {}", m);
+    }
+    match static_re!(r"(^|\s)-[jg]\s").find(ipt) {
+        Some(j) => format!("{} {}{}", &ipt[..j.start()], m, &ipt[j.start()..]),
+        None => format!("{} {}", ipt.trim_end(), m),
+    }
+}
+
 /// Every `"` or `'` that opens a quoted part is closed by the same quote.
 fn quotes_balanced(text: &str) -> bool {
     let mut quote = None;
@@ -390,11 +520,33 @@ pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts
     if inline {
         let parts: Vec<&str> = currline.split(";;").collect();
         if parts.len() > 1 {
-            if parts.len() > 2 {
-                return Err(syn("only one set of double semicolons (';;') allowed on a line"));
+            // `;;nft` text, then white space or nothing
+            let nft_part = |p: &str| p.strip_prefix("nft").filter(|t| t.is_empty() || t.starts_with(char::is_whitespace)).map(str::to_string);
+            let (mut iptables, mut nft) = (None, None);
+            for p in &parts[1..] {
+                match nft_part(p) {
+                    Some(t) => {
+                        if !o.nft {
+                            return Err(Error::config(ErrorKind::InvalidValue, format!("nftables text (;;nft{}) needs BACKEND=nftables", t.trim_end()), None));
+                        }
+                        if nft.replace(t).is_some() {
+                            return Err(syn("only one ';;nft' allowed on a line"));
+                        }
+                    }
+                    None => {
+                        if iptables.replace(p.to_string()).is_some() {
+                            return Err(syn("only one set of double semicolons (';;') allowed on a line"));
+                        }
+                    }
+                }
             }
-            result.inline_matches = parts[1].to_string();
-            check_raw_iptables(&result.inline_matches)?;
+            if let Some(t) = &iptables {
+                check_raw_iptables(t)?;
+            }
+            if let Some(t) = &nft {
+                check_nft_text(t)?;
+            }
+            result.inline_matches = inline_text(iptables.as_deref(), nft.as_deref());
             currline = parts[0].trim_end().to_string();
             inline = false;
         }
@@ -419,7 +571,7 @@ pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts
 
     let iptables_form = {
         let t = currline.trim_start();
-        (t.starts_with("IPTABLES(") || t.starts_with("IP6TABLES(")) && t.contains(')')
+        (t.starts_with("IPTABLES(") || t.starts_with("IP6TABLES(") || t.starts_with("NFT(")) && t.contains(')')
     };
     if !iptables_form && cols_str.contains(['"', '`', '\\']) {
         return Err(syn("configuration file entries may not contain double quotes, single back quotes or backslashes"));
@@ -431,8 +583,13 @@ pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts
     let mut cols = split_columns(&cols_str)?;
     if iptables_form {
         // the other columns of such a line may also have quotes and backslashes
+        let nft = currline.trim_start().starts_with("NFT(");
         for c in &cols {
-            check_raw_iptables(c)?;
+            if nft {
+                check_nft_text(c)?;
+            } else {
+                check_raw_iptables(c)?;
+            }
         }
     }
     let first = cols.first().map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("-");
@@ -641,6 +798,112 @@ mod tests {
         // in an action body: the action file and line, and where it is used
         let e = case_error("v4-zones", &[("action.myreject", "INLINE\t-\t-\ttcp\t;; -j REJECT --reject-with `id`\n")]);
         assert!(e.contains("Invalid iptables text (-j REJECT --reject-with `id`)") && e.contains("/action.myreject:1"), "{}", e);
+    }
+
+    fn sl_nft(line: &str) -> Result<Split> {
+        split_line(line, "rules", COLS, &SplitOpts { comments_allowed: true, have_comments: true, inline: true, nft: true, ..Default::default() })
+    }
+
+    /// nftables text after `;;nft`: as a match of iptables text, after the
+    /// `;;` text or before its `-j`; refused without BACKEND=nftables.
+    #[test]
+    fn nftables_text_in_lines() {
+        let m = |t: &str| nft_text_match(t);
+        assert_eq!(sl_nft("ACCEPT net fw ;;nft meta mark 1").unwrap().inline_matches, format!(" {}", m("meta mark 1")));
+        assert_eq!(m("meta mark 1"), "-m ;;nft meta%20mark%201");
+        assert_eq!(sl_nft("ACCEPT net fw ;; -m mark --mark 1 ;;nft ip ttl 1").unwrap().inline_matches, format!(" -m mark --mark 1 {}", m("ip ttl 1")));
+        assert_eq!(sl_nft("ACCEPT net fw ;;nft ip ttl 1 ;; -m mark --mark 1").unwrap().inline_matches, format!(" -m mark --mark 1 {}", m("ip ttl 1")));
+        assert_eq!(sl_nft("INLINE net fw ;; -m mark --mark 1 -j ACCEPT ;;nft ip ttl 1").unwrap().inline_matches, format!(" -m mark --mark 1 {} -j ACCEPT ", m("ip ttl 1")));
+        assert_eq!(sl_nft("INLINE net fw ;;nft ip ttl 1 ;; -j ACCEPT").unwrap().inline_matches, format!(" {} -j ACCEPT", m("ip ttl 1")));
+        // `;;nftx` is iptables text
+        assert_eq!(sl_nft("ACCEPT net fw ;;nftx").unwrap().inline_matches, "nftx");
+        for (line, error) in [
+            ("ACCEPT net fw ;;nft a ;;nft b", "only one ';;nft' allowed on a line"),
+            ("ACCEPT net fw ;; -p 6 ;;nft a ;; -p 17", "only one set of double semicolons (';;') allowed on a line"),
+            ("ACCEPT net fw ;;nft", "Invalid nftables text (): no text"),
+            ("ACCEPT net fw ;;nft meta mark 1; flush ruleset", "Invalid nftables text (meta mark 1; flush ruleset): ';' is only allowed inside double quotes"),
+            ("ACCEPT net fw ;;nft meta mark $(id)", "'$(' is not allowed"),
+            ("ACCEPT net fw ;; -p 6 $(id) ;;nft meta mark 1", "Invalid iptables text (-p 6 $(id))"),
+        ] {
+            let e = sl_nft(line).unwrap_err().to_string();
+            assert!(e.contains(error), "{}: {}", line, e);
+        }
+        let e = sl("ACCEPT net fw ;;nft meta mark 1").unwrap_err().to_string();
+        assert!(e.contains("nftables text (;;nft meta mark 1) needs BACKEND=nftables"), "{}", e);
+    }
+
+    /// The checks of nftables text, and its iptables-text form read back.
+    #[test]
+    fn nftables_text() {
+        for ok in ["meta mark 1", "log prefix \"a;b#c\" accept", "comment \"x\\\"; y\"", "ip saddr { 1.2.3.4, 5.6.7.8 } tcp flags & (syn|ack) == syn", "meta mark ${M}"] {
+            assert!(check_nft_text(ok).is_ok(), "{}", ok);
+        }
+        for (bad, reason) in [
+            ("meta mark 1 # x", "'#' is only allowed inside double quotes"),
+            ("accept; flush ruleset", "';' is only allowed inside double quotes"),
+            ("log prefix \"a\" ; drop", "';' is only allowed inside double quotes"),
+            ("meta mark `id`", "back-quotes are not allowed"),
+            ("log prefix \"a", "unbalanced quotes"),
+            ("accept \\", "a backslash at the end is not allowed"),
+            ("  ", "no text"),
+        ] {
+            let e = check_nft_text(bad).unwrap_err().to_string();
+            assert!(e.contains(&format!("Invalid nftables text ({}): {}", bad.trim(), reason)), "{}: {}", bad, e);
+        }
+        for t in ["meta mark 1", "-1 !x 100%  é\t\"a  b\"", "!= 3"] {
+            assert!(!nft_text_word(t).contains(char::is_whitespace) && !nft_text_word(t).starts_with(['-', '!']), "{}", t);
+            assert_eq!(nft_text_of_words(&nft_text_word(t)), t.trim(), "{}", t);
+        }
+        // matches joined by a space
+        assert_eq!(nft_text_of_words(&format!("{} {}", nft_text_word("a b"), nft_text_word("c"))), "a b c");
+    }
+
+    /// With BACKEND=iptables, `;;nft` and `NFT(...)` are errors at their
+    /// line in every file that takes them; with BACKEND=nftables, text the
+    /// checks refuse is.
+    #[test]
+    fn nftables_text_in_configuration() {
+        use crate::compiler::tests_support::{case_error, case_error_nftables};
+        let with_line = |case: &str, file: &str, line: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(case).join("config").join(file);
+            let mut text = std::fs::read_to_string(&path).unwrap_or_else(|_| if file == "conntrack" { "?FORMAT 3\n".to_string() } else { String::new() });
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(line);
+            text.push('\n');
+            let n = text.lines().count();
+            (text, n)
+        };
+        for (case, file, line, text) in [
+            ("v4-rules", "rules", "ACCEPT\tloc\t$FW\ttcp\t8003 ;;nft meta mark 1", "(;;nft meta mark 1)"),
+            ("v4-rules", "rules", "NFT(accept)\tloc\t$FW\ttcp\t8004", "(NFT(accept))"),
+            ("v4-rules", "conntrack", "NFT(notrack):P\tNET_IF\t-\tudp\t124", "(NFT(notrack))"),
+            ("v4-rules", "conntrack", "NOTRACK:P\tNET_IF\t-\tudp\t124 ;;nft ip ttl 1", "(;;nft ip ttl 1)"),
+            ("v4-mangle", "mangle", "NFT(meta mark set 1)\teth1\t-\tudp", "(NFT(meta mark set 1))"),
+            ("v4-mangle", "mangle", "MARK(1)\teth1\t-\tudp\t;;nft ip ttl 1", "(;;nft ip ttl 1)"),
+            ("v4-snat", "snat", "SNAT(10.0.0.18)\t192.168.28.0/24\teth0\t;;nft meta mark 1", "(;;nft meta mark 1)"),
+            ("v4-accounting", "accounting", "INLINE\t-\t-\t-\t;;nft meta length 1-99", "(;;nft meta length 1-99)"),
+            ("v6-rules", "rules", "NFT(accept)\tloc\t$FW\ttcp\t8004", "(NFT(accept))"),
+        ] {
+            let (t, n) = with_line(case, file, line);
+            let e = case_error(case, &[(file, &t)]);
+            assert!(e.contains(&format!("nftables text {} needs BACKEND=nftables", text)) && e.contains(&format!("/{}:{}:", file, n)), "{} {}: {}", case, line, e);
+        }
+        for (case, file, line, text) in [
+            ("v4-two-interfaces", "rules", "ACCEPT\tloc\t$FW\ttcp\t8003 ;;nft meta mark 1; drop", "meta mark 1; drop"),
+            ("v4-two-interfaces", "rules", "NFT(log prefix \"a)\tloc\t$FW\ttcp\t8004", "NFT(log prefix \"a)"),
+            ("v4-two-interfaces", "conntrack", "NFT(notrack `id`):P\tnet\t-\tudp\t124", "NFT(notrack `id`):P"),
+            ("v4-two-interfaces", "mangle", "NFT(meta mark set $(id))\teth1\t-\tudp", "NFT(meta mark set $(id))"),
+            ("v6-two-interfaces", "rules", "NFT(accept \\)\tloc\t$FW\ttcp\t8004", "accept \\"),
+        ] {
+            let (t, n) = with_line(case, file, line);
+            let e = case_error_nftables(case, &[(file, &t)]);
+            assert!(e.contains(&format!("Invalid nftables text ({})", text)) && e.contains(&format!("/{}:{}:", file, n)), "{} {}: {}", case, line, e);
+        }
+        // in an action body: the action file and line
+        let e = case_error("v4-zones", &[("action.myreject", "INLINE\t-\t-\ttcp\t;;nft meta mark 1\n")]);
+        assert!(e.contains("nftables text (;;nft meta mark 1) needs BACKEND=nftables") && e.contains("/action.myreject:1"), "{}", e);
     }
 
     #[test]

@@ -1,0 +1,84 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip shorewallng
+add set ip shorewallng hashlimit.lograte { type ipv4_addr; flags dynamic,timeout; timeout 10s; size 65535; }
+add chain ip shorewallng mangle/PREROUTING { type filter hook prerouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/INPUT { type filter hook input priority mangle; policy accept; }
+add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add chain ip shorewallng mangle/OUTPUT { type route hook output priority mangle; policy accept; }
+add chain ip shorewallng mangle/POSTROUTING { type filter hook postrouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/tcfor
+add chain ip shorewallng mangle/tcin
+add chain ip shorewallng mangle/tcout
+add chain ip shorewallng mangle/tcpost
+add chain ip shorewallng mangle/tcpre
+add rule ip shorewallng mangle/PREROUTING counter jump mangle/tcpre
+add rule ip shorewallng mangle/INPUT counter jump mangle/tcin
+add rule ip shorewallng mangle/FORWARD counter meta mark set meta mark & 0xffffff00
+add rule ip shorewallng mangle/FORWARD counter jump mangle/tcfor
+add rule ip shorewallng mangle/OUTPUT counter jump mangle/tcout
+add rule ip shorewallng mangle/POSTROUTING counter jump mangle/tcpost
+add chain ip shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip shorewallng .kdynamic
+add chain ip shorewallng fw-net
+add chain ip shorewallng .klogdrop
+add chain ip shorewallng .klogflags
+add chain ip shorewallng .klogreject
+add chain ip shorewallng net-fw
+add chain ip shorewallng net_frwd
+add chain ip shorewallng .kreject
+add chain ip shorewallng .ktcpflags
+add rule ip shorewallng INPUT meta iiftype loopback counter accept
+add rule ip shorewallng INPUT counter jump net-fw
+add rule ip shorewallng FORWARD counter jump net_frwd
+add rule ip shorewallng OUTPUT ct state established,related counter accept
+add rule ip shorewallng OUTPUT meta oiftype loopback counter accept
+add rule ip shorewallng OUTPUT counter jump fw-net
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip shorewallng fw-net udp dport 67-68 counter accept
+add rule ip shorewallng fw-net counter accept
+add rule ip shorewallng .klogdrop counter drop
+add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
+add rule ip shorewallng .klogflags counter drop
+add rule ip shorewallng .klogreject counter jump .kreject
+add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net-fw ct state established,related counter accept
+add rule ip shorewallng net-fw udp dport 67-68 counter accept
+add rule ip shorewallng net-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net-fw ct state invalid meta l4proto 6 counter drop
+add rule ip shorewallng net-fw ip saddr 1.2.3.4 tcp dport 22 counter accept comment "SSH"
+add rule ip shorewallng net-fw icmp type 8 counter accept comment "Ping"
+add rule ip shorewallng net-fw fib daddr type broadcast counter drop
+add rule ip shorewallng net-fw fib daddr type anycast counter drop
+add rule ip shorewallng net-fw fib daddr type multicast counter drop
+add rule ip shorewallng net-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-fw DROP " level info
+add rule ip shorewallng net-fw counter drop
+add rule ip shorewallng net_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net_frwd ct state established,related counter accept
+add rule ip shorewallng net_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net_frwd counter accept
+add rule ip shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip shorewallng .kreject ip saddr 224.0.0.0/4 counter drop
+add rule ip shorewallng .kreject meta l4proto 2 counter drop
+add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .kreject meta l4proto 17 counter reject
+add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
+add rule ip shorewallng .kreject counter reject with icmp host-prohibited
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == fin|urg|psh counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter goto .klogflags
+__EOF__
+
+

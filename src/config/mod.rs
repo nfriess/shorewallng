@@ -8,6 +8,7 @@
 
 pub mod capabilities;
 pub mod probe;
+pub mod nftprobe;
 pub mod capdesc;
 pub mod columns;
 pub mod conf;
@@ -24,13 +25,14 @@ use crate::diag::{Diag, Error, ErrorKind, Location, Result, Warning};
 use crate::family::Family;
 use crate::options::Options;
 use crate::system::{System, XtablesWait};
-use capabilities::Capabilities;
+use capabilities::{Cap, Capabilities};
 use conf::{Conf, Opt, RawConf, ValidateEnv};
 use indexmap::IndexMap;
 use reader::{ConfigPath, ReadEnv, ReadOpts, Reader};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::rc::Rc;
+use values::Backend;
 use vars::{expand_variables, ActParams, ExpandEnv, Variables};
 
 /// Inputs to [`get_configuration`].
@@ -284,8 +286,53 @@ fn check_ipv6_share_dir(inp: &ConfigInput, raw: &RawConf, config_path: &ConfigPa
     if position(&ipv6).is_some_and(|at| at < share_at) {
         return;
     }
-    let loc = raw.origin.get(&Opt::ConfigPath).and_then(|o| o.rsplit_once(':')).and_then(|(file, line)| Some(Location::new(file.to_string(), line.parse().ok()?)));
+    let loc = conf::origin_location(&raw.origin, Opt::ConfigPath);
     diag.warning(loc.as_ref(), &format!("CONFIG_PATH does not list {}/ before {}/, so the IPv4 versions of the shipped macros (such as Ping and Trcrt) will be used", ipv6.display(), share.display()));
+}
+
+/// The nft program for the probe: NFT if it names a program that exists
+/// (a path, or a name found in PATH), else `nft` from PATH; empty if there
+/// is none.
+fn nft_program(raw: &RawConf, sys: &dyn System) -> String {
+    let v = match raw.text(Opt::Nft) {
+        "" => "nft",
+        v => v,
+    };
+    if v.contains('/') {
+        if sys.exists(std::path::Path::new(v)) { v.to_string() } else { String::new() }
+    } else {
+        sys.which(v).map(|p| p.display().to_string()).unwrap_or_default()
+    }
+}
+
+/// The selected back end needs its own group of capabilities: from the
+/// probe (`file` None), or a capabilities file that has them and records
+/// the back end's program as available. An invalid BACKEND is reported by
+/// the validation that follows, as the default back end here.
+fn check_backend_capabilities(family: Family, backend: Backend, caps: &Capabilities, file: Option<&str>) -> Result<()> {
+    let (cap, unusable) = match backend {
+        Backend::Iptables => (Cap::IptablesAvailable, &caps.iptables_unusable),
+        Backend::Nftables => (Cap::NftAvailable, &caps.nft_unusable),
+    };
+    let msg = match file {
+        None if caps.have(cap) => return Ok(()),
+        None => {
+            let why = unusable.as_deref().unwrap_or("Can't determine the capabilities");
+            return Err(Error::config(ErrorKind::File, format!("{} (and no capabilities file was given)", why), None));
+        }
+        Some(f) if backend == Backend::Nftables && !caps.lists_nftables() => format!(
+            "The capabilities file {} has no nftables capabilities (it was written for the iptables back end only); BACKEND=nftables needs them: write it again with \"{} show -f capabilities > {}\"",
+            f,
+            family.product(),
+            f
+        ),
+        Some(_) if caps.have(cap) => return Ok(()),
+        Some(f) => {
+            let program = if cap == Cap::IptablesAvailable { family.tool_name() } else { cap.description() };
+            format!("The capabilities file {} records {} as not available ({}=None); BACKEND={} needs it", f, program, cap.name(), backend.as_str())
+        }
+    };
+    Err(Error::config(ErrorKind::Capability, msg, None))
 }
 
 /// Read shorewallng.conf, params and the capabilities, and validate the options.
@@ -295,6 +342,10 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
     let ConfFile { conf: raw, mut vars, config_path, .. } = read_conf_file(inp, diag)?;
     if family == Family::Ipv6 {
         check_ipv6_share_dir(inp, &raw, &config_path, diag);
+    }
+    // once: a command that compiles in-process may have given them already
+    for w in crate::backend::ignored_options(&raw) {
+        diag.warning_once(w.location.as_ref(), &w.message);
     }
 
     // params
@@ -320,8 +371,11 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
     }
 
     // capabilities
+    // with BACKEND=nftables the settings of the iptables programs are
+    // ignored: the iptables probe finds the programs in PATH
+    let setting = |opt: Opt| crate::backend::used_setting(&raw, opt).to_string();
     let prog = |opt: Opt, dflt: &str| -> String {
-        let v = raw.text(opt).to_string();
+        let v = setting(opt);
         if !v.is_empty() {
             v
         } else {
@@ -329,6 +383,11 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
         }
     };
     let (iopt, iprog) = if family == Family::Ipv6 { (Opt::Ip6tables, "ip6tables") } else { (Opt::Iptables, "iptables") };
+    // the back end as validated below (an invalid BACKEND is reported there)
+    let backend = values::backend(raw.text(Opt::Backend)).unwrap_or_default();
+    // the nftables back end works without iptables: an iptables program
+    // that does not work counts as missing
+    let iptables_optional = backend == Backend::Nftables;
     let mut caps = match &inp.capabilities {
         Some((text, name)) => {
             let mut w = Vec::new();
@@ -343,11 +402,12 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
                 c.probe_lacking(probe::LazyProbe {
                     family,
                     iptables,
-                    ipset: raw.text(Opt::Ipset).to_string(),
+                    ipset: setting(Opt::Ipset),
                     tc: prog(Opt::Tc, "tc"),
                     ip: prog(Opt::Ip, "ip"),
-                    arptables: raw.text(Opt::Arptables).to_string(),
+                    arptables: setting(Opt::Arptables),
                     lock_wait: XtablesWait::DEFAULT,
+                    iptables_optional,
                     sys: sys.clone(),
                     wait_option: Default::default(),
                 });
@@ -356,24 +416,24 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
         }
         None => {
             // Perl: determine_capabilities (no capabilities file)
-            let iptables = prog(iopt, iprog);
-            if iptables.is_empty() {
-                return Err(Error::config(ErrorKind::File, format!("Can't find {} executable (and no capabilities file was given)", iprog), None));
-            }
             diag.progress2("Determining capabilities...");
             let e = probe::ProbeEnv {
                 family,
-                iptables,
-                ipset: raw.text(Opt::Ipset).to_string(),
+                iptables: prog(iopt, iprog),
+                nft: nft_program(&raw, inp.sys),
+                ipset: setting(Opt::Ipset),
                 tc: prog(Opt::Tc, "tc"),
                 ip: prog(Opt::Ip, "ip"),
-                arptables: raw.text(Opt::Arptables).to_string(),
+                arptables: setting(Opt::Arptables),
                 lock_wait: XtablesWait::DEFAULT,
+                iptables_optional,
                 sys: inp.sys,
             };
             probe::determine_capabilities(&e)?
         }
     };
+    let file = inp.capabilities.as_ref().map(|(_, name)| name.as_str());
+    check_backend_capabilities(family, backend, &caps, file)?;
 
     let cp = config_path.clone();
     let find = move |n: &str| {
@@ -431,6 +491,106 @@ mod tests {
                 assert_eq!(c.conf.optimize, crate::config::values::Optimize::empty(), "{}", name);
             }
         }
+    }
+
+    /// The back end needs its group of capabilities: an old capabilities
+    /// file (without the nftables capabilities) is read as before for
+    /// iptables and refused for nftables; a group recorded as None is
+    /// refused for its back end.
+    #[test]
+    fn the_back_end_needs_its_capabilities() {
+        use crate::compiler::cases::{cases_dir, Case};
+        use crate::compiler::tests_support::share_parent;
+        let case = Case::load(&cases_dir(), "v4-two-interfaces");
+        let old = std::fs::read_to_string(case.capabilities_file()).unwrap();
+        let new = std::fs::read_to_string(case.nftables_capabilities_file()).unwrap();
+        let load = |backend: &str, caps: &str| -> std::result::Result<Configuration, String> {
+            let config = case.config_copy();
+            if !backend.is_empty() {
+                config.set_backend(backend);
+            }
+            let sys = FakeSystem::new();
+            let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+            paths.sharedir_parent = share_parent();
+            let inp = ConfigInput {
+                family: Family::Ipv4,
+                paths,
+                config_dir: Some(config.path().to_path_buf()),
+                capabilities: Some((caps.to_string(), "/etc/caps".into())),
+                env: IndexMap::new(),
+                is_root: false,
+                compiling: true,
+                sys: &sys,
+                probe_sys: None,
+            };
+            get_configuration(&inp, &mut Diag::buffered(1)).map_err(|e| {
+                assert_eq!(e.kind(), Some(ErrorKind::Capability));
+                e.to_string()
+            })
+        };
+        // iptables: an old file and a new one; the nftables capabilities
+        // are only read
+        for backend in ["", "iptables"] {
+            let c = load(backend, &old).unwrap();
+            assert!(c.caps.have(Cap::IptablesAvailable) && !c.caps.lists_nftables());
+            let c = load(backend, &new).unwrap();
+            assert!(c.caps.have(Cap::NftAvailable) && c.caps.lists_nftables());
+        }
+        // nftables: a new file only
+        assert!(load("nftables", &new).is_ok());
+        assert_eq!(
+            load("nftables", &old).unwrap_err(),
+            "The capabilities file /etc/caps has no nftables capabilities (it was written for the iptables back end only); BACKEND=nftables needs them: write it again with \"shorewallng show -f capabilities > /etc/caps\""
+        );
+        // a back end whose program the file records as missing
+        let none = new.replace("NFT_AVAILABLE=Yes", "NFT_AVAILABLE=None");
+        assert_eq!(load("nftables", &none).unwrap_err(), "The capabilities file /etc/caps records nft as not available (NFT_AVAILABLE=None); BACKEND=nftables needs it");
+        assert!(load("iptables", &none).is_ok());
+        let none = format!("{}IPTABLES_AVAILABLE=None\n", new);
+        assert_eq!(load("", &none).unwrap_err(), "The capabilities file /etc/caps records iptables as not available (IPTABLES_AVAILABLE=None); BACKEND=iptables needs it");
+        assert!(load("nftables", &none).is_ok());
+    }
+
+    /// Without a capabilities file both probes run whatever the back end;
+    /// the back end's own program must be usable.
+    #[test]
+    fn the_probe_needs_the_program_of_the_back_end() {
+        let caps = |ipt: bool, nft: bool| {
+            let mut c = Capabilities::new();
+            c.set_nftables_listed();
+            c.set_flag(Cap::IptablesAvailable, ipt);
+            c.set_flag(Cap::NftAvailable, nft);
+            if !ipt {
+                c.iptables_unusable = Some("Can't find iptables executable".into());
+            }
+            if !nft {
+                c.nft_unusable = Some("/usr/sbin/nft cannot use nf_tables: Error: Could not process rule: Operation not permitted".into());
+            }
+            c
+        };
+        let check = |b: Backend, c: &Capabilities| check_backend_capabilities(Family::Ipv4, b, c, None).map_err(|e| (e.kind(), e.to_string()));
+        assert!(check(Backend::Iptables, &caps(true, false)).is_ok());
+        assert!(check(Backend::Nftables, &caps(false, true)).is_ok());
+        assert_eq!(check(Backend::Iptables, &caps(false, true)).unwrap_err(), (Some(ErrorKind::File), "Can't find iptables executable (and no capabilities file was given)".to_string()));
+        assert_eq!(
+            check(Backend::Nftables, &caps(true, false)).unwrap_err(),
+            (Some(ErrorKind::File), "/usr/sbin/nft cannot use nf_tables: Error: Could not process rule: Operation not permitted (and no capabilities file was given)".to_string())
+        );
+    }
+
+    #[test]
+    fn nft_program() {
+        let mut raw = RawConf::new(Family::Ipv4);
+        let mut sys = FakeSystem::new();
+        assert_eq!(super::nft_program(&raw, &sys), "");
+        sys.programs.push("nft".into());
+        assert_eq!(super::nft_program(&raw, &sys), "/usr/sbin/nft");
+        raw.set(Opt::Nft, "/opt/nft");
+        assert_eq!(super::nft_program(&raw, &sys), "");
+        sys.files.push(PathBuf::from("/opt/nft"));
+        assert_eq!(super::nft_program(&raw, &sys), "/opt/nft");
+        raw.set(Opt::Nft, "nft2");
+        assert_eq!(super::nft_program(&raw, &sys), "");
     }
 
     #[test]
@@ -564,6 +724,35 @@ mod tests {
         let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, compiling: true, sys: &sys, probe_sys: None };
         let e = get_configuration(&inp, &mut Diag::buffered(1)).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::File));
+    }
+
+    /// Without a capabilities file, an iptables program that does not work
+    /// (a link to a busybox without the applet) stops the compile with
+    /// BACKEND=iptables; with BACKEND=nftables it counts as missing.
+    #[test]
+    fn an_iptables_that_does_not_work_is_needed_only_by_its_back_end() {
+        use crate::system::CmdOutput;
+        let mut sys = FakeSystem::new();
+        sys.programs = vec!["iptables".into(), "nft".into()];
+        sys.program_output.insert("/usr/sbin/iptables".into(), CmdOutput { status: 127, stdout: String::new(), stderr: "iptables: applet not found\n".into() });
+        sys.program_output.insert("/usr/sbin/nft".into(), CmdOutput { status: 0, stdout: String::new(), stderr: String::new() });
+        for backend in ["iptables", "nftables", ""] {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join("shorewallng.conf"), format!("BACKEND={backend}\n")).unwrap();
+            let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+            paths.confdir_parent = d.path().to_path_buf();
+            paths.sharedir_parent = d.path().to_path_buf();
+            let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: true, compiling: true, sys: &sys, probe_sys: None };
+            let mut diag = Diag::buffered(1);
+            match get_configuration(&inp, &mut diag) {
+                Err(e) if backend == "iptables" => assert_eq!(e.to_string(), "Your kernel/iptables (/usr/sbin/iptables) do not include state match support (are you root? otherwise use a capabilities file)"),
+                Ok(c) if backend != "iptables" => {
+                    assert!(!c.caps.have(Cap::IptablesAvailable) && c.caps.have(Cap::NftAvailable), "BACKEND={backend}");
+                    assert!(diag.warnings.is_empty(), "BACKEND={backend}: {:?}", diag.warnings);
+                }
+                r => panic!("BACKEND={backend}: {:?}", r.map(|_| ())),
+            }
+        }
     }
 
     #[test]

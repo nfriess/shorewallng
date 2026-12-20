@@ -1,0 +1,664 @@
+$ shorewallng show
+status: 0
+Shorewallng @VERSION@ filter Table at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	chain INPUT {
+		type filter hook input priority filter; policy drop;
+		iifname "eth0" counter packets 0 bytes 0 jump net-fw
+		iifname "eth1" counter packets 0 bytes 0 jump loc-fw
+		iifname "lo" counter packets 5 bytes 300 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "INPUT REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain FORWARD {
+		type filter hook forward priority filter; policy drop;
+		iifname "eth0" counter packets 0 bytes 0 jump net_frwd
+		iifname "eth1" counter packets 0 bytes 0 jump loc_frwd
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "FORWARD REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain OUTPUT {
+		type filter hook output priority filter; policy drop;
+		oifname "eth0" counter packets 0 bytes 0 jump fw-net
+		oifname "eth1" counter packets 0 bytes 0 jump fw-loc
+		oifname "lo" counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "OUTPUT REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain Broadcast {
+	}
+
+	chain Multicast {
+		ip daddr 224.0.0.0/4 counter packets 0 bytes 0 drop
+	}
+
+	chain .kdynamic {
+	}
+
+	chain fw-loc {
+		ct state established,related counter packets 0 bytes 0 accept
+		meta l4proto icmp counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "fw-loc REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain fw-net {
+		udp dport 67-68 counter packets 0 bytes 0 accept
+		ct state established,related counter packets 0 bytes 0 accept
+		udp dport 53 counter packets 0 bytes 0 accept comment "DNS"
+		tcp dport 53 counter packets 0 bytes 0 accept comment "DNS"
+		meta l4proto icmp counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "fw-net REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain loc-fw {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		ct state established,related counter packets 0 bytes 0 accept
+		tcp dport 22 counter packets 5 bytes 300 accept comment "SSH"
+		icmp type echo-request counter packets 0 bytes 0 accept comment "Ping"
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "loc-fw REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain loc_frwd {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		oifname "eth0" counter packets 0 bytes 0 accept
+	}
+
+	chain .klogdrop {
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .klogflags {
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "logflags DROP " level info flags ip options
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .klogreject {
+		counter packets 0 bytes 0 jump .kreject
+	}
+
+	chain net-fw {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		udp dport 67-68 counter packets 0 bytes 0 accept
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		ct state established,related counter packets 0 bytes 0 accept
+		ct state invalid meta l4proto tcp counter packets 0 bytes 0 drop
+		icmp type echo-request counter packets 0 bytes 0 drop comment "Ping"
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "net-fw DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain net-loc {
+		ct state established,related counter packets 0 bytes 0 accept
+		ct state invalid meta l4proto tcp counter packets 0 bytes 0 drop
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "net-loc DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain net_frwd {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		oifname "eth1" counter packets 0 bytes 0 jump net-loc
+	}
+
+	chain .kreject {
+		ip saddr 224.0.0.0/4 counter packets 0 bytes 0 drop
+		meta l4proto igmp counter packets 0 bytes 0 drop
+		meta l4proto tcp counter packets 0 bytes 0 reject with tcp reset
+		meta l4proto udp counter packets 0 bytes 0 reject
+		meta l4proto icmp counter packets 0 bytes 0 reject with icmp host-unreachable
+		counter packets 0 bytes 0 reject with icmp host-prohibited
+	}
+
+	chain .ksmurflog {
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "smurfs DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .ksmurfs {
+		ip saddr 224.0.0.0/4 counter packets 0 bytes 0 goto .ksmurflog
+	}
+
+	chain .ktcpflags {
+		tcp flags fin,psh,urg / fin,syn,rst,psh,ack,urg counter packets 0 bytes 0 goto .klogflags
+		tcp flags ! fin,syn,rst,psh,ack,urg counter packets 0 bytes 0 goto .klogflags
+		tcp flags syn,rst / syn,rst counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,rst / fin,rst counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,syn / fin,syn counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,psh / fin,psh,ack counter packets 0 bytes 0 goto .klogflags
+		tcp flags syn / fin,syn,rst,ack tcp sport 0 counter packets 0 bytes 0 goto .klogflags
+	}
+}
+
+$ shorewallng show nat
+status: 0
+Shorewallng @VERSION@ nat Table at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	chain nat/POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "eth0" counter packets 5 bytes 300 jump nat/NET_IF_masq
+	}
+
+	chain nat/NET_IF_masq {
+		ip saddr 10.0.0.0/8 counter packets 0 bytes 0 masquerade
+		ip saddr 169.254.0.0/16 counter packets 0 bytes 0 masquerade
+		ip saddr 172.16.0.0/12 counter packets 0 bytes 0 masquerade
+		ip saddr 192.168.0.0/16 counter packets 0 bytes 0 masquerade
+	}
+}
+
+$ shorewallng show mangle
+status: 0
+Shorewallng @VERSION@ mangle Table at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	chain mangle/FORWARD {
+		type filter hook forward priority mangle; policy accept;
+		tcp flags syn / syn,rst counter packets 0 bytes 0 tcp option maxseg size set rt mtu
+		counter packets 0 bytes 0 meta mark set meta mark & 0xffffff00
+	}
+}
+
+$ shorewallng show -b
+status: 0
+Shorewallng @VERSION@ filter Table at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	chain INPUT {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" counter packets 5 bytes 300 accept
+	}
+
+	chain loc-fw {
+		tcp dport 22 counter packets 5 bytes 300 accept comment "SSH"
+	}
+}
+
+$ shorewallng show chain INPUT reject
+status: 0
+Shorewallng @VERSION@ Chains INPUT reject at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	chain INPUT {
+		type filter hook input priority filter; policy drop;
+		iifname "eth0" counter packets 0 bytes 0 jump net-fw
+		iifname "eth1" counter packets 0 bytes 0 jump loc-fw
+		iifname "lo" counter packets 5 bytes 300 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "INPUT REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain .kreject {
+		ip saddr 224.0.0.0/4 counter packets 0 bytes 0 drop
+		meta l4proto igmp counter packets 0 bytes 0 drop
+		meta l4proto tcp counter packets 0 bytes 0 reject with tcp reset
+		meta l4proto udp counter packets 0 bytes 0 reject
+		meta l4proto icmp counter packets 0 bytes 0 reject with icmp host-unreachable
+		counter packets 0 bytes 0 reject with icmp host-prohibited
+	}
+}
+
+$ shorewallng show -t nat chain POSTROUTING
+status: 0
+Shorewallng @VERSION@ Chain POSTROUTING at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	chain nat/POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "eth0" counter packets 5 bytes 300 jump nat/NET_IF_masq
+	}
+}
+
+$ shorewallng show chain nosuch
+status: 0
+Shorewallng @VERSION@ Chain nosuch at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+}
+
+$ shorewallng show net-fw Broadcast
+status: 0
+Shorewallng @VERSION@ Chains net-fw Broadcast at @HOST@ - DATE
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	chain net-fw {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		udp dport 67-68 counter packets 0 bytes 0 accept
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		ct state established,related counter packets 0 bytes 0 accept
+		ct state invalid meta l4proto tcp counter packets 0 bytes 0 drop
+		icmp type echo-request counter packets 0 bytes 0 drop comment "Ping"
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "net-fw DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain Broadcast {
+	}
+}
+
+$ shorewallng show nosuch
+status: 1
+
+$ shorewallng show bl
+status: 0
+Shorewallng @VERSION@ blacklist chains at @HOST@ - DATE
+
+table ip shorewallng {
+	chain .kdynamic {
+	}
+}
+
+$ shorewallng show nfacct
+status: 0
+Shorewallng @VERSION@ NF Accounting at @HOST@ - DATE
+
+table ip shorewallng {
+	counter nfacct.web {
+		packets 3 bytes 180
+	}
+}
+
+
+$ shorewallng show saves
+status: 0
+Shorewallng @VERSION@ Saves at @HOST@ - DATE
+Saved snapshots are:
+
+   Jan 15 08:00 restore (default)
+
+
+$ shorewallng dump
+status: 0
+Shorewallng @VERSION@ Dump at @HOST@ - DATE
+
+Shorewallng is running
+State:Unknown
+
+Counters reset RESTARTED
+
+table ip shorewallng {
+	set hashlimit.lograte {
+		type ipv4_addr
+		size 65535
+		flags dynamic,timeout
+		timeout 10s
+	}
+
+	chain nat/POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "eth0" counter packets 5 bytes 300 jump nat/NET_IF_masq
+	}
+
+	chain nat/NET_IF_masq {
+		ip saddr 10.0.0.0/8 counter packets 0 bytes 0 masquerade
+		ip saddr 169.254.0.0/16 counter packets 0 bytes 0 masquerade
+		ip saddr 172.16.0.0/12 counter packets 0 bytes 0 masquerade
+		ip saddr 192.168.0.0/16 counter packets 0 bytes 0 masquerade
+	}
+
+	chain mangle/FORWARD {
+		type filter hook forward priority mangle; policy accept;
+		tcp flags syn / syn,rst counter packets 0 bytes 0 tcp option maxseg size set rt mtu
+		counter packets 0 bytes 0 meta mark set meta mark & 0xffffff00
+	}
+
+	chain INPUT {
+		type filter hook input priority filter; policy drop;
+		iifname "eth0" counter packets 0 bytes 0 jump net-fw
+		iifname "eth1" counter packets 0 bytes 0 jump loc-fw
+		iifname "lo" counter packets 5 bytes 300 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "INPUT REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain FORWARD {
+		type filter hook forward priority filter; policy drop;
+		iifname "eth0" counter packets 0 bytes 0 jump net_frwd
+		iifname "eth1" counter packets 0 bytes 0 jump loc_frwd
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "FORWARD REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain OUTPUT {
+		type filter hook output priority filter; policy drop;
+		oifname "eth0" counter packets 0 bytes 0 jump fw-net
+		oifname "eth1" counter packets 0 bytes 0 jump fw-loc
+		oifname "lo" counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "OUTPUT REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain Broadcast {
+	}
+
+	chain Multicast {
+		ip daddr 224.0.0.0/4 counter packets 0 bytes 0 drop
+	}
+
+	chain .kdynamic {
+	}
+
+	chain fw-loc {
+		ct state established,related counter packets 0 bytes 0 accept
+		meta l4proto icmp counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "fw-loc REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain fw-net {
+		udp dport 67-68 counter packets 0 bytes 0 accept
+		ct state established,related counter packets 0 bytes 0 accept
+		udp dport 53 counter packets 0 bytes 0 accept comment "DNS"
+		tcp dport 53 counter packets 0 bytes 0 accept comment "DNS"
+		meta l4proto icmp counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "fw-net REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain loc-fw {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		ct state established,related counter packets 0 bytes 0 accept
+		tcp dport 22 counter packets 5 bytes 300 accept comment "SSH"
+		icmp type echo-request counter packets 0 bytes 0 accept comment "Ping"
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "loc-fw REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain loc_frwd {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		oifname "eth0" counter packets 0 bytes 0 accept
+	}
+
+	chain .klogdrop {
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .klogflags {
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "logflags DROP " level info flags ip options
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .klogreject {
+		counter packets 0 bytes 0 jump .kreject
+	}
+
+	chain net-fw {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		udp dport 67-68 counter packets 0 bytes 0 accept
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		ct state established,related counter packets 0 bytes 0 accept
+		ct state invalid meta l4proto tcp counter packets 0 bytes 0 drop
+		icmp type echo-request counter packets 0 bytes 0 drop comment "Ping"
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "net-fw DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain net-loc {
+		ct state established,related counter packets 0 bytes 0 accept
+		ct state invalid meta l4proto tcp counter packets 0 bytes 0 drop
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "net-loc DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain net_frwd {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		oifname "eth1" counter packets 0 bytes 0 jump net-loc
+	}
+
+	chain .kreject {
+		ip saddr 224.0.0.0/4 counter packets 0 bytes 0 drop
+		meta l4proto igmp counter packets 0 bytes 0 drop
+		meta l4proto tcp counter packets 0 bytes 0 reject with tcp reset
+		meta l4proto udp counter packets 0 bytes 0 reject
+		meta l4proto icmp counter packets 0 bytes 0 reject with icmp host-unreachable
+		counter packets 0 bytes 0 reject with icmp host-prohibited
+	}
+
+	chain .ksmurflog {
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "smurfs DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .ksmurfs {
+		ip saddr 224.0.0.0/4 counter packets 0 bytes 0 goto .ksmurflog
+	}
+
+	chain .ktcpflags {
+		tcp flags fin,psh,urg / fin,syn,rst,psh,ack,urg counter packets 0 bytes 0 goto .klogflags
+		tcp flags ! fin,syn,rst,psh,ack,urg counter packets 0 bytes 0 goto .klogflags
+		tcp flags syn,rst / syn,rst counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,rst / fin,rst counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,syn / fin,syn counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,psh / fin,psh,ack counter packets 0 bytes 0 goto .klogflags
+		tcp flags syn / fin,syn,rst,ack tcp sport 0 counter packets 0 bytes 0 goto .klogflags
+	}
+}
+
+Log (/var/log/messages)
+
+Dec  1 09:00:00 gw net-fw DROP IN=eth0 OUT= SRC=203.0.113.5 DST=10.1.0.2 LEN=60 PROTO=TCP SPT=4 DPT=22
+
+Conntrack Table
+
+
+IP Configuration
+
+
+IP Stats
+
+
+Routing Table
+
+
+Per-IP Counters
+
+   iptaccount is not installed
+
+NF Accounting
+
+table ip shorewallng {
+	counter nfacct.web {
+		packets 3 bytes 180
+	}
+}
+
+
+Events
+
+
+PFKEY SPD
+
+
+PFKEY SAD
+
+
+/proc
+
+
+ARP
+
+
+Shorewallng has detected the following iptables/netfilter capabilities:
+   --nflog-size support (NFLOG_SIZE): Not available
+   ACCOUNT Target (ACCOUNT_TARGET): Not available
+   AUDIT Target (AUDIT_TARGET): Not available
+   Address Type Match (ADDRTYPE): Not available
+   Amanda Helper: Not available
+   Arptables JF (ARPTABLESJF): Not available
+   Basic Ematch (BASIC_EMATCH): Not available
+   Basic Filter (BASIC_FILTER): Not available
+   CLASSIFY Target (CLASSIFY_TARGET): Not available
+   CONNMARK Target (CONNMARK): Not available
+   CT Target (CT_TARGET): Not available
+   Capabilities Version (CAPVERSION): 50207
+   Checksum Target (CHECKSUM_TARGET): Not available
+   Comments (COMMENTS): Not available
+   Condition Match (CONDITION_MATCH): Not available
+   Connection Tracking Match (CONNTRACK_MATCH): Not available
+   Connlimit Match (CONNLIMIT_MATCH): Not available
+   Connmark Match (CONNMARK_MATCH): Not available
+   DSCP Match (DSCP_MATCH): Not available
+   DSCP Target (DSCP_TARGET): Not available
+   Extended REJECT (ENHANCED_REJECT): Not available
+   FLOW Classifier (FLOW_FILTER): Not available
+   FTP Helper: Not available
+   FTP-0 Helper: Not available
+   Geo IP Match (GEOIP_MATCH): Not available
+   Goto Support (GOTO_TARGET): Not available
+   H323 Helper: Not available
+   Hashlimit Match (HASHLIMIT_MATCH): Not available
+   Header Match (HEADER_MATCH): Not available
+   Helper Match (HELPER_MATCH): Not available
+   IMQ Target (IMQ_TARGET): Not available
+   INPUT chain in nat table (NAT_INPUT_CHAIN): Not available
+   IP range Match (IPRANGE_MATCH): Not available
+   IPMARK Target (IPMARK_TARGET): Not available
+   IPP2P Match (IPP2P_MATCH): Not available
+   IRC Helper: Not available
+   IRC-0 Helper: Not available
+   Iface Match (IFACE_MATCH): Not available
+   Ipset Match (IPSET_MATCH): Not available
+   Kernel Version (KERNELVERSION): 612112
+   LOG Target (LOG_TARGET): Not available
+   LOGMARK Target (LOGMARK_TARGET): Not available
+   MARK Target (MARK): Not available
+   MASQUERADE Target (MASQUERADE_TGT): Not available
+   Mangle FORWARD Chain (MANGLE_FORWARD): Not available
+   Mark in the filter table (MARK_ANYWHERE): Not available
+   Multi-port Match (MULTIPORT): Not available
+   NAT (NAT_ENABLED): Not available
+   NETMAP Target (NETMAP_TARGET): Not available
+   NFAcct Match (NFACCT_MATCH): Not available
+   NFLOG Target (NFLOG_TARGET): Not available
+   NFQUEUE CPU Fanout (CPU_FANOUT): Not available
+   NFQUEUE Target (NFQUEUE_TARGET): Not available
+   Netbios_ns Helper: Not available
+   New tos Match (NEW_TOS_MATCH): Not available
+   Owner Match (OWNER_MATCH): Not available
+   Owner Name Match (OWNER_NAME_MATCH): Not available
+   PPTP Helper: Not available
+   Packet Mangling (MANGLE_ENABLED): Not available
+   Packet length Match (LENGTH_MATCH): Not available
+   Persistent SNAT (PERSISTENT_SNAT): Not available
+   Physdev Match (PHYSDEV_MATCH): Not available
+   Physdev-is-bridged Support (PHYSDEV_BRIDGE): Not available
+   Policy Match (POLICY_MATCH): Not available
+   RPFilter Match (RPFILTER_MATCH): Not available
+   Raw Table (RAW_TABLE): Not available
+   Realm Match (REALM_MATCH): Not available
+   Recent Match (RECENT_MATCH): Not available
+   Repeat match (KLUDGEFREE): Not available
+   SANE Helper: Not available
+   SANE-0 Helper: Not available
+   SIP Helper: Not available
+   SIP-0 Helper: Not available
+   SNMP Helper: Not available
+   Statistic Match (STATISTIC_MATCH): Not available
+   TARPIT Target (TARPIT_TARGET): Not available
+   TC connmark support (CONNMARK_ACTION): Not available
+   TCPMSS Match (TCPMSS_MATCH): Not available
+   TCPMSS Target (TCPMSS_TARGET): Not available
+   TFTP Helper: Not available
+   TFTP-0 Helper: Not available
+   TPROXY Target (TPROXY_TARGET): Not available
+   Time Match (TIME_MATCH): Not available
+   UDPLITE Port Redirection (UDPLITEREDIRECT): Not available
+   ULOG Target (ULOG_TARGET): Not available
+   fwmark route mask (FWMARK_RT_MASK): Not available
+   ipset V5 (IPSET_V5): Not available
+   iptables (IPTABLES_AVAILABLE): None
+   iptables --wait option (WAIT_OPTION): Not available
+   iptables -S (IPTABLES_S): Not available
+   iptables-restore --wait option (RESTORE_WAIT_OPTION): Not available
+Shorewallng has detected the following nftables capabilities:
+   nft (NFT_AVAILABLE): None
+   nft JSON support (NFT_JSON): Not available
+   nft Version (NFT_VERSION): Not available
+   nftables ARP Family (NFT_ARP): Not available
+   nftables Bridge Family (NFT_BRIDGE): Not available
+   nftables Connection Count (NFT_CONNLIMIT): Not available
+   nftables IPsec Match (NFT_XFRM): Not available
+   nftables Log Group (NFT_NFLOG): Not available
+   nftables Log Prefix Length (NFT_LOG_PREFIX_MAX): Not available
+   nftables Mark Arithmetic with two Registers (NFT_REG_BITWISE): Not available
+   nftables NAT (NFT_NAT): Not available
+   nftables Queue (NFT_QUEUE): Not available
+   nftables Secmark Objects (NFT_SECMARK): Not available
+   nftables Socket Match (NFT_SOCKET): Not available
+   nftables TPROXY (NFT_TPROXY): Not available
+   nftables fib Expression (NFT_FIB): Not available
+
+

@@ -14,6 +14,17 @@ use crate::config::Config;
 use crate::diag::ErrorKind;
 use crate::zones::{HostGroup, HostType, Interface};
 
+/// The command that puts the rules of the `dynamic` chain back, as the
+/// last `stop`, `restart` or `reload` saved them (iptables text).
+pub const DYNAMIC_RULES: &str = "[ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3";
+
+/// The commands that put back the rules that miniupnpd added to the
+/// `UPnP`, `MINIUPNPD-POSTROUTING` and `forwardUPnP` chains, as the last
+/// `reload` saved them (in the back end's own form).
+pub const UPNP_RULES: &str = "[ -s /${VARDIR}/.UPnP ] && cat ${VARDIR}/.UPnP >&3";
+pub const MINIUPNPD_RULES: &str = "[ -s /${VARDIR}/.MINIUPNPD-POSTROUTING ] && cat ${VARDIR}/.MINIUPNPD-POSTROUTING >&3";
+pub const FORWARD_UPNP_RULES: &str = "[ -f ${VARDIR}/.forwardUPnP ] && cat ${VARDIR}/.forwardUPnP >&3";
+
 /// A host entry as returned by `find_hosts_by_option`.
 #[derive(Debug, Clone)]
 pub struct HostEntry {
@@ -213,7 +224,7 @@ impl RuleBuilder<'_> {
                 return Err(self.err(ErrorKind::InvalidValue, format!("The REJECT_ACTION ({}) is not terminating", reject_action)));
             }
         } else {
-            if self.cx.cfg.caps.have(Cap::Addrtype) {
+            if self.cx.cfg.caps.feature(Cap::Addrtype) {
                 self.chains.add_ijump(rejectref, Jump::J, "DROP", vec![Match::module("addrtype", "--src-type BROADCAST")])?;
             } else {
                 let all_casts = if family == Family::Ipv4 { "$ALL_BCASTS" } else { "$ALL_ACASTS" };
@@ -227,7 +238,7 @@ impl RuleBuilder<'_> {
             self.chains.add_ijump(rejectref, Jump::J, "DROP", vec![Match::s(mcast)])?;
             self.chains.add_ijump(rejectref, Jump::J, "DROP", vec![Match::p("2")])?;
             self.chains.add_ijump(rejectref, Jump::J, "REJECT --reject-with tcp-reset", vec![Match::p("6")])?;
-            if self.cx.cfg.caps.have(Cap::EnhancedReject) {
+            if self.cx.cfg.caps.feature(Cap::EnhancedReject) {
                 self.chains.add_ijump(rejectref, Jump::J, "REJECT", vec![Match::p("17")])?;
                 if family == Family::Ipv4 {
                     self.chains.add_ijump(rejectref, Jump::J, "REJECT --reject-with icmp-host-unreachable", vec![Match::p("1")])?;
@@ -260,7 +271,7 @@ impl RuleBuilder<'_> {
                 self.add_rule_pair(lr, "reject", &level, &tag)?;
                 let d = self.chains.new_standard_chain("dynamic")?;
                 self.chains.set_optflags(d, OptFlags::DONT_OPTIMIZE);
-                self.chains.add_commands(d, &["[ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3"]);
+                self.chains.add_commands(d, &[DYNAMIC_RULES]);
                 dbl.dynamic = Some(d);
             }
             if dbl_v.contains(DblFlags::IPSET) {
@@ -597,7 +608,7 @@ impl RuleBuilder<'_> {
             self.verify_audit(&smurfdest, None, None)?;
         }
         let (zero, cast, mcast) = if family == Family::Ipv4 { ("0.0.0.0", "$ALL_BCASTS", "224.0.0.0/4") } else { ("::", "$ALL_ACASTS", "ff00::/8") };
-        if self.cx.cfg.caps.have(Cap::Addrtype) {
+        if self.cx.cfg.caps.feature(Cap::Addrtype) {
             self.chains.add_ijump(c, Jump::J, "RETURN", vec![Match::s(zero)])?;
             self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::module("addrtype", "--src-type BROADCAST")])?;
         } else {
@@ -608,7 +619,7 @@ impl RuleBuilder<'_> {
             self.chains.add_commands(c, &["done"]);
         }
         self.chains.add_ijump(c, Jump::G, smurfdest.as_str(), vec![Match::s(mcast)])?;
-        let st = if self.cx.cfg.caps.have(Cap::RawTable) { "NEW,INVALID,UNTRACKED" } else { "NEW,INVALID" };
+        let st = if self.cx.cfg.caps.feature(Cap::RawTable) { "NEW,INVALID,UNTRACKED" } else { "NEW,INVALID" };
         let st = self.state_imatch(st);
         self.add_host_option_jumps(&list, c, &st)
     }
@@ -712,13 +723,13 @@ impl RuleBuilder<'_> {
             self.cx.diag.progress2("Compiling UPnP");
             let c = self.chains.new_nat_chain("UPnP")?;
             self.chains.set_optflags(c, OptFlags::DONT_OPTIMIZE);
-            self.chains.add_commands(c, &["[ -s /${VARDIR}/.UPnP ] && cat ${VARDIR}/.UPnP >&3"]);
+            self.chains.add_commands(c, &[UPNP_RULES]);
             let mut c1 = None;
             if self.cx.cfg.conf.miniupnpd {
                 let m = self.chains.new_nat_chain("MINIUPNPD-POSTROUTING")?;
                 self.chains.set_optflags(m, OptFlags::DONT_OPTIMIZE);
                 // Perl adds the restore command to the UPnP chain, not to MINIUPNPD-POSTROUTING
-                self.chains.add_commands(c, &["[ -s /${VARDIR}/.MINIUPNPD-POSTROUTING ] && cat ${VARDIR}/.MINIUPNPD-POSTROUTING >&3"]);
+                self.chains.add_commands(c, &[MINIUPNPD_RULES]);
                 c1 = Some(m);
             }
             announced = true;
@@ -871,7 +882,7 @@ impl RuleBuilder<'_> {
             let pre = self.chains.ensure_mangle_chain_n("tcpre", MC::PREROUTING, Restriction::PREROUTE)?;
             let out = self.chains.ensure_mangle_chain_n("tcout", MC::OUTPUT, Restriction::OUTPUT)?;
             // tcfor, tcpost and tcin, with MANGLE_FORWARD
-            let forward_chains = if self.cx.cfg.caps.have(Cap::MangleForward) {
+            let forward_chains = if self.cx.cfg.caps.feature(Cap::MangleForward) {
                 let tcfor = self.chains.ensure_mangle_chain_n("tcfor", MC::FORWARD, Restriction::empty())?;
                 let tcpost = self.chains.ensure_mangle_chain_n("tcpost", MC::POSTROUTING, Restriction::POSTROUTE)?;
                 let tcin = self.chains.ensure_mangle_chain_n("tcin", MC::INPUT, Restriction::INPUT)?;
@@ -895,7 +906,7 @@ impl RuleBuilder<'_> {
             self.chains.add_ijump(prerouting, Jump::J, pre, mark_part.clone())?;
             self.chains.add_ijump(output, Jump::J, out, mark_part)?;
             if let Some((tcfor, tcpost, tcin)) = forward_chains {
-                let mask = if self.cx.cfg.caps.have(Cap::Exmark) && self.cx.cfg.caps.have(Cap::FwmarkRtMask) { format!("/0x{:x}", self.cx.cfg.conf.globals.provider_mask) } else { String::new() };
+                let mask = if self.cx.cfg.caps.feature(Cap::Exmark) && self.cx.cfg.caps.have(Cap::FwmarkRtMask) { format!("/0x{:x}", self.cx.cfg.conf.globals.provider_mask) } else { String::new() };
                 let fwd = self.chains.id(Table::Mangle, "FORWARD")?;
                 if self.cx.cfg.conf.forward_clear_mark {
                     self.chains.add_ijump(fwd, Jump::J, format!("MARK --set-mark 0{}", mask).as_str(), vec![])?;

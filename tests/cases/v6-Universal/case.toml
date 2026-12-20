@@ -11,3 +11,8 @@ expect = "script"
 # the SSH rule gains a source address. The reference was generated from the
 # earlier rule; nothing else in the sample's rules changed.
 accepted_rule = 'filter:INPUT -p 6 --dport 22 ; -j ACCEPT ==> -p 6 --dport 22 ; -s 2001:db8::1234 ; -j ACCEPT'
+
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink); 2001:db8::1234 is the
+# administrator address that the sample accepts SSH from
+topology = "eth0 2001:db8:1::1/64 2001:db8:1::2 2001:db8::1234 default"

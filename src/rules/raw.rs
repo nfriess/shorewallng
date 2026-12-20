@@ -54,12 +54,12 @@ struct ConntrackLine {
 
 impl ConntrackLine {
     /// The line and the text after `;;` (FORMAT 2 and 3).
-    fn parse(text: &str, format: u32) -> Result<(ConntrackLine, String)> {
+    fn parse(text: &str, format: u32, nft: bool) -> Result<(ConntrackLine, String)> {
         if format == 1 {
             let [source, dest, proto, ports, sports, user, switch] = split_line(text, "Conntrack File", &["source", "dest", "proto", "dport", "sport", "user", "switch"], &SplitOpts::default())?.take();
             Ok((ConntrackLine { action: "NOTRACK".into(), source, dest, proto, ports, sports, user, switch }, String::new()))
         } else {
-            let mut sp = split_line(text, "Conntrack File", &["action", "source", "dest", "proto", "dport", "sport", "user", "switch"], &SplitOpts { inline: true, ..Default::default() })?;
+            let mut sp = split_line(text, "Conntrack File", &["action", "source", "dest", "proto", "dport", "sport", "user", "switch"], &SplitOpts { inline: true, nft, ..Default::default() })?;
             let action = sp.columns[0].clone();
             let [_, source, dest, proto, ports, sports, user, switch] = sp.take();
             Ok((ConntrackLine { action, source, dest, proto, ports, sports, user, switch }, sp.inline_matches))
@@ -87,6 +87,17 @@ struct CtTarget {
     disposition: String,
     level: String,
     exception_rule: Vec<Match>,
+}
+
+/// The protocol of the kernel's conntrack helper `helper` (`ftp-0`,
+/// `snmp`): `tcp` or `udp`; None for a helper this file does not know.
+pub fn helper_protocol(helper: &str) -> Option<&'static str> {
+    let (_, protos, _) = HELPERS.iter().find(|h| h.0 == helper).or_else(|| HELPERS.iter().find(|h| h.0 == helper_base(helper)))?;
+    match protos.first() {
+        Some(&TCP) => Some("tcp"),
+        Some(&UDP) => Some("udp"),
+        _ => None,
+    }
 }
 
 /// Base name of a helper (`ftp-0` -> `ftp`).
@@ -167,7 +178,7 @@ impl RuleBuilder<'_> {
                 self.cx.diag.progress2(&format!("Compiling {}...", f));
             }
             let fmt = self.cx.reader.file_format;
-            let (c, inline_matches) = ConntrackLine::parse(&l.text, fmt)?;
+            let (c, inline_matches) = ConntrackLine::parse(&l.text, fmt, self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables)?;
             self.rules.inline_matches = inline_matches;
             let mut action = c.action.clone();
             for proto in &split_column_list(c.proto.as_deref(), "Protocol")? {
@@ -286,8 +297,16 @@ impl RuleBuilder<'_> {
             t.action = format!("LOG:{}", t.action);
         }
         let ipt = static_re!(r"^IP(6)?TABLES\((.+)\)(:(.*))?$").captures(&t.action).map(|c| (c.get(1).is_some(), c[2].to_string(), c.get(4).map(|m| m.as_str().to_string())));
-        if t.action == "NOTRACK" {
-            if self.cx.cfg.caps.have(Cap::CtTarget) {
+        let nft = static_re!(r"^NFT\((.+)\)(:(.*))?$").captures(&t.action).map(|c| (c[1].to_string(), c.get(3).map(|m| m.as_str().to_string())));
+        if let Some((body, lvl)) = nft {
+            t.action = super::nft_action(self.cx, &body)?;
+            t.disposition = "NFT".into();
+            if let Some(l) = lvl.filter(|l| !l.is_empty()) {
+                self.cx.cfg.conf.validate_level(&self.cx.cfg.caps, &l, None)?;
+                t.level = l;
+            }
+        } else if t.action == "NOTRACK" {
+            if self.cx.cfg.caps.feature(Cap::CtTarget) {
                 t.action = "CT --notrack".into();
                 t.disposition = "notrack".into();
             }
@@ -340,7 +359,7 @@ impl RuleBuilder<'_> {
             self.cx.cfg.conf.validate_level(&self.cx.cfg.caps, lvl, None)?;
             t.level = lvl.to_string();
         }
-        self.cx.cfg.caps.require(Cap::CtTarget, "CT entries in the conntrack file", false, self.cx.location.clone())?;
+        self.cx.cfg.caps.require_feature(Cap::CtTarget, "CT entries in the conntrack file", false, self.cx.location.clone())?;
         if let Some(proto) = proto {
             if let Some(p) = proto.strip_suffix(":all") {
                 if crate::ipaddrs::resolve_proto(self.cx.family, p)? != Some(TCP) {
@@ -437,6 +456,12 @@ mod tests {
     #[test]
     fn helper_bases() {
         assert_eq!(helper_base("ftp-0"), "ftp");
+        assert_eq!(helper_protocol("ftp-0"), Some("tcp"));
+        assert_eq!(helper_protocol("snmp"), Some("udp"));
+        assert_eq!(helper_protocol("RAS"), Some("udp"));
+        assert_eq!(helper_protocol("Q.931"), Some("tcp"));
+        assert_eq!(helper_protocol("irc-1"), Some("tcp"));
+        assert_eq!(helper_protocol("nosuch"), None);
         assert_eq!(helper_base("netbios-ns"), "netbios-ns");
         assert_eq!(helper_base("Q.931"), "Q.931");
         assert!(HELPERS.iter().any(|h| h.0 == "RAS" && h.2 == Cap::H323Helper));

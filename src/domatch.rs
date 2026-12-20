@@ -38,6 +38,9 @@ pub struct MatchState {
     pub port_variables: IndexSet<String>,
     /// Ipsets named in the configuration (for ipset checks; Perl: %ipset_exists).
     pub ipsets: IndexSet<String>,
+    /// The sets of shorewallng's nftables table (BACKEND=nftables): the
+    /// sets file's and the compile's own.
+    pub sets: Vec<crate::rules::sets::SetDecl>,
 }
 
 pub fn in_hex(v: u64) -> String {
@@ -106,9 +109,11 @@ impl RuleBuilder<'_> {
         self.err(ErrorKind::InvalidValue, msg)
     }
 
-    /// Perl: Config.pm::require_capability
+    /// The back end's feature of `cap` is required (the capability itself
+    /// with the iptables back end; see `Capabilities::feature`).
+    // Perl: Config.pm::require_capability
     pub fn require_capability(&self, cap: Cap, desc: &str, singular: bool) -> Result<()> {
-        self.cx.cfg.caps.require(cap, desc, singular, self.cx.location.clone())
+        self.cx.cfg.caps.require_feature(cap, desc, singular, self.cx.location.clone())
     }
 
     /// Merge the matches built for a rule (typed matches and iptables text
@@ -451,7 +456,7 @@ impl RuleBuilder<'_> {
             }
             return Ok(String::new());
         };
-        let new_tos = self.cx.cfg.caps.have(Cap::NewTosMatch);
+        let new_tos = self.cx.cfg.caps.feature(Cap::NewTosMatch);
         let mut mask: Option<u64> = if new_tos { Some(0xff) } else { None };
         let value;
         if let Some((a, b)) = tos.split_once('/').filter(|(a, b)| !a.is_empty() && !b.is_empty()) {
@@ -820,6 +825,7 @@ impl RuleBuilder<'_> {
         if !static_re!(r"^(6_)?[a-zA-Z][-\w]*").is_match(&setname) {
             return Err(self.inv(format!("Invalid ipset name ({})", setname)));
         }
+        self.check_set_reference(&setname, options.split(',').count(), None)?;
         self.ms.ipsets.insert(setname.clone());
         Ok(format!("--match-set {} {} {}", setname, options, extensions))
     }
@@ -911,10 +917,10 @@ impl RuleBuilder<'_> {
         }
         if let Some(n) = net.strip_prefix('!') {
             if let Some(t) = n.chars().next().filter(|c| *c == '&' || *c == '%') {
-                return Ok(vec![Match::Header { opt: sd, invert: true, value: self.record_runtime_address(t, &n[1..])? }]);
+                return Ok(vec![Match::Header { opt: sd, invert: true, value: self.record_runtime_address(t, &n[1..])?, tcp: Vec::new() }]);
             }
             let v = ip.validate_net(n, true)?;
-            return Ok(vec![Match::Header { opt: sd, invert: true, value: v.to_string() }]);
+            return Ok(vec![Match::Header { opt: sd, invert: true, value: v.to_string(), tcp: Vec::new() }]);
         }
         if let Some(t) = net.chars().next().filter(|c| *c == '&' || *c == '%') {
             return Ok(vec![Match::header(sd, self.record_runtime_address(t, &net[1..])?)]);
@@ -976,7 +982,7 @@ impl RuleBuilder<'_> {
         let Some(ipsec) = ipsec else {
             return Ok(Vec::new());
         };
-        if !self.cx.cfg.caps.have(Cap::PolicyMatch) {
+        if !self.cx.cfg.caps.feature(Cap::PolicyMatch) {
             return Err(self.err(ErrorKind::Capability, "Non-empty IPSEC column requires policy match support in your kernel and iptables"));
         }
         let options = split_list(ipsec, "IPSEC options")?;

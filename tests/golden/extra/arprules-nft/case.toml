@@ -1,0 +1,6 @@
+# Golden-only case: the arprules file with the nftables back end
+# (tests/golden-nft/extra/arprules-nft): the entries of the arprules file of
+# v4-arprules without the bridge (no entry with both SOURCE and DEST), in
+# shorewallng's arp table; SAVE_ARPTABLES set.
+family = 4
+capabilities = "ipv4"

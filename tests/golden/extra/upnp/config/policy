@@ -1,0 +1,7 @@
+#
+# Golden-only case upnp
+#
+$FW	all	ACCEPT
+loc	net	ACCEPT
+net	all	DROP	info
+all	all	DROP

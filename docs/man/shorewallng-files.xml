@@ -125,6 +125,13 @@
       </listitem>
 
       <listitem>
+        <para><filename>/etc/shorewallng[6]/sets</filename> (<citerefentry><refentrytitle>shorewallng-sets</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+        - declares the sets of the nftables back end
+        (<option>BACKEND=nftables</option>); not read with the iptables back
+        end.</para>
+      </listitem>
+
+      <listitem>
         <para><filename>/etc/shorewallng[6]/stoppedrules</filename> (<citerefentry><refentrytitle>shorewallng-stoppedrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
         - defines the traffic that is accepted while the firewall is
         stopped.</para>
@@ -618,6 +625,12 @@ ACCEPT      net:\
           </row>
 
           <row>
+            <entry>sets</entry>
+
+            <entry>name,type,flags,timeout,elements</entry>
+          </row>
+
+          <row>
             <entry>snat</entry>
 
             <entry>action,source,dest,proto,dport,sport,ipsec,mark,user,switch,origdest,probability
@@ -699,6 +712,65 @@ DNAT { source=net dest=loc:10.0.0.1 proto=tcp dport=80 mark=88 }</programlisting
     <para>As shown in that example, when the comment contains whitespace, it
     must be enclosed in double quotes and any embedded double quotes must be
     escaped using a backslash ("\").</para>
+  </refsect1>
+
+  <refsect1>
+    <title id="RawText">iptables and nftables Text</title>
+
+    <para>The rules, mangle, conntrack, snat and accounting files (and the
+    bodies of actions and macros) take matches written as iptables options
+    after two semicolons (<quote>;;</quote>) at the end of a line, and the
+    IPTABLES(...) and IP6TABLES(...) actions take an iptables target with
+    its options. With <option>BACKEND=iptables</option> that text is
+    written into the ruleset as it is.</para>
+
+    <para>With <option>BACKEND=nftables</option>, the default (see <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    the same text is read as iptables reads it (an option may be shortened
+    to an unambiguous prefix or given by another of its names, the TCP flag
+    names may be in lower case, <option>-m udp</option> and <option>-m
+    icmp</option> may be given, ...) and written as the nftables rule that
+    does the same. Text that has no nftables form (for example <option>-m
+    u32</option> or <option>-m string</option>) is an error that names the
+    text and its line.</para>
+
+    <para>With <option>BACKEND=nftables</option>, nftables text may be given
+    instead:</para>
+
+    <itemizedlist>
+      <listitem>
+        <para>After <quote>;;nft</quote> at the end of a line, nftables
+        matches (for example <quote>;;nft meta length 0-100</quote>). A line
+        may have one <quote>;;</quote> part and one <quote>;;nft</quote>
+        part, in either order. In an INLINE rule with a jump in its
+        <quote>;;</quote> part, the nftables matches come before the
+        jump.</para>
+      </listitem>
+
+      <listitem>
+        <para>In the ACTION column of the rules, mangle and conntrack files,
+        NFT(<replaceable>statement</replaceable>), whose statement is the
+        rule's verdict or other statement (for example <quote>NFT(log
+        prefix "x " accept)</quote> or <quote>NFT(meta mark set
+        0x4)</quote>).</para>
+      </listitem>
+    </itemizedlist>
+
+    <para>The nftables text is copied into the ruleset as written: it may
+    not contain '$(' or a back-quote, every double quote that opens a string
+    must be closed, it may not end with a backslash, and a ';' or '#' may
+    appear only inside double quotes. Such text is an error at its line.
+    $NAME and ${NAME} are replaced when the file is read, before this
+    check. With <option>BACKEND=iptables</option>, ';;nft' and NFT(...) are
+    errors; a configuration for both back ends can put them inside
+    <quote>?if $BACKEND eq 'nftables'</quote> (see Compiler Directives
+    below).</para>
+
+    <programlisting>?if $BACKEND eq 'nftables'
+ACCEPT          loc     $FW     tcp     22      ;;nft meta length 0-100
+NFT(log prefix "ssh " accept) net $FW   tcp     2222
+?else
+ACCEPT          loc     $FW     tcp     22      ;; -m length --length 0:100
+?endif</programlisting>
   </refsect1>
 
   <refsect1>
@@ -979,7 +1051,26 @@ DNAT        net             dmz:$BACKUP tcp         80           -         -    
         <para>As in Shorewall 5.2.9, an available capability has the value
         1 (<option>$NAT_ENABLED</option>, <option>__NAT_ENABLED</option>),
         whether it was probed or read from a capabilities file;
-        KERNELVERSION and CAPVERSION are numbers. In
+        KERNELVERSION and CAPVERSION are numbers. The nftables
+        capabilities (<option>__NFT_AVAILABLE</option>,
+        <option>__NFT_CONNLIMIT</option>, ...) and
+        <option>__IPTABLES_AVAILABLE</option> work the same way, whatever
+        BACKEND says; NFT_VERSION and NFT_LOG_PREFIX_MAX have their values
+        (<option>__NFT_VERSION</option> is a string such as
+        <literal>'1.0.9'</literal>). With BACKEND=nftables (the default),
+        an iptables capability whose feature the nftables back end writes
+        answers whether that back end can do it, with the value 1 or
+        empty: one that nftables always has is available
+        (<option>__CT_TARGET</option>, <option>__MULTIPORT</option>,
+        <option>__COMMENTS</option>, ...), and one that needs a kernel
+        module answers the nftables capability of that module
+        (<option>__ADDRTYPE</option> answers NFT_FIB,
+        <option>__CONNLIMIT_MATCH</option> NFT_CONNLIMIT, ...), whether or
+        not iptables is installed. <option>?REQUIRE</option> answers the
+        same way. The other capabilities, and every capability with
+        BACKEND=iptables, answer as probed or as the capabilities file
+        lists them (<command>shorewallng show capabilities</command> shows
+        those values with either back end). In
         <filename>shorewallng.conf</filename>, which is read before the
         capabilities are known, a capability in an expression is an error.
         A backslash before a

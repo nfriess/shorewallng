@@ -32,6 +32,7 @@ use super::lock::{self, LockConfig};
 use super::script::{RunFlags, Runner, DEFAULT_PATH};
 use super::syslog::ErrorLog;
 use super::{failure_status, only_root, own_status, status, CliError, Globals};
+use crate::backend::Backend;
 use crate::config::values::is_executable;
 use crate::diag::Diag;
 use crate::family::Family;
@@ -310,7 +311,11 @@ impl<'a> Life<'a> {
         o.rc = self.g.rc.clone();
         o.share_dir = self.g.share_dir.clone();
         o.output = Some(file.to_path_buf());
-        let diag = Diag::new(o.verbosity);
+        let mut diag = Diag::new(o.verbosity);
+        // get_config has given the warnings for the settings BACKEND ignores
+        for w in &self.cc.backend_warnings {
+            diag.shown_by_caller(w.clone());
+        }
         // the environment this command was given (the process's)
         let sys = RealSystem::with_environment(self.sys.environment());
         let mut ctx = crate::context::Ctx::new(o, Box::new(sys), diag);
@@ -358,6 +363,10 @@ impl<'a> Life<'a> {
         if !uptodate(file, self.automake, &self.cc.config_path) {
             return false;
         }
+        if let Some(b) = self.other_backend(file) {
+            self.other_backend_message(file, b);
+            return false;
+        }
         let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         match script_is_stale(&text, &|name: &str| self.sys.env(name)) {
             None => true,
@@ -367,6 +376,28 @@ impl<'a> Life<'a> {
                 }
                 false
             }
+        }
+    }
+
+    /// The running firewall must not belong to the other back end
+    /// ([`super::switch`]).
+    fn check_switch(&self) -> Result<(), CliError> {
+        let path = self.path();
+        super::switch::check(&super::switch::Setting { backend: self.cc.backend, family: self.env.family, nft: &self.cc.nft, path: &path, product: self.env.product() }, self.sys)
+    }
+
+    /// The back end that the script `file` was compiled for, if it is not
+    /// the configured one.
+    fn other_backend(&self, file: &Path) -> Option<crate::backend::Backend> {
+        let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        Some(crate::backend::script_backend(&text)).filter(|b| *b != self.cc.backend)
+    }
+
+    /// Say that the script `file` was compiled for the back end `b`, at
+    /// verbosity 1 or more.
+    fn other_backend_message(&self, file: &Path, b: crate::backend::Backend) {
+        if self.cc.verbosity >= 1 {
+            self.progress3(&format!("{} was compiled for BACKEND={}; compiling", file.display(), b.as_str()));
         }
     }
 
@@ -412,6 +443,7 @@ impl<'a> Life<'a> {
         }
         // the compile into $VARDIR/.start happens under the lock too
         let _m = self.mutex_on()?;
+        self.check_switch()?;
         let rc = if self.automake != Automake::No {
             self.runner().run(&firewall, &["start"])
         } else {
@@ -449,11 +481,18 @@ impl<'a> Life<'a> {
         let firewall = self.env.firewall();
         if !self.fast && self.automake != Automake::No && self.uptodate(&firewall) {
             self.fast = true;
+        } else if self.fast && is_executable(&firewall) {
+            // -f with a script of the other back end: compile
+            if let Some(b) = self.other_backend(&firewall) {
+                self.other_backend_message(&firewall, b);
+                self.fast = false;
+            }
         }
         let rc = if !self.fast {
             let file = self.vardir_file(&format!(".{}", cmd));
             // compile into $VARDIR/.restart or .reload under the lock
             let _m = self.mutex_on()?;
+            self.check_switch()?;
             match self.compile(&file) {
                 Ok(()) => self.runner().run(&file, &[&cmd]),
                 Err(st) => {
@@ -466,6 +505,7 @@ impl<'a> Life<'a> {
                 return Err(CliError::fatal(format!("No {} file found", firewall.display())));
             }
             let _m = self.mutex_on()?;
+            self.check_switch()?;
             self.runner().run(&firewall, &[&cmd])
         };
         Ok(failure_status(rc))
@@ -485,15 +525,18 @@ impl<'a> Life<'a> {
     }
 
     /// reset [chain ...] (shorewall_cli): 1 when the script fails, as for
-    /// stop.
+    /// stop. A script of the nftables back end gets the chains' names in
+    /// its table ([`super::nft::reset_chain_names`]).
     fn reset(&mut self, args: &[String]) -> Result<u8, CliError> {
         let _m = self.mutex_on()?;
         let firewall = self.env.firewall();
         if !is_executable(&firewall) {
             return Err(CliError::fatal(format!("{} has never been started", self.product())));
         }
+        let text = std::fs::read(&firewall).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let chains = if crate::backend::script_backend(&text) == Backend::Nftables { super::nft::reset_chain_names(args)? } else { args.to_vec() };
         let mut v: Vec<&str> = vec!["reset"];
-        v.extend(args.iter().map(String::as_str));
+        v.extend(chains.iter().map(String::as_str));
         Ok(failure_status(self.runner().run(&firewall, &v)))
     }
 
@@ -588,8 +631,13 @@ impl<'a> Life<'a> {
     /// Returns 0 on success.
     // Perl/shell: lib.cli save_config
     fn save_config(&self, restorepath: &Path) -> Result<i32, CliError> {
+        let nftables = self.cc.backend == Backend::Nftables;
         let iptables_save = format!("{}-save", self.cc.iptables);
-        if !is_executable(Path::new(&iptables_save)) {
+        if nftables {
+            if self.nft().is_none() {
+                eprintln!("{} does not exist or is not executable", self.nft_setting());
+            }
+        } else if !is_executable(Path::new(&iptables_save)) {
             eprintln!("{} does not exist or is not executable", iptables_save);
         }
         if !self.product_is_started() {
@@ -607,7 +655,8 @@ impl<'a> Life<'a> {
             return Ok(1);
         }
         env::validate_restorefile(&self.restorefile, Opt::Restorefile.name()).map_err(CliError::fatal)?;
-        if self.do_save(restorepath, &iptables_save) == 0 {
+        let status = if nftables { self.do_save_nft(restorepath) } else { self.do_save(restorepath, &iptables_save) };
+        if status == 0 {
             let _ = std::fs::remove_file(self.vardir_file("save"));
             return Ok(0);
         }
@@ -712,6 +761,69 @@ impl<'a> Life<'a> {
         status
     }
 
+    /// NFT, as the configuration gives it (`nft` when it does not).
+    fn nft_setting(&self) -> &str {
+        if self.cc.nft.is_empty() {
+            "nft"
+        } else {
+            &self.cc.nft
+        }
+    }
+
+    /// The nft program: NFT, or `nft` from PATH.
+    fn nft(&self) -> Option<PathBuf> {
+        let nft = self.nft_setting();
+        if nft.contains('/') {
+            Some(PathBuf::from(nft)).filter(|p| is_executable(p))
+        } else {
+            self.mywhich(nft)
+        }
+    }
+
+    /// `save` with BACKEND=nftables: the compiled script to `restorepath`
+    /// and shorewallng's table, as `nft list table` lists it, to
+    /// `<restorepath>-nft`, which the script's `restore` loads; for IPv4
+    /// also shorewallng's arp table (the arprules entries), when there is
+    /// one. The listing has the elements of the sets; it keeps the counters
+    /// only with `-C`. SAVE_IPSETS adds nothing, and SAVE_ARPTABLES does
+    /// not apply: the arp table is always saved. Returns 0 on success.
+    fn do_save_nft(&self, restorepath: &Path) -> i32 {
+        use std::os::unix::fs::PermissionsExt;
+        let firewall = self.env.firewall();
+        let saved = PathBuf::from(format!("{}-nft", restorepath.display()));
+        if !firewall.is_file() {
+            eprintln!("   ERROR: {} does not exist", firewall.display());
+            return 1;
+        }
+        if let Some(b) = self.other_backend(&firewall) {
+            eprintln!("   ERROR: {} was compiled for BACKEND={}; Currently-running Configuration Not Saved", firewall.display(), b.as_str());
+            return 1;
+        }
+        let family = crate::backend::nftables::family_name(self.env.family);
+        let listing = self.nft().and_then(|nft| self.sys.run(&nft.display().to_string(), &["list", "table", family, crate::backend::nftables::TABLE]).ok()).filter(|o| o.status == 0 && !o.stdout.is_empty());
+        let Some(listing) = listing else {
+            eprintln!("   ERROR: Currently-running Configuration Not Saved");
+            return 1;
+        };
+        let mut kept = super::nft::without_opens(&listing.stdout);
+        if self.env.family == crate::family::Family::Ipv4 {
+            let arp = self.nft().and_then(|nft| self.sys.run(&nft.display().to_string(), &["list", "table", "arp", crate::backend::nftables::TABLE]).ok()).filter(|o| o.status == 0);
+            if let Some(arp) = arp {
+                kept.push_str(&arp.stdout);
+            }
+        }
+        let text = if self.flags.counters { kept } else { zero_counters(&kept) };
+        if std::fs::copy(&firewall, restorepath).is_err() || std::fs::write(&saved, text).is_err() {
+            eprintln!("   ERROR: Currently-running Configuration Not Saved");
+            return 1;
+        }
+        let _ = std::fs::set_permissions(restorepath, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o600));
+        println!("   Currently-running Configuration Saved to {}", restorepath.display());
+        self.run_user_exit("save");
+        0
+    }
+
     // Perl/shell: lib.cli save_command
     fn save(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         self.flags.counters |= o.has('C');
@@ -730,7 +842,7 @@ impl<'a> Life<'a> {
         }
         let restorepath = self.vardir_file(&self.restorefile);
         if is_executable(&restorepath) {
-            for suffix in ["", "-iptables", "-ipsets", "-arptables"] {
+            for suffix in ["", "-iptables", "-ipsets", "-arptables", "-nft"] {
                 let _ = std::fs::remove_file(format!("{}{}", restorepath.display(), suffix));
             }
             println!("    {} removed", restorepath.display());
@@ -753,7 +865,13 @@ impl<'a> Life<'a> {
         }
         let restorepath = self.vardir_file(&self.restorefile);
         let _m = self.mutex_on()?;
+        self.check_switch()?;
         if is_executable(&restorepath) {
+            // a configuration saved with the other back end
+            if let Some(b) = self.other_backend(&restorepath) {
+                self.error(&format!("{} was saved with BACKEND={}, and the configuration has BACKEND={}", restorepath.display(), b.as_str(), self.cc.backend.as_str()));
+                return Ok(status::FAILURE);
+            }
             self.progress3(&format!("Restoring {}...", self.product()));
             let st = self.runner().run(&restorepath, &["restore"]);
             if st == 0 {
@@ -793,6 +911,7 @@ impl<'a> Life<'a> {
         // the choice of command, the compile into $VARDIR/.start or .reload,
         // the saved configuration and the script run all happen under the lock
         let _m = self.mutex_on()?;
+        self.check_switch()?;
         let command = if self.product_is_started() { "reload" } else { "start" };
         let file = match self.compile_for(command) {
             Ok(f) => f,
@@ -832,6 +951,7 @@ impl<'a> Life<'a> {
         }
         // as for try: everything from here on happens under the lock
         let _m = self.mutex_on()?;
+        self.check_switch()?;
         let running = self.product_is_started();
         if cmd == "safe-start" && running {
             eprintln!("   {} is already started", self.product());
@@ -889,8 +1009,26 @@ pub(crate) fn mutex_on(cc: &CliConf, g: &Globals, path: &str) -> Result<Option<l
 }
 
 /// lib.common product_is_started: `$g_tool -L shorewall -n` succeeds
-/// (retried while it reports a busy xtables lock, status 4).
+/// (retried while it reports a busy xtables lock, status 4). With
+/// BACKEND=nftables, lib.nftables product_is_started: the chain that says
+/// that the firewall is started is in shorewallng's table (NFT, or `nft`
+/// from the configuration's PATH, lists it).
 pub(crate) fn product_is_started(cc: &CliConf, sys: &dyn System) -> bool {
+    if cc.backend == crate::backend::Backend::Nftables {
+        use crate::backend::nftables::{family_name, script::started_chain, TABLE};
+        let nft = match cc.nft.as_str() {
+            n if n.contains('/') => n.to_string(),
+            n => {
+                let path = cc.path.clone().unwrap_or_else(|| DEFAULT_PATH.to_string());
+                match sys.which_in_path(if n.is_empty() { "nft" } else { n }, &path) {
+                    Some(p) => p.display().to_string(),
+                    None => return false,
+                }
+            }
+        };
+        let chain = started_chain();
+        return matches!(sys.run(&nft, &["list", "chain", family_name(cc.family), TABLE, &chain]), Ok(o) if o.status == 0);
+    }
     if cc.iptables.is_empty() {
         return false;
     }
@@ -902,6 +1040,11 @@ pub(crate) fn product_is_started(cc: &CliConf, sys: &dyn System) -> bool {
         }
     }
     false
+}
+
+/// The listing `text` of `nft list table` with every counter at zero.
+fn zero_counters(text: &str) -> String {
+    static_re!(r"packets [0-9]+ bytes [0-9]+").replace_all(text, "packets 0 bytes 0").into_owned()
 }
 
 /// lib.cli show_status: the running/stopped line and the state, with the
@@ -1173,7 +1316,9 @@ exit 0
             let var = d.path().join("var/shorewallng");
             std::fs::create_dir_all(&etc).unwrap();
             std::fs::create_dir_all(&var).unwrap();
-            let conf = format!("IPTABLES=/bin/true\nCONFIG_PATH={}\nVERBOSITY=1\nMUTEX_TIMEOUT=5\n{}", etc.display(), conf);
+            // the iptables back end unless the test sets BACKEND
+            let backend = if conf.contains("BACKEND=") { "" } else { "BACKEND=iptables\n" };
+            let conf = format!("IPTABLES=/bin/true\nCONFIG_PATH={}\nVERBOSITY=1\nMUTEX_TIMEOUT=5\n{}{}", etc.display(), conf, backend);
             std::fs::write(etc.join("shorewallng.conf"), conf).unwrap();
             let rc = d.path().join("rc");
             std::fs::write(&rc, format!("CONFDIR={0}/etc\nVARLIB={0}/var\n", d.path().display())).unwrap();
@@ -1289,6 +1434,26 @@ exit 0
     }
 
     /// Why AUTOMAKE recompiles, as shown at verbosity 1 or more.
+    /// A script compiled for the other back end is never run in the place
+    /// of a compile: AUTOMAKE and `-f` compile (here the compile fails),
+    /// while `stop` and `clear` still run it.
+    #[test]
+    fn a_script_of_the_other_back_end_is_compiled_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let i = Inst::new("AUTOMAKE=Yes\nPATH=/nonexistent\n", false);
+        let fw = i.var().join("firewall");
+        std::fs::write(&fw, FAKE_FIREWALL.replacen("\n", &format!("\n{}\n", crate::backend::NFTABLES_HEADER), 1)).unwrap();
+        std::fs::set_permissions(&fw, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(i.run("start", &[]).unwrap(), 1);
+        assert_eq!(i.run("start", &["-f"]).unwrap(), 1);
+        assert_eq!(i.run("restart", &[]).unwrap(), 1);
+        assert_eq!(i.run("restart", &["-f"]).unwrap(), 1);
+        assert_eq!(i.run("reload", &["-f"]).unwrap(), 1);
+        assert!(i.log().is_empty());
+        assert_eq!(i.run("clear", &[]).unwrap(), 0);
+        assert_eq!(i.log(), ["-V 1 -R restore clear"]);
+    }
+
     #[test]
     fn automake_says_why_it_recompiles() {
         use crate::config::environment::{script_is_stale, RECORD_PREFIX};
@@ -1538,6 +1703,64 @@ exit 0
         let i = Inst::new("", false);
         assert_eq!(i.run("save", &[]).unwrap(), 1);
         assert!(!i.var().join("restore").exists());
+    }
+
+    /// save, forget and restore with BACKEND=nftables: the table as nft
+    /// lists it, its counters only with -C; a configuration saved with the
+    /// other back end is not restored.
+    #[test]
+    fn save_forget_restore_nftables() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut i = Inst::new("BACKEND=nftables\nNFT=/bin/true\nSAVE_ARPTABLES=Yes\n", true);
+        let ok = |stdout: &str| CmdOutput { status: 0, stdout: stdout.into(), stderr: String::new() };
+        i.sys.commands.insert("/bin/true list chain ip shorewallng .kshorewall".into(), ok(""));
+        let listing = "table ip shorewallng {\n\tset s {\n\t\ttype ipv4_addr\n\t\tflags timeout\n\t\telements = { 1.2.3.4 timeout 1h expires 59m }\n\t}\n\n\tchain INPUT {\n\t\ttcp dport 22 counter packets 12 bytes 3456 accept\n\t}\n}\n";
+        i.sys.commands.insert("/bin/true list table ip shorewallng".into(), ok(listing));
+        let arp = "table arp shorewallng {\n\tchain INPUT {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname \"eth0\" counter packets 2 bytes 56 drop\n\t}\n}\n";
+        i.sys.commands.insert("/bin/true list table arp shorewallng".into(), ok(arp));
+        let listing_arp = format!("{}{}", listing, arp);
+        let var = i.var();
+        let fw = var.join("firewall");
+        std::fs::write(&fw, FAKE_FIREWALL.replacen("\n", &format!("\n{}\n", crate::backend::NFTABLES_HEADER), 1)).unwrap();
+        std::fs::set_permissions(&fw, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(i.run("save", &[]).unwrap(), 0);
+        // the arp table after the ip table
+        assert_eq!(std::fs::read_to_string(var.join("restore-nft")).unwrap(), listing_arp.replace("packets 12 bytes 3456", "packets 0 bytes 0").replace("packets 2 bytes 56", "packets 0 bytes 0"));
+        assert_eq!(std::fs::metadata(var.join("restore")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(var.join("restore-nft")).unwrap().permissions().mode() & 0o777, 0o600);
+        // no ipsets or iptables files, and the script was not asked to save the sets
+        for f in ["restore-iptables", "restore-ipsets", "restore-arptables"] {
+            assert!(!var.join(f).exists(), "{}", f);
+        }
+        assert!(i.log().is_empty());
+        // with counters
+        assert_eq!(i.run("save", &["-C", "keep"]).unwrap(), 0);
+        assert_eq!(std::fs::read_to_string(var.join("keep-nft")).unwrap(), listing_arp);
+        assert_eq!(i.run("restore", &["-C", "keep"]).unwrap(), 0);
+        assert_eq!(i.log(), ["-cV 1 -R keep restore"]);
+        // a configuration saved with the iptables back end
+        std::fs::write(var.join("old"), FAKE_FIREWALL).unwrap();
+        std::fs::set_permissions(var.join("old"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(i.run("restore", &["old"]).unwrap(), 1);
+        assert!(i.log().is_empty());
+        // forget removes the listing too
+        assert_eq!(i.run("forget", &["keep"]).unwrap(), 0);
+        assert!(!var.join("keep").exists() && !var.join("keep-nft").exists());
+        // a running script of the other back end, or no table: nothing saved
+        std::fs::write(&fw, FAKE_FIREWALL).unwrap();
+        assert_eq!(i.run("save", &["other"]).unwrap(), 1);
+        assert!(!var.join("other").exists());
+        std::fs::write(&fw, FAKE_FIREWALL.replacen("\n", &format!("\n{}\n", crate::backend::NFTABLES_HEADER), 1)).unwrap();
+        i.sys.commands.remove("/bin/true list table ip shorewallng");
+        assert_eq!(i.run("save", &["none"]).unwrap(), 1);
+        assert!(!var.join("none-nft").exists());
+        // an iptables configuration does not restore a configuration saved with nftables
+        let i = Inst::new("", true);
+        let saved = i.var().join("nftsaved");
+        std::fs::write(&saved, FAKE_FIREWALL.replacen("\n", &format!("\n{}\n", crate::backend::NFTABLES_HEADER), 1)).unwrap();
+        std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(i.run("restore", &["nftsaved"]).unwrap(), 1);
+        assert!(i.log().is_empty());
     }
 
     #[test]

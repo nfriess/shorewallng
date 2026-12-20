@@ -104,13 +104,18 @@ fn check_script(case: &str, toml: &CaseToml) -> Result<(), String> {
 /// may repeat; single quotes so the lines may hold double quotes). Each is one
 /// accepted difference in the script's run-time commands: a Perl command line
 /// (whitespace-normalized, after the Perl-to-ng substitutions) that the Rust
-/// script deliberately replaces by the given line. Only exact whole lines are
-/// matched, and an entry that matches no Perl line fails the case.
+/// script deliberately replaces by the given line; with nothing after the
+/// arrow (`'PERL LINE ==>'`), the Rust script deliberately has no such line.
+/// Only exact whole lines are matched, and an entry that matches no Perl line
+/// fails the case.
 fn accepted_commands_of(case: &str, toml: &CaseToml) -> Vec<script_cmp::AcceptedCommand> {
     toml.get_all("accepted_command")
         .into_iter()
         .map(|v| {
-            let (from, to) = v.split_once(" ==> ").unwrap_or_else(|| panic!("{}: accepted_command needs 'PERL ==> RUST'", case));
+            let (from, to) = v
+                .split_once(" ==> ")
+                .or_else(|| v.strip_suffix(" ==>").map(|from| (from, "")))
+                .unwrap_or_else(|| panic!("{}: accepted_command needs 'PERL ==> RUST' or 'PERL ==>'", case));
             (from.to_string(), to.to_string())
         })
         .collect()

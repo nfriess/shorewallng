@@ -10,11 +10,21 @@
 //! where the configuration supplies it (the text after `;;`, `IPTABLES(...)`
 //! and the like); [`MatchSeq`] merges such text with the typed matches
 //! around it exactly as Perl merges the concatenated text.
+//!
+//! Every match module the compiler writes is typed ([`Match::Mark`],
+//! [`Match::Policy`], ...; their values are in `matchtypes.rs`); a module
+//! that only the configuration's iptables text names (`-m u32`, `-m string`,
+//! ...) is [`Match::Module`] with its arguments as text. A typed match is
+//! made from the module's arguments by [`Match::module`] when they read back
+//! to the same text (`modargs.rs`), so that a match has one form whichever
+//! way it was built.
 
+use super::matchtypes::*;
+use super::modargs;
 use crate::diag::{Error, ErrorKind, Result};
 
 /// The header options of iptables, each of which may appear once in a rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Header {
     /// `-i`
     In,
@@ -66,25 +76,113 @@ impl Header {
 pub enum Match {
     /// A header option (`-p 6`, `! -s 10.0.0.0/8`, `--dport 22`): at most
     /// one of each in a rule (`-p` may be repeated with the same protocol).
+    /// Tests of the TCP header written after the value belong to it
+    /// (`-p 6 --syn`, `--dport 22 ! --tcp-flags FIN,SYN,RST,ACK SYN`).
     Header {
         opt: Header,
         /// Written as `! -s ...`.
         invert: bool,
         value: String,
+        tcp: Vec<TcpOpt>,
     },
-    /// One option of the conntrack match (`-m conntrack --ctstate NEW`,
-    /// `-m conntrack ! --ctorigdst 1.2.3.4`). Repeated ones (the same option
-    /// and inversion) are joined with commas.
+    /// One field of the connection tracking entry (`-m conntrack --ctstate
+    /// NEW`, `-m conntrack ! --ctorigdst 1.2.3.4`). Repeated ones (the same
+    /// field and inversion) are joined with commas.
     Conntrack {
-        /// The option as written, usually `--ctstate`, `--ctorigdst`, ...
-        option: String,
+        field: CtField,
         invert: bool,
         value: String,
     },
-    /// Any other match module and its arguments, as written after
-    /// `-m <module>` (`-m mark --mark 0x1/0xff`). The SAME timeout (`-t`) is
-    /// the module `t` and is never written.
+    /// Several fields of the connection tracking entry in one match
+    /// (`-m conntrack --ctstate NEW --ctorigdst 1.2.3.4`).
+    CtTests(Vec<CtTest>),
+    /// The connection state, the older way (`-m state --state NEW`).
+    State { invert: bool, states: String },
+    /// The packet or connection mark (`-m mark`, `-m connmark`).
+    Mark { of: MarkOf, tests: Vec<MarkTest> },
+    /// Port lists (`-m multiport`).
+    Multiport(Vec<MultiportOpt>),
+    /// Address types (`-m addrtype`).
+    AddrType(Vec<AddrTypeOpt>),
+    /// The IPsec policy (`-m policy`).
+    Policy(Vec<PolicyOpt>),
+    /// Membership of sets (`-m set`).
+    Set(Vec<SetOpt>),
+    /// Address lists with time stamps (`-m recent`).
+    Recent(Vec<RecentOpt>),
+    /// A rate limit per bucket of addresses or ports (`-m hashlimit`).
+    HashLimit(Vec<HashLimitOpt>),
+    /// A rate limit (`-m limit`).
+    Limit(Vec<LimitOpt>),
+    /// A comment, which matches every packet (`-m comment`): the text
+    /// between the quotes, as written.
+    Comment(String),
+    /// The TCP header (`-m tcp`).
+    Tcp(Vec<TcpOpt>),
+    /// The interface and its flags (`-m iface`).
+    Iface(Vec<IfaceOpt>),
+    /// The source MAC address (`-m mac`).
+    Mac(Vec<ValueTest>),
+    /// The number of connections per address (`-m connlimit`).
+    ConnLimit(Vec<ConnLimitOpt>),
+    /// The time of day and the date (`-m time`).
+    Time(Vec<TimeOpt>),
+    /// The owner of a local socket (`-m owner`).
+    Owner(Vec<OwnerOpt>),
+    /// The IPv4 type of service field (`-m tos`).
+    Tos(Vec<MarkTest>),
+    /// The bytes or packets of the connection so far (`-m connbytes`).
+    ConnBytes(Vec<ConnBytesOpt>),
+    /// The connection tracking helper (`-m helper`).
+    Helper(Vec<ValueTest>),
+    /// The packet length, a number or `low:high` (`-m length`).
+    Length(Vec<ValueTest>),
+    /// The IPv6 extension headers (`-m ipv6header`).
+    Ipv6Header(Vec<Ipv6HeaderOpt>),
+    /// A share of the packets (`-m statistic`).
+    Statistic(Vec<StatisticOpt>),
+    /// A switch, set at run time (`-m condition`).
+    Condition(Vec<ValueTest>),
+    /// The DSCP field (`-m dscp`).
+    Dscp(Vec<DscpOpt>),
+    /// Counting in a named accounting object (`-m nfacct`).
+    Nfacct(Vec<String>),
+    /// Bridge ports (`-m physdev`).
+    Physdev(Vec<PhysdevOpt>),
+    /// Address ranges (`-m iprange`).
+    IpRange(Vec<IpRangeOpt>),
+    /// The country of an address (`-m geoip`).
+    GeoIp(Vec<GeoIpOpt>),
+    /// The TCP maximum segment size, a number or `low:high` (`-m tcpmss`).
+    TcpMss(Vec<ValueTest>),
+    /// The routing realm (`-m realm`).
+    Realm(Vec<MarkTest>),
+    /// A local socket for the packet (`-m socket`).
+    Socket(Vec<SocketOpt>),
+    /// The reverse path test (`-m rpfilter`).
+    RpFilter(Vec<RpFilterOpt>),
+    /// Peer-to-peer protocols, by name (`-m ipp2p`).
+    Ipp2p(Vec<String>),
+    /// The IPv4 TTL (`-m ttl`).
+    Ttl(Vec<TtlTest>),
+    /// The IPv6 hop limit (`-m hl`).
+    HopLimit(Vec<TtlTest>),
+    /// A match module that only the configuration's iptables text names,
+    /// and its arguments as written after `-m <module>` (`-m u32 ...`), and
+    /// a typed module whose arguments do not read as that type. The SAME
+    /// timeout (`-t`) is the module `t` and is never written.
     Module { module: String, args: String },
+}
+
+/// The key of an option in a rule ([`Match::opt_key`]): options with the
+/// same key are merged (Perl: the keys of the rule hash).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OptKey {
+    Header(Header),
+    /// A conntrack field and whether it is inverted.
+    Conntrack(CtField, bool),
+    /// A match module, typed or not.
+    Module(String),
 }
 
 /// How a repeated option is merged (Perl: Chains.pm `%opttype`).
@@ -120,10 +218,19 @@ fn split_bang(v: String) -> (bool, String) {
 }
 
 impl Match {
-    /// A header option; a value that starts with `! ` is inverted.
+    /// A header option; a value that starts with `! ` is inverted, and
+    /// tests of the TCP header after the first word belong to the option
+    /// (when they read back as the same text).
     pub fn header(opt: Header, v: impl Into<String>) -> Match {
         let (invert, value) = split_bang(v.into());
-        Match::Header { opt, invert, value }
+        if let Some((first, rest)) = value.split_once(' ') {
+            if let Some(tcp) = modargs::tcp_tail(rest) {
+                if !first.is_empty() && super::emit::tcp_text(&tcp) == rest {
+                    return Match::Header { opt, invert, value: first.to_string(), tcp };
+                }
+            }
+        }
+        Match::Header { opt, invert, value, tcp: Vec::new() }
     }
 
     /// `-i eth0`, `! -i eth0` (a value that starts with `! `).
@@ -155,9 +262,14 @@ impl Match {
         Match::header(Header::Sport, v)
     }
 
-    /// `-m <module> <args>`
+    /// `-m <module> <args>`: the typed match when the arguments read as
+    /// one and are written back the same, otherwise [`Match::Module`].
     pub fn module(module: impl Into<String>, args: impl Into<String>) -> Match {
-        Match::Module { module: module.into(), args: args.into() }
+        let (module, args) = (module.into(), args.into());
+        match modargs::read(&module, &args) {
+            Some(m) if super::emit::module_args(&m) == args => m,
+            _ => Match::Module { module, args },
+        }
     }
 
     /// A module match whose arguments are put together as iptables text:
@@ -167,13 +279,13 @@ impl Match {
     }
 
     /// `-m conntrack [!] <option> <value>`
-    pub fn conntrack(option: impl Into<String>, invert: bool, value: impl Into<String>) -> Match {
-        Match::Conntrack { option: option.into(), invert, value: value.into() }
+    pub fn conntrack(option: &str, invert: bool, value: impl Into<String>) -> Match {
+        Match::Conntrack { field: modargs::ct_field(option), invert, value: value.into() }
     }
 
     /// `-m conntrack --ctstate X`
     pub fn state(v: impl Into<String>) -> Match {
-        Match::conntrack("--ctstate", false, v)
+        Match::Conntrack { field: CtField::State, invert: false, value: v.into() }
     }
 
     /// The match with its values spaced as `transform` reads them (one
@@ -182,8 +294,8 @@ impl Match {
         let sp = |v: &str| v.split_whitespace().collect::<Vec<_>>().join(" ");
         match self {
             Match::Header { opt, .. } => Match::header(*opt, sp(&self.value_text())),
-            Match::Conntrack { option, invert, value } => Match::conntrack(option.clone(), *invert, sp(value)),
-            Match::Module { module, args } => Match::module(module.clone(), sp(args)),
+            Match::Conntrack { field, invert, value } => Match::Conntrack { field: field.clone(), invert: *invert, value: sp(value) },
+            _ => Match::module(self.module_name().unwrap_or_default(), sp(&self.value_text())),
         }
     }
 
@@ -193,7 +305,7 @@ impl Match {
         if let Some(opt) = Header::from_key(name) {
             return Match::header(opt, value);
         }
-        Match::Module { module: name.to_string(), args: value }
+        Match::module(name, value)
     }
 
     /// The name Perl gives the option in a rule hash (`p`, `dport`,
@@ -203,8 +315,8 @@ impl Match {
     pub fn key(&self) -> String {
         match self {
             Match::Header { opt, .. } => opt.key().to_string(),
-            Match::Conntrack { option, invert, .. } => format!("conntrack {}{}", bang(*invert), option),
-            Match::Module { module, .. } => module.clone(),
+            Match::Conntrack { field, invert, .. } => format!("conntrack {}{}", bang(*invert), modargs::ct_option(field)),
+            _ => self.module_name().unwrap_or_default().to_string(),
         }
     }
 
@@ -212,9 +324,11 @@ impl Match {
     /// with its `! `, a conntrack option's value, a module's arguments.
     pub fn value_text(&self) -> String {
         match self {
-            Match::Header { invert, value, .. } => format!("{}{}", bang(*invert), value),
+            Match::Header { invert, value, tcp, .. } if tcp.is_empty() => format!("{}{}", bang(*invert), value),
+            Match::Header { invert, value, tcp, .. } => format!("{}{} {}", bang(*invert), value, super::emit::tcp_text(tcp)),
             Match::Conntrack { value, .. } => value.clone(),
             Match::Module { args, .. } => args.clone(),
+            _ => super::emit::module_args(self),
         }
     }
 
@@ -226,11 +340,59 @@ impl Match {
         }
     }
 
-    /// The module name, if this is a module match.
+    /// The module name, if this is a module match (typed or not; not the
+    /// header options and not [`Match::Conntrack`]).
     pub fn module_name(&self) -> Option<&str> {
+        Some(match self {
+            Match::Header { .. } | Match::Conntrack { .. } => return None,
+            Match::Module { module, .. } => module,
+            Match::CtTests(_) => "conntrack",
+            Match::State { .. } => "state",
+            Match::Mark { of: MarkOf::Packet, .. } => "mark",
+            Match::Mark { of: MarkOf::Conn, .. } => "connmark",
+            Match::Multiport(_) => "multiport",
+            Match::AddrType(_) => "addrtype",
+            Match::Policy(_) => "policy",
+            Match::Set(_) => "set",
+            Match::Recent(_) => "recent",
+            Match::HashLimit(_) => "hashlimit",
+            Match::Limit(_) => "limit",
+            Match::Comment(_) => "comment",
+            Match::Tcp(_) => "tcp",
+            Match::Iface(_) => "iface",
+            Match::Mac(_) => "mac",
+            Match::ConnLimit(_) => "connlimit",
+            Match::Time(_) => "time",
+            Match::Owner(_) => "owner",
+            Match::Tos(_) => "tos",
+            Match::ConnBytes(_) => "connbytes",
+            Match::Helper(_) => "helper",
+            Match::Length(_) => "length",
+            Match::Ipv6Header(_) => "ipv6header",
+            Match::Statistic(_) => "statistic",
+            Match::Condition(_) => "condition",
+            Match::Dscp(_) => "dscp",
+            Match::Nfacct(_) => "nfacct",
+            Match::Physdev(_) => "physdev",
+            Match::IpRange(_) => "iprange",
+            Match::GeoIp(_) => "geoip",
+            Match::TcpMss(_) => "tcpmss",
+            Match::Realm(_) => "realm",
+            Match::Socket(_) => "socket",
+            Match::RpFilter(_) => "rpfilter",
+            Match::Ipp2p(_) => "ipp2p",
+            Match::Ttl(_) => "ttl",
+            Match::HopLimit(_) => "hl",
+        })
+    }
+
+    /// The key of the option in a rule (Perl: the key of the rule hash):
+    /// a header option, a conntrack field with its inversion, or a module.
+    pub fn opt_key(&self) -> OptKey {
         match self {
-            Match::Module { module, .. } => Some(module),
-            _ => None,
+            Match::Header { opt, .. } => OptKey::Header(*opt),
+            Match::Conntrack { field, invert, .. } => OptKey::Conntrack(field.clone(), *invert),
+            _ => OptKey::Module(self.module_name().unwrap_or_default().to_string()),
         }
     }
 
@@ -249,7 +411,11 @@ impl Match {
     pub fn opttype(&self) -> OptType {
         match self {
             Match::Header { .. } => OptType::Unique,
-            Match::Conntrack { .. } => OptType::Exclusive,
+            Match::Conntrack { .. } | Match::State { .. } => OptType::Exclusive,
+            Match::Nfacct(_) => OptType::Nfacct,
+            Match::Recent(_) => OptType::Recent,
+            Match::Set(_) | Match::GeoIp(_) => OptType::Expensive,
+            // a module left as text merges as its module does
             Match::Module { module, .. } => match module.as_str() {
                 "state" => OptType::Exclusive,
                 "nfacct" => OptType::Nfacct,
@@ -257,17 +423,13 @@ impl Match {
                 "set" | "geoip" => OptType::Expensive,
                 _ => OptType::Match,
             },
+            _ => OptType::Match,
         }
     }
 
     /// The same option as `other` (Perl: the same key of the rule hash).
     pub fn same_option(&self, other: &Match) -> bool {
-        match (self, other) {
-            (Match::Header { opt: a, .. }, Match::Header { opt: b, .. }) => a == b,
-            (Match::Conntrack { option: a, invert: i, .. }, Match::Conntrack { option: b, invert: j, .. }) => a == b && i == j,
-            (Match::Module { module: a, .. }, Match::Module { module: b, .. }) => a == b,
-            _ => false,
-        }
+        self.opt_key() == other.opt_key()
     }
 
     /// A conntrack match with exactly one option (`--ctstate NEW` or
@@ -287,14 +449,17 @@ impl Match {
         self
     }
 
-    /// Append to the value: `sep` and the value of `other`.
+    /// Join the values of `other`, a repeated option (see [`add_match`]),
+    /// to this match's, after `sep`: the values of a conntrack field are a
+    /// comma list. Any other option is joined as iptables joins the
+    /// arguments of a module given once (`emit::join_text`).
     pub(crate) fn append(&mut self, sep: char, other: &Match) {
-        let more = other.value_text();
-        match self {
-            Match::Header { value, .. } | Match::Conntrack { value, .. } | Match::Module { args: value, .. } => {
+        match (&mut *self, other) {
+            (Match::Conntrack { value, .. }, Match::Conntrack { value: more, .. }) => {
                 value.push(sep);
-                value.push_str(&more);
+                value.push_str(more);
             }
+            _ => super::emit::join_text(self, sep, other),
         }
     }
 
@@ -303,8 +468,8 @@ impl Match {
     /// a module (with a conntrack option and its value).
     fn params(&self) -> String {
         match self {
-            Match::Header { .. } | Match::Module { .. } => self.value_text(),
-            Match::Conntrack { option, invert, value } => format!("{}{} {}", bang(*invert), option, value),
+            Match::Conntrack { field, invert, value } => format!("{}{} {}", bang(*invert), modargs::ct_option(field), value),
+            _ => self.value_text(),
         }
     }
 
@@ -317,7 +482,7 @@ impl Match {
         match self {
             Match::Header { opt, .. } => Match::header(*opt, value),
             Match::Conntrack { .. } => Match::module("conntrack", value),
-            Match::Module { module, .. } => Match::module(module.clone(), value),
+            _ => Match::module(self.module_name().unwrap_or_default(), value),
         }
     }
 }
@@ -346,7 +511,15 @@ pub fn add_match(v: &mut Vec<Match>, m: Match, kludgefree: bool) -> Result<()> {
                 return Ok(());
             }
             OptType::Unique => {
-                if m.header_opt() == Some(Header::Proto) && v[pos].value_text().split_whitespace().next() == Some(m.value_text().as_str()) {
+                // `-p` again with the protocol the first `-p` starts with
+                let same_proto = match (&v[pos], &m) {
+                    (Match::Header { opt: Header::Proto, invert, value, .. }, Match::Header { invert: false, value: proto, tcp, .. }) if tcp.is_empty() => {
+                        let first = if *invert { Some("!") } else { value.split_whitespace().next() };
+                        first == Some(proto.as_str())
+                    }
+                    _ => false,
+                };
+                if same_proto {
                     return Ok(());
                 }
                 return Err(Error::config(ErrorKind::InvalidValue, format!("Multiple {} settings in one rule is prohibited", m.key()), None));
@@ -400,7 +573,7 @@ fn is_alias(t: &str) -> bool {
 }
 
 /// One option of iptables text, before it is merged.
-enum Opt {
+pub(crate) enum Opt {
     Match(Match),
     Jump(super::Jump, String, String),
 }
@@ -448,6 +621,20 @@ fn options(toks: &[&str], mut f: impl FnMut(Opt) -> Result<()>) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// The options of a rule's iptables text (the words after `-A chain`), in
+/// order and not merged; a conntrack match with one option is that option.
+pub(crate) fn read_rule(words: &[&str]) -> Result<Vec<Opt>> {
+    let mut v = Vec::new();
+    options(words, |o| {
+        v.push(match o {
+            Opt::Match(m) => Opt::Match(m.split_conntrack()),
+            o => o,
+        });
+        Ok(())
+    })?;
+    Ok(v)
 }
 
 /// The parameters of an option at the start of `toks`: everything up to the
@@ -706,6 +893,14 @@ mod tests {
             Match::module("", ""),
             Match::module("recent", " --name r2  --set "),
             Match::p("6  --syn"),
+            Match::of("policy", "--pol none --dir in"),
+            Match::of("multiport", "--dports 80,443"),
+            Match::of("limit", "--limit 1/sec --limit-burst 5"),
+            Match::p("6 --syn"),
+            Match::dport("81 ! --tcp-flags FIN,SYN,RST,ACK SYN"),
+            Match::of("multiport", "--dports 81,82 ! --tcp-flags FIN,SYN,RST,ACK SYN"),
+            Match::of("socket", ""),
+            Match::of("conntrack", "--ctstate NEW --ctorigdst 1.2.3.5"),
         ]
     }
 
@@ -727,6 +922,10 @@ mod tests {
         "--bogus 1 ",
         "foo ",
         "-m mark --mark 0x1 -m mark --mark 0x1 ",
+        "-m policy --pol none --dir in ",
+        "-m comment --comment \"a \"b\" c\" ",
+        "-m tcp --tcp-flags SYN,RST SYN ",
+        "-m socket --transparent ",
     ];
 
     /// Merging typed matches and text gives what merging their text gives,
@@ -768,3 +967,7 @@ mod tests {
         assert_eq!(p.jump, Some((super::super::Jump::J, String::new(), String::new())));
     }
 }
+
+#[cfg(test)]
+#[path = "matches_corpus_tests.rs"]
+mod corpus_tests;

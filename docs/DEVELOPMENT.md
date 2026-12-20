@@ -28,7 +28,9 @@ symbolic link) that has two jobs:
    The reporting and dynamic commands call system tools (`iptables`, `ip`,
    `tc`, `ipset`, `conntrack`, ...) directly.
 
-The output is iptables-only (no nftables back end). The address family (IPv4
+The output is for nftables (`src/backend/`), whose script loads the rules
+with `nft` into shorewallng's own table, unless `BACKEND=iptables` selects
+the iptables back end. The address family (IPv4
 or IPv6) is a per-run setting: it comes from `-4`/`-6`/`--family`, or from the
 program name (any name that ends in `6`).
 
@@ -48,12 +50,13 @@ your way, but the Rust code is the source of truth.
 | `src/cli/` | The command-line front end (option parser, dispatcher, lifecycle, reporting, dynamic commands, lock, errors to the system log, panic hook). |
 | `src/options.rs` | `Options`, the compiler's settings (built by `cli/args.rs`). |
 | `src/compiler.rs` | The compiler pipeline driver and `write_script`. |
+| `src/backend/` | The back ends (`BACKEND=`): `preview` and `script` hand the rule set to the configured back end's writer. `mod.rs` also names the settings that only the iptables back end uses (`IPTABLES_PROGRAMS`: IPTABLES, IP6TABLES, ARPTABLES, IPSET): with `BACKEND=nftables`, `used_setting` gives them as empty to the capability probe and the CLI, and `ignored_options` the warning for each one that is set. `iptables.rs` is the iptables writer (it calls `chains/emit.rs` and the script stage); `nftables/` is the nftables writer: `mod.rs` writes the table, its base chains and the rules as `nft` commands through the here-document state machine of `chains/heredoc.rs`, and holds `LIB_NFTABLES` (`share/runtime/lib.nftables`, the run-time library for its scripts); `names.rs` maps chain names to names nftables takes and back; `strings.rs` writes comments and log prefixes as nft strings (characters, length limits); `script.rs` writes the parts of the firewall script that differ from the iptables script (finding nft, `setup_netfilter`, the stopped ruleset, the chain that says the firewall is started; every load, the stopped ruleset and `clear` delete the other tables of the address family in the same transaction, listed at run time by `delete_family_tables` in `lib.nftables`; the rules of the dynamic blacklist chain are saved to `${VARDIR}/.nft-dynamic` and put back by every load; `restore` loads the table that the CLI's `save` listed (`restore_nft_table`); `save_ipsets` writes the carried sets' elements as nft commands, which `start` takes from `ipsets.save` with SAVE_IPSETS; every load goes through `nft_load`, which names the configuration line of each rule nft refused, from the `#@ <file>:<line>` comment that `mod.rs` `load` writes before the rules of each configuration line, from `Rule::origin`), which the script stage (`script/gen.rs`) calls when `BACKEND=nftables`, with the run-time functions of `lib.nftables` taking the place of those that run iptables; `rules.rs` writes one rule from its matches (`matches.rs`) and its target (`targets.rs`), with a `counter` before the target in every rule, or names the match or target it does not support yet (`Missing::NotYet`: a few rarely used options that nftables could express) or does not support at all (`Missing::Unsupported`: the features that have no nftables form, an error that says to set `BACKEND=iptables`), which stops the compile; before that, `rawtext.rs` reads the raw iptables text of the rule (the `Match::Module` and `Target::Text` values that the compiler could not type, and header values with words after them) as iptables would (getopt-style option abbreviations, the options' other names, protocol modules), retypes it with `chains/modargs.rs` and `chains/targetargs.rs`, or stops the compile with an error that names the text and the rule's configuration line (`Missing::Untranslated`); it also holds the nftables text of `;;nft` and `NFT(...)`, which the readers (`config/columns.rs`, `rules::nft_action`) store as the match `-m ;;nft <word>` and the target `;;nft <word>` (`NFT_TEXT`; the word is the text with white space, `%`, non-ASCII characters and a leading `-` or `!` percent-encoded, a form no configuration text can take, as `;;` cannot appear in a column) and the writer writes as it is; `merge.rs` merges, with OPTIMIZE category 16, adjacent rules of a chain that are the same but for one value of one match (an interface name, an address or network, an ICMP type, a TCP flag value, an address type, a port) into one rule that tests the values as an anonymous set: `mod.rs` `load` gives it each run of rules at one shell level with no command between them (`merge_lines`), except in the dynamic blacklist chain and, unless OPTIMIZE_ACCOUNTING, accounting chains (`merges_rules_of`); it compares the typed matches and the texts written for them, which `rules.rs` keeps in `Body::shape`, merges only values that cannot match the same packet, never inverted values, run-time values, matches with state (rate limits, recent lists, nfacct, nftables text) or rules without a target, and joins the comments and origins as the optimizer's port combining joins comments; `sets.rs` declares the dynamic sets that the hashlimit, connlimit and recent matches keep their state in (a recent list that rules test with different `--seconds` is a set for each, planned by `mod.rs` `load` before any rule is written), the conntrack helper objects of the CT targets, the named counters of the nfacct match (`nfacct.<object>`), and the chains that the writer adds of its own: `mark/save-<mask>` and `mark/restore-<mask>`, which copy the bits of a mask between packet and connection mark with one rule per value that the configuration can give those bits (CONNMARK with a mask, unless the kernel has NFT_REG_BITWISE; the values are found by `marks.rs` before any rule is written, from every mark change of the rules and the marks of `load=` providers, and a value known only at run time is an error), and `tproxy/<n>`, which gives a packet to a TPROXY socket or drops it; it also writes the declarations and elements of the sets of the `sets` file and of the sets the compiler declares itself (`declaration`, `elements`), which `mod.rs` `load` puts at the start of the table, followed by an `include` of the elements that `script.rs` saved before the load (`save_nft_sets` in `lib.nftables`; a load that fails with them is run again without them); `matches.rs` matches a set (`set_key`: the key of the set's fields and directions) and `targets.rs` writes the SET target (ADD/DEL) as `add`, `update` or `delete @set`. `lib.nftables` has `distribute_load` for the providers with the `load` option, and `reset_command`, the script's `reset` for this back end (`script.rs` `prog_footer` puts it in the copy of `prog.footer`). `arp.rs` writes the entries of the arprules file (typed by `rules/arp.rs` as `ArpRule`, beside the arptables text) as the INPUT and OUTPUT base chains of a second table, `table arp shorewallng`, which `mod.rs` `load` writes after the `ip` table in the same transaction (an entry with both SOURCE and DEST is an error: the arp family has no forward hook); the CLI's `save`, `show arptables` and `dump` list that table with nft. `json.rs` reads JSON (section 11, "The JSON reader"), and `listing.rs` reads nft's JSON listings (`nft -j list ...`) with it into tables, chains, rules (handle, comment, counter, statements), sets with their elements and named counters, for the CLI. The CT targets that give a helper or connection events are also written in a copy of the raw table's chains that runs just after connection tracking (`ct/` chain names, `mod.rs` `load`); NETMAP becomes `dnat prefix to` or `snat prefix to` by the base chains that reach its nat chain. Docker's chains, and the commands that save or put back Docker's rules, are left out; the UPnP chains' rules are saved by `reload` as nft commands (`save_nft_chain` in `lib.nftables`) and put back by the same commands as with iptables. |
 | `src/context.rs` | `Ctx`, the reading context every stage reads through (the Config and ZoneModel stages, the file reader, the position, diagnostics, `System`). |
 | `src/ruleset.rs` | The RuleSet stage's `RuleBuilder` (the chain table and the rest of the state the rule files build) and its result, the read-only `RuleSet`. |
-| `src/config/` | Reading the configuration: file reader/preprocessor, `shorewallng.conf` (the option table `optdesc.rs`, validation in `conf.rs`, the value parsers in `values.rs`), params, capabilities (the table `capdesc.rs`; a file or the kernel probe), installation paths, column splitting, variable expansion, the environment and its record (`environment.rs`), `?IF` expressions. |
+| `src/config/` | Reading the configuration: file reader/preprocessor, `shorewallng.conf` (the option table `optdesc.rs`, validation in `conf.rs`, the value parsers in `values.rs`), params, capabilities (the table `capdesc.rs`; a file or the kernel probes of both back ends), installation paths, column splitting, variable expansion, the environment and its record (`environment.rs`), `?IF` expressions. |
 | `src/zones.rs` | Zones, interfaces and hosts (the zone model). |
 | `src/chains/` | The chain table (arena of chains and typed rules), rule expansion, logging rules, the optimizer, and the emitter for `iptables-restore` text. |
-| `src/rules/` | Everything that turns configuration files into rules: actions and macros, policies, the rules file, NAT/SNAT, mangle, conntrack, accounting, ARP, maclist, tunnels, the zone matrix. |
+| `src/rules/` | Everything that turns configuration files into rules: actions and macros, policies, the rules file, NAT/SNAT, mangle, conntrack, accounting, ARP, maclist, tunnels, the zone matrix, and the `sets` file (`sets.rs`, read with `BACKEND=nftables` only: the declared sets with the dynamic blacklist and dynamic zone sets, `MatchState::sets`, and the checks of the `+name` references and ADD/DEL rules against them). |
 | `src/proto.rs` | The PROTO / DEST PORT(S) / SOURCE PORT(S) columns: one parser (`parse_proto_ports` -> `ProtoSpec`) and the port validators, giving the matches of the rules files (`do_proto`) and of `stoppedrules` (`do_iproto`), which differ only for ipp2p. The port and ICMP types: `Port`, `PortRange`, `PortSpec`, `PortList`, `IcmpType`. |
 | `src/domatch.rs`, `src/matches.rs` | Match builders. `domatch.rs`: the builders for the rule columns (rate limits, user, time, ipsets, marks, interfaces, networks, ...), which return typed matches. `matches.rs`: interface, network and state matches for the rules the compiler builds itself (common rules, zone matrix, policies, providers, `stoppedrules`, ...), made through the same builders. |
 | `src/ipaddrs.rs` | Address, network, range, protocol and service parsing and validation. Addresses are parsed with `std::net` (`parse_ipv4`, `parse_ipv6`); the validators return typed values that keep the text as written (`Address`, `Network` over `Net`/`Ipv4Net`/`Ipv6Net`, `Range` over `IpRange`, `Host`). The address corpus `tests/fixtures/addresses/corpus.txt` records every input whose result changed from Shorewall 5.2.9's checks (newly rejected, newly accepted, and IPv6 ranges ordered by value). |
@@ -82,11 +85,13 @@ The Makefile uses Ubuntu 24.04's versioned toolchain (`cargo-1.91`). Use
 make build        # cargo build
 make test         # unit, semantic, golden and CLI tests (no root, no Perl needed)
 make golden       # only the golden test (tests/golden.rs)
-make golden-update  # rewrite the golden snapshot after an intended change
+make golden-update  # rewrite both golden snapshots after an intended change
 make clippy       # must exit 0
 make man          # render man pages (xsltproc, docbook-xsl)
 make release      # optimized build (opt-level=z, LTO, panic=abort, stripped)
 make test-kernel  # opt-in: start/stop real firewalls in `unshare -rnm` namespaces
+make test-packets # opt-in: probes through a started firewall between namespaces
+make test-nft     # opt-in: nft --check and loads of the nftables output in `unshare -rn`
 make test-cli     # opt-in: side-by-side against a staged copy of the original tool
 ```
 
@@ -226,7 +231,7 @@ left in the builder.
 | 1 | `load_configuration` | `compiler.rs`, `config/mod.rs::get_configuration` | The Config stage: returns a `Config` (family, options, paths, the typed `Conf`, capabilities, CONFIG_PATH, the variables and params), installed as the read-only `Ctx::cfg`. Resolves installation paths (`config/shorewallrc.rs`). Reads `shorewallng.conf` through the preprocessor (`read_conf_file`). Reads `params` (`config/params.rs`: a native parser for simple assignments, with a `/bin/sh` fallback). Loads capabilities from a file (`config/capabilities.rs`; as root, a capability the file does not list gets a `LazyProbe` and is probed when first needed), or probes the kernel (`config/probe.rs`; see 6.10). Validates options into the typed `Conf` and computes `Conf::globals` (`config/conf.rs::validate`). |
 | 2 | `check_legacy_files(&Config)` | `rules/common.rs` | Rejects dropped legacy files (`masq`, `tcrules`, ...). |
 | 3 | `determine_zone_model` | `compiler.rs`, `zones.rs` | The ZoneModel stage: reads `zones`, `interfaces` and `hosts` and makes the zone report; returns a `ZoneModel`, installed as the read-only `Ctx::zones` by `Ctx::set_zone_model`. |
-| 4 | `init_chains` | `compiler.rs`, `chains/mod.rs::initialize_chain_table` | The RuleSet stage starts (`RuleBuilder::new`). Creates the chain table, the built-in chains and the Shorewall standard chains (plus the Docker chains if `DOCKER=Yes`). |
+| 4 | `init_chains` | `compiler.rs`, `chains/mod.rs::initialize_chain_table` | The RuleSet stage starts (`RuleBuilder::new`). Creates the chain table, the built-in chains and the Shorewall standard chains (plus the Docker chains if `DOCKER=Yes`). Then `read_sets` (`rules/sets.rs`) reads the `sets` file with `BACKEND=nftables`. |
 | 5 | `process_actions` | `rules/actions.rs` | Reads `actions.std` and `actions` and fills the action table. |
 | 6 | `process_policies` | `rules/policy.rs` | Reads `policy` and creates the zone-to-zone policy chains. |
 | 7 | `add_common_rules` | `rules/common.rs` | Adds the standard rules, one step per chain or feature, in Perl's order: `setup_reject_chain`, Docker, `setup_dbl_chains` (dynamic blacklisting), MSS clamping, FASTACCEPT, `setup_sfilter_chains`, then for each interface `add_interface_common_rules` (sfilter, blacklisting with its `nodbl` hosts, FASTACCEPT), `setup_rpfilter`, `setup_smurfs`, `setup_dhcp`, `setup_tcpflags`, `setup_upnp` and the SYN-flood chains. |
@@ -243,13 +248,17 @@ left in the builder.
 | 18 | `generate_matrix` | `rules/matrix.rs` | Builds the jumps from `INPUT`/`OUTPUT`/`FORWARD` (and the nat/raw chains) to the zone-pair chains, per interface and host group. |
 | 19 | `optimize` | `chains/mod.rs::optimize_level0`, `chains/optimize.rs`, `rules/policy.rs::optimize_policy_chains` | Removes unreferenced chains, then applies the `OPTIMIZE` categories (`config::values::Optimize`). Then `RuleBuilder::finish` returns the `RuleSet`. |
 
-Then one of two things happens with the `RuleSet`:
+Then one of two things happens with the `RuleSet`, through the writer of
+the back end that `BACKEND` selects (`src/backend/`; the description below
+is the iptables writer's; the nftables writer writes the same table loop as
+`nft` commands and stops with an error at the first rule it does not support
+yet):
 
 * **Preview** (`check -r`): `compiler::preview(&Config, &RuleSet,
   compiletime)` renders the tables as text
   (`chains/emit.rs::preview_netfilter_load`) and adds the arptables part.
-* **Script** (`compile`): the Script stage, `script::generate_script(ctx,
-  &RuleSet)`, writes the script. It reads the rule set and never changes
+* **Script** (`compile`): the Script stage, `script::gen::generate(ctx,
+  &RuleSet)` (through `backend::script`), writes the script. It reads the rule set and never changes
   it; it reads its own files (the user exits, `proxyarp`, `helpers`,
   `stoppedrules`) and gives interface variable names through the reading
   context. The stopped firewall's ruleset is built by a second
@@ -594,16 +603,53 @@ gave without recording anything.
   not list, as root; the entries are `OnceCell`s, filled through `&self`),
   and is otherwise absent. A lazy probe that fails is kept: `require`
   returns it, and the compiler reports it (`take_probe_failure`) in place
-  of whatever the compile produced. The preprocessor uses `have_known`,
-  which is an error for a capability while `shorewallng.conf` is read.
+  of whatever the compile produced. The preprocessor uses
+  `preprocessor_value` (below); a capability that answers itself goes
+  through `have_known`, which is an error for a capability while
+  `shorewallng.conf` is read.
   Helper aliases (`ftp` → `ftp-0`) are read with `helper_alias`.
   `caps.require` raises a configuration error that names the missing
   feature (the table's description). The
   capabilities file keeps its format: an unknown name in it is a warning.
   An on/off capability is stored in one form, `1` or empty
   (`caps.set_flag`), by the file reader and the probe alike, so `$NAME`
-  and `__NAME` in a `?IF` give the same value either way; only the two
-  versions hold numbers.
+  and `__NAME` in a `?IF` give the same value either way; only the
+  `Cap::is_value` ones (the two versions, NFT_VERSION, NFT_LOG_PREFIX_MAX)
+  hold their text.
+* What a configuration needs, and which form the compiler writes where a
+  capability chooses it, is checked with `Capabilities::feature` and
+  `require_feature` (`RuleBuilder::require_capability` uses it): with the
+  iptables back end they read the capability itself; with BACKEND=nftables
+  (`set_nftables_writer`, from the BACKEND setting) a feature that the
+  nftables writer writes goes by nftables (`NFTABLES_FEATURES`): one that
+  nftables always has (the tables, goto, port lists, per-address rate
+  limits, logging, rule comments, REJECT with an ICMP type, the loopback
+  interface match, ...) is there, one that needs a kernel module goes by
+  its `NFT_` capability (connlimit: NFT_CONNLIMIT; address types:
+  NFT_FIB). So the nftables output does not depend on the iptables
+  capabilities, also on a host without iptables
+  (`compiler::tests::nftables_output_does_not_depend_on_iptables`).
+  The preprocessor's capability tests (`__NAME`, `$NAME`, `?REQUIRE`,
+  `?COMMENT`) go through `Capabilities::preprocessor_value`, which answers
+  the same feature (as `1` or empty) for a capability in
+  `NFTABLES_FEATURES` with BACKEND=nftables, so the shipped Broadcast and
+  Multicast actions (`__ADDRTYPE`) and the helper macros (`__CT_TARGET`)
+  read the same with and without iptables
+  (`reader::tests::capability_tests_answer_the_feature_of_the_back_end`).
+  `have` itself and `show capabilities` do not depend on the back end.
+* The capabilities cover both back ends. `Cap::group()` (`CapGroup`) says
+  which part of the probe answers each one: `Iptables` (with
+  IPTABLES_AVAILABLE), `Nftables` (the `NFT_` ones, with NFT_AVAILABLE),
+  `Kernel` (the conntrack helpers), `Tool` (tc and ip alone) and
+  `Compiler`. IPTABLES_AVAILABLE and NFT_AVAILABLE are written `Yes` or
+  `None`. A capabilities file without the NFT_AVAILABLE line (written
+  before the nftables capabilities existed) reads as iptables available
+  and nftables not known (`Capabilities::lists_nftables`).
+  `config/mod.rs::check_backend_capabilities` refuses a back end whose
+  group is not available, and BACKEND=nftables with such an old file. The
+  test fixtures in `tests/fixtures/capabilities/` are old files; the
+  nftables runs of the tests append `nftables.capabilities` to them
+  (`Case::nftables_capabilities_file`).
 * The CLI reads `shorewallng.conf` with the same reader, in "CLI mode"
   (`cli/env.rs::get_config`): only the options the CLI needs, and no params
   or capabilities. `get_config` reads the `RawConf` (only the options
@@ -696,8 +742,8 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
   referring chain -> number of jumps, in first-jump order), `policychain`
   (`Option<ChainId>`) and `logchains`. Names are for the per-table index
   (finding a chain from configuration text or a rule's target) and for
-  output. Rule targets stay text (`Rule::target`, the rendered name); the
-  optimizer resolves them through the index. When optimizer level 8
+  output. A rule names the chain it jumps to (`Rule::target.name()`); the
+  optimizer resolves it through the index. When optimizer level 8
   combines identical chains, each absorbed chain is gone at once: it
   absorbs nothing more and is not absorbed again, so the chain that
   absorbed it holds the rules for good (only a later round can absorb that
@@ -747,22 +793,67 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
   the policy of a chain it absorbs; a combining chain of another kind then
   becomes a rules chain (`rules_chain()` of that zone pair now finds it, and
   the data of its old kind is used only before the optimizer runs).
-* `Rule` has `matches: Vec<Match>`, `jump: Option<Jump>`, `target` and
-  `targetopts`, `comment`, and `cmd`. When `cmd` is set, the rule is a
+* `Rule` has `matches: Vec<Match>`, `jump: Option<Jump>`, `target: Target`,
+  `comment`, and `cmd`. When `cmd` is set, the rule is a
   literal shell line that the emitter writes in place of a rule; this is how
   run-time conditionals are expressed. `logprefix` marks a LOG/NFLOG/LOGMARK
-  rule (made by `logging.rs`) whose `targetopts` end with a log prefix built
-  from the configuration (`emit::log_prefix` finds it); the optimizer
-  carries it with the target options.
-* `Match` (`chains/matches.rs`) is one of `Header { opt, invert, value }`
-  (`-p`, `-s`, `-d`, `-i`, `-o`, `--dport`, `--sport`, `--icmp-type`,
-  `--icmpv6-type`), `Conntrack { option, invert, value }` (`-m conntrack
-  [!] --ctstate ...`, which the original merges as an option of its own)
-  and `Module { module, args }` (`-m module args`, the arguments as text).
-  `key()` and `value_text()` give the name and value Perl's rule hash uses;
-  the optimizer and the log chains compare rules by them. `add_match` holds
-  the merge rules, `MatchSeq` a rule's matches before the merge, and
-  `transform` parses configuration text. A long port list or ICMP type
+  rule (made by `logging.rs`) whose log prefix is built from the
+  configuration, so the script writes it literally (`emit::log_prefix`); a
+  prefix in the configuration's iptables text keeps its shell expansions.
+  It is not part of the target, so rules compare by their target alone; the
+  optimizer carries it with the target.
+* `Target` (`chains/targettypes.rs`) says what a rule does with a packet:
+  `None` (no target), `Chain(name)` (a chain, or a target without options
+  that is not built in), a typed target for every builtin target the
+  compiler writes (`Accept`, `Drop`, `Return`, `Reject`, `Log`, `Nflog`,
+  `Ulog`, `Logmark` with their options and log prefix, `Mark`, `Connmark`,
+  the NAT targets, `Ct`, `Set`, ...), and `Text { name, opts }` for the
+  rest (the options as the configuration's iptables text gives them). As
+  with matches, values are kept as written and options that may repeat are
+  kept in order. Builders pass iptables text to `add_ijump`; `new_rule`
+  calls `Target::read(name, opts)`, which keeps the typed form
+  (`chains/targetargs.rs`) only when `emit::target_args` writes it back as
+  the same text, so a target is a function of its text and the optimizer's
+  comparisons are those of the text. `Target::renamed` gives the target
+  under another name with the same options (chain renames, references
+  replaced by the optimizer). A unit test reads the target of every rule of
+  the golden previews and checks that each is typed
+  (`chains/targets_corpus_tests.rs`).
+* `Match` (`chains/matches.rs`) is one of `Header { opt, invert, value,
+  tcp }` (`-p`, `-s`, `-d`, `-i`, `-o`, `--dport`, `--sport`,
+  `--icmp-type`, `--icmpv6-type`; `tcp` holds the tests of the TCP header
+  written after the value, as in `-p 6 --syn` or `--dport 81 ! --tcp-flags
+  FIN,SYN,RST,ACK SYN`), `Conntrack { field, invert, value }` (one field of
+  the connection tracking entry, `-m conntrack [!] --ctstate ...`, which
+  the original merges as an option of its own), `CtTests` (a conntrack
+  match with several fields), a typed match for every other module the
+  compiler writes (`State`, `Mark` for `mark` and `connmark`, `Multiport`,
+  `AddrType`, `Policy`, `Set`, `Recent`, `HashLimit`, `Limit`, `Comment`,
+  `Tcp`, `Iface`, `Mac`, `ConnLimit`, `Time`, `Owner`, `Tos`, `ConnBytes`,
+  `Helper`, `Length`, `Ipv6Header`, `Statistic`, `Condition`, `Dscp`,
+  `Nfacct`, `Physdev`, `IpRange`, `GeoIp`, `TcpMss`, `Realm`, `Socket`,
+  `RpFilter`, `Ipp2p`, `Ttl`, `HopLimit`), and `Module { module, args }` (a
+  module that only the configuration's iptables text names, such as `u32`,
+  the arguments as text). The typed values (`chains/matchtypes.rs`) say
+  what is tested, not how a back end writes it; values from the
+  configuration are kept as written, since they may be shell variables.
+  Each module match holds its options in order, so a repeated option and
+  the order written are kept. `Match::module` (and so `Match::of` and
+  `transform`) gives the typed form when the module's arguments read as one
+  (`chains/modargs.rs`) and are written back as the same text; other
+  arguments stay `Module`. `emit::module_args` writes the typed forms as
+  iptables text. A unit test reads every rule of the golden previews back
+  and checks that each is written back as it was and that every match is
+  typed (`chains/matches_corpus_tests.rs`, counting with `chains/census.rs`).
+  `opt_key()` is the key of Perl's rule hash: `add_match` merges options of
+  the same key by their type (`OptType`) and compares typed matches; the
+  merges that only iptables text has (a module repeated without KLUDGEFREE,
+  the states of `-m state`) are `emit::join_text`. The optimizer compares
+  rules by keys and typed matches (`key_view`, the rule digests);
+  `key()` and `value_text()` give the text Perl's rule hash holds, for the
+  port lists of the level 16 merge and the log chains. `MatchSeq` holds a
+  rule's matches before the merge, and `transform` parses configuration
+  text. A long port list or ICMP type
   list is split, as in Perl, by `add_rule_expandports`.
 * Main operations: `new_chain`, `ensure_chain`, `add_ijump(from, Jump, to,
   matches)`, `insert_ijump`, `add_commands`, `add_reference` /
@@ -937,6 +1028,11 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
     `diag.warning` themselves. `diag.warning_once` / `ctx.warn_once` skip
     a warning already shown at the same place, for a check that runs once
     per generated rule (IPv6 `icmp` with a type number, `proto.rs`).
+    `diag.shown_by_caller(w)` records a warning that the caller printed
+    itself: the lifecycle commands have shown the warnings about the
+    settings that BACKEND=nftables ignores (`backend::ignored_options`,
+    shown by `cli::env::get_config`) before they compile in-process, and
+    `config::get_configuration` gives them with `warning_once`.
   * There is no other route: every warning is shown when its cause is
     read, at its location, so warnings appear between the progress
     messages of the file they are about. The chain table's "Log Prefix
@@ -950,10 +1046,30 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
   * The golden snapshot does not contain warnings or progress messages
     (§9); a test that cares about a warning asserts it.
 
-### 6.10 Capability probing (`src/config/probe.rs`)
+### 6.10 Capability probing (`src/config/probe.rs`, `src/config/nftprobe.rs`)
 
 * `determine_capabilities` probes every capability up front (no
-  capabilities file; also `show capabilities` and `dump`). `LazyProbe`
+  capabilities file; also `show capabilities` and `dump`), whatever
+  BACKEND says: first `nftprobe::probe` (the `NFT_` capabilities, and the
+  conntrack helpers when nft is usable), then the iptables `Prober` for
+  what is still unknown. Without an iptables program, IPTABLES_AVAILABLE is
+  None, the iptables group is empty and `probe_tools` probes the tc and ip
+  capabilities alone. With BACKEND=nftables (`ProbeEnv::iptables_optional`,
+  also for `LazyProbe` and `show capabilities`) an iptables program that
+  does not work counts as none: one that cannot create the scratch chains
+  with a state match (for example a link to a busybox without that applet,
+  which OpenWrt leaves when the iptables packages are removed). With
+  BACKEND=iptables that stays an error. The probe records why a group is None
+  (`Capabilities::iptables_unusable`, `nft_unusable`) for the error of the
+  back end that needs it.
+* Each nftables check is one `nft --check '<commands>'`, the commands in
+  one argument (no shell, no standard input), naming a table
+  `shorewallng_probe`. The kernel checks the batch (loading modules) and
+  discards it, so nothing is created and nothing needs removing; the
+  iptables probe's `SignalBlock`/`Scratch` machinery is not needed there.
+  The CLI's `show capabilities` reads the configuration with
+  `get_config_without_iptables`, so that it also works without iptables.
+* `LazyProbe`
   probes one capability that a capabilities file did not list, with
   scratch objects of its own, when `Capabilities::have` first needs it.
   Both go through a `Prober`.
@@ -983,14 +1099,16 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
 | `args.rs` | The command-line parser: the option table `OPTIONS` (every global, compile/check and per-command option), `parse` (global and compile/check options, the command word), `command_options` (a command's own options), the usage text (`usage`, rendered from `OPTIONS` for the global and compile/check options, plus `COMMAND_LIST`; `compiler_usage` is its compile/check section, for `compile --help`), and the error hints for the forms that Shorewall accepted and shorewallng replaced (`-v0` -> `--verbosity=0`, `nolock`, `co`/`ck`, a lone `-`, `-d`). `args_tests.rs` replays the command lines in `tests/fixtures/cli/corpus.txt` (the results of the earlier parsers, with every change and its reason). |
 | `mod.rs` | The `COMMANDS` table (each command word and its `Kind`), `version_command`, `compiler_command` (`compile`/`check`), the dispatcher (`run_command`), `Output` (buffered standard output with an optional pager), and the exit statuses: `CliError` carries an `ExitKind` (`CliError::fatal` a failure, status 1; `CliError::usage` a usage error, 2), and `ExitKind::status` is the one mapping to a status (the table is in the `status` module's documentation; 70, `status::INTERNAL_ERROR`, is a panic, set only by `panic_hook`). `ExitKind::of` classifies a compiler `Error`, `args::compiler_arg_error_kind` a compile/check command-line error, `failure_status` a generated script's status (0, else 1), and `own_status` a status that is passed on (`run`, `call`, `iptrace`). Usage text that follows a usage error goes to standard error; `help` prints it on standard output. |
 | `env.rs` | `CliEnv` (paths, `VARDIR`, the `vardir` file) and `CliConf` (the CLI-mode view of `shorewallng.conf`, typed: verbosity, `AUTOMAKE`, `LOCKFILE`, tool paths, `SAVE_*`, `DYNAMIC_BLACKLIST`, ..., and the pager, from the `PAGER` environment variable: `resolve_pager`). `get_config` says whether the command compiles, which makes a removed option or an unknown name an error rather than a warning. |
+| `switch.rs` | The check that `start`, `restart`, `reload`, `restore`, `try` and `safe-*` make before they change anything: with `BACKEND=nftables`, no rules in the legacy iptables tables and no chain `shorewall` in iptables-nft's `filter` table; with `BACKEND=iptables`, no nftables table `shorewallng`. The error says to run `clear` with the old setting. |
 | `lifecycle.rs` | `start`, `stop`, `clear`, `reset`, `restart`, `reload`, `save`, `restore`, `forget`, `savesets`, `enable`/`disable`/`reenable`, `run`, `call`, `status`, `try`, `safe-*`. Uses the `uptodate` check for `AUTOMAKE` (file times, then the environment record in the script's header: `config::environment::script_is_stale`; at verbosity 1 or more it says why it recompiles), takes the lock, compiles in-process to `$VARDIR/.start` (or `.restart`/`.reload`) and runs the script under it (`try` and `safe-*` take it before they check whether the firewall is running). The generated script takes the lock itself only for `enable`/`disable`/`reenable`/`up`/`down`, which the CLI runs without holding it. `command_line` checks the options and operands before the root check, so a usage error is status 2 for everyone; the commands get the parsed options. `run` makes an `ErrorLog` (`syslog.rs`) and `dispatch` runs the command; the compiler's errors and the command's error also go through it, and the runner sets SW_SYSLOG_ERRORS for the script when it is on. `mylogger` runs logger(1) through `System`, found in the configuration's PATH. |
 | `script.rs` | `Runner`: runs a generated script as `$SHOREWALL_SHELL script -[flags]V <verbosity> [-R restorefile] <command>`, with `VARDIR` and `PATH` set, and SW_SYSLOG_ERRORS=Yes when `syslog_errors` is set (removed otherwise), which makes the script's `startup_error` and `fatal_error` send their message to the system log. |
 | `syslog.rs` | Errors to the system log: `stderr_is_kept` (standard error is a terminal, or the stream that JOURNAL_STREAM names) and `ErrorLog`, on for `start`, `restart` and `reload` when standard error is not kept; it runs `logger -p daemon.err -t <product> "ERROR: <message>"`, found in the process PATH. |
 | `lock.rs` | The lock shared with the generated script's `mutex_on`. Uses a PID file, or `flock(2)` when `lock` in `PATH` is a symbolic link (busybox). PID form: the PID is written to `<lockfile>.<pid>` (O_EXCL) and `link(2)`ed to the lock file name, so the file is never seen empty; while waiting, a file with a dead PID is removed after re-reading the same inode and PID, an empty (or `0`) file only if unchanged after `GRACE` (1 s); the checks and removals are serialised between CLIs by a flock on the lock directory. flock form: the file is never removed or judged from its contents; after the flock is granted the open file must still be the one at the path. When MUTEX_TIMEOUT runs out: "Can't lock <file>" (status 1). `remove_files_before_exit` (async-signal-safe: open, fstat, read, close, unlink) removes `<lockfile>.<pid>` and the held PID lock file, the latter only if it is still the inode this process linked and holds its PID; both are registered (`HELD`, `PREPARED`) before the file can exist. It runs from the SIGINT/SIGTERM/SIGHUP handler (`release_on_signals`, installed before the lock is taken) and from the panic hook. |
 | `panic_hook.rs` | The panic hook installed by `main`: prints `   ERROR: internal error: <message> at <file>:<line> (please report)`, removes the probe's scratch objects (`config::probe::remove_scratch_objects_before_exit`, the probe's own `Scratch::remove`) and the lock files (`lock::remove_files_before_exit`), and exits 70. The release build keeps `panic = "abort"`, so no `Drop` runs on a panic; the hook does that cleanup. |
 | `report.rs` | `Rep`, the context shared by the reporting commands, and pure text filters over tool output. |
+| `nft.rs` | The reports with `BACKEND=nftables`: `list` prints shorewallng's table as `nft list table` prints it, or the chains of one iptables table or the chains asked for (which chains there are comes from `nft -j list chains`, read with `backend::nftables::listing`; the text is cut into its top-level objects); `-l` lists handles, `-b` keeps the rules whose counter has counted packets. Also `show bl` and `show nfacct` (the named counters), and `reset_chain_names`, which gives the script of this back end the chains' names in the table. `show`, `dump`, `logwatch` and `reset` call it where the iptables back end runs iptables; none of them needs an iptables program then (`get_config` asks for one only with `BACKEND=iptables`). |
 | `show.rs`, `dump.rs`, `log.rs` | `show ...`, `dump`, `hits`, `logwatch`, and log reading: `setup_logread` finds the packet log (`--log-file`, then the journal, `logread` with a circular buffer, `/var/log/kern.log`, `messages`, `syslog`, then any `logread`) and returns a `LogReader` whose `name` the headings show. `dump`, `hits` and `logwatch` get their options parsed (in `mod.rs::report_command`, before the root check); `show` is a table of sub-commands (`SUBCOMMANDS` in `show.rs`): each row gives the checks made before the sub-command runs, in a fixed order (the minimum and maximum number of arguments, IPv4 only, a check of its own, root, the pager), and the function that runs it; anything else is a list of chain names. |
-| `dynamic.rs` | `drop`/`reject`/`allow`/`blacklist`, `open`/`close`, `add`/`delete` (dynamic zones), `iptrace`/`noiptrace`. These run the tools directly with argument vectors (no shell). `check_arguments` makes the command-line checks before the root check. |
+| `dynamic.rs` | `drop`/`reject`/`allow`/`blacklist`, `open`/`close`, `add`/`delete` (dynamic zones), `iptrace`/`noiptrace`. These run the tools directly with argument vectors (no shell). `check_arguments` makes the command-line checks before the root check. With `BACKEND=nftables` the commands are those of `dynamic_nft.rs` (a child module), which changes shorewallng's table with nft, each command one transaction: the rules that `drop`, `open` and `iptrace` add are written by `backend::nftables::command::rule_body` (the iptables arguments read as a rule of the configuration would be, then written by the nftables writer); a rule to delete is found by the form nft gives it: the rule is added to a scratch chain `cli/rule` (a name that no chain of the configuration can have, as `/` is escaped in theirs), read back with `nft -j list chain` (`backend::nftables::listing`), the chain deleted, and its statements without the counter compared with those of the rules of the chain (`RuleItem::uncounted`); the rule is deleted by its handle. `blacklist` adds the set element in a transaction that adds, deletes and adds it again, so that its timeout is the new one. |
 | `addr.rs` | `ipcalc`, `iprange`, `ipdecimal`. |
 
 Three hidden environment variables exist for tests:
@@ -1038,8 +1156,8 @@ the harnesses themselves.
 
 | Test | What it checks |
 |------|----------------|
-| Unit tests (`#[cfg(test)] mod tests` in most files; `cli/*_tests.rs`, `config/environment_tests.rs`, `chains/optimize_level8_tests.rs`) | Single functions. Many use `compiler::tests_support::case_ctx("v4-...")` to load a case configuration with `FakeSystem`. `config/environment_tests.rs` compiles copies of v4-two-interfaces with a given environment (where variables come from, the AUTOMAKE record, shell code). |
-| `tests/golden.rs` (`make golden`) | **The exact-output net.** The script and the preview (or the error message) of every case, and the CLI's help texts and exit statuses, compared byte for byte with `tests/golden/` (section 9.1); the warnings each case must show, asserted from the `WARNINGS` table. Also runs `sh -n`, `bash -n` and `busybox ash -n` on every generated script. |
+| Unit tests (`#[cfg(test)] mod tests` in most files; `cli/*_tests.rs`, `config/environment_tests.rs`, `chains/optimize_level8_tests.rs`, `chains/matches_corpus_tests.rs`, `chains/targets_corpus_tests.rs`) | Single functions. Many use `compiler::tests_support::case_ctx("v4-...")` to load a case configuration with `FakeSystem`. `config/environment_tests.rs` compiles copies of v4-two-interfaces with a given environment (where variables come from, the AUTOMAKE record, shell code). |
+| `tests/golden.rs` (`make golden`) | **The exact-output net.** The script and the preview (or the error message) of every case, and the CLI's help texts and exit statuses, compared byte for byte with `tests/golden/` (section 9.1); the warnings each case must show, asserted from the `WARNINGS` table. The same outputs of every case with BACKEND=nftables go to a second snapshot, `tests/golden-nft/`. Also runs `sh -n`, `bash -n` and `busybox ash -n` on every generated script of both. |
 | `tests/semantic.rs` | **The regression net against Perl.** For each `tests/cases/<case>/`, compiles `config/` with the named capabilities fixture and compares it to the committed reference output in `perl/` (preview, or the whole script when `expect = "script"`). Rulesets are compared structurally (`tests/support/canon.rs`); shell functions are compared after normalization (`tests/support/script_cmp.rs`). `SW_CASES=a,b` limits the run. |
 | `tests/cli.rs` | Runs the real binary the way a user would (installed-path discovery, exit statuses). |
 | `tests/addr_golden.rs` | `ipcalc`/`iprange`/`ipdecimal` compared with the original shell functions, when available. |
@@ -1047,13 +1165,16 @@ the harnesses themselves.
 | `tests/doc_refs.rs` | No source, test, documentation, packaging or build file refers to documents that are not in the repository (porting notes, task lists, work logs), and every module has a `//!` comment that describes it. |
 | `tests/canon_unit.rs` | Unit tests for the canonicalizer. |
 | `tests/largetest.rs` | Optional: a private real-world configuration in `largetest/` (git-ignored); skips when absent. |
-| `tests/kernel.rs`, `tests/lock.rs` (`make test-kernel`) | `#[ignore]`d. Start and stop real scripts (and read rule comments and log prefixes back with `iptables-save`, and send loopback traffic through a loopback zone) and test the lock inside `unshare -rnm`: interoperability with lib.common's `mutex_on`, two CLIs racing for an empty lock file (both forms), the flock form never removing the file, and the failure when MUTEX_TIMEOUT runs out, of the CLI and of `mutex_on` (both forms; the busybox `lock` stand-in supports `-n`). The capability probe: under a held xtables lock (iptables-legacy, `/run` private; waited for 3 s, a failure after 10 s), and killed with SIGTERM at five points (an iptables wrapper sends the signal; stand-in ipset and nfacct programs record their objects): nothing is left behind and the status is 143. The signal and panic cleanup is tested in the unit tests, which run the test binary itself as a child process (`lock::tests::a_signal_removes_only_our_files`, `panic_hook::tests::a_panic_cleans_up_and_exits_70`, through the test-only entry points `signal_child` and `panic_child`, which do nothing unless their environment variable is set). |
+| `tests/kernel.rs`, `tests/lock.rs` (`make test-kernel`) | `#[ignore]`d. Start and stop real scripts (and read rule comments and log prefixes back with `iptables-save`, and send loopback traffic through a loopback zone), follow BACKEND=nftables through the CLI (start, status, reload after changes by hand gives the table of a fresh start, the dynamic blacklist rules carried over, stop, reloads that nft refuses leave the stopped or the previous ruleset, clear; which tables each command of each family deletes, with DOCKER=Yes too; one transaction per load, seen by `nft monitor`; a switch of back end refused before anything changes; `save` and `restore`, `safe-restart` and `try` going back to the saved table, the configuration line named for a rule that nft refused, RESTOREFILE restored after a failure only when saved with nftables, ADMINISABSENTMINDED in the stopped ruleset; the dynamic commands, their rules and set elements kept over each load, the opens left out, `iptrace` seen by `nft monitor trace`) and test the lock inside `unshare -rnm`: interoperability with lib.common's `mutex_on`, two CLIs racing for an empty lock file (both forms), the flock form never removing the file, and the failure when MUTEX_TIMEOUT runs out, of the CLI and of `mutex_on` (both forms; the busybox `lock` stand-in supports `-n`). The capability probe: under a held xtables lock (iptables-legacy, `/run` private; waited for 3 s, a failure after 10 s), and killed with SIGTERM at five points (an iptables wrapper sends the signal; stand-in ipset and nfacct programs record their objects): nothing is left behind and the status is 143. The signal and panic cleanup is tested in the unit tests, which run the test binary itself as a child process (`lock::tests::a_signal_removes_only_our_files`, `panic_hook::tests::a_panic_cleans_up_and_exits_70`, through the test-only entry points `signal_child` and `panic_child`, which do nothing unless their environment variable is set). |
+| `tests/nft.rs` (`make test-nft`) | `#[ignore]`d. The nftables output taken by nft, each step inside `unshare -rn`: every case that the nftables back end compiles is loaded by its script's `setup_netfilter` (and its stopped ruleset by `stop_firewall`), passes `nft --check`, and lists every chain, comment and log prefix; nft's JSON listing of each, read with `backend::nftables::listing`, agrees with the text listing (the outputs are kept in `target/tmp/nft-json/`, the source of the fixtures in `tests/fixtures/nft-json/`); every chain name of the golden previews, mapped, is declared and jumped to; comments and log prefixes at their length limits load as written and read back from the JSON listing. |
 | `tests/cli_side.rs` (`make test-cli`) | `#[ignore]`d. Side-by-side comparison of CLI command sequences with a staged install of the original tool. |
+| `tests/packets.rs` (`make test-packets`) | Opt-in (a test binary with its own `main`, `harness = false` in `Cargo.toml`, which runs nothing without `--ignored`). Builds the network of a case's `topology` inside `unshare -rnm` (the firewall's namespace, one namespace per interface joined by a veth pair), starts the compiled script, and runs the probe helper (`tests/support/probe.rs`: the same binary started with `--probe-helper <spec>` inside the namespaces, `setns` per thread, sockets from `libc` and the standard library) to send TCP, UDP and ICMP echo probes between every pair of namespaces; one result line per probe (the sender's outcome and the arrivals with their addresses and ports). Checks that two runs agree and that deleting a loaded ACCEPT rule shows (with each back end), and that the case compiled with BACKEND=nftables gives the same lines as with iptables (`backends_agree`; a case the nftables back end does not compile yet is skipped), and that the dynamic commands, run through the CLI, change the results alike with both back ends (`dynamic_commands_are_seen`; the set forms with nftables only, `dynamic_sets_are_seen`). `differences` compares two runs of the same probes. |
 
 A case directory contains `case.toml` (`family`, `capabilities`, `expect`;
 `accepted`, `accepted_rule` and `accepted_command` for deliberate
 differences from the reference, section 10; `environment` for the golden
-extra cases),
+extra cases; `topology` for the packet tests, read by
+`Case::topology` into `TopologyLink`s),
 `config/` (a configuration directory), and `perl/` (reference outputs,
 regenerated by `make perl-ref`, which needs the original source tree next to
 this repository). Capability fixtures are in `tests/fixtures/capabilities/`.
@@ -1104,7 +1225,17 @@ the test owns, and `drop_removed_options(text)` filters one
 `shorewall[ng][6].conf` text. The removed lines are blanked rather than
 deleted, so line numbers in messages stay those of the original file. The
 unit tests get the same through `compiler::tests_support`: `case_ctx`
-returns a `CaseCtx` (a `Ctx` that keeps its copy alive). The cases in
+returns a `CaseCtx` (a `Ctx` that keeps its copy alive). For the nftables
+back end, `Case::config_copy_nftables()` (and `case_ctx_nftables`) sets
+`BACKEND=nftables` in the copy's main configuration file
+(`ConfigCopy::set_backend`). The cases were written for iptables and
+nftables is the default back end, so every copy (`copy_config`, and the
+main configuration files that `case_ctx_with` replaces) gets
+`BACKEND=iptables` as an extra last line when the case sets no BACKEND
+(`cases::with_backend`); `set_backend` replaces that line, and
+`ConfigCopy::use_default_backend` blanks it out for a compile with the
+default (the largetest nftables run). The extra cases are compiled from
+such a copy too. The cases in
 `tests/golden/extra/` are shorewallng's own and do not set removed
 options. The shell script `tests/tools/gen-perl-ref.sh` still reads
 the `capabilities` key with its own `sed` line.
@@ -1136,7 +1267,13 @@ compares the exact output with a snapshot that the project owns.
   (not in the interfaces file), `extra/ifname-wildcard` on a snat DEST
   that matches a wildcard interface but gives an invalid name,
   `extra/rawtext-inline` on `$(...)` after `;;` and
-  `extra/rawtext-iptables` on a back-quote in `IPTABLES(...)`,
+  `extra/rawtext-iptables` on a back-quote in `IPTABLES(...)`;
+  `extra/rawtext-nft` has raw iptables text in spellings other than the
+  compiler's own, and nftables text (`;;nft`, `NFT(...)`) in every file
+  that takes it inside `?if $BACKEND eq 'nftables'`, and
+  `extra/rawtext-untranslated` raw text that the nftables back end refuses
+  (the previews of both are left out of the corpus tests of
+  `chains/census.rs`, which want every match the compiler writes typed);
   `extra/builtin-conf` on `?BUILTIN` in
   `shorewallng.conf`, and `extra/builtin-inline` on `?BUILTIN` in an inline
   action used from the snat file. `extra/icmp-v6` has IPv6 `icmp` rules with type
@@ -1280,7 +1417,22 @@ The snapshot depends on the host only through `/etc/services` and
 `tests/largetest.rs` (the private configuration in `largetest/`) has no
 committed snapshot. `SW_DUMP_LARGETEST=DIR make test` writes its preview,
 script and diagnostics to `DIR` (and `DIR/helpers`); compare two such dumps
-with `diff -r`.
+with `diff -r`. `SW_DUMP_LARGETEST_NFT=DIR2` writes the same for its
+compile with BACKEND=nftables (or the error files, `error.preview` and
+`error.script`) to a directory of its own, `DIR2`, so that the iptables
+dump holds the iptables outputs only.
+
+The nftables snapshot, `tests/golden-nft/<case>/` and
+`tests/golden-nft/extra/<name>/`, follows the same rules: `make
+golden-update` rewrites it with the iptables snapshot, and every change in
+it is reviewed. A case that the nftables writer writes completely (the
+samples, the filter-table cases, `extra/nft-minimal` and
+`extra/nft-minimal-v6`) has a preview and a script; any other has the
+writer's error for the first rule it does not support yet, or the
+configuration error that the iptables back end gives too.
+`tests/golden-nft/cli/reports.txt` holds the output of `show` and `dump`
+with BACKEND=nftables against recorded nft output (`golden_nftables_reports`,
+from the nft 1.0.9 fixture of `v4-two-interfaces`).
 
 ---
 
@@ -1366,13 +1518,17 @@ name is skipped in every table), one or more `accepted_rule = 'TABLE:CHAIN
 REFERENCE RULE ==> NEW RULE'` lines for single rules (in the canonical form
 that a failure reports, such as `-p 6 --dport 22 ; -j ACCEPT`), and one or
 more `accepted_command = 'REFERENCE LINE ==> NEW LINE'` lines for script
-commands. An `accepted_rule` or `accepted_command` that matches nothing in
+commands (`'REFERENCE LINE ==>'`, with nothing after the arrow, for a
+command the new script does not have). An `accepted_rule` or `accepted_command` that matches nothing in
 the reference fails the case. A change to the shared runtime
 (`share/runtime/`, listed in its `CHANGES`) shows in every case, so it is
 accepted once in `tests/support/script_cmp.rs`: `GLOBAL_ACCEPTED_COMMANDS`
 for a line replaced by a line, `GLOBAL_ACCEPTED_BLOCKS` for a run of lines
-in one function replaced by a run of another length. An entry that a
-reference does not contain fails that case too.
+in one function replaced by a run of another length,
+`GLOBAL_REMOVED_FUNCTIONS` and `GLOBAL_REMOVED_VARIABLES` for a runtime
+function, or an `initialize` setting of a removed option, that the new
+scripts do not have. An entry that a reference does not contain fails that
+case too.
 
 ---
 
@@ -1532,6 +1688,19 @@ reference does not contain fails that case too.
   placeholders are filled in only without `--test`.
 * **The runtime libraries are embedded** and not installed. To change them,
   change `share/runtime/` and rebuild.
+* **The JSON reader is shorewallng's own.** The CLI reads nft's JSON
+  output (`nft -j`) with `backend::nftables::json`, a small hand-written
+  parser (about 300 lines), because the build is offline and the binary
+  small and `serde_json` is not among the vendored crates. A standard,
+  widely used library such as `serde_json` would be the safer choice: it
+  is tested far more widely against malformed and hostile input. If the
+  dependency policy allows it, replace `json::parse` with it; the rest of
+  the code reads only the `Json` values (`listing.rs`). Until then, keep
+  the parser strict (RFC 8259, a nesting limit, errors instead of panics)
+  and its tests (`json.rs`, and the nft fixtures in
+  `tests/fixtures/nft-json/`: captured from nft 1.0.9 by `make test-nft`,
+  and hand-made for nft 1.1.6 from libnftables-json(5), marked so in their
+  `metainfo`).
 * **Configuration text in the script.** Never `format!` a configuration
   value into a shell command as it is; use `script/quote.rs` (section 6.7),
   unless the value has been validated against a strict grammar.

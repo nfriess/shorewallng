@@ -76,7 +76,7 @@ fn ensure_ipsets(ctx: &Ctx, w: &mut Writer, sets: &[String]) {
         (shell_word(&sets[0]), dq_inner(&sets[0]))
     };
     if ctx.family == Family::Ipv4 {
-        if ctx.cfg.caps.have(Cap::IpsetV5) {
+        if ctx.cfg.caps.feature(Cap::IpsetV5) {
             w.emit_all(&[
                 &format!("    if ! qt $IPSET list {} -n; then", set),
                 &format!("        error_message \"WARNING: ipset {} does not exist; creating it as a hash:net set\"", shown),

@@ -7,6 +7,8 @@
 //! The Perl code walks hashes in a random order in a few places; here chains are always
 //! visited in name order (what Perl does under `--test`), so the output is deterministic.
 
+use super::matches::OptKey;
+use super::matchtypes::CtField;
 use super::*;
 use crate::config::values::Optimize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -26,14 +28,14 @@ pub struct OptConfig {
 fn is_known_opt(m: &Match) -> bool {
     match m {
         Match::Header { .. } => true,
-        Match::Conntrack { option, invert, .. } => option == "--ctstate" && !invert,
-        Match::Module { module, .. } => matches!(module.as_str(), "policy" | "state" | "nfacct" | "recent" | "set" | "geoip" | "conntrack"),
+        Match::Conntrack { field, invert, .. } => *field == CtField::State && !invert,
+        _ => matches!(m.module_name(), Some("policy" | "state" | "nfacct" | "recent" | "set" | "geoip" | "conntrack")),
     }
 }
 
 /// The state match: `-m conntrack --ctstate` or `-m state`.
 fn is_state(m: &Match) -> bool {
-    matches!(m, Match::Conntrack { option, invert: false, .. } if option == "--ctstate") || m.module_name() == Some("state")
+    matches!(m, Match::Conntrack { field: CtField::State, invert: false, .. }) || m.module_name() == Some("state")
 }
 
 fn values_of(r: &Rule, name: &str) -> Vec<String> {
@@ -45,106 +47,161 @@ fn port_count(p: &str) -> usize {
     p.chars().filter(|c| *c == ',' || *c == ':').count() + 1
 }
 
-/// The rule as Perl's hash keys and values (scalar values are one-element vectors).
-fn key_view(r: &Rule, skip: &[&str]) -> BTreeMap<String, Vec<String>> {
-    let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut dup = false;
+/// The key of the `-m multiport` options.
+fn multiport_key() -> OptKey {
+    OptKey::Module("multiport".into())
+}
+
+/// A rule as Perl's rule hash: the options by key, with the rest of the
+/// rule (Perl's other keys of the hash).
+#[derive(Debug, PartialEq)]
+struct KeyView<'a> {
+    /// The options of each key, in order.
+    opts: BTreeMap<OptKey, Vec<&'a Match>>,
+    /// The key of each match, in order (Perl's `matches`), skipped keys
+    /// included.
+    order: Vec<OptKey>,
+    target: &'a Target,
+    jump: Option<Jump>,
+    /// Perl's `mode`: CAT_MODE (false) or CMD_MODE (true).
+    cmd_mode: bool,
+    cmdlevel: u32,
+    /// No matches.
+    simple: bool,
+    /// A key with more than one option.
+    complex: bool,
+    dhcp: bool,
+    cmd: Option<&'a str>,
+}
+
+impl KeyView<'_> {
+    /// The same rule but for the options of `except`, which `same` decides.
+    fn same_but(&self, other: &KeyView, except: &OptKey, same: impl Fn() -> bool) -> bool {
+        let rest = self.order == other.order
+            && self.target == other.target
+            && self.jump == other.jump
+            && self.cmd_mode == other.cmd_mode
+            && self.cmdlevel == other.cmdlevel
+            && self.simple == other.simple
+            && self.complex == other.complex
+            && self.dhcp == other.dhcp
+            && self.cmd == other.cmd;
+        rest && self.opts.keys().eq(other.opts.keys()) && self.opts.iter().all(|(k, v)| *v == other.opts[k] || (k == except && same()))
+    }
+}
+
+/// The rule as Perl's hash keys and values, without the options of `skip`.
+fn key_view<'a>(r: &'a Rule, skip: &[OptKey]) -> KeyView<'a> {
+    let mut opts: BTreeMap<OptKey, Vec<&Match>> = BTreeMap::new();
+    let mut complex = false;
     for mt in &r.matches {
-        let e = m.entry(mt.key()).or_default();
-        dup |= !e.is_empty();
-        e.push(mt.value_text());
+        let e = opts.entry(mt.opt_key()).or_default();
+        complex |= !e.is_empty();
+        e.push(mt);
     }
-    m.insert("matches".into(), r.matches.iter().map(|x| x.key()).collect());
-    m.insert("target".into(), vec![r.target.clone()]);
-    if let Some(j) = r.jump {
-        m.insert("jump".into(), vec![if j == Jump::G { "g".into() } else { "j".into() }]);
+    for k in skip {
+        opts.remove(k);
     }
-    if !r.targetopts.is_empty() {
-        m.insert("targetopts".into(), vec![r.targetopts.clone()]);
+    KeyView {
+        opts,
+        order: r.matches.iter().map(|x| x.opt_key()).collect(),
+        target: &r.target,
+        jump: r.jump,
+        cmd_mode: r.cmd.is_some() || r.cmdlevel > 0,
+        cmdlevel: r.cmdlevel,
+        simple: r.matches.is_empty(),
+        complex,
+        dhcp: r.dhcp,
+        cmd: r.cmd.as_deref(),
     }
-    m.insert("mode".into(), vec![if r.cmd.is_some() || r.cmdlevel > 0 { "2".into() } else { "1".into() }]);
-    m.insert("cmdlevel".into(), vec![r.cmdlevel.to_string()]);
-    m.insert("simple".into(), vec![if r.matches.is_empty() { "1".into() } else { String::new() }]);
-    if dup {
-        m.insert("complex".into(), vec!["1".into()]);
-    }
-    if r.dhcp {
-        m.insert("dhcp".into(), vec!["1".into()]);
-    }
-    if let Some(c) = &r.cmd {
-        m.insert("cmd".into(), vec![c.clone()]);
-    }
-    for s in skip {
-        m.remove(*s);
-    }
-    m
 }
 
 fn is_cat_mode(r: &Rule) -> bool {
     r.cmd.is_none() && r.cmdlevel == 0
 }
 
-/// Lightweight rule text used for digests (Perl: irule_to_string[1]).
-fn rule_string(r: &Rule, with_comment: bool) -> String {
-    if let Some(c) = &r.cmd {
-        return c.clone();
-    }
-    let mut s = String::new();
-    for m in &r.matches {
-        if m.is_control() {
-            continue;
-        }
-        let key = m.key();
-        s.push_str(&key);
-        s.push('=');
-        s.push_str(&values_of_all(r, &key));
-        s.push(' ');
-    }
-    if !r.target.is_empty() {
-        let j = if r.jump == Some(Jump::G) { 'g' } else { 'j' };
-        s.push_str(&format!(" -{} {}", j, r.target));
-        if !r.targetopts.is_empty() {
-            s.push(' ');
-            s.push_str(&r.targetopts);
-        }
-    }
-    if with_comment && !r.comment.is_empty() {
-        s.push_str(&format!(" -m comment --comment \"{}\"", r.comment));
-    }
-    s
+/// What the optimizer compares to find duplicate rules and identical
+/// chains (Perl: the text of irule_to_string): a command as it is, or each
+/// match with every option of its key, the jump and the target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RuleDigest {
+    Cmd(String),
+    Rule {
+        matches: Vec<(OptKey, Vec<Match>)>,
+        /// The jump and the target, when there is a target.
+        target: Option<(Jump, Target)>,
+        comment: String,
+    },
 }
 
-fn values_of_all(r: &Rule, name: &str) -> String {
-    values_of(r, name).join(",")
+/// Perl: irule_to_string (`with_comment`: irule_to_string1).
+fn rule_digest(r: &Rule, with_comment: bool) -> RuleDigest {
+    if let Some(c) = &r.cmd {
+        return RuleDigest::Cmd(c.clone());
+    }
+    let matches = r
+        .matches
+        .iter()
+        .filter(|m| !m.is_control())
+        .map(|m| {
+            let key = m.opt_key();
+            let all = r.matches.iter().filter(|x| x.opt_key() == key).cloned().collect();
+            (key, all)
+        })
+        .collect();
+    let target = (!r.target.is_empty()).then(|| (if r.jump == Some(Jump::G) { Jump::G } else { Jump::J }, r.target.clone()));
+    let comment = if with_comment { r.comment.clone() } else { String::new() };
+    RuleDigest::Rule { matches, target, comment }
+}
+
+/// The first option of the module `module`, unless it is text without
+/// arguments.
+fn module_opt<'a>(r: &'a Rule, module: &str) -> Option<&'a Match> {
+    r.matches.iter().find(|m| m.module_name() == Some(module)).filter(|m| !matches!(m, Match::Module { args, .. } if args.is_empty()))
+}
+
+/// The header option `a` is `b` or `b` with more after it (Perl: the words
+/// of `a`'s value are the first words of `b`'s).
+fn header_prefix(a: &Match, b: &Match) -> bool {
+    let (Match::Header { invert: i1, value: v1, tcp: t1, .. }, Match::Header { invert: i2, value: v2, tcp: t2, .. }) = (a, b) else {
+        return false;
+    };
+    let w1: Vec<&str> = v1.split_whitespace().collect();
+    let w2: Vec<&str> = v2.split_whitespace().collect();
+    if w1.is_empty() && t1.is_empty() && !i1 {
+        return true;
+    }
+    if i1 != i2 {
+        return false;
+    }
+    if t1.is_empty() {
+        w1.len() <= w2.len() && w1[..] == w2[..w1.len()]
+    } else {
+        // TCP tests follow a value of one word
+        w1 == w2 && t2.starts_with(t1)
+    }
 }
 
 /// Perl: Chains.pm::compatible
 fn compatible(r1: &Rule, r2: &Rule) -> bool {
     for o in Header::ALL {
-        if let (Some(v1), Some(v2)) = (r1.header(o), r2.header(o)) {
-            if v1 != v2 {
-                let a: Vec<&str> = v1.split_whitespace().collect();
-                let b: Vec<&str> = v2.split_whitespace().collect();
-                if a.len() > b.len() {
-                    return false;
-                }
-                for i in 0..a.len() {
-                    if a[i] != b[i] {
-                        return false;
-                    }
-                }
+        let find = |r: &'_ Rule| r.matches.iter().find(|m| m.header_opt() == Some(o)).cloned();
+        if let (Some(h1), Some(h2)) = (find(r1), find(r2)) {
+            if h1 != h2 && !header_prefix(&h1, &h2) {
+                return false;
             }
         }
     }
-    let p1 = r1.module("policy").unwrap_or("");
-    let p2 = r2.module("policy").unwrap_or("");
-    if !p1.is_empty() && !p2.is_empty() && p1 != p2 {
-        return false;
+    if let (Some(p1), Some(p2)) = (module_opt(r1, "policy"), module_opt(r2, "policy")) {
+        if p1 != p2 {
+            return false;
+        }
     }
-    let ports = |r: &Rule| r.header(Header::Dport).is_some() || r.header(Header::Sport).is_some();
-    let ports2 = ports(r2) || r2.module("multiport").is_some();
+    let ports = |r: &Rule| r.matches.iter().any(|m| matches!(m.header_opt(), Some(Header::Dport | Header::Sport)));
+    let multiport = |r: &Rule| r.matches.iter().any(|m| m.opt_key() == multiport_key());
+    let ports2 = ports(r2) || multiport(r2);
     let ports1 = ports(r1);
-    !((r1.module("multiport").is_some() && ports2) || (r2.module("multiport").is_some() && ports1))
+    !((multiport(r1) && ports2) || (multiport(r2) && ports1))
 }
 
 /// Perl: Chains.pm::set_rule_option (the KLUDGEFREE form)
@@ -156,13 +213,13 @@ fn set_rule_option(r: &mut Rule, m: &Match, kludgefree: bool) {
         }
     } else if r.matches.iter().any(|x| x.same_option(m)) {
         if kludgefree {
-            if r.matches.iter().any(|x| x.same_option(m) && x.value_text() == m.value_text()) {
+            if r.matches.iter().any(|x| x == m) {
                 return;
             }
         } else {
-            // Without KLUDGEFREE an option can appear once only: values are concatenated.
+            // Without KLUDGEFREE an option can appear once only: values are joined.
             if let Some(x) = r.matches.iter_mut().find(|x| x.same_option(m)) {
-                if x.value_text() != m.value_text() {
+                if x != m {
                     x.append(' ', m);
                 }
             }
@@ -207,7 +264,6 @@ fn merge_rules(to: &mut Rule, from: &Rule, kludgefree: bool) {
         to.origin = from.origin.clone();
     }
     to.target = from.target.clone();
-    to.targetopts = from.targetopts.clone();
     to.logprefix = from.logprefix;
     if to.jump.is_none() {
         to.jump = Some(Jump::J);
@@ -226,7 +282,7 @@ fn bad_match(m: &Match) -> bool {
 /// Delete duplicate rules from a chain.
 // Perl: Chains.pm::delete_duplicates
 fn delete_duplicates(rules: Vec<Rule>) -> Vec<Rule> {
-    let digests: Vec<String> = rules.iter().map(|r| rule_string(r, false)).collect();
+    let digests: Vec<RuleDigest> = rules.iter().map(|r| rule_digest(r, false)).collect();
     let mut keep = vec![true; rules.len()];
     for base in (0..rules.len()).rev() {
         let b = &rules[base];
@@ -333,7 +389,8 @@ fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
         let ports1 = get_dports(&base);
         if !ports1.is_empty() {
             let proto = base.header(Header::Proto).unwrap_or_default();
-            let keys1 = key_view(&base, &["dport", "comment", "origin", "digest"]);
+            let skip = [OptKey::Header(Header::Dport), OptKey::Module("comment".into())];
+            let keys1 = key_view(&base, &skip);
             let mut ports: Vec<String> = ports1.split(',').map(str::to_string).collect();
             let mut count = port_count(&ports1);
             let origports = ports.len();
@@ -358,21 +415,8 @@ fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
                     carry = Some(rule);
                     break;
                 }
-                let keys2 = key_view(&rule, &["dport", "comment", "origin", "digest"]);
-                let same_keys = keys1.len() == keys2.len() && keys1.keys().eq(keys2.keys());
-                let mut ok = same_keys;
-                if same_keys {
-                    for (k, v) in &keys1 {
-                        if *v == keys2[k] {
-                            continue;
-                        }
-                        if !(k == "multiport" && multi_sports == get_multi_sports(&rule)) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-                if !ok {
+                let keys2 = key_view(&rule, &skip);
+                if !keys1.same_but(&keys2, &multiport_key(), || multi_sports == get_multi_sports(&rule)) {
                     carry = Some(rule);
                     break;
                 }
@@ -461,7 +505,7 @@ fn combine_states(rules: Vec<Rule>) -> Vec<Rule> {
         let mut carry: Option<Rule> = None;
         let ct1 = get_conntrack(&base);
         if !ct1.is_empty() {
-            let skip = ["comment", "origin", "digest", "conntrack --ctstate"];
+            let skip = [OptKey::Module("comment".into()), OptKey::Conntrack(CtField::State, false)];
             let keys1 = key_view(&base, &skip);
             let mut states: Vec<String> = ct1.split(',').map(str::to_string).collect();
             let origstates = states.len();
@@ -517,15 +561,8 @@ impl Chains {
         self.arena[id].references.keys().copied().collect()
     }
 
-    fn chain_digest(&self, id: ChainId) -> String {
-        let mut s = String::new();
-        for r in &self.arena[id].rules {
-            if !s.is_empty() {
-                s.push_str(" |");
-            }
-            s.push_str(&rule_string(r, true));
-        }
-        s
+    fn chain_digest(&self, id: ChainId) -> Vec<RuleDigest> {
+        self.arena[id].rules.iter().map(|r| rule_digest(r, true)).collect()
     }
 
     /// Delete the jumps in `from` that refer to `to`.
@@ -537,7 +574,7 @@ impl Chains {
             let rules = &mut self.arena[from].rules;
             let mut i = 0;
             while i < rules.len() {
-                if rules[i].target == toname {
+                if rules[i].target.name() == toname {
                     rules.remove(i);
                     refs = refs.saturating_sub(1);
                     if refs == 0 {
@@ -572,7 +609,7 @@ impl Chains {
         }
         for r in &rules1 {
             if !r.target.is_empty() {
-                if let Some(t) = self.find(table, &r.target) {
+                if let Some(t) = self.find(table, r.target.name()) {
                     *self.arena[t].references.entry(chain2).or_insert(0) += 1;
                 }
             }
@@ -609,21 +646,25 @@ impl Chains {
     /// Replace jumps to `chain` with jumps to `with`'s target (and target
     /// options, comment and origin, where `with` has them).
     // Perl: Chains.pm::replace_references
-    fn replace_references(&mut self, chain: ChainId, with: &Rule, digests: Option<&mut HashMap<ChainId, String>>) {
-        let (target, targetopts, comment, origin) = (with.target.as_str(), with.targetopts.as_str(), with.comment.as_str(), with.origin.as_str());
+    fn replace_references(&mut self, chain: ChainId, with: &Rule, digests: Option<&mut HashMap<ChainId, Vec<RuleDigest>>>) {
+        let (comment, origin) = (with.comment.as_str(), with.origin.as_str());
+        let with_options = with.target.has_options();
         let table = self.arena[chain].table;
         let name = self.arena[chain].name.clone();
-        let targetref = self.find(table, target);
+        let targetref = self.find(table, with.target.name());
         let mut digests = digests;
         for from in self.referrers(chain) {
             if self.arena[from].referenced {
                 let mut adds = 0;
                 for r in self.arena[from].rules.iter_mut() {
-                    if r.target == name {
-                        r.target = target.to_string();
-                        if !targetopts.is_empty() {
-                            r.targetopts = targetopts.to_string();
+                    if r.target.name() == name {
+                        // the target of `with`, and its options when it has
+                        // any (the rule keeps its own otherwise)
+                        if with_options {
+                            r.target = with.target.clone();
                             r.logprefix = with.logprefix;
+                        } else {
+                            r.target = r.target.renamed(with.target.name());
                         }
                         if r.comment.is_empty() {
                             r.comment = comment.to_string();
@@ -661,20 +702,20 @@ impl Chains {
     fn replace_references1(&mut self, chain: ChainId, rule: &Rule) -> usize {
         let table = self.arena[chain].table;
         let name = self.arena[chain].name.clone();
-        let target = rule.target.clone();
+        let target = rule.target.name().to_string();
         let mut delete = true;
         let mut count = 0;
         for from in self.referrers(chain) {
             let mut skipped = 0;
             if self.arena[from].referenced {
                 for i in 0..self.arena[from].rules.len() {
-                    if self.arena[from].rules[i].target != name {
+                    if self.arena[from].rules[i].target.name() != name {
                         continue;
                     }
                     if compatible(&self.arena[from].rules[i], rule) {
                         let mut to = self.arena[from].rules[i].clone();
                         merge_rules(&mut to, rule, self.kludgefree);
-                        let tref = self.find(table, &to.target);
+                        let tref = self.find(table, to.target.name());
                         if tref.is_none() {
                             to.jump = Some(Jump::J);
                         }
@@ -709,7 +750,7 @@ impl Chains {
         }
         let mut count = 0;
         let lastrule = self.arena[id].rules.pop();
-        while self.arena[id].rules.last().map(|r| r.target == "ACCEPT").unwrap_or(false) {
+        while self.arena[id].rules.last().map(|r| r.target.name() == "ACCEPT").unwrap_or(false) {
             self.arena[id].rules.pop();
             count += 1;
         }
@@ -725,8 +766,8 @@ impl Chains {
             let _ = count;
             for from in self.referrers(id) {
                 for r in self.arena[from].rules.iter_mut() {
-                    if r.target == name {
-                        r.target = "ACCEPT".into();
+                    if r.target.name() == name {
+                        r.target = r.target.renamed("ACCEPT");
                         r.jump = Some(Jump::J);
                     }
                 }
@@ -765,7 +806,7 @@ impl Chains {
                 }
                 let name = self.arena[c].name.clone();
                 let lastref = self.arena[c].rules[numrules - 1].clone();
-                if !optflags.contains(OptFlags::RETURNS) && !terminating.contains(&name) && (terminating.contains(&lastref.target) || lastref.jump == Some(Jump::G)) {
+                if !optflags.contains(OptFlags::RETURNS) && !terminating.contains(&name) && (terminating.contains(lastref.target.name()) || lastref.jump == Some(Jump::G)) {
                     terminating.insert(name.clone());
                     progress = true;
                 }
@@ -773,12 +814,12 @@ impl Chains {
                     let first = lastref;
                     if first.simple() && first.cmd.is_none() && !first.target.is_empty() {
                         if self.arena[c].is_builtin() {
-                            if self.conditionally_copy_rules(c, &first.target) {
+                            if self.conditionally_copy_rules(c, first.target.name()) {
                                 progress = true;
                             } else {
                                 self.arena[c].optflags |= OptFlags::DONT_OPTIMIZE;
                             }
-                        } else if first.target == "RETURN" {
+                        } else if first.target.name() == "RETURN" {
                             self.delete_chain_and_references(c);
                             progress = true;
                         } else {
@@ -786,7 +827,7 @@ impl Chains {
                             progress = true;
                         }
                     } else if !first.target.is_empty() && first.cmd.is_none() {
-                        if first.target == "RETURN" {
+                        if first.target.name() == "RETURN" {
                             self.delete_chain_and_references(c);
                             progress = true;
                         } else if self.arena[c].is_builtin() || !self.kludgefree {
@@ -800,18 +841,18 @@ impl Chains {
                     // Chain has more than one rule. If the last rule is a simple jump, delete
                     // all immediately preceding rules that have the same target.
                     let mut lastref = lastref;
-                    if lastref.target == "RETURN" {
+                    if lastref.target.name() == "RETURN" {
                         self.arena[c].rules.pop();
                         lastref = self.arena[c].rules.last().cloned().unwrap_or_default();
                         progress = true;
                     }
-                    if lastref.simple() && lastref.cmd.is_none() && !lastref.target.is_empty() && lastref.targetopts.is_empty() {
-                        let target = lastref.target.clone();
+                    if lastref.simple() && lastref.cmd.is_none() && !lastref.target.is_empty() && !lastref.target.has_options() {
+                        let target = lastref.target.name().to_string();
                         let mut count = 0;
                         let rules = &mut self.arena[c].rules;
                         rules.pop();
                         while let Some(r1) = rules.last() {
-                            if r1.target != target || !r1.targetopts.is_empty() || r1.module("nfacct").is_some() || r1.module("recent").is_some() {
+                            if r1.target.name() != target || r1.target.has_options() || r1.module("nfacct").is_some() || r1.module("recent").is_some() {
                                 break;
                             }
                             rules.pop();
@@ -840,7 +881,7 @@ impl Chains {
             let chains: Vec<ChainId> = self.table(table).values().copied().filter(|id| self.arena[*id].referenced).collect();
             for c in chains {
                 let last = match self.arena[c].rules.last() {
-                    Some(r) if r.simple() && r.cmd.is_none() => r.target.clone(),
+                    Some(r) if r.simple() && r.cmd.is_none() => r.target.name().to_string(),
                     _ => continue,
                 };
                 if let Some(t) = self.find(table, &last) {
@@ -871,10 +912,10 @@ impl Chains {
                     if self.arena[c].references.get(&source).copied() != Some(1) {
                         continue;
                     }
-                    let pos = self.arena[source].rules.iter().position(|r| r.simple() && r.target == name);
+                    let pos = self.arena[source].rules.iter().position(|r| r.simple() && r.target.name() == name);
                     if let Some(pos) = pos {
                         let moved: Vec<Rule> = std::mem::take(&mut self.arena[c].rules);
-                        let targets: Vec<String> = moved.iter().map(|r| r.target.clone()).collect();
+                        let targets: Vec<String> = moved.iter().map(|r| r.target.name().to_string()).collect();
                         self.arena[source].rules.splice(pos..pos + 1, moved);
                         for t in targets {
                             if t.is_empty() {
@@ -906,7 +947,7 @@ impl Chains {
         let ti = table.index();
         let mut progress = true;
         let mut chainseq = 0;
-        let mut digests: HashMap<ChainId, String> = HashMap::new();
+        let mut digests: HashMap<ChainId, Vec<RuleDigest>> = HashMap::new();
         // Perl's %renamed, kept for every table after the optimization
         // (rules_chain() follows the filter table's)
         self.renamed[ti].clear();
@@ -944,11 +985,11 @@ impl Chains {
                     progress = true;
                     let cname = self.arena[c].name.clone();
                     // c1's rules go away, and with them its jumps
-                    let outgoing: Vec<ChainId> = self.arena[c1].rules.iter().filter_map(|r| self.find(table, &r.target)).collect();
+                    let outgoing: Vec<ChainId> = self.arena[c1].rules.iter().filter_map(|r| self.find(table, r.target.name())).collect();
                     for t in outgoing {
                         self.arena[t].references.shift_remove(&c1);
                     }
-                    self.replace_references(c1, &Rule { target: cname.clone(), ..Default::default() }, Some(&mut digests));
+                    self.replace_references(c1, &Rule { target: Target::read(&cname, ""), ..Default::default() }, Some(&mut digests));
                     if rename_combined && !cname.starts_with('~') && !cname.starts_with('%') {
                         rename.insert(cname.clone(), if self.arena[c].blacklistsection { "~blacklist" } else { "~comb" });
                     }
@@ -1011,8 +1052,8 @@ impl Chains {
                     debug_assert!(!self.arena[id].references.keys().any(|k| absorbed.contains_key(k)), "chain {} referenced from an absorbed chain", self.arena[id].name);
                     let mut changed = false;
                     for r in self.arena[id].rules.iter_mut() {
-                        if let Some(n) = round.get(&r.target) {
-                            r.target.clone_from(n);
+                        if let Some(n) = round.get(r.target.name()) {
+                            r.target = r.target.renamed(n);
                             changed = true;
                         }
                     }
@@ -1086,6 +1127,22 @@ mod tests {
     fn texts(c: &Chains, name: &str) -> Vec<String> {
         let id = c.find(Table::Filter, name).unwrap();
         c.get(id).rules.iter().map(|r| crate::chains::emit::format_rule(c.get(id), r, crate::chains::heredoc::Quote::Raw)).collect()
+    }
+
+    /// The typed test of a header option's value against another is the
+    /// word by word test of their text.
+    #[test]
+    fn header_prefix_is_the_word_prefix_of_the_text() {
+        let values = ["", "6", "! 6", "tcp", "6 --syn", "6 ! --syn", "6 --syn --sport 0", "6 --tcp-flags SYN,RST SYN", "6 --tcp-flags SYN,RST SYN --syn", "81", "81 ! --tcp-flags FIN,SYN,RST,ACK SYN", "1.2.3.4 5.6.7.8", "1.2.3.4"];
+        for a in values {
+            for b in values {
+                let (ma, mb) = (Match::p(a), Match::p(b));
+                let (ta, tb) = (ma.value_text(), mb.value_text());
+                let (wa, wb): (Vec<&str>, Vec<&str>) = (ta.split_whitespace().collect(), tb.split_whitespace().collect());
+                let text = wa.len() <= wb.len() && wa[..] == wb[..wa.len()];
+                assert_eq!(header_prefix(&ma, &mb), text, "{:?} {:?}", a, b);
+            }
+        }
     }
 
     #[test]

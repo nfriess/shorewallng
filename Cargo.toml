@@ -24,6 +24,13 @@ libc = "0.2"
 tempfile = "3"
 similar-asserts = "1"
 
+# The packet tests (make test-packets) have a main of their own: the same
+# binary is the probe helper that runs inside the network namespaces.
+[[test]]
+name = "packets"
+path = "tests/packets.rs"
+harness = false
+
 [profile.release]
 opt-level = "z"
 lto = true

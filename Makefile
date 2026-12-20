@@ -14,7 +14,7 @@ CARGOFLAGS ?=
 -include local.mk
 export OPENWRT_IP
 
-.PHONY: all build release run test golden golden-update clean perl-ref test-kernel test-cli size openwrt openwrt-install openwrt-test clippy install uninstall man deb
+.PHONY: all build release run test golden golden-update clean perl-ref test-kernel test-packets test-nft test-cli size openwrt openwrt-install openwrt-test clippy install uninstall man deb
 
 all: build
 
@@ -35,8 +35,10 @@ test:
 golden:
 	PATH="$(RUST_BIN):$$PATH" $(CARGO) test $(CARGOFLAGS) --test golden
 
-# Rewrite the snapshot from the current output. Only for an intended change:
-# review every hunk of `git diff tests/golden` afterwards.
+# Rewrite both snapshots (tests/golden for iptables, tests/golden-nft for
+# nftables) from the current output. Only for an intended change: review
+# every hunk of `git diff tests/golden` and every change under
+# tests/golden-nft afterwards.
 golden-update:
 	SW_GOLDEN_UPDATE=1 PATH="$(RUST_BIN):$$PATH" $(CARGO) test $(CARGOFLAGS) --test golden
 
@@ -53,6 +55,18 @@ perl-ref:
 # Opt-in kernel acceptance tests (unshare -rn only; never touches the host firewall).
 test-kernel:
 	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test kernel --test lock -- --ignored
+
+# Opt-in packet tests: probes sent through a started firewall between network
+# namespaces inside unshare -rnm (tests/packets.rs; never the host's network).
+test-packets:
+	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test packets -- --ignored
+
+# Opt-in acceptance of the nftables back end's output by nft (tests/nft.rs):
+# nft --check, a load and a listing, each inside unshare -rn (never the
+# host's ruleset). Also the large test's output of both back ends loaded the
+# same way (tests/largetest.rs; skipped without largetest/).
+test-nft:
+	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test nft --test largetest -- --ignored --nocapture
 
 # Opt-in side-by-side tests of the lifecycle commands against a sandbox install
 # of the original Shorewall 5.2.9 (staged from ../old/shorewall, read only),
@@ -80,8 +94,13 @@ openwrt-install:
 	scp -O $(addprefix $(OPENWRT_PKGDIR)/,$(OPENWRT_APKS)) root@$(OPENWRT_IP):/tmp/
 	ssh root@$(OPENWRT_IP) 'apk add --allow-untrusted --force-reinstall $(addprefix /tmp/,$(OPENWRT_APKS))'
 
+# Run nftestsuite on the router (its conf/testsuite.yaml names the router).
+# OPENWRT_TEST_ARGS are passed to nftestsuite, for example
+# OPENWRT_TEST_ARGS="-c conf/testsuite-nft.yaml" for the nftables back end.
+OPENWRT_TEST_ARGS ?=
+
 openwrt-test:
-	cd ../../nftestsuite && PYTHONPATH=src python3 -m nftestsuite
+	cd ../../nftestsuite && PYTHONPATH=src python3 -m nftestsuite $(OPENWRT_TEST_ARGS)
 
 # Man pages: DocBook XML in docs/man, rendered with the
 # docbook-xsl manpages stylesheet into target/man (not committed). Offline:

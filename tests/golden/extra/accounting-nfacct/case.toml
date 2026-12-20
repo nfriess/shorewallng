@@ -1,0 +1,6 @@
+# Golden-only case: the sectioned accounting file of v4-accounting without
+# its ACCOUNT rule, which the nftables back end does not write: NFACCT
+# objects (named counters with nftables), one counted before the rule's
+# other matches (`!`), and names that nftables writes escaped.
+family = 4
+capabilities = "full"

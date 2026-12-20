@@ -1,0 +1,11 @@
+# Golden-only case: the sections of the accounting file in the mangle table
+# (ACCOUNTING_TABLE=mangle), with COUNT, DONE, a JUMP to an accounting
+# chain and the USER and MARK columns. make test-packets compares, rule by
+# rule, which counting rules counted the probes with each back end (and,
+# with an NFACCT rule added, the named counter of the nftables run).
+family = 4
+capabilities = "full"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+topology = "eth0 203.0.113.1/24 203.0.113.2 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2 192.168.1.3"

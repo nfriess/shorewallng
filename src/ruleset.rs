@@ -96,13 +96,32 @@ impl<'c> RuleBuilder<'c> {
     /// Read the next line of a file that is not an action file and has no
     /// sections ([`Ctx::read_line`]).
     pub fn read(&mut self, options: ReadOpts) -> Result<Option<Line>> {
-        self.cx.read_line(options)
+        let r = self.cx.read_line(options);
+        self.sync_origin();
+        r
     }
 
     /// Read the next item of a file that handles `?BUILTIN` or `?SECTION`
     /// itself: an action file, or the rules or accounting file ([`Ctx::read`]).
     pub fn read_item(&mut self, options: ReadOpts) -> Result<Option<Item>> {
-        self.cx.read(options)
+        let r = self.cx.read(options);
+        self.sync_origin();
+        r
+    }
+
+    /// Go back to the file that a macro or action interrupted
+    /// ([`Ctx::pop_open`]); the rules that follow come from the line that
+    /// used it again.
+    pub fn pop_open(&mut self, saved: Option<crate::diag::Location>) -> Result<()> {
+        let r = self.cx.pop_open(saved);
+        self.sync_origin();
+        r
+    }
+
+    /// The position of the line being processed becomes the origin of the
+    /// rules that are added ([`Chains::origin`]).
+    fn sync_origin(&mut self) {
+        self.chains.origin = self.cx.location.as_ref().map(|l| l.to_string()).unwrap_or_default();
     }
 
     /// An error at the current position ([`Ctx::err`]).

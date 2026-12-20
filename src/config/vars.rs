@@ -280,11 +280,7 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
             // Perl adds %config to %variables after reading the configuration
             env.conf.text(opt).into_owned()
         } else if let Some(cap) = Cap::from_name(&var) {
-            if env.caps.have_known(cap)? {
-                env.caps.value(cap).unwrap_or("1").to_string()
-            } else {
-                String::new()
-            }
+            env.caps.preprocessor_value(cap)?.unwrap_or_default()
         } else {
             env.vars.from_environment(&var).unwrap_or("").to_string()
         };
@@ -324,15 +320,10 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
     while let Some((s, e)) = find_cap(&expression) {
         let inner = expression[s + 2..e].trim_start_matches('{').trim_end_matches('}').to_string();
         let val = if let Some(cap) = Cap::from_name(&inner) {
-            if env.caps.have_known(cap)? {
-                let v = env.caps.value(cap).unwrap_or("1");
-                if v.bytes().all(|c| c.is_ascii_digit()) {
-                    v.to_string()
-                } else {
-                    format!("'{}'", v)
-                }
-            } else {
-                "''".to_string()
+            match env.caps.preprocessor_value(cap)? {
+                Some(v) if v.bytes().all(|c| c.is_ascii_digit()) => v,
+                Some(v) => format!("'{}'", v),
+                None => "''".to_string(),
             }
         } else if inner == "IPV4" {
             if env.family == Family::Ipv4 { "1" } else { "0" }.to_string()

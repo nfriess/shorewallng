@@ -1,0 +1,10 @@
+#ACTION		SOURCE				DEST			OPCODE
+DROP		eth0:10.0.0.1
+ACCEPT		eth0:10.0.0.0/8:00:11:22:33:44:55	-	1
+DROP		-				eth0:!192.168.1.0/24	!2
+SNAT:10.0.0.9	eth0				-
+DNATC:10.0.0.8	-				eth0
+SMAT:00:11:22:33:44:66	eth0
+DMATC:00:11:22:33:44:77	-			eth0
+ACCEPT		eth0::00:11:22:33:44:55/ff:ff:ff:ff:ff:00
+DROP		-				eth0:10.1.0.0/16:00:11:22:33:44:66	8

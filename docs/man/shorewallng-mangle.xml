@@ -437,7 +437,10 @@ DIVERTHA        -               -               tcp</programlisting>
                 text is an error at its line (Shorewall 5.2.9 accepted it, and
                 the shell ran the command or the ruleset failed to load).
                 $NAME and ${NAME} are replaced when the file is read, before
-                this check.</para>
+                this check. With <option>BACKEND=nftables</option>, the
+                text is written as the nftables rule that does the same, and
+                nftables matches may follow ';;nft' (see "iptables and
+                nftables Text" in <citerefentry><refentrytitle>shorewallng-files</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
 
                 <para>The following rules are equivalent:</para>
 
@@ -609,6 +612,18 @@ INLINE                eth0              -                 ;; -p tcp -j MARK --se
 
                 <para>The target and its options are raw iptables text, as
                 after ';;' (see INLINE above).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis
+              role="bold">NFT(<replaceable>statement</replaceable>)</emphasis></term>
+
+              <listitem>
+                <para><option>BACKEND=nftables</option> only. A statement
+                as nftables text (e.g., 'NFT(meta mark set 0x4)'), written
+                after the rule's matches and its counter. See "iptables and
+                nftables Text" in <citerefentry><refentrytitle>shorewallng-files</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
               </listitem>
             </varlistentry>
 

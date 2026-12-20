@@ -272,7 +272,7 @@ impl RuleBuilder<'_> {
         let loopback = !self.cx.zones.loopback_zones.is_empty();
         let lo = self.cx.zones.loopback_interface.clone();
         let loref = self.cx.zones.known_interface(&lo);
-        let iface_match = self.cx.cfg.caps.have(Cap::IfaceMatch);
+        let iface_match = self.cx.cfg.caps.feature(Cap::IfaceMatch);
         let mut unmanaged = false;
         let mut outchain: Option<ChainId> = None;
         let mut rule: Vec<Match> = Vec::new();
@@ -438,7 +438,7 @@ impl RuleBuilder<'_> {
     }
 
     fn add_lo_accept(&mut self, input: ChainId) -> Result<()> {
-        if self.cx.cfg.caps.have(Cap::IfaceMatch) {
+        if self.cx.cfg.caps.feature(Cap::IfaceMatch) {
             self.chains.add_ijump(input, Jump::J, "ACCEPT", vec![Match::module("iface", "--dev-in --loopback")])?;
         } else {
             let lo = self.cx.zones.loopback_interface.clone();

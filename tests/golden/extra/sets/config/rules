@@ -1,0 +1,15 @@
+#ACTION		SOURCE			DEST		PROTO	DPORT
+?SECTION NEW
+Ping(ACCEPT)	loc			$FW
+ADD(+seen:src)	loc			$FW		tcp	53
+ACCEPT		loc:+trusted		$FW		tcp	22
+ACCEPT		loc:+svc[src,dst]	$FW		tcp
+REJECT		loc:!+trusted		$FW		tcp	80
+ACCEPT		loc			$FW		tcp	80
+ACCEPT		loc:+nets		$FW		tcp	443
+ACCEPT		loc:+macs		$FW		tcp	1000
+DEL(+gone:src)	loc			$FW		tcp	9000
+ADD(+blocked:src:60)	net		$FW		tcp	1000
+DROP		net:+blocked		$FW
+ACCEPT		net			$FW		tcp	8080
+REJECT		$FW			loc:!+trusted	tcp	8080

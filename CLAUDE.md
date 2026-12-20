@@ -14,14 +14,35 @@ jobs:
 - **Compiler.** It reads a Shorewall-style configuration directory
   (`zones`, `interfaces`, `policy`, `rules`, `snat`, `providers`, ...,
   `shorewallng.conf`) and writes a POSIX shell script. The script holds
-  `iptables-restore`/`ip6tables-restore` input, the runtime shell library and
-  generated functions. The output is iptables only; there is no nftables back
-  end.
+  the ruleset, the runtime shell library and generated functions. The
+  nftables back end (`src/backend/nftables/`) is the default
+  (`BACKEND=nftables`, empty or not set); `BACKEND=iptables` selects
+  `iptables-restore`/`ip6tables-restore` input instead. The nftables back
+  end writes nft commands, and refuses with an error naming the line the
+  features nftables cannot express ("does not support ...; set
+  BACKEND=iptables") and a few rare options not written yet ("Not
+  yet supported by the nftables back end"). IPTABLES, IP6TABLES, ARPTABLES
+  and IPSET are ignored with it, with a warning (`backend::ignored_options`,
+  `backend::used_setting`). Its scripts start/reload/restart/stop/clear in
+  one transaction each, replacing every table of their family (never the
+  other family's, nor inet, bridge or netdev tables); switching back ends
+  is refused until `clear` (`src/cli/switch.rs`). `save` saves the table
+  (`nft list table`) and `restore` loads it in one transaction; when nft
+  refuses a load, the script names the configuration line of each refused
+  rule (`#@` origin comments in the nft input). `show`, `dump`, `status`
+  and `reset` work on its table without iptables (`src/cli/nft.rs`; nft's
+  JSON read by our own parser, `src/backend/nftables/json.rs`). The
+  dynamic commands change its table with nft (`src/cli/dynamic_nft.rs`;
+  the rules they add are written by the back end's writer,
+  `src/backend/nftables/command.rs`). `make test-packets` compares both
+  back ends packet by packet. Its snapshots are in `tests/golden-nft/`;
+  `make test-nft` checks that nft accepts its output (inside `unshare`);
+  `SW_DUMP_LARGETEST_NFT` dumps its largetest output.
 - **CLI.** `start`, `restart`, `reload`, `stop`, `clear`, `status`, `show`,
   `dump`, `drop`, `open`, `safe-restart` and the rest. The lifecycle commands
   compile in-process and then run the generated script. The reporting and
   dynamic commands call `iptables`, `ip`, `tc`, `ipset` and `conntrack`
-  directly.
+  directly (`nft` in place of iptables and ipset with BACKEND=nftables).
 
 Many functions carry a `// Perl: Module.pm::function` comment that names the
 routine they were ported from. The Rust code is the source of truth.
@@ -49,6 +70,9 @@ Key modules:
 - `src/config/reader.rs`: the file reader and preprocessor (`?IF`, `?SET`, ...).
 - `src/config/optdesc.rs`, `conf.rs`, `values.rs`: the option table, the
   validation, and the value parsers. `conf.rs` holds `REMOVED_OPTIONS`.
+- `src/backend/`: the back ends' writers (`BACKEND=`): the iptables writer,
+  and the nftables writer with its runtime library
+  `share/runtime/lib.nftables`.
 - `src/config/environment.rs`: which environment variables a compile reads,
   and the record of them in the AUTOMAKE header.
 - `src/system.rs`: the `System` trait (`RealSystem`, the test double
@@ -85,6 +109,7 @@ network.
 | `make golden` | Only `tests/golden.rs`. |
 | `make golden-update` | Rewrite the golden snapshot. Only for an intended change. Review every hunk of `git diff tests/golden` afterwards. |
 | `make test-kernel` | Opt-in. `tests/kernel.rs` and `tests/lock.rs` start real firewalls inside `unshare -rn`/`-rnm` namespaces. |
+| `make test-packets` | Opt-in. `tests/packets.rs` sends TCP, UDP and ICMP probes through a started firewall between network namespaces inside `unshare -rnm`, for the cases with a `topology`. |
 | `make test-cli` | Opt-in. `tests/cli_side.rs` compares the CLI side by side with a sandboxed Shorewall 5.2.9 staged from `../old` (read only). |
 | `make man` | Render `docs/man` to `target/man`. |
 | `make deb` | Build the Debian package into `target/deb`. Never install it. |
@@ -106,9 +131,11 @@ runtime-library or lifecycle changes also need `make test-kernel`,
   golden snapshot lives in `tests/golden/`, with the CLI snapshots in
   `tests/golden/cli/`.
 - **`case.toml` keys** (read only by `tests/support/cases.rs`): `family`,
-  `capabilities`, `expect`, `environment = "NAME=value"` (repeatable), and,
-  for deliberate differences from the Perl reference, `accepted`,
-  `accepted_rule` and `accepted_command`. Differences accepted in every case
+  `capabilities`, `expect`, `environment = "NAME=value"` (repeatable),
+  `topology = "<interface> <fw address>/<len> <host>... [default]"`
+  (repeatable, one per firewall interface; the network of
+  `make test-packets`), and, for deliberate differences from the Perl
+  reference, `accepted`, `accepted_rule` and `accepted_command`. Differences accepted in every case
   are in `GLOBAL_ACCEPTED_BLOCKS` in `tests/support/script_cmp.rs`.
 - **Warnings** are not stored in snapshots. The `WARNINGS` table in
   `tests/golden.rs` asserts each expected warning.
@@ -118,7 +145,11 @@ runtime-library or lifecycle changes also need `make test-kernel`,
   are the Perl references' inputs and still set options shorewallng has
   removed (STARTUP_ENABLED, ...). The compiler refuses them as they are. The
   tests compile a temporary copy without those lines
-  (`cases::drop_removed_options`, `Case::config_copy`). To try one by hand,
+  (`cases::drop_removed_options`, `Case::config_copy`). Every copy
+  (`cases::copy_config`, `ConfigCopy`) also adds `BACKEND=iptables` when
+  the case sets no BACKEND, so the iptables snapshots test iptables;
+  `Case::config_copy_nftables` sets `BACKEND=nftables` in its place, and
+  `ConfigCopy::use_default_backend` blanks it out. To try one by hand,
   use `share/Samples/...` or a `tests/golden/extra/*/config` directory
   instead (see `docs/DEVELOPMENT.md` section 3).
 - **Hermetic tests.** Tests give the code a controlled environment

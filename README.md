@@ -2,9 +2,11 @@
 
 A Rust port of the Shorewall 5.2.9 firewall compiler, for IPv4 and IPv6, in one
 binary. It reads a Shorewall-style configuration directory and writes the same
-kind of shell script that the Perl compiler wrote (an `iptables-restore` /
-`ip6tables-restore` ruleset plus the 5.2 shell runtime). The output stays
-iptables-only.
+kind of shell script that the Perl compiler wrote, with the 5.2 shell
+runtime. The ruleset is written for nftables, loaded with `nft` into
+shorewallng's own table (see "The nftables back end" below); with
+`BACKEND=iptables` it is an `iptables-restore` / `ip6tables-restore`
+ruleset, as Shorewall's.
 
 Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Licensed under
 GPL-2.0-or-later (see COPYING).
@@ -12,7 +14,7 @@ GPL-2.0-or-later (see COPYING).
 Documentation:
 
 * this README: a quick start, what happens when a start fails, upgrading,
-  and reference material (commands, paths, dropped features, exit
+  the nftables back end, and reference material (commands, paths, dropped features, exit
   statuses, building and packaging);
 * [docs/MIGRATION.md](docs/MIGRATION.md): moving a Shorewall configuration
   to shorewallng;
@@ -138,9 +140,57 @@ it. After every package upgrade, and before the next reboot or restart:
 4. If the firewall is running, load it with the new version:
    `shorewallng restart` (and `shorewallng6 restart`).
 
+nftables is the default back end since the version that changed it (see
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md)): a configuration without a
+BACKEND setting that used to start an iptables firewall now compiles for
+nftables, and `restart` refuses to run while the iptables rules are loaded.
+To keep iptables, set `BACKEND=iptables` before step 1; to change to
+nftables, follow section 15 of [docs/MIGRATION.md](docs/MIGRATION.md).
+
 Commands that do not compile (`stop`, `clear`, `status`, `show`, ...)
 only warn about removed and unknown options, so a removed or misspelled
 option does not keep you from stopping or clearing the firewall.
+
+## The nftables back end
+
+nftables is the default back end: `BACKEND=nftables` in `shorewallng.conf`
+(`shorewallng6.conf`), or no setting, selects it; `BACKEND=iptables` selects
+the iptables one. The configuration files are the same, and so are the
+commands:
+
+* The script loads the ruleset with `nft` (NFT, or `nft` in PATH) into
+  `table ip shorewallng` (`table ip6 shorewallng` for IPv6) in one
+  transaction, which also deletes the other `ip` and `arp` tables (`ip6`
+  for IPv6) whichever program made them; `inet`, `bridge` and `netdev`
+  tables and the other family's are never touched. A ruleset that nft
+  refuses changes nothing, and the error names the configuration line of
+  each refused rule. The entries of the arprules file go into `table arp
+  shorewallng`.
+* No iptables, ipset or arptables program is needed by any command;
+  IPTABLES, IP6TABLES, ARPTABLES and IPSET are ignored, with a warning. The
+  reports (`show`, `dump`, `status`) print nft's listings of the table,
+  `reset` resets its counters, and the dynamic commands (`drop`,
+  `blacklist`, `open`, `add`, `iptrace`, ...) change the table with nft.
+  `save` writes `<file>-nft` with `nft list table`; `restore` loads it.
+* Sets are named sets of shorewallng's table, declared in the `sets` file
+  (shorewallng-sets(5)), not ipsets.
+* Raw iptables text (after `;;`, in `IPTABLES(...)`) is translated to
+  nftables; nftables text can be given after `;;nft` and in `NFT(...)`.
+* Features that nftables cannot express (the SWITCH column, bport zones,
+  ACCOUNT, TARPIT, `TTL(+n)`, `CT --timeout`, the hit count of the recent
+  match, IPsec `mode=`/`proto=`/`strict`, ...) are compile errors that
+  name the line and say to use BACKEND=iptables.
+* The capabilities cover both back ends: the probe also runs `nft
+  --check` (which loads nothing), and a capabilities file written by an
+  older version must be written again for this back end.
+
+To change the back end, run `shorewallng clear` with the old setting first:
+the commands that load a ruleset refuse to run while the other back end's
+rules are loaded. Disable other programs that load `ip`, `arp` or `ip6`
+tables (Debian's `nftables.service`) and OpenWrt's firewall4. Section 15 of
+[docs/MIGRATION.md](docs/MIGRATION.md) is the step-by-step guide; every
+difference is in [docs/DIFFERENCES.md](docs/DIFFERENCES.md), and
+shorewallng.conf(5) (BACKEND) describes the back end in full.
 
 ## Migrating from Shorewall
 
@@ -229,7 +279,9 @@ statuses see "Exit statuses" below.
 The reporting commands run the same system tools as Shorewall (iptables,
 `ip`, `tc`, `ipset`, `conntrack`, `arptables`, `nfacct`, `iptaccount`, `ss`
 or `netstat`, `lsmod`, ...), found in the configuration's PATH; a form whose
-tool is missing says so and shows nothing else. As in Shorewall, they need
+tool is missing says so and shows nothing else. With BACKEND=nftables they
+read shorewallng's table with `nft` instead of iptables, ipset and
+arptables. As in Shorewall, they need
 root except `show` ip, routing, saves, actions, action, macros, macro, vardir,
 rc and config.
 The log commands (`show log`, `dump`, `hits`, `logwatch`) find the packet
@@ -301,7 +353,10 @@ capability that a capabilities file does not list (one written by an older
 version) is probed the same way when the configuration first needs it, if
 the compiler runs as root; otherwise it is taken as absent. Probing waits up
 to 10 seconds for the xtables lock (see "Capability probing" in
-[docs/DIFFERENCES.md](docs/DIFFERENCES.md)).
+[docs/DIFFERENCES.md](docs/DIFFERENCES.md)). The probe also finds the
+nftables capabilities (`NFT_AVAILABLE`, ...) with `nft --check`, which
+loads nothing, whatever BACKEND says; with BACKEND=nftables the iptables
+part may be empty (no iptables program).
 
 The family defaults to IPv6 when the binary is invoked as `shorewallng6` (the
 basename of argv[0]); an explicit `-4`/`-6` always wins.
@@ -377,6 +432,7 @@ shorewallng.conf are errors" in [docs/DIFFERENCES.md](docs/DIFFERENCES.md)).
 | `PKTTYPE`, `FAST_STOP` | Error | Delete the line (Shorewall 5.2.9 ignored them too) |
 | `LOGFILE` | Error | Delete the line. The log commands find the packet log themselves (the journal, `logread`, or `/var/log/kern.log`, `messages` or `syslog`); give `--log-file=PATH` for another file |
 | `STARTUP_LOG`, `LOG_VERBOSITY` | Error | Delete the lines. The init system keeps the start-up output (`journalctl -u shorewallng`); when standard error is neither a terminal nor the journal, the errors of `start`, `restart` and `reload` also go to the system log |
+| `DISABLE_IPV6` | Error | Delete the line. To disable IPv6, set the sysctl `net.ipv6.conf.all.disable_ipv6=1`, or start shorewallng6 with a configuration whose policies drop |
 | ULOG logging | Error | Use NFLOG |
 | `RFC1918_LOG_LEVEL` / `norfc1918` | Error | Use `rfc1918` handling in the interface or blrules |
 | Old-kernel / old-iptables workarounds (`OLD_CONNTRACK_MATCH`, `OLD_IPSET_MATCH`, `OLD_HL_MATCH`, `OLD_IPP2P_MATCH`, non-KLUDGEFREE paths, pre-3.x kernel branches) | Capabilities ignored; only the modern syntax is emitted | Nothing |
@@ -438,7 +494,9 @@ Use `make CARGO=cargo` to build with another toolchain (MSRV 1.85).
                     # below)
 
 The tests, their tiers and the opt-in targets (`make test-kernel`, `make
-test-cli`, `make golden-update`, `make perl-ref`) are described in
+test-packets`, `make test-nft`, `make test-cli`, `make golden-update`,
+`make perl-ref`) are
+described in
 [docs/TESTING.md](docs/TESTING.md); the code in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
@@ -475,8 +533,10 @@ It keeps the configuration directories, the defaults files and
 
 The systemd units follow Shorewall 5.2.9's: `Type=oneshot`,
 `RemainAfterExit=yes`, `EnvironmentFile=-/etc/default/shorewallng[6]`, started
-after network-online.target (shorewallng6 also after shorewallng), and
-conflicting with iptables.service/ip6tables.service and firewalld.service.
+after network-online.target and nftables.service (whose `flush ruleset`
+would otherwise delete shorewallng's table at boot; shorewallng6 also after
+shorewallng), and conflicting with iptables.service/ip6tables.service and
+firewalld.service.
 `systemctl stop` runs `shorewallng stop` (the stopped state, from
 stoppedrules), not `clear`. They are wanted by multi-user.target (Shorewall
 used basic.target). The init script reads the same defaults file and, on
@@ -515,7 +575,7 @@ DESTDIR=debian/tmp` and the Debian paths above. Check the result with
 
 | Package | Contents |
 |---------|----------|
-| shorewallng (arch) | /usr/sbin/shorewallng, /usr/share/shorewallng, /etc/shorewallng, /etc/default/shorewallng, /etc/init.d/shorewallng, shorewallng.service, all the man pages except the shorewallng6(8) link, README.md, MIGRATION.md, DIFFERENCES.md, README.Debian and the IPv4 samples in /usr/share/doc/shorewallng/examples. Depends on iptables and iproute2; recommends ipset and conntrack; suggests arptables and ebtables. |
+| shorewallng (arch) | /usr/sbin/shorewallng, /usr/share/shorewallng, /etc/shorewallng, /etc/default/shorewallng, /etc/init.d/shorewallng, shorewallng.service, all the man pages except the shorewallng6(8) link, README.md, MIGRATION.md, DIFFERENCES.md, README.Debian and the IPv4 samples in /usr/share/doc/shorewallng/examples. Depends on nftables and iproute2; recommends conntrack and iptables (for BACKEND=iptables); suggests ipset, arptables and ebtables. |
 | shorewallng6 (all) | the /usr/sbin/shorewallng6 and shorewallng6(8) links, /etc/shorewallng6, /etc/default/shorewallng6, /etc/init.d/shorewallng6, shorewallng6.service and the IPv6 samples. Depends on shorewallng of the same version. |
 
 The services are installed but neither enabled nor started
@@ -544,8 +604,8 @@ OpenWrt 25.12 uses apk v3 packages, which are not tar files: list one with
 
 | Package | Contents |
 |---------|----------|
-| shorewallng | /usr/sbin/shorewallng; /usr/share/shorewallng (the share tree without Samples, plus wait4ifup); /etc/shorewallng (templates, `vardir`); /etc/init.d/shorewallng (procd, START=50); /etc/hotplug.d/iface/05-shorewallng. Depends on ip, iptables, kmod-ipt-conntrack, kmod-ipt-nat, kmod-ipt-hashlimit, kmod-ipt-raw and iptables-mod-hashlimit. |
-| shorewallng6 | the /usr/sbin/shorewallng6 link; /etc/shorewallng6; /etc/init.d/shorewallng6; /etc/hotplug.d/iface/05-shorewallng6. Depends on shorewallng, IPv6 support, ip6tables, kmod-ipt-raw6 and kmod-ipt-nat6. |
+| shorewallng | /usr/sbin/shorewallng; /usr/share/shorewallng (the share tree without Samples, plus wait4ifup); /etc/shorewallng (templates, `vardir`); /etc/init.d/shorewallng (procd, START=50); /etc/hotplug.d/iface/05-shorewallng. Depends on ip and the core of nftables: nftables-json, kmod-nft-core, kmod-nft-nat, kmod-nft-fib and kmod-nf-log. The modules of the other features are optional; the package description lists them, and a compile that needs a missing one fails with an error that names the package. The iptables back end's packages are optional too (listed in the description). |
+| shorewallng6 | the /usr/sbin/shorewallng6 link; /etc/shorewallng6; /etc/init.d/shorewallng6; /etc/hotplug.d/iface/05-shorewallng6. Depends on shorewallng, IPv6 support and kmod-nf-log6. |
 
 Differences from the feed's shorewall/shorewall6 packages:
 
@@ -566,6 +626,10 @@ Differences from the feed's shorewall/shorewall6 packages:
   post-install script applies (see below).
 * The init scripts accept OPTIONS, STARTOPTIONS, STOPOPTIONS and
   RESTARTOPTIONS like the feed's.
+* The firewall uses nftables (the default back end), so the iptables
+  packages are not needed. firewall4's `table inet fw4` is never deleted
+  and would filter the traffic as well: disable firewall4
+  (`/etc/init.d/firewall disable` and `/etc/init.d/firewall stop`).
 
 **Installing and upgrading.** The packages' own scripts never start or
 enable the firewall, but OpenWrt's standard post-install script
@@ -600,7 +664,7 @@ on tmpfs, so the first start after each boot compiles. Without a
 `capabilities` file, that compile also probes the kernel. To make boot
 faster, write one with `shorewallng show -f capabilities >
 /etc/shorewallng/capabilities` (and the same with `shorewallng6` for IPv6),
-and regenerate it after kernel or iptables upgrades.
+and regenerate it after kernel, nftables or iptables upgrades.
 
 The Makefile refers only to its `files/` directory and `USE_SOURCE_DIR`,
 which defaults to a path relative to the Makefile's real location (`../..`

@@ -1,7 +1,7 @@
 shorewallng (0.1.0) noble; urgency=medium
 
   * Initial release: a Rust port of the Shorewall 5.2.9 compiler and
-    command-line tool (iptables, IPv4 and IPv6), with the manual pages,
+    command-line tool (nftables or iptables, IPv4 and IPv6), with the manual pages,
     systemd units and SysV init scripts.
 
  -- Nathan Friess <nathan.friess@gmail.com>  Sat, 12 Dec 2026 12:00:00 +0000

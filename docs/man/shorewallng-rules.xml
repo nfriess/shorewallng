@@ -507,6 +507,13 @@
                 $NAME and ${NAME} are replaced when the file is read, before
                 this check.</para>
                   </listitem>
+
+                  <listitem>
+                    <para>With <option>BACKEND=nftables</option>, the text
+                    is written as the nftables rule that does the same, and
+                    nftables matches may follow ';;nft' (see "iptables and
+                    nftables Text" in <citerefentry><refentrytitle>shorewallng-files</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
+                  </listitem>
                 </itemizedlist>
               </listitem>
             </varlistentry>
@@ -576,6 +583,21 @@
                   <replaceable>target</replaceable> in the ACTION
                   column.</para>
                 </important>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><emphasis
+              role="bold">NFT</emphasis>(<replaceable>statement</replaceable>)</term>
+
+              <listitem>
+                <para><option>BACKEND=nftables</option> only. The rule's
+                verdict or other statement as nftables text (e.g.,
+                'NFT(log prefix "x " accept)' or 'NFT(meta mark set 0x4
+                accept)'), written after the rule's matches and its
+                counter. With a log level, the rule is logged first, with
+                NFT as the action in the log prefix. See "iptables and
+                nftables Text" in <citerefentry><refentrytitle>shorewallng-files</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
               </listitem>
             </varlistentry>
 

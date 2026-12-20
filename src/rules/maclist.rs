@@ -178,7 +178,7 @@ impl RuleBuilder<'_> {
             if self.cx.cfg.opts.test {
                 hs.sort_by(|a, b| a.interface.cmp(&b.interface));
             }
-            let state = self.state_imatch(if self.cx.cfg.caps.have(Cap::RawTable) { "NEW,UNTRACKED" } else { "NEW" });
+            let state = self.state_imatch(if self.cx.cfg.caps.feature(Cap::RawTable) { "NEW,UNTRACKED" } else { "NEW" });
             for h in &hs {
                 let source = self.imatch_source_net(&h.net)?;
                 let macc = self.chains.id(table, &self.mac_chain(&h.interface))?;
@@ -210,7 +210,7 @@ impl RuleBuilder<'_> {
                 if self.cx.family == Family::Ipv4 && (!level.is_empty() || disposition != "ACCEPT") {
                     let bridge = self.cx.zones.known_interface(interface).map(|i| i.bridge.clone()).unwrap_or_default();
                     let variable = self.get_interface_addresses(&bridge);
-                    if self.cx.cfg.caps.have(Cap::Addrtype) {
+                    if self.cx.cfg.caps.feature(Cap::Addrtype) {
                         self.chains.add_commands(chain, &[&format!("for address in {}; do", variable)]);
                         self.chains.incr_cmd_level(chain);
                         self.chains.add_ijump(chain, Jump::J, "RETURN", vec![Match::s("$address"), Match::module("addrtype", "--dst-type BROADCAST")])?;

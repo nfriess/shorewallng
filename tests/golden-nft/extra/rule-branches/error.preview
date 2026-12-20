@@ -1,0 +1,1 @@
+@CFG@/rules:24: Unknown set (myset): with BACKEND=nftables a set must be declared in the sets file

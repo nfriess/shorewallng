@@ -1,0 +1,51 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip shorewallng
+add chain ip shorewallng mangle/PREROUTING { type filter hook prerouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/INPUT { type filter hook input priority mangle; policy accept; }
+add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add chain ip shorewallng mangle/OUTPUT { type route hook output priority mangle; policy accept; }
+add chain ip shorewallng mangle/POSTROUTING { type filter hook postrouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/tcfor
+add chain ip shorewallng mangle/tcin
+add chain ip shorewallng mangle/tcout
+add chain ip shorewallng mangle/tcpost
+add chain ip shorewallng mangle/tcpre
+add rule ip shorewallng mangle/PREROUTING counter jump mangle/tcpre
+add rule ip shorewallng mangle/INPUT counter jump mangle/tcin
+add rule ip shorewallng mangle/FORWARD counter jump mangle/tcfor
+add rule ip shorewallng mangle/OUTPUT counter jump mangle/tcout
+add rule ip shorewallng mangle/POSTROUTING counter jump mangle/tcpost
+add chain ip shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip shorewallng fw-net
+add chain ip shorewallng net-all
+add rule ip shorewallng INPUT iifname "eth0" counter jump net-all
+add rule ip shorewallng INPUT meta iiftype loopback counter accept
+add rule ip shorewallng INPUT counter drop
+add rule ip shorewallng FORWARD counter drop
+add rule ip shorewallng OUTPUT oifname "eth0" counter jump fw-net
+add rule ip shorewallng OUTPUT meta oiftype loopback counter accept
+add rule ip shorewallng OUTPUT counter drop
+add rule ip shorewallng fw-net ct state established,related counter accept
+add rule ip shorewallng fw-net counter accept comment "from the firewall: $HOME `id` back\\slash it's"
+add rule ip shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip shorewallng net-all counter drop
+add table arp shorewallng
+add chain arp shorewallng INPUT { type filter hook input priority filter; policy accept; }
+add chain arp shorewallng OUTPUT { type filter hook output priority filter; policy accept; }
+add rule arp shorewallng INPUT iifname "eth0" arp saddr ip 10.0.0.1 counter drop
+add rule arp shorewallng INPUT iifname "eth0" arp saddr ip 10.0.0.0/8 arp saddr ether 00:11:22:33:44:55 arp operation request counter accept
+add rule arp shorewallng INPUT iifname "eth0" counter arp saddr ip set 10.0.0.9 accept
+add rule arp shorewallng INPUT iifname "eth0" arp hlen 6 counter arp saddr ether set 00:11:22:33:44:66 accept
+add rule arp shorewallng INPUT iifname "eth0" counter accept
+add rule arp shorewallng OUTPUT oifname "eth0" arp daddr ip != 192.168.1.0/24 arp operation != reply counter drop
+add rule arp shorewallng OUTPUT oifname "eth0" counter arp daddr ip set 10.0.0.8
+add rule arp shorewallng OUTPUT oifname "eth0" arp hlen 6 counter arp daddr ether set 00:11:22:33:44:77
+add rule arp shorewallng OUTPUT oifname "eth0" arp daddr ip 10.1.0.0/16 arp daddr ether 00:11:22:33:44:66 arp operation inrequest counter drop
+__EOF__
+
+

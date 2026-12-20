@@ -43,7 +43,9 @@ impl Inst {
         let var = d.path().join("var/shorewallng");
         std::fs::create_dir_all(&etc).unwrap();
         std::fs::create_dir_all(&var).unwrap();
-        std::fs::write(etc.join("shorewallng.conf"), format!("IPTABLES=/bin/true\nCONFIG_PATH={}\nLOGFORMAT=\nVERBOSITY=1\n{}", etc.display(), conf)).unwrap();
+        // the iptables back end unless the test sets BACKEND
+        let backend = if conf.contains("BACKEND=") { "" } else { "BACKEND=iptables\n" };
+        std::fs::write(etc.join("shorewallng.conf"), format!("IPTABLES=/bin/true\nCONFIG_PATH={}\nLOGFORMAT=\nVERBOSITY=1\n{}{}", etc.display(), conf, backend)).unwrap();
         let rc = d.path().join("rc");
         std::fs::write(&rc, format!("CONFDIR={0}/etc\nVARLIB={0}/var\n", d.path().display())).unwrap();
         let mut sys = FakeSystem::new();
@@ -411,4 +413,29 @@ fn log_sources_and_pager() {
     let mut out = Output::default();
     run_command("shorewallng", &t.g, "show", &["log".to_string()], &t.sys, &mut out).unwrap();
     assert_eq!(out.pager, None);
+}
+
+/// `show capabilities` with an iptables program in PATH that does not
+/// work (a link to a busybox without the applet): with BACKEND=nftables
+/// the report shows iptables as None, as without the program; with
+/// BACKEND=iptables it is the probe's error.
+#[test]
+fn show_capabilities_with_an_iptables_that_does_not_work() {
+    let broken = CmdOutput { status: 127, stdout: String::new(), stderr: "iptables: applet not found\n".into() };
+    for (conf, works) in [("BACKEND=nftables\n", true), ("IPTABLES=\n", false)] {
+        let mut i = Inst::new(conf);
+        i.sys.programs.push("iptables".into());
+        i.sys.program_output.insert("/usr/sbin/iptables".into(), broken.clone());
+        let (st, out) = i.run("show", &["capabilities"]);
+        if works {
+            assert_eq!(st, 0, "{}", out);
+            assert!(out.contains("\n   iptables (IPTABLES_AVAILABLE): None\n"), "{}", out);
+            assert!(out.contains("\n   Multi-port Match (MULTIPORT): Not available\n"), "{}", out);
+        } else {
+            assert_ne!(st, 0, "{}", out);
+            assert!(out.contains("Your kernel/iptables (/usr/sbin/iptables) do not include state match support"), "{}", out);
+        }
+        // the start of the probe ran with the program
+        assert!(i.sys.log.borrow().iter().any(|l| l.starts_with("/usr/sbin/iptables -N fooX")), "{:?}", i.sys.log.borrow());
+    }
 }

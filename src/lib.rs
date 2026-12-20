@@ -26,6 +26,7 @@ pub(crate) fn static_re_init(cell: &'static std::sync::OnceLock<regex_lite::Rege
     cell.get_or_init(|| regex_lite::Regex::new(pat).expect("valid regex"))
 }
 
+pub mod backend;
 pub mod chains;
 pub mod cli;
 pub mod compiler;

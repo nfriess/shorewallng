@@ -443,9 +443,25 @@
     address families: it compiles the configuration in
     <filename>/etc/shorewallng</filename> (IPv4) or
     <filename>/etc/shorewallng6</filename> (IPv6) into a shell script,
-    <filename>$VARDIR/firewall</filename>, that loads the ruleset with
-    iptables-restore or ip6tables-restore, and it starts, stops and inspects
-    the running firewall. Only iptables is supported (no nftables).</para>
+    <filename>$VARDIR/firewall</filename>, that loads the ruleset, and it
+    starts, stops and inspects the running firewall.</para>
+
+    <para>The ruleset is written for one of two back ends, chosen by
+    BACKEND in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>:
+    <emphasis role="bold">nftables</emphasis>, the default, whose script
+    loads it with nft into shorewallng's own table (<literal>table ip
+    shorewallng</literal>, <literal>table ip6 shorewallng</literal>),
+    replacing the other tables of the address family in one transaction,
+    and <emphasis role="bold">iptables</emphasis>, whose script loads it
+    with iptables-restore or ip6tables-restore. Every command acts on the
+    back end that BACKEND names; with nftables none of them needs an
+    iptables or ipset program. Where a command differs with nftables, its
+    description below says how. A configuration that uses a feature that
+    nftables cannot express is refused by the compiler with an error that
+    names it (see BACKEND in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+    To change the back end, run <command>clear</command> with the old
+    setting first: the commands that load a ruleset refuse to start while
+    the other back end's rules are loaded.</para>
 
     <para><command>shorewallng6</command> is a symbolic link to
     <command>shorewallng</command>. When the program is invoked under that
@@ -578,7 +594,9 @@
           <para>If the command runs the generated firewall script, the
           ruleset is loaded with individual ip[6]tables commands instead of
           ip[6]tables-restore. This helps to diagnose ip[6]tables-restore
-          failures on a COMMIT.</para>
+          failures on a COMMIT. With BACKEND=nftables it has no effect: when
+          nft refuses the ruleset, the script always names the configuration
+          file and line of each rule that nft refused.</para>
         </listitem>
       </varlistentry>
 
@@ -732,7 +750,10 @@
           <replaceable>host-list</replaceable>.</para>
 
           <para>Requires a running firewall and the
-          <command>ipset</command> utility.</para>
+          <command>ipset</command> utility; with BACKEND=nftables, the
+          hosts are elements of the zone's set in shorewallng's table, added
+          with <command>nft</command>, which refuses a network that
+          overlaps one already in the set.</para>
         </listitem>
       </varlistentry>
 
@@ -785,6 +806,13 @@
 
           <para>The exit status is 1 if <command>ipset</command> cannot add
           the address.</para>
+
+          <para>With BACKEND=nftables, the address is an element of the
+          dynamic blacklist set of shorewallng's table, and the only
+          <replaceable>option</replaceable> is <option>timeout</option>
+          <replaceable>seconds</replaceable>. A network or range is an error
+          when a rule of the configuration adds to the set (see BACKEND in
+          <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
         </listitem>
       </varlistentry>
 
@@ -896,9 +924,15 @@
                 <command>shorewallng show -f capabilities</command>)
                 instead of a <filename>capabilities</filename> file in the
                 configuration directory. Without either, the compiler probes
-                the running kernel, which needs root (it creates and removes
-                scratch chains, a scratch ipset and a scratch nfacct
-                object). A capability that the file does not list is probed
+                the running kernel, which needs root: with iptables (it
+                creates and removes scratch chains, a scratch ipset and a
+                scratch nfacct object) and with nft (<command>nft
+                --check</command> commands, which create nothing), whatever
+                BACKEND says. The probe needs only the program of the back
+                end in use; see <command>show capabilities</command>. A
+                capabilities file written by an older version has no
+                nftables capabilities: it still works with BACKEND=iptables,
+                and is an error with BACKEND=nftables. A capability that the file does not list is probed
                 when the configuration first needs it, if the compiler runs
                 as root; otherwise it is absent. Probe commands wait up to 10
                 seconds for the xtables lock (with <option>-w 10</option>
@@ -990,7 +1024,12 @@
           role="bold">num</emphasis> column of <command>shorewallng show
           opens</command>) specifies the open to be closed. In the second
           form, the parameters must match those of the earlier
-          <command>open</command> command.</para>
+          <command>open</command> command. With BACKEND=nftables, the
+          <replaceable>open-number</replaceable> is the rule's handle, which
+          <command>show opens</command> lists, and the parameters may
+          be written differently (<literal>1.2.3.4/32</literal> for
+          <literal>1.2.3.4</literal>): the rule is found as nft writes
+          it.</para>
 
           <para>Requires a running firewall with the dynamic chain
           (DYNAMIC_BLACKLIST in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
@@ -1092,6 +1131,11 @@
           <link linkend="packetlog">PACKET LOG</link> below), and its heading
           names where they were read; <option>--log-file</option> reads them
           from <replaceable>path</replaceable>.</para>
+
+          <para>With BACKEND=nftables, the report lists shorewallng's table
+          as <command>nft list table</command> lists it (its chains, sets
+          and named counters) in place of the iptables tables, and the
+          nftables kernel modules. No iptables program is needed.</para>
         </listitem>
       </varlistentry>
 
@@ -1203,6 +1247,16 @@
           determined by the currently selected logging backend (see <citerefentry><refentrytitle>shorewallng-logging</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
           Requires a running firewall; the exit status is that of the first
           ip[6]tables run that fails, or 0.</para>
+
+          <para>With BACKEND=nftables, the rule sets <literal>meta
+          nftrace</literal> in the PREROUTING and OUTPUT chains of the raw
+          table of shorewallng's table (<literal>raw/PREROUTING</literal>,
+          <literal>raw/OUTPUT</literal>, added when missing), and the trace
+          is seen with <command>nft monitor trace</command>. The matches are
+          written by the nftables back end, as the same text in the
+          configuration would be; one that needs a set, a helper or a named
+          counter of its own is an error. <command>noiptrace</command>
+          finds the rule as nft writes it.</para>
         </listitem>
       </varlistentry>
 
@@ -1300,7 +1354,9 @@
           <programlisting>    shorewallng open all 192.168.1.1 tcp 22
     shorewallng close all 192.168.1.1 tcp 22</programlisting>
 
-          <para>The exit status is 1 on failure.</para>
+          <para>The opens are not kept over a <command>reload</command>,
+          <command>restart</command> or <command>stop</command>, nor saved by
+          <command>save</command>. The exit status is 1 on failure.</para>
         </listitem>
       </varlistentry>
 
@@ -1413,6 +1469,18 @@
           name are in the same table. The default table is filter. The exit
           status is 1 if the firewall is not running or a
           <replaceable>chain</replaceable> does not exist.</para>
+
+          <para>With BACKEND=nftables, the counters of the rules of
+          shorewallng's table and its named counters are reset
+          (<command>nft reset rules</command>, <command>nft reset
+          counters</command>); a <replaceable>chain</replaceable> is reset
+          by its name in the table, which the messages show
+          (<literal>nat:PREROUTING</literal> is
+          <literal>nat/PREROUTING</literal>; see <command>show</command>).
+          A <replaceable>chain</replaceable> that does not exist gives a
+          warning. Every <replaceable>chain</replaceable> named is reset,
+          also after one whose reset fails, which is reported (exit status
+          1).</para>
         </listitem>
       </varlistentry>
 
@@ -1443,7 +1511,8 @@
           maintained. The <replaceable>filename</replaceable> names a
           restore file in VARDIR; without one, RESTOREFILE in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
           (default <filename>restore</filename>) is used. The exit status is
-          1 if the file does not exist.</para>
+          1 if the file does not exist, or if it was saved with the other
+          BACKEND.</para>
 
           <caution>
             <para>If your ruleset depends on variables that are detected at
@@ -1539,7 +1608,12 @@
           is used. Depending on SAVE_ARPTABLES and SAVE_IPSETS, the
           arptables ruleset and the ipsets are saved as well. With
           <option>-C</option>, the packet and byte counters are saved with
-          the chains and rules.</para>
+          the chains and rules. With BACKEND=nftables, shorewallng's table
+          is saved as <command>nft list table</command> lists it, with the
+          elements of its sets, to
+          <replaceable>filename</replaceable><filename>-nft</filename>, and
+          for IPv4 shorewallng's arp table with it, when there is one;
+          SAVE_IPSETS and SAVE_ARPTABLES add nothing.</para>
         </listitem>
       </varlistentry>
 
@@ -1552,7 +1626,10 @@
           <command>stop</command> command does when SAVE_IPSETS is set in
           <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
           Use it to save your ipsets proactively in case the system fails
-          before a <command>stop</command>.</para>
+          before a <command>stop</command>. With BACKEND=nftables, it saves
+          the elements of the sets whose elements a load carries over, as
+          nft commands, which a <command>start</command> loads with
+          SAVE_IPSETS set.</para>
         </listitem>
       </varlistentry>
 
@@ -1575,6 +1652,26 @@
           table may follow <option>-t</option> in the same argument
           (<option>-tnat</option>). The forms marked "no root" may be used
           by any user; the others need root.</para>
+
+          <para>With BACKEND=nftables, the forms that list chains print
+          shorewallng's table as <command>nft list table</command> prints
+          it (<literal>table ip shorewallng</literal> or <literal>table ip6
+          shorewallng</literal>), with only the chains asked for: those of
+          an iptables table are the chains whose names in the table start
+          with its name and <literal>/</literal>
+          (<literal>nat/PREROUTING</literal>), the filter table's having
+          none; characters that nftables does not take in a name are
+          written as <literal>.</literal> and a letter, and names that
+          could be nft keywords start with <literal>.k</literal>
+          (<literal>reject</literal> is <literal>.kreject</literal>). A
+          chain may be named either way. <option>-l</option> shows the
+          rule handles; <option>-b</option> keeps the rules whose counter
+          has counted packets; <option>-x</option> changes nothing (the
+          counts are exact). <emphasis role="bold">nfacct</emphasis> lists
+          the table's named counters, <emphasis role="bold">bl</emphasis>
+          the dynamic blacklist set and chains, and <emphasis
+          role="bold">saves</emphasis> the snapshots saved with nftables.
+          No iptables program is needed.</para>
 
           <variablelist>
             <varlistentry>
@@ -1635,7 +1732,9 @@
               <term><emphasis role="bold">arptables</emphasis></term>
 
               <listitem>
-                <para>Displays the arptables ruleset (IPv4).</para>
+                <para>Displays the arptables ruleset (IPv4); with
+                BACKEND=nftables, shorewallng's arp table as <command>nft
+                list table arp shorewallng</command> lists it.</para>
               </listitem>
             </varlistentry>
 
@@ -1655,11 +1754,30 @@
               role="bold">capabilities</emphasis></term>
 
               <listitem>
-                <para>Probes and displays your kernel/iptables capabilities.
+                <para>Probes and displays your kernel/iptables capabilities,
+                then the nftables capabilities, whatever BACKEND says.
                 With <option>-f</option>, the output is a capabilities file
                 that the compiler can read (<option>--capabilities</option>,
                 or a <filename>capabilities</filename> file in the
-                configuration directory).</para>
+                configuration directory), for either back end.</para>
+
+                <para>The iptables part begins with IPTABLES_AVAILABLE,
+                which is <emphasis role="bold">None</emphasis> when there is
+                no iptables (ip6tables) program, or, with BACKEND=nftables,
+                one that does not work (it cannot create a chain with a
+                state match); its capabilities are then
+                empty. The nftables part begins with NFT_AVAILABLE, which is
+                <emphasis role="bold">None</emphasis> when the nft program
+                (NFT, or nft in PATH) is missing or the kernel refuses its
+                commands (for example when not run as root); its capabilities
+                (NFT_VERSION, NFT_CONNLIMIT, NFT_LOG_PREFIX_MAX, ...) are then
+                empty. The conntrack helpers (FTP_HELPER, ...) describe the
+                kernel: they are probed with nft when it can be used, and with
+                iptables otherwise. The tc and ip capabilities (FLOW_FILTER,
+                BASIC_FILTER, BASIC_EMATCH, CONNMARK_ACTION, FWMARK_RT_MASK)
+                are probed with those programs alone. As root this command
+                works without an iptables program, unlike the other
+                commands.</para>
               </listitem>
             </varlistentry>
 
@@ -1704,7 +1822,8 @@
 
               <listitem>
                 <para>Without a zone, the dynamic chain; with one, the
-                members of the dynamic zone's ipsets.</para>
+                members of the dynamic zone's ipsets (with BACKEND=nftables,
+                the elements of its sets in shorewallng's table).</para>
               </listitem>
             </varlistentry>
 
@@ -1714,7 +1833,12 @@
 
               <listitem>
                 <para>Displays the named events (xt_recent lists) and their
-                age.</para>
+                age. With BACKEND=nftables the lists of the recent match are
+                sets of shorewallng's table
+                (<literal>recent.<replaceable>event</replaceable></literal>),
+                which this command does not show: <command>nft list set ip
+                shorewallng recent.<replaceable>event</replaceable></command>
+                lists one, with the time left of each entry.</para>
               </listitem>
             </varlistentry>
 
@@ -1722,7 +1846,8 @@
               <term><emphasis role="bold">events</emphasis></term>
 
               <listitem>
-                <para>Displays all events.</para>
+                <para>Displays all events (none with BACKEND=nftables; see
+                <emphasis role="bold">event</emphasis>).</para>
               </listitem>
             </varlistentry>
 
@@ -1817,7 +1942,9 @@
 
               <listitem>
                 <para>Displays the rules created by the
-                <command>open</command> command.</para>
+                <command>open</command> command. With BACKEND=nftables, the
+                rules that accept in the dynamic blacklist chain, with their
+                handles.</para>
               </listitem>
             </varlistentry>
 

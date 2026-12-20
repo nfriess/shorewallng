@@ -48,6 +48,16 @@
     Resolution Protocol (ARP), Reverse Address Resolution Protocol (RARP) and
     Dynamic Reverse Address Resolution Protocol (DRARP) frames.</para>
 
+    <para>With BACKEND=nftables (see <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    the rules are in shorewallng's arp table (<literal>table arp
+    shorewallng</literal>), whose INPUT and OUTPUT chains are base chains at
+    the input and output hooks of the arp family; <command>nft list table
+    arp shorewallng</command> and <command>shorewallng show
+    arptables</command> list them, and <command>save</command> saves them.
+    An entry with both SOURCE and DEST (frames between the ports of a
+    bridge, the arptables FORWARD chain) is an error with that back end:
+    the arp family of nftables has no forward hook.</para>
+
     <para>The columns in the file are as shown below. MAC addresses are
     specified normally (6 hexadecimal numbers separated by colons).</para>
 

@@ -1,0 +1,7 @@
+# Golden-only case: conntrack helpers and connection events (CT targets)
+# among NOTRACK, a zone, NFLOG and logged DROP and NOTRACK, from zones and
+# from the firewall (the raw PREROUTING and OUTPUT chains). The helpers are
+# the kernel's plain names (ftp, snmp), so that nft can load the helper
+# objects on a kernel with the default helper ports (make test-nft).
+family = 4
+capabilities = "full-plainhelpers"

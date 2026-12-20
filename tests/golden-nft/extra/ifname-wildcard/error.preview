@@ -1,0 +1,1 @@
+@CFG@/snat:26: Invalid physical interface name (ppp0|reboot): only letters, digits, '.', '_' and '-' are allowed, and '+' only as the last character

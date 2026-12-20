@@ -1,0 +1,2 @@
+#ZONE	INTERFACE	BROADCAST	OPTIONS
+net	eth0	-	tcpflags=0

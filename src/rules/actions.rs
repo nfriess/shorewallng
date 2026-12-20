@@ -201,7 +201,7 @@ impl RuleBuilder<'_> {
                 continue;
             }
             while let Some(l) = self.read_line()? {
-                let mut sp = split_line(&l.text, "action file", &["action", "options"], &SplitOpts { inline: true, ..Default::default() })?;
+                let mut sp = split_line(&l.text, "action file", &["action", "options"], &SplitOpts { inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, ..Default::default() })?;
                 let [action, options] = sp.take();
                 // (an omitted ACTION is checked as written: `-` is an invalid name)
                 let mut action = action.unwrap_or_else(|| "-".into());
@@ -522,7 +522,7 @@ impl RuleBuilder<'_> {
                     self.rules.inline_matches = save_matches.clone();
                 }
                 Item::Line(l) => {
-                    let mut sp = split_line(&l.text, "action file", &RULE_COLUMNS, &SplitOpts { nopad: &[("DEFAULTS", 2)], inline: true, comments_allowed: true, have_comments: self.cx.cfg.caps.have(Cap::Comments), ..Default::default() })?;
+                    let mut sp = split_line(&l.text, "action file", &RULE_COLUMNS, &SplitOpts { nopad: &[("DEFAULTS", 2)], inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
                     self.rules.inline_matches = sp.inline_matches.clone();
                     let (target, mut cols) = Cols::take(&mut sp);
                     let Some(target) = target else {
@@ -565,7 +565,7 @@ impl RuleBuilder<'_> {
             *n -= 1;
         }
         self.rules.actionstack.pop();
-        self.cx.pop_open(caller_at)?;
+        self.pop_open(caller_at)?;
         self.sync_comment();
         let result = self.pop_action_params(saved);
         if result.modified {
@@ -636,7 +636,7 @@ impl RuleBuilder<'_> {
             "DropSmurfs" => self.builtin_dropsmurfs(chain),
             "forwardUPnP" => {
                 self.chains.set_optflags(chain, OptFlags::DONT_OPTIMIZE);
-                self.chains.add_commands(chain, &["[ -f ${VARDIR}/.forwardUPnP ] && cat ${VARDIR}/.forwardUPnP >&3"]);
+                self.chains.add_commands(chain, &[super::common::FORWARD_UPNP_RULES]);
                 Ok(())
             }
             "AutoBL" => {
@@ -732,7 +732,7 @@ impl RuleBuilder<'_> {
         }
         self.chains.add_ijump(lc, Jump::J, "DROP", vec![])?;
         let target = crate::chains::To::Chain(lc);
-        if self.cx.cfg.caps.have(Cap::Addrtype) {
+        if self.cx.cfg.caps.feature(Cap::Addrtype) {
             self.chains.add_ijump(chain, Jump::J, "RETURN", vec![Match::s(if self.cx.family == Family::Ipv4 { "0.0.0.0" } else { "::" })])?;
             self.chains.add_ijump(chain, Jump::G, crate::chains::To::Chain(lc), vec![Match::module("addrtype", "--src-type BROADCAST")])?;
         } else {
@@ -944,7 +944,7 @@ impl RuleBuilder<'_> {
         if matches!(state, "INVALID" | "UNTRACKED" | "RELATED") && target_set && passed {
             let ch = self.rules.statetable.get(state).map(|e| e.char).unwrap_or('_');
             return match self.chains.find(Table::Filter, &format!("{}{}", ch, name)) {
-                Some(sc) => Ok(if self.chains.get(sc).optflags.contains(OptFlags::RETURNS) || self.chains.get(sc).rules.iter().any(|r| r.target == "RETURN") { 1 } else { 0 }),
+                Some(sc) => Ok(if self.chains.get(sc).optflags.contains(OptFlags::RETURNS) || self.chains.get(sc).rules.iter().any(|r| r.target.name() == "RETURN") { 1 } else { 0 }),
                 None => Ok(0),
             };
         }
@@ -1020,15 +1020,15 @@ impl RuleBuilder<'_> {
         let macrofile = self.rules.macros.get(macro_name).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown macro ({})", macro_name)))?;
         let save_matches = format!("{} ", self.rules.inline_matches);
         self.cx.diag.progress(&format!("..Expanding Macro {}...", macrofile));
-        let nocomment = !self.cx.reader.comment.is_empty() || !self.cx.cfg.caps.have(Cap::Comments);
+        let nocomment = !self.cx.reader.comment.is_empty() || !self.cx.cfg.caps.feature(Cap::Comments);
         let caller_at = self.cx.push_open(FrameKind::Macro(macro_name.to_string()), &macrofile, nocomment)?;
         // macro_comment
-        if self.cx.reader.comment.is_empty() && self.cx.cfg.caps.have(Cap::Comments) && self.cx.cfg.conf.autocomment {
+        if self.cx.reader.comment.is_empty() && self.cx.cfg.caps.feature(Cap::Comments) && self.cx.cfg.conf.autocomment {
             self.cx.reader.comment = macro_name.to_string();
         }
         self.sync_comment();
         while let Some(l) = self.read_line()? {
-            let mut sp = split_line(&l.text, "macro file", &RULE_COLUMNS, &SplitOpts { nopad: &[("DEFAULT", 2), ("DEFAULTS", 2)], inline: true, comments_allowed: true, have_comments: self.cx.cfg.caps.have(Cap::Comments), ..Default::default() })?;
+            let mut sp = split_line(&l.text, "macro file", &RULE_COLUMNS, &SplitOpts { nopad: &[("DEFAULT", 2), ("DEFAULTS", 2)], inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
             self.rules.inline_matches = sp.inline_matches.clone();
             let (mtarget, m) = Cols::take(&mut sp);
             let Some(mut mtarget) = mtarget else {
@@ -1058,7 +1058,7 @@ impl RuleBuilder<'_> {
                 self.rules.inline_matches = save_matches.clone();
             }
         }
-        self.cx.pop_open(caller_at)?;
+        self.pop_open(caller_at)?;
         self.sync_comment();
         self.cx.diag.progress(&format!("..End Macro {}", macrofile));
         Ok(generated)
@@ -1159,7 +1159,7 @@ impl RuleBuilder<'_> {
                 // invariant: as in an action file (process_action)
                 Item::Section(s) => unreachable!("?SECTION {} in an inline action file", s),
             };
-            let mut sp = split_line(&l.text, "inline action file", &RULE_COLUMNS, &SplitOpts { nopad: &[("DEFAULTS", 2)], inline: true, comments_allowed: true, have_comments: self.cx.cfg.caps.have(Cap::Comments), ..Default::default() })?;
+            let mut sp = split_line(&l.text, "inline action file", &RULE_COLUMNS, &SplitOpts { nopad: &[("DEFAULTS", 2)], inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
             self.rules.inline_matches = sp.inline_matches.clone();
             let (mtarget, m) = Cols::take(&mut sp);
             let Some(mut mtarget) = mtarget else {
@@ -1195,7 +1195,7 @@ impl RuleBuilder<'_> {
             }
         }
         self.chains.comment = save_comment;
-        self.cx.pop_open(caller_at)?;
+        self.pop_open(caller_at)?;
         self.sync_comment();
         self.cx.diag.progress(&format!("..End inline action {}", def.file));
         self.pop_action_params(saved);

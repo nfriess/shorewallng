@@ -1,0 +1,10 @@
+#
+# Shorewall6 -- /etc/shorewallng6/sets
+#
+# The sets of the nftables back end (BACKEND=nftables); with
+# BACKEND=iptables this file is not read.
+#
+# For information about entries in this file, type "man shorewallng-sets"
+#
+###############################################################################
+#NAME		TYPE			FLAGS		TIMEOUT	ELEMENTS

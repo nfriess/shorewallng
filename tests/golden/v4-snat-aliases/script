@@ -53,7 +53,7 @@
 #					generated this program
 #
 ################################################################################
-# @IMPORTED@ lib.runtime: 1034 lines, SHA-1 050126a05db0f65965071bf4089c83fe833c67f4
+# @IMPORTED@ lib.runtime: 1001 lines, SHA-1 b5e66bf211ff19010c3a27790f656be24f95b581
 ################################################################################
 # @IMPORTED@ lib.common: 803 lines, SHA-1 f8791634211daadb6228af1ac5e83a1e683be744
 ################################################################################
@@ -272,7 +272,6 @@ initialize()
     [ -n "${CONFDIR:=/etc}" ]
     [ -n "${SHAREDIR:=@ROOT@/target/test-share}" ]
     TEMPFILE=
-    DISABLE_IPV6=""
     MODULESDIR=""
     LOCKFILE=""
     SUBSYSLOCK=""

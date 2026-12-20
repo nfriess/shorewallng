@@ -6,6 +6,7 @@ shell runtime. This file lists where it behaves differently from Shorewall
 
 * [Preprocessor expressions](#preprocessor-expressions)
 * [Other changes](#other-changes)
+* [The nftables back end](#the-nftables-back-end)
 * [Intentional differences from Shorewall 5.2.9](#intentional-differences-from-shorewall-529)
 * [Exit statuses](#exit-statuses)
 * [Command-line changes](#command-line-changes)
@@ -47,11 +48,15 @@ versions read a backslash and a different character, or failed).
   soon as the line that causes it is read, among the progress messages of
   its file (for example the NULL_ROUTE_RFC1918 warning at the routes
   entry).
+* `shorewallng.conf` has two options that Shorewall 5.2.9 does not have:
+  `BACKEND` (`nftables`, the default, or `iptables`) and `NFT` (the path of
+  `nft`). The nftables back end is described in its own section, [The
+  nftables back end](#the-nftables-back-end).
 * The shipped data lives in one merged tree (`share/`): per-family differences
   use `?if __IPV4` / `?if __IPV6`, and IPv6-only macros are in `share/ipv6/Macros`.
 * The templates and samples no longer set STARTUP_ENABLED, PAGER, PERL,
-  PERL_HASH_SEED, RSH_COMMAND, RCP_COMMAND, FIREWALL, LOGFILE, STARTUP_LOG
-  or LOG_VERBOSITY, which shorewallng has removed (see "Dropped features"
+  PERL_HASH_SEED, RSH_COMMAND, RCP_COMMAND, FIREWALL, LOGFILE, STARTUP_LOG,
+  LOG_VERBOSITY or DISABLE_IPV6, which shorewallng has removed (see "Dropped features"
   in the README). The templates set SUBSYSLOCK empty (Shorewall's set
   `/var/lock/subsys/shorewall[6]`, the original product's lock file), and
   the headers of `shorewallng.conf` and `shorewallng6.conf` name
@@ -95,6 +100,15 @@ versions read a backslash and a different character, or failed).
   under the caller's eye and do not log. The script's "start failed" and
   "Cleared" messages to the system log are unchanged. The init script no
   longer sets SHOREWALL_INIT_SCRIPT.
+* DISABLE_IPV6 is removed, with both back ends: a setting of it is an error
+  when compiling, like the other removed options. Shorewall 5.2.9's
+  DISABLE_IPV6=Yes made every `start`, `restart` and `reload` of the IPv4
+  firewall set the ip6tables policies to DROP (accepting only the loopback
+  interfaces), and `clear` set them back to ACCEPT; the IPv4 script no
+  longer touches IPv6 at all (the runtime's `disable_ipv6` is gone, see
+  share/runtime/CHANGES). To disable IPv6, set the sysctl
+  `net.ipv6.conf.all.disable_ipv6=1`, or start shorewallng6 with a
+  configuration whose policies drop.
 * `call <function>` always calls a function of the generated script (Shorewall
   first looked for a function of its own CLI libraries).
 * `-N` works as documented (Shorewall 5.2.9's option loop never consumes the
@@ -110,6 +124,270 @@ versions read a backslash and a different character, or failed).
   from RESTOREFILE belonged to Shorewall-lite and is not provided. `ipcalc` and `ipdecimal`
   read octets and VLSMs as decimal (the shell's arithmetic reads `08` as bad
   octal), and `ipdecimal` rejects arguments that are not numbers.
+
+## The nftables back end
+
+shorewallng writes the ruleset for nftables unless `BACKEND=iptables` is
+set in `shorewallng.conf`. Shorewall 5.2.9 has only iptables. Where this
+section does not say otherwise, a configuration means the same with both
+back ends. shorewallng.conf(5) (BACKEND) describes the back end in full.
+
+**Selecting it**
+
+* `BACKEND` and `NFT` (the path of `nft`; empty: `nft` in PATH) are new
+  options. Only the lower-case words are accepted; any other value is an
+  error for every command. There is no command-line option for the back
+  end.
+* **nftables is the default (a change from earlier shorewallng
+  versions,** where it was iptables). A configuration that sets no BACKEND,
+  or sets it empty, compiles for nftables; a Shorewall configuration too.
+  If the firewall was started with iptables by an earlier version,
+  `restart`, `reload` and `start` refuse to run until `clear` (see
+  "Loading, stopping and switching" below): set `BACKEND=iptables` to
+  keep iptables, or change to nftables as MIGRATION.md (section 15)
+  describes. The packages depend on nftables, and iptables is optional
+  (Debian: `Depends: nftables`, `Recommends: iptables`, ipset no longer
+  recommended; OpenWrt: the core nftables packages, no iptables
+  packages). The systemd units start after nftables.service.
+* With nftables, IPTABLES, IP6TABLES, ARPTABLES and IPSET are
+  not used: every command that reads the file warns about each one that
+  is set, and the iptables capability probe finds the programs in PATH. No
+  command needs an iptables, arptables or ipset program.
+
+**Loading, stopping and switching**
+
+* The script loads the rules with `nft` into shorewallng's own table
+  (`table ip shorewallng` / `table ip6 shorewallng`), in one transaction
+  that deletes every other table of the address family (`ip` and `arp`
+  for IPv4, `ip6` for IPv6; with DOCKER=Yes not the tables of iptables-nft
+  and `docker*`; never `inet`, `bridge` or `netdev` tables or the other
+  family's). A ruleset that nft refuses changes nothing. `stop` loads the
+  stopped ruleset there in the same way, and `clear` deletes those tables.
+  Other programs that keep rules in `ip`, `arp` or `ip6` tables (a service
+  that loads `/etc/nftables.conf`) must be disabled; `inet` tables (such as
+  OpenWrt's firewall4) are left as they are, and their rules apply too.
+* The rules of the dynamic blacklist chain are kept over every load and
+  over `stop`/`start` (with iptables, a `restart` with RESTART=restart put
+  back those of the last `stop` or `reload`). The elements of the dynamic
+  blacklist set, of the dynamic zones' sets and of the sets that
+  SAVE_IPSETS names are carried over every load and `stop`, and the rules
+  that miniupnpd added to the UPnP chains over `reload`.
+* The compiled script records its back end: AUTOMAKE and `-f` compile
+  again rather than run a script of the other back end, and `start`,
+  `restart`, `reload`, `restore`, `try` and `safe-*` refuse to run while
+  the other back end's rules are loaded, saying to run `clear` with the
+  old setting first.
+* When nft refuses a ruleset, the script names the configuration file and
+  line of each rule that nft refused (from a `#@ <file>:<line>` comment
+  that the nft input has before the rules of each configuration line);
+  `-D` has no effect.
+
+**Commands**
+
+* The reports print nft's own listings: `show` and `dump` list
+  shorewallng's table as `nft list table` lists it, `show <table>` and
+  `show chain` only the chains asked for, by their names in the table
+  (`nat/PREROUTING`, `.kreject`; see "Names" below); `-l` shows rule
+  handles, `-b` keeps the rules whose counter has counted packets, `-x`
+  changes nothing; `show nfacct` lists the table's named counters and
+  `show saves` the configurations saved with nftables. `show event` and
+  `show events` show nothing: the recent lists are sets of the table
+  (`recent.<name>`), which `nft list set` lists. `reset` resets the
+  counters with `nft reset` and names a chain by its name in the table in
+  its messages; a chain that does not exist is a warning, as with
+  iptables. Every chain named is reset, also after one whose reset fails
+  (which is reported, exit status 1); Shorewall stopped at the first
+  failure.
+* `save` saves shorewallng's table as `nft list table` lists it (with the
+  sets' elements; the counters only with `-C`) to `<file>-nft`, and for
+  IPv4 shorewallng's arp table after it, whatever SAVE_ARPTABLES says;
+  `restore` (and `safe-*` and `try` when they go back) loads it in one
+  transaction that deletes the family's tables as a load does. The sets'
+  elements are those that were saved (with iptables, the ipsets that
+  SAVE_IPSETS does not save keep their current contents). `restore`
+  refuses a configuration saved with the other back end, and after a
+  failure the script restores RESTOREFILE only when it was saved with
+  nftables. `stop` and `savesets` save the elements of the carried sets
+  to `ipsets.save` as nft commands, and with SAVE_IPSETS a `start` loads
+  them from there, as across a reboot.
+* The dynamic commands change shorewallng's table with nft: `drop`,
+  `reject`, `logdrop`, `logreject` and `allow` change the rules of the
+  dynamic blacklist chain (`.kdynamic`) and `blacklist` the elements of
+  the dynamic blacklist set; `open` and `close` add and delete rules that
+  accept in that chain; `add` and `delete` change the elements of the
+  dynamic zones' sets; `iptrace` adds a rule that sets `meta nftrace` to
+  the raw table's PREROUTING and OUTPUT chains (seen with `nft monitor
+  trace`). The arguments of `iptrace` and `open` are written by the back
+  end's writer, so a match that needs a set, a helper or a named counter
+  of its own is an error. A rule is found by nft's own form of it, so
+  `noiptrace` and `close` find a rule whatever spelling added it
+  (`1.2.3.4/32`, `-p 6`). `close <number>` takes the rule's handle, which
+  `show opens` lists. The opens are not saved by `save`, `reload` or
+  `stop`, as with iptables. `blacklist` takes only the option `timeout
+  <seconds>`; the other ipset options are errors. `show opens` lists the
+  rules that accept in the dynamic blacklist chain, with their handles,
+  and `show dynamic <zone>` the elements of the zone's sets.
+* The capabilities (probe and file) cover both back ends whatever BACKEND
+  says (`show capabilities` below). With
+  `BACKEND=nftables`, the features that nftables always has (port lists,
+  per-address rate limits, the raw table, logging, marks, ...) need no
+  iptables capability, and those that need a kernel module need its
+  nftables capability (NFT_CONNLIMIT, NFT_NFLOG, NFT_QUEUE, NFT_XFRM,
+  NFT_FIB, NFT_TPROXY, NFT_SECMARK). The preprocessor's tests of those
+  iptables capabilities (`?IF __ADDRTYPE`, `$CT_TARGET`, `?REQUIRE`)
+  answer the same feature with `BACKEND=nftables`, so the shipped
+  Broadcast and Multicast actions use address types (`fib`) and the
+  helper macros add their CT helper rules also on a host without
+  iptables; `show capabilities` still shows the probed values.
+
+**Sets**
+
+* Sets are not ipsets: they are declared in a new file, `sets`
+  (shorewallng-sets(5)), which the iptables back end does not read; a
+  `+name` reference or ADD/DEL rule whose set the file does not declare is
+  an error. The dynamic blacklist set and the sets of dynamic zones are
+  sets of shorewallng's table, declared by the compiler; the sets that
+  SAVE_IPSETS names must be declared in the sets file.
+* The dynamic blacklist set takes networks and ranges, unless a rule of
+  the configuration adds to it (a DYNAMIC_BLACKLIST timeout without
+  `noupdate`, `src-dst`, the BLACKLIST policy, ADD and DEL), because
+  nftables cannot add to a set of networks from a rule: `blacklist` of a
+  network or range is then an error. A network that overlaps one already
+  in a set of networks (the dynamic blacklist set, the dynamic zones'
+  sets) is refused by nft.
+* A set in the `tcfilters` file is an error (tc cannot see nftables sets:
+  mark the packets in `mangle` and filter on the mark).
+
+**How the configuration is written**
+
+* With OPTIMIZE category 16 (part of `All`), adjacent rules of a chain
+  that are the same but for one value of one match (an interface name, an
+  address or network, an ICMP type, a TCP flag value, an address type, a
+  port or port range) are one rule that tests the values as an anonymous
+  set: the three rules of the Broadcast and Multicast actions are `fib
+  daddr type { broadcast, anycast, multicast }`, the ICMPv6 types of
+  AllowICMPs one `icmpv6 type { ... }` rule, the ports of OPTIMIZE's port
+  combining one set without iptables' limit of 15. Only values that
+  cannot match the same packet are merged, and never inverted matches,
+  run-time values, matches with state of their own (rate limits, recent
+  lists, ...), rules without a target, the dynamic blacklist chain or
+  accounting chains (unless OPTIMIZE_ACCOUNTING=Yes). The merged rule has
+  one counter, so `show`, `show -b` and `dump` list one count where
+  iptables lists one for each rule; its comment and `#@` origin line join
+  those of the rules it replaces as OPTIMIZE 16 joins comments. Without
+  category 16 (`OPTIMIZE=15`, `0`, ...) every rule stays a rule of its
+  own.
+* Every rule has a counter. Comments and log prefixes are nft strings: a
+  `"` in a comment (`?COMMENT`) or log prefix (log tag, LOGFORMAT), and a
+  `$` in a log prefix, are errors (nft strings cannot hold them); a log
+  prefix longer than nft takes (NFT_LOG_PREFIX_MAX: 126 bytes with nft
+  1.0.9, 127 with later versions) is cut at the last whole character.
+* Names: the chains of the four iptables tables share the one table; a
+  chain of the raw, nat or mangle table gets its table's name and `/` in
+  front (`nat/PREROUTING`); a character that nftables does not take in a
+  name is written as `.` and a letter (`~` is `.t`), and a name that could
+  be an nft keyword starts with `.k` (`reject` is `.kreject`).
+* Conntrack helpers and connection events (CT entries of the conntrack
+  file) are set in a second copy of the raw chains that runs just after
+  connection tracking (`ct/...`; nftables can give a helper only to a
+  tracked connection); each helper is an object of the table.
+* Copying some bits of a mark between a packet and its connection
+  (SAVE/RESTORE with a mask, provider marks) is one statement only where
+  the kernel and nft have NFT_REG_BITWISE; elsewhere a chain of the table
+  has one rule for each value that the rules of the configuration can give
+  those bits, so a value that another program gives a mark is not copied,
+  and a configuration whose rules give those bits a value known only when
+  the packet passes (IPMARK's bits from the address, a shell variable as
+  the mark, nftables text that sets a mark other than with constants), or
+  more than 256 values, is an error on such a kernel, naming the rule.
+* A recent-match list (sticky providers, RATE/event rules) is a set whose
+  addresses expire after the time of the rules that test it; a list tested
+  with different times (MACLIST_TTL) is a set for each time, and removing
+  an address from such a list is not supported. The list is not limited
+  to the recent module's 100 addresses (it holds up to 65535).
+* NFACCT objects are named counters of shorewallng's table
+  (`nfacct.<object>`), which `nft list counters` shows and the nfacct
+  program does not; they start from zero at every start, restart and
+  reload, where nfacct objects keep counting.
+* The entries of the arprules file are rules of a second table, `table arp
+  shorewallng`, which the IPv4 script loads in the same transaction as
+  `table ip shorewallng` (its INPUT and OUTPUT chains are base chains at
+  the arp family's input and output hooks).
+* The time match (the TIME column) is tested in UTC, as iptables does by
+  default: the script loads the rules with the time zone UTC (nft reads
+  the times of day in its own time zone), and a time of day that passes
+  midnight is tested as the hours outside the range between.
+* TOS sets the DSCP and ECN fields that its mask covers whole (0xff, 0xfc,
+  0x03). SECMARK and CONNSECMARK need a kernel and nft with secmark
+  objects (NFT_SECMARK); each security context is an object of the table.
+  Raw-text `TEE` is `dup to`, and `TCPOPTSTRIP` is `reset tcp option`.
+  `-m multiport --ports` (either port, as the stoppedrules file writes it)
+  is a set of port pairs.
+* With DOCKER=Yes, Docker's rules stay in Docker's own tables and are
+  neither saved nor put back; shorewallng's FORWARD chain accepts the
+  traffic of DOCKER_BRIDGE. The UPnP chains are in shorewallng's table, and
+  miniupnpd must be configured to use them (version 2.3.6 or later,
+  `upnp_nftables_family_split=yes`).
+
+**Raw text**
+
+* Raw iptables text (after `;;`, and in `IPTABLES(...)` and
+  `IP6TABLES(...)`) is read as iptables reads it (an option shortened to
+  an unambiguous prefix or given by another of its names, lower-case TCP
+  flag names, `-m udp`, `-m icmp`, `-m pkttype`, `--set-xmark`,
+  CONNMARK's `--nfmask`/`--ctmask`, a log prefix before the level, ...)
+  and written as the nftables rule that does the same. Text that has no
+  nftables form (`-m u32`, `-m string`, `-m ecn`, `-f`, ...) is an error
+  that names the text and its configuration line; raw text that leaves
+  words after a column's match (such as `;; -f` after a port) is an error
+  too (the iptables back end writes it as it is).
+* nftables text is given after `;;nft` at the end of a line of the rules,
+  mangle, conntrack, snat and accounting files and of action and macro
+  bodies (one `;;` part and one `;;nft` part per line, in either order),
+  and in `NFT(<statement>)` in the ACTION column of the rules, mangle and
+  conntrack files; both are new, and both are errors with
+  `BACKEND=iptables`. Such text may not contain `$(` or a back-quote, must
+  close its double quotes, may not end with a backslash and may have a `;`
+  or `#` only inside double quotes. A configuration for both back ends
+  selects its text with `?if $BACKEND eq 'nftables'`.
+* The shipped DNSAmp action (one-question recursive DNS queries) matches
+  with `-m u32`, which nftables does not have: with `BACKEND=nftables` it
+  tests the same two 16-bit words of the UDP payload with nftables raw
+  payload matches (`@th,80,16 0x0100 @th,96,16 0x0001`). Its iptables rule
+  is unchanged. The other shipped actions and macros compile with both
+  back ends, except AutoBL, IfEvent and Limit, which use the recent
+  match's hit count.
+
+**Not supported**
+
+The compile stops with an error that names the configuration line and
+says to set `BACKEND=iptables`:
+
+* Targets: TTL and HL changes other than setting a value (`TTL(+n)`,
+  `HL(-n)`: nftables cannot add to a header field); TOS with a mask that
+  covers part of the DSCP or ECN field; ECN, CHECKSUM, ULOG, TARPIT,
+  LOGMARK, ACCOUNT and IMQ; `CT --expevents` (nftables cannot set the
+  events of an expectation) and `CT --timeout` (an nfct timeout policy is
+  not an object of the table; set the timeouts with sysctl).
+* Matches: the condition match (the SWITCH column); the physdev match
+  (bport zones, the interface options that test bridge ports); the geoip,
+  ipp2p and iface matches; the IPsec policy match on the mode, the
+  protocol or `--strict` (the IPSEC column's `mode=`, `proto=` and
+  `strict`, in the accounting, snat and other files and the ipsec zone
+  options: nftables's ipsec expressions test only the reqid, the SPI and
+  the tunnel addresses); the time match with `--monthdays`, `--kerneltz`
+  or `--localtz`, or with `--contiguous`, weekdays and a time of day that
+  passes midnight; the ipv6header match without `--soft`, or with headers
+  other than hop, dst, route and frag; the recent match's `--hitcount`
+  (nftables sets do not count), `--rttl` and `--mask`; the `nomatch`,
+  `no-update-counters` and `no-update-subcounters` options and the packet
+  and byte comparisons of a set reference.
+* Other: arprules entries with both SOURCE and DEST (ARP between the ports
+  of a bridge: the arp family has no forward hook); a comment or log
+  prefix that nft strings cannot hold (above).
+* A few rarely used options of matches that nftables could express are
+  not written yet (`--tcp-option`, `--ctexpire`, `owner --socket-exists`,
+  ...): the error then says "Not yet supported by the nftables back end".
 
 ## Intentional differences from Shorewall 5.2.9
 
@@ -457,6 +735,19 @@ or where its behaviour depends on chance.
   Match (EMULTIPORT)`, `IP range Match (IPRANGE_MATCH)` and `NFAcct Match
   (NFACCT_MATCH)`. Scripts that search the output for the old labels need
   updating.
+* **Capabilities of both back ends.** `show capabilities`, `dump` and
+  `show -f capabilities` also report `IPTABLES_AVAILABLE` (`None` without an
+  iptables program) and, after the iptables part, the nftables
+  capabilities (`NFT_AVAILABLE`, `NFT_VERSION`, `NFT_CONNLIMIT`, ...),
+  probed with `nft --check` whatever BACKEND says. The conntrack helpers
+  (`FTP_HELPER`, ...) are probed with nft when it can be used and with
+  iptables otherwise. `show capabilities` works as root without an
+  iptables program. A capabilities file without the nftables part still
+  works with `BACKEND=iptables`; with `BACKEND=nftables` it is an error.
+  The new names are capabilities, so `$NFT_...` and `$IPTABLES_AVAILABLE`
+  in the configuration no longer come from the environment. What to do:
+  with `BACKEND=nftables`, write the capabilities file again
+  (`shorewallng show -f capabilities`).
 * **RPFILTER_DISPOSITION takes only DROP and A_DROP.** The `rpfilter`
   checks run in the mangle table, which cannot reject a packet. Shorewall
   5.2.9 documented REJECT and A_REJECT and accepted them in

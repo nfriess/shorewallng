@@ -1,0 +1,210 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip shorewallng
+add set ip shorewallng recent.sticky001 { type ipv4_addr; flags dynamic,timeout; timeout 300s; size 65535; }
+add set ip shorewallng recent.sticky002 { type ipv4_addr; flags dynamic,timeout; timeout 300s; size 65535; }
+add set ip shorewallng recent.sticky003 { type ipv4_addr; flags dynamic,timeout; timeout 300s; size 65535; }
+add set ip shorewallng recent.sticky004 { type ipv4_addr; flags dynamic,timeout; timeout 300s; size 65535; }
+add set ip shorewallng recent.sticky005 { type ipv4_addr; flags dynamic,timeout; timeout 300s; size 65535; }
+add set ip shorewallng recent.sticky006 { type ipv4_addr; flags dynamic,timeout; timeout 300s; size 65535; }
+add set ip shorewallng hashlimit.lograte { type ipv4_addr; flags dynamic,timeout; timeout 10s; size 65535; }
+add chain ip shorewallng mark/restore-ff
+add chain ip shorewallng mark/save-ff
+add rule ip shorewallng mark/restore-ff ct mark & 0xff == 0x0 counter meta mark set meta mark & 0xffffff00
+add rule ip shorewallng mark/restore-ff ct mark & 0xff == 0x1 counter meta mark set meta mark & 0xffffff00 | 0x1
+add rule ip shorewallng mark/restore-ff ct mark & 0xff == 0x2 counter meta mark set meta mark & 0xffffff00 | 0x2
+add rule ip shorewallng mark/restore-ff ct mark & 0xff == 0x3 counter meta mark set meta mark & 0xffffff00 | 0x3
+add rule ip shorewallng mark/restore-ff ct mark & 0xff == 0x5 counter meta mark set meta mark & 0xffffff00 | 0x5
+add rule ip shorewallng mark/restore-ff ct mark & 0xff == 0x6 counter meta mark set meta mark & 0xffffff00 | 0x6
+add rule ip shorewallng mark/restore-ff ct mark & 0xff == 0x7 counter meta mark set meta mark & 0xffffff00 | 0x7
+add rule ip shorewallng mark/save-ff meta mark & 0xff == 0x0 counter ct mark set ct mark & 0xffffff00
+add rule ip shorewallng mark/save-ff meta mark & 0xff == 0x1 counter ct mark set ct mark & 0xffffff00 | 0x1
+add rule ip shorewallng mark/save-ff meta mark & 0xff == 0x2 counter ct mark set ct mark & 0xffffff00 | 0x2
+add rule ip shorewallng mark/save-ff meta mark & 0xff == 0x3 counter ct mark set ct mark & 0xffffff00 | 0x3
+add rule ip shorewallng mark/save-ff meta mark & 0xff == 0x5 counter ct mark set ct mark & 0xffffff00 | 0x5
+add rule ip shorewallng mark/save-ff meta mark & 0xff == 0x6 counter ct mark set ct mark & 0xffffff00 | 0x6
+add rule ip shorewallng mark/save-ff meta mark & 0xff == 0x7 counter ct mark set ct mark & 0xffffff00 | 0x7
+add chain ip shorewallng nat/POSTROUTING { type nat hook postrouting priority srcnat; policy accept; }
+add rule ip shorewallng nat/POSTROUTING oifname "eth1" ip saddr 192.168.1.0/24 rt classid 2 counter masquerade
+add chain ip shorewallng mangle/PREROUTING { type filter hook prerouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add chain ip shorewallng mangle/OUTPUT { type route hook output priority mangle; policy accept; }
+add chain ip shorewallng mangle/routemark
+add chain ip shorewallng mangle/setsticky
+add chain ip shorewallng mangle/sticky
+add rule ip shorewallng mangle/PREROUTING counter jump mark/restore-ff
+add rule ip shorewallng mangle/PREROUTING iifname "eth0" meta mark & 0xff == 0 counter jump mangle/routemark
+add rule ip shorewallng mangle/PREROUTING iifname != "eth0" meta mark & 0xff == 0x1 counter jump mangle/setsticky
+add rule ip shorewallng mangle/PREROUTING iifname "eth1" meta mark & 0xff == 0 counter jump mangle/routemark
+add rule ip shorewallng mangle/PREROUTING iifname != "eth1" meta mark & 0xff == 0x2 counter jump mangle/setsticky
+add rule ip shorewallng mangle/PREROUTING iifname "eth5" meta mark & 0xff == 0 counter jump mangle/routemark
+add rule ip shorewallng mangle/PREROUTING iifname != "eth5" meta mark & 0xff == 0x5 counter jump mangle/setsticky
+add rule ip shorewallng mangle/PREROUTING iifname "eth6" meta mark & 0xff == 0 counter jump mangle/routemark
+add rule ip shorewallng mangle/PREROUTING iifname != "eth6" meta mark & 0xff == 0x7 counter jump mangle/setsticky
+add rule ip shorewallng mangle/PREROUTING meta mark & 0xff == 0 ip saddr 192.168.1.0/24 tcp dport { 80, 443 } counter jump mangle/sticky
+add rule ip shorewallng mangle/FORWARD tcp flags & (syn|rst) == syn counter tcp option maxseg size set rt mtu
+add rule ip shorewallng mangle/FORWARD counter meta mark set 0
+add rule ip shorewallng mangle/OUTPUT counter jump mark/restore-ff
+add rule ip shorewallng mangle/routemark iifname "eth0" counter meta mark set meta mark & 0xffffff00 | 0x1
+add rule ip shorewallng mangle/routemark iifname "eth1" ether saddr $SW_ETH1_ISP2_MAC counter meta mark set meta mark & 0xffffff00 | 0x2
+add rule ip shorewallng mangle/routemark iifname "eth1" ether saddr $SW_ETH1_ISP3_MAC counter meta mark set meta mark & 0xffffff00 | 0x3
+add rule ip shorewallng mangle/routemark iifname "eth1" ether saddr $SW_ETH1_ISP6_MAC counter meta mark set meta mark & 0xffffff00 | 0x6
+add rule ip shorewallng mangle/routemark iifname "eth5" counter meta mark set meta mark & 0xffffff00 | 0x5
+add rule ip shorewallng mangle/routemark iifname "eth6" counter meta mark set meta mark & 0xffffff00 | 0x7
+add rule ip shorewallng mangle/routemark meta mark & 0xff != 0 counter jump mark/save-ff
+add rule ip shorewallng mangle/setsticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0x1 update @recent.sticky001 { ip saddr } counter
+add rule ip shorewallng mangle/setsticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0x2 update @recent.sticky002 { ip saddr } counter
+add rule ip shorewallng mangle/setsticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0x3 update @recent.sticky003 { ip saddr } counter
+add rule ip shorewallng mangle/setsticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0x6 update @recent.sticky004 { ip saddr } counter
+add rule ip shorewallng mangle/setsticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0x5 update @recent.sticky005 { ip saddr } counter
+add rule ip shorewallng mangle/setsticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0x7 update @recent.sticky006 { ip saddr } counter
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } ip saddr @recent.sticky001 update @recent.sticky001 { ip saddr } counter meta mark set 0x1
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0 ip saddr @recent.sticky001 delete @recent.sticky001 { ip saddr } counter
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } ip saddr @recent.sticky002 update @recent.sticky002 { ip saddr } counter meta mark set 0x2
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0 ip saddr @recent.sticky002 delete @recent.sticky002 { ip saddr } counter
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } ip saddr @recent.sticky003 update @recent.sticky003 { ip saddr } counter meta mark set 0x3
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0 ip saddr @recent.sticky003 delete @recent.sticky003 { ip saddr } counter
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } ip saddr @recent.sticky004 update @recent.sticky004 { ip saddr } counter meta mark set 0x6
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0 ip saddr @recent.sticky004 delete @recent.sticky004 { ip saddr } counter
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } ip saddr @recent.sticky005 update @recent.sticky005 { ip saddr } counter meta mark set 0x5
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0 ip saddr @recent.sticky005 delete @recent.sticky005 { ip saddr } counter
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } ip saddr @recent.sticky006 update @recent.sticky006 { ip saddr } counter meta mark set 0x7
+add rule ip shorewallng mangle/sticky ip saddr 192.168.1.0/24 tcp dport { 80, 443 } meta mark & 0xff == 0 ip saddr @recent.sticky006 delete @recent.sticky006 { ip saddr } counter
+add chain ip shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip shorewallng dmz-fw
+add chain ip shorewallng dmz-loc
+add chain ip shorewallng dmz-net
+add chain ip shorewallng dmz_frwd
+add chain ip shorewallng .kdynamic
+add chain ip shorewallng eth0_fwd
+add chain ip shorewallng eth1_fwd
+add chain ip shorewallng eth5_fwd
+add chain ip shorewallng eth6_fwd
+add chain ip shorewallng loc-dmz
+add chain ip shorewallng loc-fw
+add chain ip shorewallng loc_frwd
+add chain ip shorewallng .klogdrop
+add chain ip shorewallng .klogflags
+add chain ip shorewallng .klogreject
+add chain ip shorewallng net-dmz
+add chain ip shorewallng net-fw
+add chain ip shorewallng net-loc
+add chain ip shorewallng net_frwd
+add chain ip shorewallng .kreject
+add chain ip shorewallng .ksfilter
+add chain ip shorewallng .ktcpflags
+add chain ip shorewallng .tcomb0
+add rule ip shorewallng INPUT iifname { "eth0", "eth1", "eth5", "eth6" } counter jump .tcomb0
+add rule ip shorewallng INPUT iifname "eth2" counter jump loc-fw
+add rule ip shorewallng INPUT iifname "eth3" counter jump dmz-fw
+add rule ip shorewallng INPUT meta iiftype loopback counter accept
+add rule ip shorewallng INPUT fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng INPUT update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "INPUT REJECT " level info
+add rule ip shorewallng INPUT counter goto .kreject
+add rule ip shorewallng FORWARD iifname "eth0" counter jump eth0_fwd
+add rule ip shorewallng FORWARD iifname "eth1" counter jump eth1_fwd
+add rule ip shorewallng FORWARD iifname "eth5" counter jump eth5_fwd
+add rule ip shorewallng FORWARD iifname "eth6" counter jump eth6_fwd
+add rule ip shorewallng FORWARD iifname "eth2" counter jump loc_frwd
+add rule ip shorewallng FORWARD iifname "eth3" counter jump dmz_frwd
+add rule ip shorewallng FORWARD fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng FORWARD update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "FORWARD REJECT " level info
+add rule ip shorewallng FORWARD counter goto .kreject
+add rule ip shorewallng dmz-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng dmz-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng dmz-fw ct state established,related counter accept
+add rule ip shorewallng dmz-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng dmz-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "dmz-fw REJECT " level info
+add rule ip shorewallng dmz-fw counter goto .kreject
+add rule ip shorewallng dmz-loc ct state established,related counter accept
+add rule ip shorewallng dmz-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng dmz-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "dmz-loc REJECT " level info
+add rule ip shorewallng dmz-loc counter goto .kreject
+add rule ip shorewallng dmz-net ct state established,related counter accept
+add rule ip shorewallng dmz-net fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng dmz-net update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "dmz-net REJECT " level info
+add rule ip shorewallng dmz-net counter goto .kreject
+add rule ip shorewallng dmz_frwd oifname "eth3" counter goto .ksfilter
+add rule ip shorewallng dmz_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng dmz_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng dmz_frwd oifname { "eth0", "eth1", "eth5", "eth6" } counter jump dmz-net
+add rule ip shorewallng dmz_frwd oifname "eth2" counter jump dmz-loc
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip shorewallng eth0_fwd oifname "eth0" counter goto .ksfilter
+add rule ip shorewallng eth0_fwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng eth0_fwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng eth0_fwd counter jump net_frwd
+add rule ip shorewallng eth1_fwd oifname "eth1" counter goto .ksfilter
+add rule ip shorewallng eth1_fwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng eth1_fwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng eth1_fwd counter jump net_frwd
+add rule ip shorewallng eth5_fwd oifname "eth5" counter goto .ksfilter
+add rule ip shorewallng eth5_fwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng eth5_fwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng eth5_fwd counter jump net_frwd
+add rule ip shorewallng eth6_fwd oifname "eth6" counter goto .ksfilter
+add rule ip shorewallng eth6_fwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng eth6_fwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng eth6_fwd counter jump net_frwd
+add rule ip shorewallng loc-dmz ct state established,related counter accept
+add rule ip shorewallng loc-dmz fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng loc-dmz update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "loc-dmz REJECT " level info
+add rule ip shorewallng loc-dmz counter goto .kreject
+add rule ip shorewallng loc-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc-fw ct state established,related counter accept
+add rule ip shorewallng loc-fw tcp dport 22 counter accept
+add rule ip shorewallng loc-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng loc-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "loc-fw REJECT " level info
+add rule ip shorewallng loc-fw counter goto .kreject
+add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc_frwd oifname { "eth0", "eth1", "eth5", "eth6", "eth2" } counter accept
+add rule ip shorewallng loc_frwd oifname "eth3" counter jump loc-dmz
+add rule ip shorewallng .klogdrop counter drop
+add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
+add rule ip shorewallng .klogflags counter drop
+add rule ip shorewallng .klogreject counter jump .kreject
+add rule ip shorewallng net-dmz ct state established,related counter accept
+add rule ip shorewallng net-dmz fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-dmz update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-dmz DROP " level info
+add rule ip shorewallng net-dmz counter drop
+add rule ip shorewallng net-fw ct state established,related counter accept
+add rule ip shorewallng net-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-fw DROP " level info
+add rule ip shorewallng net-fw counter drop
+add rule ip shorewallng net-loc ct state established,related counter accept
+add rule ip shorewallng net-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-loc DROP " level info
+add rule ip shorewallng net-loc counter drop
+add rule ip shorewallng net_frwd oifname { "eth0", "eth1", "eth5", "eth6" } counter accept
+add rule ip shorewallng net_frwd oifname "eth2" counter jump net-loc
+add rule ip shorewallng net_frwd oifname "eth3" counter jump net-dmz
+add rule ip shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip shorewallng .kreject ip saddr 224.0.0.0/4 counter drop
+add rule ip shorewallng .kreject meta l4proto 2 counter drop
+add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .kreject meta l4proto 17 counter reject
+add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
+add rule ip shorewallng .kreject counter reject with icmp host-prohibited
+add rule ip shorewallng .ksfilter update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "sfilter DROP " level info
+add rule ip shorewallng .ksfilter counter drop
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter goto .klogflags
+add rule ip shorewallng .tcomb0 ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng .tcomb0 meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng .tcomb0 counter jump net-fw
+__EOF__
+
+

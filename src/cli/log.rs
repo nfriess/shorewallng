@@ -401,7 +401,12 @@ pub fn logwatch(rep: &mut Rep, log: &LogReader, o: &CmdOpts, interval: i64) -> R
     rep.showmacs |= o.has('m');
     let (timeout, pause) = if interval < 0 { (interval.unsigned_abs(), true) } else { (interval as u64, false) };
     let banner = format!("{} {} Logwatch at {} -", rep.env.display_product(), crate::VERSION, rep.env.hostname);
+    // the logging rules with their counters: a change rings the bell
     let rejects = |rep: &Rep| -> String {
+        if rep.nftables() {
+            let o = super::nft::program(rep).map(|nft| rep.stdout(&nft, &["list", "table", crate::backend::nftables::family_name(rep.family()), crate::backend::nftables::TABLE])).unwrap_or_default();
+            return o.lines().filter(|l| l.contains(" log ") || l.trim_start().starts_with("log ")).collect::<Vec<_>>().join("\n");
+        }
         let o = rep.stdout(rep.tool(), &["-L", "-v", "-n"]);
         o.lines().filter(|l| l.contains("LOG")).collect::<Vec<_>>().join("\n")
     };

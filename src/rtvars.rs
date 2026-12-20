@@ -56,7 +56,7 @@ impl RuntimeVars {
     /// `$global_variables`, with NOT_RESTORE added when ADDRTYPE is missing.
     // Perl: Chains.pm::have_global_variables
     pub fn have_global_variables(&self, caps: &Capabilities) -> GlobalVars {
-        if caps.have(Cap::Addrtype) {
+        if caps.feature(Cap::Addrtype) {
             self.global
         } else {
             self.global | GlobalVars::NOT_RESTORE

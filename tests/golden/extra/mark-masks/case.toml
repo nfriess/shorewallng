@@ -1,0 +1,15 @@
+# Golden-only case: marks copied between packet and connection with masks
+# (SAVE and RESTORE with a mask, CONNMARK with a mask), marks by source
+# address, TPROXY, DIVERT and the rpfilter interface option, each with an
+# effect that the probes of make test-packets see: a rule that accepts a
+# port only when the packet's mark is exactly what the mangle rules make of
+# it (the other bits of the mark and of the connection mark kept), a rule
+# that accepts only the host with one mark (the nftables run also with the
+# IPMARK rule that gives the same marks), and a TPROXY port that drops what
+# no local socket takes (instead of the policy's reject).
+family = 4
+capabilities = "full"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+topology = "eth0 203.0.113.1/24 203.0.113.2 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2 192.168.1.3"

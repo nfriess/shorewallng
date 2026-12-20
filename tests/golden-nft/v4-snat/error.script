@@ -1,0 +1,1 @@
+@CFG@/snat:22: The nftables back end (BACKEND=nftables) does not support the condition match (-m condition: the SWITCH column) (nat chain eth0_masq); set BACKEND=iptables to compile this configuration

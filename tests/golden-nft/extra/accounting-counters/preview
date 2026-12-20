@@ -1,0 +1,123 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip shorewallng
+add set ip shorewallng hashlimit.lograte { type ipv4_addr; flags dynamic,timeout; timeout 10s; size 65535; }
+add chain ip shorewallng mangle/PREROUTING { type filter hook prerouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/INPUT { type filter hook input priority mangle; policy accept; }
+add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add chain ip shorewallng mangle/OUTPUT { type route hook output priority mangle; policy accept; }
+add chain ip shorewallng mangle/POSTROUTING { type filter hook postrouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/accountfwd
+add chain ip shorewallng mangle/accountin
+add chain ip shorewallng mangle/accountout
+add chain ip shorewallng mangle/accountpost
+add chain ip shorewallng mangle/accountpre
+add chain ip shorewallng mangle/fwd
+add chain ip shorewallng mangle/web
+add rule ip shorewallng mangle/PREROUTING counter jump mangle/accountpre
+add rule ip shorewallng mangle/INPUT counter jump mangle/accountin
+add rule ip shorewallng mangle/FORWARD counter jump mangle/accountfwd
+add rule ip shorewallng mangle/FORWARD tcp flags & (syn|rst) == syn counter tcp option maxseg size set rt mtu
+add rule ip shorewallng mangle/FORWARD counter meta mark set meta mark & 0xff00ffff
+add rule ip shorewallng mangle/OUTPUT counter jump mangle/accountout
+add rule ip shorewallng mangle/POSTROUTING counter jump mangle/accountpost
+add rule ip shorewallng mangle/accountfwd iifname "eth1" oifname "eth0" counter jump mangle/fwd
+add rule ip shorewallng mangle/accountfwd iifname "eth0" oifname "eth1" counter
+add rule ip shorewallng mangle/accountin tcp dport 22 iifname "eth1" counter
+add rule ip shorewallng mangle/accountin tcp dport 22 iifname "eth1" counter return
+add rule ip shorewallng mangle/accountin tcp dport 22 iifname "eth1" counter
+add rule ip shorewallng mangle/accountin tcp dport 80 iifname "eth0" counter jump mangle/web
+add rule ip shorewallng mangle/accountout tcp sport 22 meta skuid 0 oifname "eth1" counter
+add rule ip shorewallng mangle/accountout meta l4proto 17 oifname "eth0" counter
+add rule ip shorewallng mangle/accountpost meta l4proto 6 meta mark & 0xff == 0 oifname "eth0" counter
+add rule ip shorewallng mangle/accountpre meta l4proto 1 iifname "eth1" counter
+add rule ip shorewallng mangle/accountpre tcp dport 8080 iifname "eth0" counter
+add rule ip shorewallng mangle/fwd tcp dport 80 counter
+add rule ip shorewallng mangle/fwd udp dport 53 counter
+add rule ip shorewallng mangle/web tcp dport 80 iifname "eth0" counter
+add rule ip shorewallng mangle/web tcp dport 443 counter
+add chain ip shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip shorewallng .kdynamic
+add chain ip shorewallng loc-fw
+add chain ip shorewallng loc_frwd
+add chain ip shorewallng .klogdrop
+add chain ip shorewallng .klogflags
+add chain ip shorewallng .klogreject
+add chain ip shorewallng net-fw
+add chain ip shorewallng net-loc
+add chain ip shorewallng net_frwd
+add chain ip shorewallng .kreject
+add chain ip shorewallng .ksfilter
+add chain ip shorewallng .ksmurflog
+add chain ip shorewallng .ksmurfs
+add chain ip shorewallng .ktcpflags
+add rule ip shorewallng INPUT iifname "eth0" counter jump net-fw
+add rule ip shorewallng INPUT iifname "eth1" counter jump loc-fw
+add rule ip shorewallng INPUT meta iiftype loopback counter accept
+add rule ip shorewallng INPUT fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng INPUT counter goto .kreject
+add rule ip shorewallng FORWARD iifname "eth0" counter jump net_frwd
+add rule ip shorewallng FORWARD iifname "eth1" counter jump loc_frwd
+add rule ip shorewallng FORWARD fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng FORWARD counter goto .kreject
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip shorewallng loc-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc-fw ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng loc-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc-fw ct state established,related counter accept
+add rule ip shorewallng loc-fw icmp type 8 counter accept comment "Ping"
+add rule ip shorewallng loc-fw tcp dport 22 counter accept
+add rule ip shorewallng loc-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng loc-fw counter goto .kreject
+add rule ip shorewallng loc_frwd oifname "eth1" counter goto .ksfilter
+add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc_frwd oifname "eth0" counter accept
+add rule ip shorewallng .klogdrop counter drop
+add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:logflags:DROP:" level info flags ip options
+add rule ip shorewallng .klogflags counter drop
+add rule ip shorewallng .klogreject counter jump .kreject
+add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng net-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net-fw ct state established,related counter accept
+add rule ip shorewallng net-fw tcp dport 80 counter accept
+add rule ip shorewallng net-fw counter drop
+add rule ip shorewallng net-loc ct state established,related counter accept
+add rule ip shorewallng net-loc counter drop
+add rule ip shorewallng net_frwd oifname "eth0" counter goto .ksfilter
+add rule ip shorewallng net_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net_frwd ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng net_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net_frwd oifname "eth1" counter jump net-loc
+add rule ip shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip shorewallng .kreject ip saddr 224.0.0.0/4 counter drop
+add rule ip shorewallng .kreject meta l4proto 2 counter drop
+add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .kreject meta l4proto 17 counter reject
+add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
+add rule ip shorewallng .kreject counter reject with icmp host-prohibited
+add rule ip shorewallng .ksfilter update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip shorewallng .ksfilter counter drop
+add rule ip shorewallng .ksmurflog update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:smurfs:DROP:" level info
+add rule ip shorewallng .ksmurflog counter drop
+add rule ip shorewallng .ksmurfs ip saddr 0.0.0.0 counter return
+add rule ip shorewallng .ksmurfs fib saddr type broadcast counter goto .ksmurflog
+add rule ip shorewallng .ksmurfs ip saddr 224.0.0.0/4 counter goto .ksmurflog
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter goto .klogflags
+__EOF__
+
+

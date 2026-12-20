@@ -98,7 +98,7 @@ fn scratch_install() -> (tempfile::TempDir, String) {
     let etc = tmp.path().join("etc/shorewallng");
     std::fs::create_dir_all(&etc).unwrap();
     let conf = std::fs::read_to_string(repo().join("tests/cases/v4-two-interfaces/config/shorewallng.conf")).unwrap();
-    let conf = cases::drop_removed_options(&conf);
+    let conf = cases::with_backend(&cases::drop_removed_options(&conf));
     let path = "\nPATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin:/usr/local/sbin\n";
     assert!(conf.contains(path));
     let conf = conf.replace(path, &format!("\nPATH={}:/sbin:/bin:/usr/sbin:/usr/bin\n", cases::stub_bin().display()));
@@ -153,7 +153,8 @@ fn exit_statuses() {
     assert_eq!(ng(&[&rc, "version"]).0, 0);
     // a compile error
     let share = format!("--share-dir={}", repo().join("share").display());
-    let caps = format!("--capabilities={}", repo().join("tests/fixtures/capabilities/ipv4.capabilities").display());
+    // compiled as committed: the default back end, nftables
+    let caps = format!("--capabilities={}", cases::Case::load(&cases::cases_dir(), "v4-two-interfaces").nftables_capabilities_file().display());
     let broken = repo().join("tests/golden/extra/broken/config");
     let (st, _, err) = ng(&["check", "-q", "--test", &share, &caps, broken.to_str().unwrap()]);
     assert_eq!(st, 1, "{err}");
@@ -580,13 +581,10 @@ fn invalid_interface_names_fail_compile_and_check() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("fw");
     let out_s = out.to_str().unwrap();
-    // a copy, with a capabilities file: nothing is probed
+    // a copy (BACKEND=iptables), with a capabilities file: nothing is
+    // probed
     let cfg = tmp.path().join("config");
-    std::fs::create_dir(&cfg).unwrap();
-    for e in std::fs::read_dir(repo().join("tests/golden/extra/ifname/config")).unwrap() {
-        let e = e.unwrap();
-        std::fs::copy(e.path(), cfg.join(e.file_name())).unwrap();
-    }
+    cases::copy_config(&repo().join("tests/golden/extra/ifname/config"), &cfg);
     std::fs::copy(repo().join("tests/fixtures/capabilities/ipv4.capabilities"), cfg.join("capabilities")).unwrap();
     let cfg_s = cfg.to_str().unwrap();
     let expect = format!("ERROR: {}:18: Invalid physical interface name (eth$id)", cfg.join("interfaces").display());
@@ -778,4 +776,135 @@ fn show_vardir_rc_and_config() {
     let (st, out, err) = ng(&[&rc, &share, "-c", &cfg, "show", "actions"]);
     assert_eq!(st, 0, "{err}");
     assert!(out.contains("Established") && !out.contains("?if __IPV4"), "{out}");
+}
+
+/// BACKEND=nftables ignores IPSET (set here to a program that does not
+/// exist): every command that reads shorewallng.conf warns once, at the
+/// setting, and does not use it; a compile of a configuration with a rule
+/// that the nftables writer does not support (v4-snat: a SWITCH column)
+/// reads the configuration and then fails with the writer's error, and no
+/// script is written. With the default back end there is no such warning.
+#[test]
+fn nftables_back_end_warns_once_per_command() {
+    use shorewallng::backend::NFTABLES_IGNORES;
+    // the writer's error for a rule it does not support (after the
+    // configuration line)
+    let refused = "The nftables back end (BACKEND=nftables) does not support ";
+    let share = format!("--share-dir={}", repo().join("share").display());
+    let case = cases::Case::load(&cases::cases_dir(), "v4-snat");
+    let caps = format!("--capabilities={}", case.capabilities_file().display());
+    // compile and check, which need no root
+    let copy = case_config("v4-snat");
+    let cfg = copy.path().to_str().unwrap();
+    let conf = copy.path().join("shorewallng.conf");
+    let text = std::fs::read_to_string(&conf).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("fw");
+    let out_s = out.to_str().unwrap();
+    let runs = |caps: &str| -> Vec<Vec<String>> {
+        [&["check", "--test", &share, caps, cfg][..], &["check", "-r", "--test", &share, caps, cfg], &["compile", "--test", &share, caps, cfg, out_s]].iter().map(|a| a.iter().map(|s| s.to_string()).collect()).collect()
+    };
+    for args in runs(&caps) {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let args = &args[..];
+        let (st, _, err) = ng(args);
+        assert_eq!(st, 0, "{args:?}: {err}");
+        assert!(!err.contains("BACKEND"), "{args:?}: {err}");
+    }
+    let _ = std::fs::remove_file(&out);
+    copy.set_backend("nftables");
+    std::fs::write(&conf, format!("{}IPSET=/nonexistent/ipset\n", std::fs::read_to_string(&conf).unwrap())).unwrap();
+    // BACKEND=nftables in place of the copy's BACKEND=iptables (the last
+    // line), IPSET after it
+    let warning = format!("   WARNING: {}:{}: IPSET {}\n", conf.display(), text.lines().count() + 1, NFTABLES_IGNORES);
+    // the nftables back end needs a capabilities file with the nftables
+    // capabilities
+    let nft_caps_file = case.nftables_capabilities_file();
+    let nft_caps = format!("--capabilities={}", nft_caps_file.display());
+    for args in runs(&nft_caps) {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let args = &args[..];
+        let (st, _, err) = ng(args);
+        assert_eq!(st, 1, "{args:?}: {err}");
+        assert_eq!(err.matches(&warning).count(), 1, "{args:?}: {err}");
+        assert!(err.contains(refused), "{args:?}: {err}");
+        assert!(!out.exists(), "{args:?}: a script was written");
+    }
+    std::fs::write(&conf, format!("{text}BACKEND=Nftables\n")).unwrap();
+    let (st, _, err) = ng(&["check", "--test", &share, &nft_caps, cfg]);
+    assert_eq!(st, 1, "{err}");
+    assert!(err.contains("   ERROR: invalid value for BACKEND (Nftables): use iptables or nftables"), "{err}");
+
+    // the other commands need root: they run as root in a user namespace
+    // with no network of its own. The installed configuration is the
+    // case's, with its capabilities file, so start compiles without
+    // probing and stops at the nftables writer.
+    let (tmp, rc) = scratch_install();
+    let etc = tmp.path().join("etc/shorewallng");
+    for e in std::fs::read_dir(copy.path()).unwrap() {
+        let e = e.unwrap();
+        if e.file_name() != "shorewallng.conf" && e.path().is_file() {
+            std::fs::copy(e.path(), etc.join(e.file_name())).unwrap();
+        }
+    }
+    std::fs::copy(&nft_caps_file, etc.join("capabilities")).unwrap();
+    let conf = etc.join("shorewallng.conf");
+    let text = std::fs::read_to_string(&conf).unwrap();
+    std::fs::write(&conf, format!("{text}BACKEND=nftables\nIPSET=/nonexistent/ipset\n")).unwrap();
+    let warning = format!("   WARNING: {}:{}: IPSET {}\n", conf.display(), text.lines().count() + 2, NFTABLES_IGNORES);
+    if !Command::new("unshare").args(["-rn", "true"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("unshare -rn is not usable here; the commands that need root are not checked");
+        return;
+    }
+    let as_root = |args: &[&str]| {
+        let o = cases::hermetic(&mut Command::new("unshare")).args(["-rn"]).arg(env!("CARGO_BIN_EXE_shorewallng")).arg(&rc).arg(&share).args(args).output().unwrap();
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    for command in ["start", "restart", "reload"] {
+        let (st, err) = as_root(&[command]);
+        assert_eq!(st, 1, "{command}: {err}");
+        assert_eq!(err.matches(&warning).count(), 1, "{command}: {err}");
+        assert!(err.contains(refused), "{command}: {err}");
+        assert!(!tmp.path().join("var/shorewallng/firewall").exists(), "{command}: a script was written");
+    }
+    for command in ["status", "clear", "stop"] {
+        let (_, err) = as_root(&[command]);
+        assert_eq!(err.matches(&warning).count(), 1, "{command}: {err}");
+    }
+    std::fs::write(&conf, format!("{text}BACKEND=nft\n")).unwrap();
+    let (st, err) = as_root(&["status"]);
+    assert_eq!(st, 1, "{err}");
+    assert!(err.contains("ERROR: Invalid BACKEND setting (nft): use iptables or nftables"), "{err}");
+
+    // a configuration that the nftables writer writes completely: start,
+    // restart and reload (each in a namespace of its own, so restart and
+    // reload start it too) compile it and start the firewall, and the
+    // script is installed as $VARDIR/firewall; tests/kernel.rs follows the
+    // whole lifecycle
+    let minimal = cases::Case::load(&repo().join("tests/golden/extra"), "nft-minimal");
+    for e in std::fs::read_dir(&etc).unwrap() {
+        let e = e.unwrap();
+        if e.file_name() != "shorewallng.conf" {
+            std::fs::remove_file(e.path()).unwrap();
+        }
+    }
+    for e in std::fs::read_dir(minimal.config_dir()).unwrap() {
+        let e = e.unwrap();
+        if e.file_name() != "shorewallng.conf" {
+            std::fs::copy(e.path(), etc.join(e.file_name())).unwrap();
+        }
+    }
+    std::fs::copy(minimal.nftables_capabilities_file(), etc.join("capabilities")).unwrap();
+    let minimal_conf = std::fs::read_to_string(minimal.config_dir().join("shorewallng.conf")).unwrap();
+    let path = text.lines().find(|l| l.starts_with("PATH=")).unwrap();
+    std::fs::write(&conf, format!("{minimal_conf}{path}\nBACKEND=nftables\nIPSET=/nonexistent/ipset\n")).unwrap();
+    let minimal_warning = format!("   WARNING: {}:{}: IPSET {}\n", conf.display(), minimal_conf.lines().count() + 3, NFTABLES_IGNORES);
+    for command in ["start", "restart", "reload"] {
+        let _ = std::fs::remove_file(tmp.path().join("var/shorewallng/firewall"));
+        let (st, err) = as_root(&[command]);
+        assert_eq!(st, 0, "{command}: {err}");
+        assert!(!err.contains("ERROR"), "{command}: {err}");
+        assert_eq!(err.matches(&minimal_warning).count(), 1, "{command}: {err}");
+        assert!(tmp.path().join("var/shorewallng/firewall").is_file(), "{command}: no script was installed");
+    }
 }

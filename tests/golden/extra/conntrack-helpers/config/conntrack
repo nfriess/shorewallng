@@ -1,0 +1,17 @@
+#
+# Golden-only case conntrack-helpers: CT targets with helpers and events
+# among NOTRACK, a zone, logging and DROP, in the raw PREROUTING and OUTPUT
+# chains.
+#
+?FORMAT 2
+NOTRACK			net:1.2.3.4	-	udp	53
+NFLOG(1,0,1)		net		-	udp	54
+DROP:info		net		-	udp	55
+CT:notrack::info	loc		-	udp	57
+CT:helper:ftp		net		-	tcp:all	21
+CT:helper:ftp		loc		-	tcp	2121
+CT:helper:snmp(ctevents=new)	loc	-	udp	161
+CT:ctevents:new,related	net		-	tcp	80
+IPTABLES(CT --zone 3)	net		-	udp	123
+NOTRACK			net		-	tcp	21
+CT:helper:ftp		$FW		-	tcp	21

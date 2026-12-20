@@ -1,0 +1,446 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip shorewallng
+add set ip shorewallng SW_DBLA { type ipv4_addr; flags interval,timeout; }
+add chain ip shorewallng nat/INPUT { type nat hook input priority srcnat; policy accept; }
+add chain ip shorewallng nat/POSTROUTING { type nat hook postrouting priority srcnat; policy accept; }
+add chain ip shorewallng nat/NET_IF_masq
+add rule ip shorewallng nat/INPUT meta secpath missing counter snat to 10.0.0.1
+add rule ip shorewallng nat/POSTROUTING oifname "eth0" counter jump nat/NET_IF_masq
+add rule ip shorewallng nat/NET_IF_masq ip saddr 10.0.0.0/8 rt ipsec missing counter masquerade
+add chain ip shorewallng mangle/PREROUTING { type filter hook prerouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/INPUT { type filter hook input priority mangle; policy accept; }
+add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add chain ip shorewallng mangle/OUTPUT { type route hook output priority mangle; policy accept; }
+add chain ip shorewallng mangle/POSTROUTING { type filter hook postrouting priority mangle; policy accept; }
+add chain ip shorewallng mangle/rpfilter
+add chain ip shorewallng mangle/rplog
+add chain ip shorewallng mangle/tcfor
+add chain ip shorewallng mangle/tcin
+add chain ip shorewallng mangle/tcout
+add chain ip shorewallng mangle/tcpost
+add chain ip shorewallng mangle/tcpre
+add rule ip shorewallng mangle/PREROUTING counter jump mangle/tcpre
+add rule ip shorewallng mangle/PREROUTING iifname "eth0" counter jump mangle/rpfilter
+add rule ip shorewallng mangle/INPUT counter jump mangle/tcin
+add rule ip shorewallng mangle/FORWARD tcp flags & (syn|rst) == syn tcp option maxseg size 1400-65535 rt ipsec missing counter tcp option maxseg size set 1400
+add rule ip shorewallng mangle/FORWARD counter meta mark set meta mark & 0xffffff00
+add rule ip shorewallng mangle/FORWARD counter jump mangle/tcfor
+add rule ip shorewallng mangle/OUTPUT counter jump mangle/tcout
+add rule ip shorewallng mangle/POSTROUTING counter jump mangle/tcpost
+add rule ip shorewallng mangle/rpfilter ip saddr 0.0.0.0 udp dport 67 udp sport 68 counter return
+add rule ip shorewallng mangle/rpfilter fib saddr . mark . iif oif missing ct state new,related,invalid meta secpath missing counter jump mangle/rplog
+add rule ip shorewallng mangle/rplog counter log prefix "rplog DROP " level info
+add rule ip shorewallng mangle/rplog counter log level audit
+add rule ip shorewallng mangle/rplog counter drop
+add chain ip shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip shorewallng .afw-loc
+add chain ip shorewallng .afw-nb
+add chain ip shorewallng .afw-net
+add chain ip shorewallng .afw-vpn
+add chain ip shorewallng .aloc-fw
+add chain ip shorewallng .aloc-nb
+add chain ip shorewallng .aloc-net
+add chain ip shorewallng .aloc-vpn
+add chain ip shorewallng .anb-fw
+add chain ip shorewallng .anb-loc
+add chain ip shorewallng .anb-net
+add chain ip shorewallng .anb-vpn
+add chain ip shorewallng .anet-fw
+add chain ip shorewallng .anet-loc
+add chain ip shorewallng .anet-nb
+add chain ip shorewallng .anet-vpn
+add chain ip shorewallng .avpn-fw
+add chain ip shorewallng .avpn-loc
+add chain ip shorewallng .avpn-nb
+add chain ip shorewallng .avpn-net
+add chain ip shorewallng LOC_IF_fwd
+add chain ip shorewallng LOC_IF_in
+add chain ip shorewallng LOC_IF_out
+add chain ip shorewallng NET_IF_fwd
+add chain ip shorewallng NET_IF_in
+add chain ip shorewallng NET_IF_ncbl
+add chain ip shorewallng NET_IF_nobl
+add chain ip shorewallng NET_IF_out
+add chain ip shorewallng _fw-loc
+add chain ip shorewallng _fw-nb
+add chain ip shorewallng _fw-net
+add chain ip shorewallng _fw-vpn
+add chain ip shorewallng _loc-fw
+add chain ip shorewallng _loc-nb
+add chain ip shorewallng _loc-net
+add chain ip shorewallng _loc-vpn
+add chain ip shorewallng _nb-fw
+add chain ip shorewallng _nb-loc
+add chain ip shorewallng _nb-net
+add chain ip shorewallng _nb-vpn
+add chain ip shorewallng _net-fw
+add chain ip shorewallng _net-loc
+add chain ip shorewallng _net-nb
+add chain ip shorewallng _net-vpn
+add chain ip shorewallng _vpn-fw
+add chain ip shorewallng _vpn-loc
+add chain ip shorewallng _vpn-nb
+add chain ip shorewallng _vpn-net
+add chain ip shorewallng dbl_log
+add chain ip shorewallng .kdynamic
+add chain ip shorewallng eth9_fwd
+add chain ip shorewallng fw-loc
+add chain ip shorewallng fw-nb
+add chain ip shorewallng fw-net
+add chain ip shorewallng fw-vpn
+add chain ip shorewallng loc-fw
+add chain ip shorewallng loc-nb
+add chain ip shorewallng loc-net
+add chain ip shorewallng loc-vpn
+add chain ip shorewallng loc_frwd
+add chain ip shorewallng .klogdrop
+add chain ip shorewallng .klogflags
+add chain ip shorewallng .klogreject
+add chain ip shorewallng nb-fw
+add chain ip shorewallng nb-loc
+add chain ip shorewallng nb-net
+add chain ip shorewallng nb-vpn
+add chain ip shorewallng nb_frwd
+add chain ip shorewallng net-fw
+add chain ip shorewallng net-loc
+add chain ip shorewallng net-nb
+add chain ip shorewallng net-vpn
+add chain ip shorewallng net_frwd
+add chain ip shorewallng .kreject
+add chain ip shorewallng .ksfilter1
+add chain ip shorewallng .ksmurflog
+add chain ip shorewallng .ksmurfs
+add chain ip shorewallng .ktcpflags
+add chain ip shorewallng vpn-fw
+add chain ip shorewallng vpn-loc
+add chain ip shorewallng vpn-nb
+add chain ip shorewallng vpn-net
+add chain ip shorewallng vpn_frwd
+add rule ip shorewallng INPUT iifname "eth0" counter jump NET_IF_in
+add rule ip shorewallng INPUT iifname "eth1" counter jump LOC_IF_in
+add rule ip shorewallng INPUT meta iiftype loopback counter accept
+add rule ip shorewallng INPUT fib daddr type broadcast counter drop
+add rule ip shorewallng INPUT fib daddr type anycast counter drop
+add rule ip shorewallng INPUT fib daddr type multicast counter drop
+add rule ip shorewallng INPUT counter log prefix "INPUT REJECT " level info
+add rule ip shorewallng INPUT counter goto .kreject
+add rule ip shorewallng FORWARD iifname "eth1" counter jump LOC_IF_fwd
+add rule ip shorewallng FORWARD iifname "eth0" counter jump NET_IF_fwd
+add rule ip shorewallng FORWARD iifname "eth9" counter jump eth9_fwd
+add rule ip shorewallng FORWARD fib daddr type broadcast counter drop
+add rule ip shorewallng FORWARD fib daddr type anycast counter drop
+add rule ip shorewallng FORWARD fib daddr type multicast counter drop
+add rule ip shorewallng FORWARD counter log prefix "FORWARD REJECT " level info
+add rule ip shorewallng FORWARD counter goto .kreject
+add rule ip shorewallng OUTPUT oifname "eth0" counter jump NET_IF_out
+add rule ip shorewallng OUTPUT oifname "eth1" counter jump LOC_IF_out
+add rule ip shorewallng OUTPUT meta oiftype loopback counter accept
+add rule ip shorewallng OUTPUT counter accept
+add rule ip shorewallng .afw-loc counter log prefix "+fw-loc ACCEPT " level info
+add rule ip shorewallng .afw-loc counter accept
+add rule ip shorewallng .afw-nb counter log prefix "+fw-nb ACCEPT " level info
+add rule ip shorewallng .afw-nb counter accept
+add rule ip shorewallng .afw-net counter log prefix "+fw-net ACCEPT " level info
+add rule ip shorewallng .afw-net counter accept
+add rule ip shorewallng .afw-vpn counter log prefix "+fw-vpn ACCEPT " level info
+add rule ip shorewallng .afw-vpn counter accept
+add rule ip shorewallng .aloc-fw counter log prefix "+loc-fw ACCEPT " level info
+add rule ip shorewallng .aloc-fw counter accept
+add rule ip shorewallng .aloc-nb counter log prefix "+loc-nb ACCEPT " level info
+add rule ip shorewallng .aloc-nb counter accept
+add rule ip shorewallng .aloc-net counter log prefix "+loc-net ACCEPT " level info
+add rule ip shorewallng .aloc-net counter accept
+add rule ip shorewallng .aloc-vpn counter log prefix "+loc-vpn ACCEPT " level info
+add rule ip shorewallng .aloc-vpn counter accept
+add rule ip shorewallng .anb-fw counter log prefix "+nb-fw ACCEPT " level info
+add rule ip shorewallng .anb-fw counter accept
+add rule ip shorewallng .anb-loc counter log prefix "+nb-loc ACCEPT " level info
+add rule ip shorewallng .anb-loc counter accept
+add rule ip shorewallng .anb-net counter log prefix "+nb-net ACCEPT " level info
+add rule ip shorewallng .anb-net counter accept
+add rule ip shorewallng .anb-vpn counter log prefix "+nb-vpn ACCEPT " level info
+add rule ip shorewallng .anb-vpn counter accept
+add rule ip shorewallng .anet-fw counter log prefix "+net-fw ACCEPT " level info
+add rule ip shorewallng .anet-fw counter accept
+add rule ip shorewallng .anet-loc counter log prefix "+net-loc ACCEPT " level info
+add rule ip shorewallng .anet-loc counter accept
+add rule ip shorewallng .anet-nb counter log prefix "+net-nb ACCEPT " level info
+add rule ip shorewallng .anet-nb counter accept
+add rule ip shorewallng .anet-vpn counter log prefix "+net-vpn ACCEPT " level info
+add rule ip shorewallng .anet-vpn counter accept
+add rule ip shorewallng .avpn-fw counter log prefix "+vpn-fw ACCEPT " level info
+add rule ip shorewallng .avpn-fw counter accept
+add rule ip shorewallng .avpn-loc counter log prefix "+vpn-loc ACCEPT " level info
+add rule ip shorewallng .avpn-loc counter accept
+add rule ip shorewallng .avpn-nb counter log prefix "+vpn-nb ACCEPT " level info
+add rule ip shorewallng .avpn-nb counter accept
+add rule ip shorewallng .avpn-net counter log prefix "+vpn-net ACCEPT " level info
+add rule ip shorewallng .avpn-net counter accept
+add rule ip shorewallng LOC_IF_fwd oifname "eth1" meta secpath missing counter jump .ksfilter1
+add rule ip shorewallng LOC_IF_fwd meta secpath missing ip saddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng LOC_IF_fwd rt ipsec missing ip daddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng LOC_IF_fwd meta secpath missing counter jump .kdynamic
+add rule ip shorewallng LOC_IF_fwd meta l4proto 6 meta secpath missing counter jump .ktcpflags
+add rule ip shorewallng LOC_IF_fwd ip saddr 10.8.0.0/16 meta secpath exists counter goto vpn_frwd
+add rule ip shorewallng LOC_IF_fwd meta secpath missing counter jump loc_frwd
+add rule ip shorewallng LOC_IF_in meta secpath missing ip saddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng LOC_IF_in meta secpath missing counter jump .kdynamic
+add rule ip shorewallng LOC_IF_in meta l4proto 6 meta secpath missing counter jump .ktcpflags
+add rule ip shorewallng LOC_IF_in meta secpath missing counter jump loc-fw
+add rule ip shorewallng LOC_IF_in ip saddr 10.8.0.0/16 meta secpath exists counter jump vpn-fw
+add rule ip shorewallng LOC_IF_out rt ipsec missing ip daddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng LOC_IF_out rt ipsec missing counter jump fw-loc
+add rule ip shorewallng LOC_IF_out ip daddr 10.8.0.0/16 rt ipsec exists counter jump fw-vpn
+add rule ip shorewallng NET_IF_fwd meta secpath missing counter jump NET_IF_nobl
+add rule ip shorewallng NET_IF_fwd ct state new,invalid,untracked meta secpath missing counter jump .ksmurfs
+add rule ip shorewallng NET_IF_fwd meta l4proto 6 meta secpath missing counter jump .ktcpflags
+add rule ip shorewallng NET_IF_fwd meta secpath missing counter jump net_frwd
+add rule ip shorewallng NET_IF_fwd ip saddr 10.0.0.1 meta secpath missing counter jump nb_frwd
+add rule ip shorewallng NET_IF_fwd ip saddr 10.0.0.2 meta secpath missing counter jump nb_frwd
+add rule ip shorewallng NET_IF_in meta secpath missing counter jump NET_IF_nobl
+add rule ip shorewallng NET_IF_in ct state new,invalid,untracked meta secpath missing counter jump .ksmurfs
+add rule ip shorewallng NET_IF_in udp dport 67-68 counter accept
+add rule ip shorewallng NET_IF_in meta l4proto 6 meta secpath missing counter jump .ktcpflags
+add rule ip shorewallng NET_IF_in meta secpath missing counter jump net-fw
+add rule ip shorewallng NET_IF_in ip saddr 10.0.0.1 meta secpath missing counter jump nb-fw
+add rule ip shorewallng NET_IF_in ip saddr 10.0.0.2 meta secpath missing counter jump nb-fw
+add rule ip shorewallng NET_IF_ncbl ip saddr 10.0.0.1 counter return
+add rule ip shorewallng NET_IF_ncbl ip saddr 10.0.0.2 counter return
+add rule ip shorewallng NET_IF_ncbl counter jump .kdynamic
+add rule ip shorewallng NET_IF_nobl ip saddr 10.0.0.1 counter return
+add rule ip shorewallng NET_IF_nobl ip saddr 10.0.0.2 counter return
+add rule ip shorewallng NET_IF_nobl ip saddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng NET_IF_nobl ip saddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng NET_IF_nobl ip daddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng NET_IF_nobl counter jump NET_IF_ncbl
+add rule ip shorewallng NET_IF_nobl counter jump NET_IF_ncbl
+add rule ip shorewallng NET_IF_out ip daddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng NET_IF_out udp dport 67-68 counter accept
+add rule ip shorewallng NET_IF_out rt ipsec missing counter jump fw-net
+add rule ip shorewallng NET_IF_out ip daddr 10.0.0.1 rt ipsec missing counter jump fw-nb
+add rule ip shorewallng NET_IF_out ip daddr 10.0.0.2 rt ipsec missing counter jump fw-nb
+add rule ip shorewallng _fw-loc counter log prefix "_fw-loc  " level info
+add rule ip shorewallng _fw-nb counter log prefix "_fw-nb  " level info
+add rule ip shorewallng _fw-net counter log prefix "_fw-net  " level info
+add rule ip shorewallng _fw-vpn counter log prefix "_fw-vpn  " level info
+add rule ip shorewallng _loc-fw counter log prefix "_loc-fw  " level info
+add rule ip shorewallng _loc-nb counter log prefix "_loc-nb  " level info
+add rule ip shorewallng _loc-net counter log prefix "_loc-net  " level info
+add rule ip shorewallng _loc-vpn counter log prefix "_loc-vpn  " level info
+add rule ip shorewallng _nb-fw counter log prefix "_nb-fw  " level info
+add rule ip shorewallng _nb-loc counter log prefix "_nb-loc  " level info
+add rule ip shorewallng _nb-net counter log prefix "_nb-net  " level info
+add rule ip shorewallng _nb-vpn counter log prefix "_nb-vpn  " level info
+add rule ip shorewallng _net-fw counter log prefix "_net-fw  " level info
+add rule ip shorewallng _net-loc counter log prefix "_net-loc  " level info
+add rule ip shorewallng _net-nb counter log prefix "_net-nb  " level info
+add rule ip shorewallng _net-vpn counter log prefix "_net-vpn  " level info
+add rule ip shorewallng _vpn-fw counter log prefix "_vpn-fw  " level info
+add rule ip shorewallng _vpn-loc counter log prefix "_vpn-loc  " level info
+add rule ip shorewallng _vpn-nb counter log prefix "_vpn-nb  " level info
+add rule ip shorewallng _vpn-net counter log prefix "_vpn-net  " level info
+add rule ip shorewallng dbl_log counter log prefix "dbl_log DROP " level info
+add rule ip shorewallng dbl_log counter drop
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip shorewallng eth9_fwd oifname "eth9" meta secpath missing counter jump .ksfilter1
+add rule ip shorewallng eth9_fwd meta secpath missing ip saddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng eth9_fwd rt ipsec missing ip daddr @SW_DBLA counter jump dbl_log
+add rule ip shorewallng eth9_fwd meta secpath missing counter jump .kdynamic
+add rule ip shorewallng eth9_fwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng fw-loc ct state established counter accept
+add rule ip shorewallng fw-loc ct state related counter jump .afw-loc
+add rule ip shorewallng fw-loc ct state invalid counter jump _fw-loc
+add rule ip shorewallng fw-loc counter accept
+add rule ip shorewallng fw-nb ct state established counter accept
+add rule ip shorewallng fw-nb ct state related counter jump .afw-nb
+add rule ip shorewallng fw-nb ct state invalid counter jump _fw-nb
+add rule ip shorewallng fw-nb counter accept
+add rule ip shorewallng fw-net ct state established counter accept
+add rule ip shorewallng fw-net ct state related counter jump .afw-net
+add rule ip shorewallng fw-net ct state invalid counter jump _fw-net
+add rule ip shorewallng fw-net counter accept
+add rule ip shorewallng fw-vpn ct state established counter accept
+add rule ip shorewallng fw-vpn ct state related counter jump .afw-vpn
+add rule ip shorewallng fw-vpn ct state invalid counter jump _fw-vpn
+add rule ip shorewallng fw-vpn counter accept
+add rule ip shorewallng loc-fw ct state established counter accept
+add rule ip shorewallng loc-fw ct state related counter jump .aloc-fw
+add rule ip shorewallng loc-fw ct state invalid counter jump _loc-fw
+add rule ip shorewallng loc-fw fib daddr type broadcast counter drop
+add rule ip shorewallng loc-fw fib daddr type anycast counter drop
+add rule ip shorewallng loc-fw fib daddr type multicast counter drop
+add rule ip shorewallng loc-fw counter log prefix "loc-fw REJECT " level info
+add rule ip shorewallng loc-fw counter goto .kreject
+add rule ip shorewallng loc-nb ct state established counter accept
+add rule ip shorewallng loc-nb ct state related counter jump .aloc-nb
+add rule ip shorewallng loc-nb ct state invalid counter jump _loc-nb
+add rule ip shorewallng loc-nb fib daddr type broadcast counter drop
+add rule ip shorewallng loc-nb fib daddr type anycast counter drop
+add rule ip shorewallng loc-nb fib daddr type multicast counter drop
+add rule ip shorewallng loc-nb counter log prefix "loc-nb REJECT " level info
+add rule ip shorewallng loc-nb counter goto .kreject
+add rule ip shorewallng loc-net ct state established counter accept
+add rule ip shorewallng loc-net ct state related counter jump .aloc-net
+add rule ip shorewallng loc-net ct state invalid counter jump _loc-net
+add rule ip shorewallng loc-net counter accept
+add rule ip shorewallng loc-vpn ct state established counter accept
+add rule ip shorewallng loc-vpn ct state related counter jump .aloc-vpn
+add rule ip shorewallng loc-vpn ct state invalid counter jump _loc-vpn
+add rule ip shorewallng loc-vpn fib daddr type broadcast counter drop
+add rule ip shorewallng loc-vpn fib daddr type anycast counter drop
+add rule ip shorewallng loc-vpn fib daddr type multicast counter drop
+add rule ip shorewallng loc-vpn counter log prefix "loc-vpn REJECT " level info
+add rule ip shorewallng loc-vpn counter goto .kreject
+add rule ip shorewallng loc_frwd oifname "eth0" rt ipsec missing counter jump loc-net
+add rule ip shorewallng loc_frwd oifname "eth0" ip daddr 10.0.0.1 rt ipsec missing counter jump loc-nb
+add rule ip shorewallng loc_frwd oifname "eth0" ip daddr 10.0.0.2 rt ipsec missing counter jump loc-nb
+add rule ip shorewallng loc_frwd oifname "eth1" ip daddr 10.8.0.0/16 rt ipsec exists counter jump loc-vpn
+add rule ip shorewallng .klogdrop counter drop
+add rule ip shorewallng .klogflags counter log prefix "logflags A_REJECT " level info flags ip options
+add rule ip shorewallng .klogflags counter log level audit
+add rule ip shorewallng .klogflags meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .klogreject counter jump .kreject
+add rule ip shorewallng nb-fw ct state established counter accept
+add rule ip shorewallng nb-fw ct state related counter jump .anb-fw
+add rule ip shorewallng nb-fw ct state invalid counter jump _nb-fw
+add rule ip shorewallng nb-fw fib daddr type broadcast counter drop
+add rule ip shorewallng nb-fw fib daddr type anycast counter drop
+add rule ip shorewallng nb-fw fib daddr type multicast counter drop
+add rule ip shorewallng nb-fw counter log prefix "nb-fw REJECT " level info
+add rule ip shorewallng nb-fw counter goto .kreject
+add rule ip shorewallng nb-loc ct state established counter accept
+add rule ip shorewallng nb-loc ct state related counter jump .anb-loc
+add rule ip shorewallng nb-loc ct state invalid counter jump _nb-loc
+add rule ip shorewallng nb-loc fib daddr type broadcast counter drop
+add rule ip shorewallng nb-loc fib daddr type anycast counter drop
+add rule ip shorewallng nb-loc fib daddr type multicast counter drop
+add rule ip shorewallng nb-loc counter log prefix "nb-loc REJECT " level info
+add rule ip shorewallng nb-loc counter goto .kreject
+add rule ip shorewallng nb-net ct state established counter accept
+add rule ip shorewallng nb-net ct state related counter jump .anb-net
+add rule ip shorewallng nb-net ct state invalid counter jump _nb-net
+add rule ip shorewallng nb-net fib daddr type broadcast counter drop
+add rule ip shorewallng nb-net fib daddr type anycast counter drop
+add rule ip shorewallng nb-net fib daddr type multicast counter drop
+add rule ip shorewallng nb-net counter log prefix "nb-net REJECT " level info
+add rule ip shorewallng nb-net counter goto .kreject
+add rule ip shorewallng nb-vpn ct state established counter accept
+add rule ip shorewallng nb-vpn ct state related counter jump .anb-vpn
+add rule ip shorewallng nb-vpn ct state invalid counter jump _nb-vpn
+add rule ip shorewallng nb-vpn fib daddr type broadcast counter drop
+add rule ip shorewallng nb-vpn fib daddr type anycast counter drop
+add rule ip shorewallng nb-vpn fib daddr type multicast counter drop
+add rule ip shorewallng nb-vpn counter log prefix "nb-vpn REJECT " level info
+add rule ip shorewallng nb-vpn counter goto .kreject
+add rule ip shorewallng nb_frwd oifname "eth0" rt ipsec missing counter jump nb-net
+add rule ip shorewallng nb_frwd oifname "eth1" rt ipsec missing counter jump nb-loc
+add rule ip shorewallng nb_frwd oifname "eth1" ip daddr 10.8.0.0/16 rt ipsec exists counter jump nb-vpn
+add rule ip shorewallng net-fw ct state established counter accept
+add rule ip shorewallng net-fw ct state related counter jump .anet-fw
+add rule ip shorewallng net-fw ct state invalid counter jump _net-fw
+add rule ip shorewallng net-fw tcp dport 22 counter accept
+add rule ip shorewallng net-fw fib daddr type broadcast counter drop
+add rule ip shorewallng net-fw fib daddr type anycast counter drop
+add rule ip shorewallng net-fw fib daddr type multicast counter drop
+add rule ip shorewallng net-fw counter log prefix "net-fw DROP " level info
+add rule ip shorewallng net-fw counter drop
+add rule ip shorewallng net-loc ct state established counter accept
+add rule ip shorewallng net-loc ct state related counter jump .anet-loc
+add rule ip shorewallng net-loc ct state invalid counter jump _net-loc
+add rule ip shorewallng net-loc fib daddr type broadcast counter drop
+add rule ip shorewallng net-loc fib daddr type anycast counter drop
+add rule ip shorewallng net-loc fib daddr type multicast counter drop
+add rule ip shorewallng net-loc counter log prefix "net-loc DROP " level info
+add rule ip shorewallng net-loc counter drop
+add rule ip shorewallng net-nb ct state established counter accept
+add rule ip shorewallng net-nb ct state related counter jump .anet-nb
+add rule ip shorewallng net-nb ct state invalid counter jump _net-nb
+add rule ip shorewallng net-nb fib daddr type broadcast counter drop
+add rule ip shorewallng net-nb fib daddr type anycast counter drop
+add rule ip shorewallng net-nb fib daddr type multicast counter drop
+add rule ip shorewallng net-nb counter log prefix "net-nb DROP " level info
+add rule ip shorewallng net-nb counter drop
+add rule ip shorewallng net-vpn ct state established counter accept
+add rule ip shorewallng net-vpn ct state related counter jump .anet-vpn
+add rule ip shorewallng net-vpn ct state invalid counter jump _net-vpn
+add rule ip shorewallng net-vpn fib daddr type broadcast counter drop
+add rule ip shorewallng net-vpn fib daddr type anycast counter drop
+add rule ip shorewallng net-vpn fib daddr type multicast counter drop
+add rule ip shorewallng net-vpn counter log prefix "net-vpn DROP " level info
+add rule ip shorewallng net-vpn counter drop
+add rule ip shorewallng net_frwd oifname "eth1" rt ipsec missing counter jump net-loc
+add rule ip shorewallng net_frwd oifname "eth0" ip daddr 10.0.0.1 rt ipsec missing counter jump net-nb
+add rule ip shorewallng net_frwd oifname "eth0" ip daddr 10.0.0.2 rt ipsec missing counter jump net-nb
+add rule ip shorewallng net_frwd oifname "eth1" ip daddr 10.8.0.0/16 rt ipsec exists counter jump net-vpn
+add rule ip shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip shorewallng .kreject ip saddr 224.0.0.0/4 counter drop
+add rule ip shorewallng .kreject meta l4proto 2 counter drop
+add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .kreject meta l4proto 17 counter reject
+add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
+add rule ip shorewallng .kreject counter reject with icmp host-prohibited
+add rule ip shorewallng .ksfilter1 rt ipsec exists counter return
+add rule ip shorewallng .ksfilter1 counter log prefix "sfilter1 DROP " level info
+add rule ip shorewallng .ksfilter1 counter log level audit
+add rule ip shorewallng .ksfilter1 counter drop
+add rule ip shorewallng .ksmurflog counter log prefix "smurfs DROP " level info
+add rule ip shorewallng .ksmurflog counter log level audit
+add rule ip shorewallng .ksmurflog counter drop
+add rule ip shorewallng .ksmurfs ip saddr 0.0.0.0 counter return
+add rule ip shorewallng .ksmurfs fib saddr type broadcast counter goto .ksmurflog
+add rule ip shorewallng .ksmurfs ip saddr 224.0.0.0/4 counter goto .ksmurflog
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == fin|urg|psh counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter goto .klogflags
+add rule ip shorewallng vpn-fw ct state established counter accept
+add rule ip shorewallng vpn-fw ct state related counter jump .avpn-fw
+add rule ip shorewallng vpn-fw ct state invalid counter jump _vpn-fw
+add rule ip shorewallng vpn-fw fib daddr type broadcast counter drop
+add rule ip shorewallng vpn-fw fib daddr type anycast counter drop
+add rule ip shorewallng vpn-fw fib daddr type multicast counter drop
+add rule ip shorewallng vpn-fw counter log prefix "vpn-fw REJECT " level info
+add rule ip shorewallng vpn-fw counter goto .kreject
+add rule ip shorewallng vpn-loc ct state established counter accept
+add rule ip shorewallng vpn-loc ct state related counter jump .avpn-loc
+add rule ip shorewallng vpn-loc ct state invalid counter jump _vpn-loc
+add rule ip shorewallng vpn-loc fib daddr type broadcast counter drop
+add rule ip shorewallng vpn-loc fib daddr type anycast counter drop
+add rule ip shorewallng vpn-loc fib daddr type multicast counter drop
+add rule ip shorewallng vpn-loc counter log prefix "vpn-loc REJECT " level info
+add rule ip shorewallng vpn-loc counter goto .kreject
+add rule ip shorewallng vpn-nb ct state established counter accept
+add rule ip shorewallng vpn-nb ct state related counter jump .avpn-nb
+add rule ip shorewallng vpn-nb ct state invalid counter jump _vpn-nb
+add rule ip shorewallng vpn-nb fib daddr type broadcast counter drop
+add rule ip shorewallng vpn-nb fib daddr type anycast counter drop
+add rule ip shorewallng vpn-nb fib daddr type multicast counter drop
+add rule ip shorewallng vpn-nb counter log prefix "vpn-nb REJECT " level info
+add rule ip shorewallng vpn-nb counter goto .kreject
+add rule ip shorewallng vpn-net ct state established counter accept
+add rule ip shorewallng vpn-net ct state related counter jump .avpn-net
+add rule ip shorewallng vpn-net ct state invalid counter jump _vpn-net
+add rule ip shorewallng vpn-net fib daddr type broadcast counter drop
+add rule ip shorewallng vpn-net fib daddr type anycast counter drop
+add rule ip shorewallng vpn-net fib daddr type multicast counter drop
+add rule ip shorewallng vpn-net counter log prefix "vpn-net REJECT " level info
+add rule ip shorewallng vpn-net counter goto .kreject
+add rule ip shorewallng vpn_frwd oifname "eth0" rt ipsec missing counter jump vpn-net
+add rule ip shorewallng vpn_frwd oifname "eth1" rt ipsec missing counter jump vpn-loc
+add rule ip shorewallng vpn_frwd oifname "eth0" ip daddr 10.0.0.1 rt ipsec missing counter jump vpn-nb
+add rule ip shorewallng vpn_frwd oifname "eth0" ip daddr 10.0.0.2 rt ipsec missing counter jump vpn-nb
+__EOF__
+
+

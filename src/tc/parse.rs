@@ -1331,6 +1331,12 @@ impl RuleBuilder<'_> {
             }
             return Ok(Ematch::All(all));
         }
+        if self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables {
+            return Err(self.err(
+                ErrorKind::Unsupported,
+                format!("The nftables back end (BACKEND=nftables) does not support sets in the tcfilters file ({}): tc cannot see the sets of nftables. Mark the packets in the mangle file and filter on the mark, or set BACKEND=iptables", setname),
+            ));
+        }
         self.require_capability(Cap::BasicEmatch, "IPSets", false)?;
         let mut setname = setname.to_string();
         let mut options = option.to_string();
@@ -1624,7 +1630,7 @@ impl RuleBuilder<'_> {
         }
         let helper = self.do_helper(helper)?;
         let mut rule = format!("MARK --set-mark {}", band);
-        if self.cx.cfg.caps.have(Cap::Exmark) {
+        if self.cx.cfg.caps.feature(Cap::Exmark) {
             rule.push_str(&format!("/{}", in_hex(self.cx.cfg.conf.globals.tc_mask)));
         }
         if let Some(interface) = interface {

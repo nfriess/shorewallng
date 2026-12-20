@@ -4,7 +4,7 @@
 //! of value and readers (Config.pm %config). It generates [`Opt`] and
 //! [`Values`], the validated options with one typed field each.
 
-use super::values::{Automake, Clampmss, DynamicBlacklist, LogZone, Optimize, OptionValue, RouteFilter, SaveIpsets, Spelled, TableOption, TcEnabled, TrackRules, TriValue};
+use super::values::{Automake, Backend, Clampmss, DynamicBlacklist, LogZone, Optimize, OptionValue, RouteFilter, SaveIpsets, Spelled, TableOption, TcEnabled, TrackRules, TriValue};
 use crate::family::Family;
 use std::any::Any;
 use std::borrow::Cow;
@@ -270,7 +270,6 @@ options! {
     Blacklist = "BLACKLIST", blacklist: String, Special, -;
     // Yes is ignored with a warning
     Delayblacklistload = "DELAYBLACKLISTLOAD", delayblacklistload: bool, YesNo(No), -;
-    DisableIpv6 = "DISABLE_IPV6", disable_ipv6: bool, YesNo(No), -;
     // Yes is ignored with a warning
     DynamicZones = "DYNAMIC_ZONES", dynamic_zones: bool, YesNo(No), -;
     MaclistTable = "MACLIST_TABLE", maclist_table: TableOption, Choice, -;
@@ -348,6 +347,9 @@ options! {
     ProviderOffset = "PROVIDER_OFFSET", provider_offset: u32, Bits { default: 0, min: 0 }, -;
     MaskBits = "MASK_BITS", mask_bits: u32, Bits { default: 8, min: 0 }, -;
     ZoneBits = "ZONE_BITS", zone_bits: u32, Bits { default: 0, min: 0 }, -;
+    // nftables (the default) or iptables
+    Backend = "BACKEND", backend: Backend, Choice, CLI;
+    Nft = "NFT", nft: String, Program, CLI;
     Iptables = "IPTABLES", iptables: String, Program, CLI, Ipv4;
     Arptables = "ARPTABLES", arptables: String, Program, CLI, Ipv4;
     Ip6tables = "IP6TABLES", ip6tables: String, Program, CLI, Ipv6;
@@ -383,11 +385,12 @@ mod tests {
             assert_eq!(o.index(), i);
             assert_eq!(Opt::from_name(o.name()), Some(*o));
         }
-        assert_eq!(Opt::COUNT, 125);
+        assert_eq!(Opt::COUNT, 126);
         assert_eq!(Opt::ALL[0].name(), "VERBOSITY");
         assert_eq!(Opt::from_name("STARTUP_ENABLED"), None);
         assert_eq!(Opt::from_name("LOGFILE"), None);
-        assert_eq!(Opt::ALL[Opt::COUNT - 4].name(), "ZONE_BITS");
+        assert_eq!(Opt::from_name("DISABLE_IPV6"), None);
+        assert_eq!(Opt::ALL[Opt::COUNT - 6].name(), "ZONE_BITS");
         assert_eq!(Opt::from_name("EXPAND_RULES"), None);
         assert_eq!(Opt::from_name("log_level"), None);
     }
@@ -450,7 +453,8 @@ mod tests {
                 "AUTOMAKE",
                 "ACCOUNTING_TABLE",
                 "DYNAMIC_BLACKLIST",
-                "TRACK_RULES"
+                "TRACK_RULES",
+                "BACKEND"
             ]
         );
     }
@@ -481,6 +485,8 @@ mod tests {
                 "DYNAMIC_BLACKLIST",
                 "IGNOREUNKNOWNVARIABLES",
                 "WORKAROUNDS",
+                "BACKEND",
+                "NFT",
                 "IPTABLES",
                 "ARPTABLES",
                 "IP6TABLES",

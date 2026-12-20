@@ -1,0 +1,12 @@
+#
+# Shorewall - mangle file of the rawtext-nft case
+#
+MARK(1)		eth1		-		tcp	22 ;; -m length --len 0:100
+IPTABLES(MARK --set-xmark 0x13/0xff)	eth1	-	udp	5001
+IPTABLES(MARK --set-xmark 0x100/0xff)	eth1	-	udp	5002
+IPTABLES(CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff)	eth1	-	udp	5003
+INLINE		eth1		-		tcp	5004 ;; -m length --length 0:100 -j MARK --set-xmark 12/0xff
+?if $BACKEND eq 'nftables'
+NFT(meta mark set 0x5)	eth1	-	udp	5005
+MARK(6)		eth1		-		udp	5006 ;;nft meta length 100-200
+?endif

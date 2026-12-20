@@ -1,0 +1,14 @@
+# Golden-only case: the sets file (BACKEND=nftables) with a set of
+# addresses, of networks (interval), of address and port pairs read from
+# a file, of MAC addresses, one with a timeout and one with counters;
+# rules that match them (inverted too, and in the DEST column) and ADD and
+# DEL rules. With BACKEND=iptables the sets file is not read and the
+# references are ipsets. make test-packets compares the nftables run with
+# an iptables run of rules.addresses, the rules with each set replaced by
+# its elements (the host has no ipset).
+family = 4
+capabilities = "full"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+topology = "eth0 203.0.113.1/24 203.0.113.2 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2 192.168.1.3 192.168.1.4"

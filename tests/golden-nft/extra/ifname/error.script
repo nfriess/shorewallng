@@ -1,0 +1,1 @@
+@CFG@/interfaces:18: Invalid physical interface name (eth$id): only letters, digits, '.', '_' and '-' are allowed, and '+' only as the last character

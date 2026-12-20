@@ -22,7 +22,7 @@ impl RuleBuilder<'_> {
         if state == "ALL" {
             return Vec::new();
         }
-        if self.cx.cfg.caps.have(Cap::ConntrackMatch) {
+        if self.cx.cfg.caps.feature(Cap::ConntrackMatch) {
             vec![Match::state(state)]
         } else {
             vec![Match::module("state", format!("--state {}", state))]

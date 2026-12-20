@@ -100,7 +100,7 @@ impl RuleBuilder<'_> {
     fn split_snat_line(&mut self, text: &str) -> Result<(Option<String>, SnatCols)> {
         let fmt1 = self.cx.reader.file_format == 1;
         let cols: &[&str] = if fmt1 { &SNAT_COLUMNS_1 } else { &SNAT_COLUMNS_2 };
-        let mut sp = split_line(text, "snat file", cols, &SplitOpts { inline: true, comments_allowed: true, have_comments: self.cx.cfg.caps.have(Cap::Comments), ..Default::default() })?;
+        let mut sp = split_line(text, "snat file", cols, &SplitOpts { inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
         for w in &sp.warnings {
             self.warn(w);
         }
@@ -272,7 +272,7 @@ impl RuleBuilder<'_> {
             self.rules.inline_matches = matches.clone();
         }
         self.chains.comment = save_comment;
-        self.cx.pop_open(caller_at)?;
+        self.pop_open(caller_at)?;
         self.sync_comment();
         self.pop_action_params(saved);
         Ok(())
@@ -607,7 +607,7 @@ impl RuleBuilder<'_> {
     /// traffic out.
     fn snat_ipsec(&mut self, r: &mut SnatRule, interface: &str) -> Result<()> {
         if let Some(ipsec) = &r.c.ipsec {
-            if !self.cx.cfg.caps.have(Cap::PolicyMatch) {
+            if !self.cx.cfg.caps.feature(Cap::PolicyMatch) {
                 return Err(self.err(ErrorKind::Capability, "Non-empty IPSEC column requires policy match support in your kernel and iptables"));
             }
             let dir = if !interface.is_empty() { "out" } else { "in" };

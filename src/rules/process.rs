@@ -158,7 +158,7 @@ impl RuleBuilder<'_> {
 
     // Perl: Rules.pm::process_raw_rule
     fn process_raw_rule(&mut self, text: &str) -> Result<()> {
-        let mut sp = split_line(text, "rules file", &RULE_COLUMNS, &SplitOpts { inline: true, comments_allowed: true, have_comments: self.cx.cfg.caps.have(Cap::Comments), ..Default::default() })?;
+        let mut sp = split_line(text, "rules file", &RULE_COLUMNS, &SplitOpts { inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
         self.rules.inline_matches = sp.inline_matches.clone();
         let (target, c) = Cols::take(&mut sp);
         let Some(target) = target else {
@@ -203,13 +203,13 @@ impl RuleBuilder<'_> {
         self.cx.diag.progress2(&format!("Processing {}...", f));
         if !level.is_empty() {
             self.ensure_blacklog_chain(&target, &disposition, &level, &tag, audit)?;
-            if self.cx.cfg.caps.have(Cap::AuditTarget) {
+            if self.cx.cfg.caps.feature(Cap::AuditTarget) {
                 self.ensure_audit_blacklog_chain(&target, &disposition, &level)?;
             }
         } else if audit {
             self.require_capability(Cap::AuditTarget, &format!("BLACKLIST_DISPOSITION={}", disposition), true)?;
             self.verify_audit(&disposition, None, None)?;
-        } else if self.cx.cfg.caps.have(Cap::AuditTarget) {
+        } else if self.cx.cfg.caps.feature(Cap::AuditTarget) {
             self.verify_audit(&format!("A_{}", disposition), None, None)?;
         }
         Ok(())

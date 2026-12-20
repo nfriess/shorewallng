@@ -1,0 +1,4 @@
+#SOURCE	DEST	POLICY	LOGLEVEL
+$FW	net	ACCEPT
+net	all	DROP	info
+all	all	DROP

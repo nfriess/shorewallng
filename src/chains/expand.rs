@@ -789,7 +789,7 @@ impl RuleBuilder<'_> {
     /// Returns (networks, exclusions) of the ORIGINAL DEST column; may add matches to `rule`.
     // Perl: Chains.pm::handle_original_dest
     fn handle_original_dest(&mut self, origdest: &str, chain: ChainId, rule: &mut Vec<Match>, ends: &mut Vec<String>) -> Result<(String, String)> {
-        if !self.cx.cfg.caps.have(Cap::ConntrackMatch) {
+        if !self.cx.cfg.caps.feature(Cap::ConntrackMatch) {
             return Ok((String::new(), String::new()));
         }
         if let Some(list) = origdest.strip_prefix("detect:") {
@@ -819,7 +819,7 @@ impl RuleBuilder<'_> {
     /// `-m conntrack --ctorigdst` for one network.
     // Perl: Chains.pm::match_orig_dest
     pub fn match_orig_dest(&mut self, net: &str) -> Result<Vec<Match>> {
-        if net == self.cx.family.allip() || !self.cx.cfg.caps.have(Cap::ConntrackMatch) {
+        if net == self.cx.family.allip() || !self.cx.cfg.caps.feature(Cap::ConntrackMatch) {
             return Ok(Vec::new());
         }
         let (invert, n) = match net.strip_prefix('!') {
@@ -963,10 +963,12 @@ fn split_piece(matches: &[Match], piece: &str) -> Option<MatchSeq> {
         }
         // the option's own words, then its value
         let (head, rebuilt): (usize, Box<dyn Fn(String) -> Match>) = match m {
-            Match::Header { opt, invert, .. } => (1 + usize::from(*invert), Box::new(move |v| Match::Header { opt: *opt, invert: *invert, value: v })),
-            Match::Conntrack { option, invert, .. } => (3 + usize::from(*invert), Box::new(move |v| Match::conntrack(option.clone(), *invert, v))),
-            Match::Module { module, .. } if !module.is_empty() => (2, Box::new(move |v| Match::module(module.clone(), v))),
-            Match::Module { .. } => return None,
+            Match::Header { opt, invert, .. } => (1 + usize::from(*invert), Box::new(move |v| Match::header(*opt, format!("{}{}", if *invert { "! " } else { "" }, v)))),
+            Match::Conntrack { field, invert, .. } => (3 + usize::from(*invert), Box::new(move |v| Match::Conntrack { field: field.clone(), invert: *invert, value: v })),
+            _ => match m.module_name() {
+                Some(module) if !module.is_empty() => (2, Box::new(move |v| Match::module(module, v))),
+                _ => return None,
+            },
         };
         if !t.split_whitespace().take(head).eq(new[..head.min(n)].iter().copied()) || head > n {
             return None;

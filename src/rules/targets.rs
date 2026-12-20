@@ -70,6 +70,7 @@ pub fn initial_targets(family: Family) -> IndexMap<String, TargetType> {
         ("NFLOG", T::STANDARD | T::LOGRULE | T::NFLOG | T::OPTIONS),
         ("NFQUEUE", T::STANDARD | T::NFQ | T::OPTIONS),
         ("NFQUEUE!", T::STANDARD | T::NFQ),
+        ("NFT", T::IPTABLES),
         ("QUEUE", T::STANDARD | T::OPTIONS),
         ("QUEUE!", T::STANDARD),
         ("REJECT", T::STANDARD | T::OPTIONS),

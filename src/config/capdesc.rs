@@ -7,7 +7,8 @@
 /// `Cap::ALL` keeps the table's order.
 macro_rules! capabilities {
     ($($variant:ident = $name:literal, $desc:literal;)*) => {
-        /// A capability of the target iptables/netfilter.
+        /// A capability of the target system: its iptables, nftables,
+        /// kernel and tools.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Cap {
             $($variant,)*
@@ -149,15 +150,96 @@ capabilities! {
     SnmpHelper = "SNMP_HELPER", "SNMP Helper";
     TftpHelper = "TFTP_HELPER", "TFTP Helper";
     Tftp0Helper = "TFTP0_HELPER", "TFTP-0 Helper";
+    IptablesAvailable = "IPTABLES_AVAILABLE", "iptables";
+    NftAvailable = "NFT_AVAILABLE", "nft";
+    NftVersion = "NFT_VERSION", "nft Version";
+    NftJson = "NFT_JSON", "nft JSON support";
+    NftNat = "NFT_NAT", "nftables NAT";
+    NftFib = "NFT_FIB", "nftables fib Expression";
+    NftRegBitwise = "NFT_REG_BITWISE", "nftables Mark Arithmetic with two Registers";
+    NftLogPrefixMax = "NFT_LOG_PREFIX_MAX", "nftables Log Prefix Length";
+    NftConnlimit = "NFT_CONNLIMIT", "nftables Connection Count";
+    NftXfrm = "NFT_XFRM", "nftables IPsec Match";
+    NftNflog = "NFT_NFLOG", "nftables Log Group";
+    NftQueue = "NFT_QUEUE", "nftables Queue";
+    NftTproxy = "NFT_TPROXY", "nftables TPROXY";
+    NftSocket = "NFT_SOCKET", "nftables Socket Match";
+    NftBridge = "NFT_BRIDGE", "nftables Bridge Family";
+    NftArp = "NFT_ARP", "nftables ARP Family";
+    NftSecmark = "NFT_SECMARK", "nftables Secmark Objects";
     LogOptions = "LOG_OPTIONS", "Log Options";
     Capversion = "CAPVERSION", "Capability Version";
     Kernelversion = "KERNELVERSION", "Kernel Version";
+}
+
+/// Which part of the capability probe answers a capability, and which
+/// back end it describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapGroup {
+    /// Probed with iptables (and ipset, arptables, nfacct): empty when
+    /// there is no iptables program (`IPTABLES_AVAILABLE` is None).
+    Iptables,
+    /// Probed with nft: the `NFT_` capabilities.
+    Nftables,
+    /// The kernel's conntrack helpers: answered by nft when it can be used,
+    /// otherwise by iptables.
+    Kernel,
+    /// Probed with tc or ip alone, whatever else is installed.
+    Tool,
+    /// Set by the compiler: the two versions and `LOG_OPTIONS`.
+    Compiler,
 }
 
 impl Cap {
     /// `CAPVERSION` and `KERNELVERSION`: their value is a number, not a flag.
     pub const fn is_version(self) -> bool {
         matches!(self, Cap::Capversion | Cap::Kernelversion)
+    }
+
+    /// A capability whose value is kept as written (a version or a
+    /// length), not an on/off flag.
+    pub const fn is_value(self) -> bool {
+        matches!(self, Cap::Capversion | Cap::Kernelversion | Cap::NftVersion | Cap::NftLogPrefixMax)
+    }
+
+    /// `IPTABLES_AVAILABLE` and `NFT_AVAILABLE`: written `Yes` or `None`.
+    pub const fn is_availability(self) -> bool {
+        matches!(self, Cap::IptablesAvailable | Cap::NftAvailable)
+    }
+
+    /// The part of the probe that answers the capability.
+    pub fn group(self) -> CapGroup {
+        match self {
+            Cap::Capversion | Cap::Kernelversion | Cap::LogOptions => CapGroup::Compiler,
+            Cap::FlowFilter | Cap::BasicFilter | Cap::BasicEmatch | Cap::ConnmarkAction | Cap::FwmarkRtMask => CapGroup::Tool,
+            c if c.is_helper() => CapGroup::Kernel,
+            c if c.name().starts_with("NFT_") => CapGroup::Nftables,
+            _ => CapGroup::Iptables,
+        }
+    }
+
+    /// The OpenWrt package that gives the capability with the nftables
+    /// back end, for the ones that a package gives: the nft program and
+    /// the nf_tables kernel modules beyond the core that the shorewallng
+    /// package depends on (`kmod-nft-core`, `kmod-nft-nat`,
+    /// `kmod-nft-fib`), and the conntrack helpers.
+    pub fn openwrt_package(self) -> Option<&'static str> {
+        Some(match self {
+            Cap::NftAvailable | Cap::NftJson => "nftables-json",
+            Cap::NftNat => "kmod-nft-nat",
+            Cap::NftFib => "kmod-nft-fib",
+            Cap::NftConnlimit => "kmod-nft-connlimit",
+            Cap::NftXfrm => "kmod-nft-xfrm",
+            Cap::NftNflog => "kmod-nfnetlink-log",
+            Cap::NftQueue => "kmod-nft-queue",
+            Cap::NftTproxy => "kmod-nft-tproxy",
+            Cap::NftSocket => "kmod-nft-socket",
+            Cap::NftBridge => "kmod-nft-bridge",
+            Cap::NftArp => "kmod-nft-arp",
+            Cap::FtpHelper | Cap::Ftp0Helper => "kmod-nf-nathelper",
+            c if c.is_helper() => "kmod-nf-nathelper-extra",
+            _ => return None,
+        })
     }
 
     /// A conntrack helper (`FTP_HELPER`, `FTP0_HELPER`, ...).
@@ -175,9 +257,28 @@ impl Cap {
 mod tests {
     use super::*;
 
+    /// Every nftables capability that a package gives names it (not the
+    /// version, the log prefix length, the two-register arithmetic or
+    /// secmark, which come with the kernel), and every conntrack helper;
+    /// no iptables capability does.
+    #[test]
+    fn openwrt_packages() {
+        for c in Cap::ALL {
+            let expected = match c.group() {
+                CapGroup::Nftables => !matches!(c, Cap::NftVersion | Cap::NftLogPrefixMax | Cap::NftRegBitwise | Cap::NftSecmark),
+                CapGroup::Kernel => true,
+                _ => false,
+            };
+            assert_eq!(c.openwrt_package().is_some(), expected, "{}", c.name());
+        }
+        assert_eq!(Cap::NftConnlimit.openwrt_package(), Some("kmod-nft-connlimit"));
+        assert_eq!(Cap::FtpHelper.openwrt_package(), Some("kmod-nf-nathelper"));
+        assert_eq!(Cap::SipHelper.openwrt_package(), Some("kmod-nf-nathelper-extra"));
+    }
+
     #[test]
     fn names_round_trip_in_table_order() {
-        assert_eq!(Cap::COUNT, 105);
+        assert_eq!(Cap::COUNT, 122);
         for (i, c) in Cap::ALL.iter().enumerate() {
             assert_eq!(c.index(), i);
             assert_eq!(Cap::from_name(c.name()), Some(*c));
@@ -196,5 +297,22 @@ mod tests {
         assert!(!Cap::HelperMatch.is_helper());
         let versions: Vec<Cap> = Cap::ALL.iter().copied().filter(|c| c.is_version()).collect();
         assert_eq!(versions, [Cap::Capversion, Cap::Kernelversion]);
+        let values: Vec<Cap> = Cap::ALL.iter().copied().filter(|c| c.is_value()).collect();
+        assert_eq!(values, [Cap::NftVersion, Cap::NftLogPrefixMax, Cap::Capversion, Cap::Kernelversion]);
+    }
+
+    #[test]
+    fn groups() {
+        let count = |g: CapGroup| Cap::ALL.iter().filter(|c| c.group() == g).count();
+        // the 105 capabilities of Shorewall 5.2.9 and IPTABLES_AVAILABLE
+        assert_eq!(count(CapGroup::Iptables) + count(CapGroup::Kernel) + count(CapGroup::Tool) + count(CapGroup::Compiler), 106);
+        assert_eq!(count(CapGroup::Kernel), 15);
+        assert_eq!(count(CapGroup::Tool), 5);
+        assert_eq!(count(CapGroup::Compiler), 3);
+        assert_eq!(count(CapGroup::Nftables), 16);
+        assert_eq!(Cap::IptablesAvailable.group(), CapGroup::Iptables);
+        assert_eq!(Cap::NftAvailable.group(), CapGroup::Nftables);
+        assert_eq!(Cap::Ftp0Helper.group(), CapGroup::Kernel);
+        assert!(Cap::ALL.iter().filter(|c| c.is_availability()).all(|c| c.name().ends_with("_AVAILABLE")));
     }
 }

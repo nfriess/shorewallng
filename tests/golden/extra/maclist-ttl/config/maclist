@@ -1,0 +1,8 @@
+#DISPOSITION	INTERFACE	MAC			IP ADDRESSES
+# The MAC addresses that make test-packets gives the hosts of each link
+# (the second link's hosts share 02:00:00:00:02:02): 192.168.1.2 and
+# 192.168.1.3 pass, 192.168.1.4 is dropped by its own rule, and
+# 192.168.1.5, which no rule names, by MACLIST_DISPOSITION.
+ACCEPT		eth0		02:00:00:00:01:02
+ACCEPT		eth1		02:00:00:00:02:02	192.168.1.2,192.168.1.3
+DROP		eth1		-			192.168.1.4

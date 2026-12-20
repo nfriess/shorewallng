@@ -17,14 +17,25 @@
 //! compile a [`ConfigCopy`] of them instead ([`Case::config_copy`]): a
 //! temporary copy without those settings ([`drop_removed_options`]). The
 //! golden-only cases under `tests/golden/extra/` do not set them.
+//! The copy also gets `BACKEND=iptables` as the last line of its main
+//! configuration file when the case sets no BACKEND ([`with_backend`]): the
+//! cases were written for iptables, and an empty BACKEND means nftables.
+//! [`Case::config_copy_nftables`] is such a copy for the nftables back end
+//! (`BACKEND=nftables` in its main configuration file instead); compile it
+//! with [`Case::nftables_capabilities_file`], since the capability fixtures
+//! hold the iptables capabilities only.
 //!
 //! `case.toml` is a small subset of TOML, one `key = value` per line:
 //! * blank lines and lines starting with `#` are ignored;
 //! * a value is `"basic"` (no escapes), `'literal'` or unquoted
 //!   (`4`, `script`); text after the closing quote, or after `#` in an
 //!   unquoted value, must be a comment;
-//! * a key may repeat (`accepted_command`); [`CaseToml::get`] returns the last
-//!   value and [`CaseToml::get_all`] every value in order.
+//! * a key may repeat (`accepted_command`, `topology`); [`CaseToml::get`]
+//!   returns the last value and [`CaseToml::get_all`] every value in order.
+//!
+//! The keys: `family`, `capabilities`, `expect`, `environment`, `accepted`,
+//! `accepted_rule`, `accepted_command`, and `topology` (the network of the
+//! packet tests, [`TopologyLink`]).
 //!
 //! The compiler and the CLI read the process environment. So that no result
 //! depends on the environment of whoever runs the tests, the tests give the
@@ -234,6 +245,15 @@ impl Case {
         ConfigCopy::new(&self.config_dir())
     }
 
+    /// [`Case::config_copy`] for the nftables back end: the main
+    /// configuration file has `BACKEND=nftables` in place of the copy's
+    /// `BACKEND=iptables` ([`ConfigCopy::set_backend`]).
+    pub fn config_copy_nftables(&self) -> ConfigCopy {
+        let copy = self.config_copy();
+        copy.set_backend("nftables");
+        copy
+    }
+
     /// The environment the case is compiled with: [`test_environment`]
     /// and each `environment = "NAME=value"` of `case.toml`.
     pub fn environment(&self) -> Vec<(String, String)> {
@@ -268,6 +288,139 @@ impl Case {
         let name = self.toml.get("capabilities").unwrap_or(default);
         root().join("tests/fixtures/capabilities").join(format!("{}.capabilities", name))
     }
+
+    /// The capabilities file for the nftables back end: the fixture of
+    /// [`Case::capabilities_file`] (iptables capabilities only, as older
+    /// versions write it) followed by the nftables capabilities of
+    /// `tests/fixtures/capabilities/nftables.capabilities`. Written under
+    /// `target/test-configs` (replaced atomically, so concurrent tests may
+    /// share it).
+    pub fn nftables_capabilities_file(&self) -> PathBuf {
+        let base = self.capabilities_file();
+        let nft = root().join("tests/fixtures/capabilities/nftables.capabilities");
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {}", p.display(), e));
+        let text = format!("{}{}", read(&base), read(&nft));
+        let dir = root().join("target/test-configs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let file = dir.join(format!("{}-nftables.capabilities", stem));
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let tmp = dir.join(format!("{}-nftables.capabilities.{}-{}", stem, std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+            std::fs::write(&tmp, &text).unwrap();
+            std::fs::rename(&tmp, &file).unwrap();
+        }
+        file
+    }
+
+    /// The network that `make test-packets` builds around the firewall:
+    /// one [`TopologyLink`] per `topology = "..."` line, in file order.
+    /// Empty when the case has none (it takes no part in the packet
+    /// tests). Every address must be of the case's family.
+    pub fn topology(&self) -> Result<Vec<TopologyLink>, String> {
+        let mut links: Vec<TopologyLink> = Vec::new();
+        for line in self.toml.get_all("topology") {
+            let link = TopologyLink::parse(line).map_err(|e| format!("{}: topology = {:?}: {}", self.name, line, e))?;
+            let v6 = self.family() == CaseFamily::V6;
+            if link.addresses().any(|a| a.is_ipv6() != v6) {
+                return Err(format!("{}: topology = {:?}: an address of the other family", self.name, line));
+            }
+            if links.iter().any(|l| l.interface == link.interface) {
+                return Err(format!("{}: interface {} in two topology lines", self.name, link.interface));
+            }
+            if links.iter().flat_map(|l| l.addresses()).any(|a| link.addresses().any(|b| a == b)) {
+                return Err(format!("{}: topology = {:?}: an address of another line", self.name, line));
+            }
+            if link.default_route && links.iter().any(|l| l.default_route) {
+                return Err(format!("{}: `default` in two topology lines", self.name));
+            }
+            links.push(link);
+        }
+        Ok(links)
+    }
+}
+
+/// One line of a case's topology: `topology = "<interface> <firewall
+/// address>/<prefix length> <host address>... [default]"`.
+///
+/// The packet tests give the firewall an interface `<interface>` (named as
+/// in the case's `interfaces` file) with the firewall address, joined by a
+/// veth pair to a network namespace of its own that holds the hosts. A
+/// host address inside the firewall's subnet is on the link; any other is
+/// behind the first host, which must then be on the link: the firewall
+/// routes to it through that host (`default`: its default route goes
+/// there). Each host's namespace routes everything through the firewall.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopologyLink {
+    pub interface: String,
+    pub firewall: std::net::IpAddr,
+    pub prefix: u8,
+    pub hosts: Vec<std::net::IpAddr>,
+    pub default_route: bool,
+}
+
+impl TopologyLink {
+    pub fn parse(text: &str) -> Result<TopologyLink, String> {
+        let mut words = text.split_whitespace();
+        let interface = words.next().ok_or("empty")?.to_string();
+        if interface.len() > 15 || !interface.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+            return Err(format!("bad interface name {:?}", interface));
+        }
+        let fw = words.next().ok_or("no firewall address")?;
+        let (addr, len) = fw.split_once('/').ok_or_else(|| format!("{}: no prefix length", fw))?;
+        let firewall: std::net::IpAddr = addr.parse().map_err(|_| format!("bad address {:?}", addr))?;
+        let max = if firewall.is_ipv6() { 128 } else { 32 };
+        let prefix: u8 = len.parse().ok().filter(|p| *p <= max).ok_or_else(|| format!("bad prefix length {:?}", len))?;
+        let mut hosts = Vec::new();
+        let mut default_route = false;
+        for w in words {
+            if default_route {
+                return Err("`default` must come last".into());
+            }
+            if w == "default" {
+                default_route = true;
+                continue;
+            }
+            let h: std::net::IpAddr = w.parse().map_err(|_| format!("bad host address {:?}", w))?;
+            if h.is_ipv6() != firewall.is_ipv6() {
+                return Err(format!("{}: not of the firewall address's family", h));
+            }
+            if h == firewall || hosts.contains(&h) {
+                return Err(format!("{} given twice", h));
+            }
+            hosts.push(h);
+        }
+        let link = TopologyLink { interface, firewall, prefix, hosts, default_route };
+        let first_on_link = link.hosts.first().is_some_and(|h| link.on_link(*h));
+        if link.hosts.is_empty() {
+            return Err("no host address".into());
+        }
+        if (link.default_route || link.hosts.iter().any(|h| !link.on_link(*h))) && !first_on_link {
+            return Err("the first host must be on the link to route through it".into());
+        }
+        Ok(link)
+    }
+
+    /// Whether `a` is in the firewall's subnet on this link.
+    pub fn on_link(&self, a: std::net::IpAddr) -> bool {
+        use std::net::IpAddr;
+        match (self.firewall, a) {
+            (IpAddr::V4(f), IpAddr::V4(a)) => {
+                let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix) };
+                u32::from(f) & mask == u32::from(a) & mask
+            }
+            (IpAddr::V6(f), IpAddr::V6(a)) => {
+                let mask = if self.prefix == 0 { 0 } else { u128::MAX << (128 - self.prefix) };
+                u128::from(f) & mask == u128::from(a) & mask
+            }
+            _ => false,
+        }
+    }
+
+    /// The firewall address, then the hosts.
+    pub fn addresses(&self) -> impl Iterator<Item = std::net::IpAddr> + '_ {
+        std::iter::once(self.firewall).chain(self.hosts.iter().copied())
+    }
 }
 
 /// `text` (a `shorewallng.conf` or `shorewall.conf`) with every setting of
@@ -290,6 +443,31 @@ pub fn drop_removed_options(text: &str) -> String {
     out
 }
 
+/// `text` (a main configuration file) with `BACKEND=iptables` added as its
+/// last line when it sets no BACKEND: the case configurations were written
+/// for the iptables back end, and an empty BACKEND means nftables. A copy
+/// for the default back end blanks that line out again
+/// ([`ConfigCopy::use_default_backend`]).
+pub fn with_backend(text: &str) -> String {
+    if setting_lines(text, "BACKEND").any(|(_, v)| !v.is_empty()) {
+        return text.to_string();
+    }
+    let mut out = text.to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("BACKEND=iptables\n");
+    out
+}
+
+/// The lines of `text` that set `name`: (line index, value without quotes).
+fn setting_lines<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = (usize, &'a str)> + 'a {
+    text.lines().enumerate().filter_map(move |(i, l)| {
+        let v = l.trim_start().strip_prefix(name)?.strip_prefix('=')?;
+        Some((i, v.trim().trim_matches('"').trim_matches('\'')))
+    })
+}
+
 /// Whether `name` is a main configuration file, from which
 /// [`ConfigCopy`] drops the removed options.
 fn is_conf_file(name: &str) -> bool {
@@ -297,7 +475,8 @@ fn is_conf_file(name: &str) -> bool {
 }
 
 /// A copy of a configuration directory whose main configuration file has
-/// no settings of removed options ([`drop_removed_options`]). The copy is
+/// no settings of removed options ([`drop_removed_options`]) and sets
+/// BACKEND ([`with_backend`]). The copy is
 /// deleted when this is dropped. Nothing is written to the source.
 #[derive(Debug)]
 pub struct ConfigCopy {
@@ -323,6 +502,56 @@ impl ConfigCopy {
     pub fn path(&self) -> &Path {
         &self.dir
     }
+
+    /// Blank out every BACKEND setting of the main configuration file
+    /// (the line stays, so the other lines keep their numbers): the copy
+    /// then compiles for the default back end.
+    pub fn use_default_backend(&self) {
+        self.edit_conf(|text| {
+            let blank: Vec<usize> = setting_lines(text, "BACKEND").map(|(i, _)| i).collect();
+            text.split_inclusive('\n').enumerate().map(|(i, l)| if blank.contains(&i) { if l.ends_with('\n') { "\n" } else { "" } } else { l }).collect()
+        });
+    }
+
+    /// Change the main configuration file with `f`.
+    fn edit_conf(&self, f: impl Fn(&str) -> String) {
+        let mut found = false;
+        for e in std::fs::read_dir(&self.dir).unwrap_or_else(|e| panic!("{}: {}", self.dir.display(), e)) {
+            let p = e.unwrap().path();
+            if p.file_name().is_some_and(|n| is_conf_file(&n.to_string_lossy())) {
+                let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {}", p.display(), e));
+                std::fs::write(&p, f(&text)).unwrap();
+                found = true;
+            }
+        }
+        assert!(found, "{}: no main configuration file", self.dir.display());
+    }
+
+    /// Set `BACKEND=<backend>` in the main configuration file: the last
+    /// BACKEND setting is replaced (the copy's `BACKEND=iptables` or the
+    /// case's own) and any earlier one blanked out, so the other lines keep
+    /// their numbers.
+    pub fn set_backend(&self, backend: &str) {
+        self.edit_conf(|text| {
+            let lines: Vec<usize> = setting_lines(text, "BACKEND").map(|(i, _)| i).collect();
+            let mut out: String = text
+                .split_inclusive('\n')
+                .enumerate()
+                .map(|(i, l)| match lines.iter().position(|&n| n == i) {
+                    Some(k) if k + 1 == lines.len() => format!("BACKEND={}\n", backend),
+                    Some(_) => if l.ends_with('\n') { "\n".to_string() } else { String::new() },
+                    None => l.to_string(),
+                })
+                .collect();
+            if lines.is_empty() {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&format!("BACKEND={}\n", backend));
+            }
+            out
+        });
+    }
 }
 
 impl Drop for ConfigCopy {
@@ -332,7 +561,8 @@ impl Drop for ConfigCopy {
 }
 
 /// Copy the configuration directory `from` to `to` (created), without the
-/// settings of removed options in its main configuration file. The caller
+/// settings of removed options in its main configuration file, and with
+/// `BACKEND=iptables` when it sets no BACKEND ([`with_backend`]). The caller
 /// removes `to`; a [`ConfigCopy`] does that itself.
 pub fn copy_config(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap_or_else(|e| panic!("{}: {}", to.display(), e));
@@ -344,7 +574,7 @@ pub fn copy_config(from: &Path, to: &Path) {
             copy_config(&p, &target);
         } else if is_conf_file(&name.to_string_lossy()) {
             let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {}", p.display(), e));
-            std::fs::write(&target, drop_removed_options(&text)).unwrap();
+            std::fs::write(&target, with_backend(&drop_removed_options(&text))).unwrap();
         } else {
             std::fs::copy(&p, &target).unwrap_or_else(|e| panic!("{}: {}", p.display(), e));
         }

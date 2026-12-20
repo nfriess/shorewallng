@@ -1,0 +1,1 @@
+RPFILTER_DISPOSITION=REJECT is not possible: the rpfilter checks run in the mangle table, which cannot reject a packet; use DROP

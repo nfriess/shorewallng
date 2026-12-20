@@ -1,0 +1,96 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:MINIUPNPD-POSTROUTING - [0:0]
+:UPnP - [0:0]
+:eth0_masq - [0:0]
+-A PREROUTING -i eth0 -j UPnP
+-A POSTROUTING -o eth0 -j MINIUPNPD-POSTROUTING
+-A POSTROUTING -o eth0 -j eth0_masq
+__EOF__
+
+    [ -s /${VARDIR}/.UPnP ] && cat ${VARDIR}/.UPnP >&3
+    [ -s /${VARDIR}/.MINIUPNPD-POSTROUTING ] && cat ${VARDIR}/.MINIUPNPD-POSTROUTING >&3
+
+    cat << __EOF__ >&3
+-A eth0_masq -s 192.168.1.0/24 -j MASQUERADE
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A INPUT -j tcin
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:all-all - [0:0]
+:forwardUPnP - [0:0]
+:fw-all - [0:0]
+:loc-fw - [0:0]
+:loc-net - [0:0]
+:loc_frwd - [0:0]
+:net-all - [0:0]
+:net-loc - [0:0]
+:net_frwd - [0:0]
+:sfilter - [0:0]
+-A INPUT -i eth0 -j net-all
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -j DROP
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -j DROP
+-A OUTPUT -o eth0 -j fw-all
+-A OUTPUT -o eth1 -j fw-all
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+-A all-all -j DROP
+__EOF__
+
+    [ -f ${VARDIR}/.forwardUPnP ] && cat ${VARDIR}/.forwardUPnP >&3
+
+    cat << __EOF__ >&3
+-A fw-all -j ACCEPT
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 6 --dport 22 -j ACCEPT
+-A loc-fw -g all-all
+-A loc-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-net -j ACCEPT
+-A loc_frwd -o eth1 -g sfilter
+-A loc_frwd -o eth0 -j loc-net
+-A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -j forwardUPnP
+-A net-loc -g net-all
+-A net_frwd -o eth0 -g sfilter
+-A net_frwd -o eth1 -j net-loc
+-A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j DROP
+COMMIT
+__EOF__
+
+

@@ -15,20 +15,25 @@ Rules-Requires-Root: binary-targets
 
 Package: shorewallng
 Architecture: any
-Depends: iptables,
+Depends: nftables,
          iproute2,
          ${shlibs:Depends},
          ${misc:Depends},
-Recommends: ipset,
-            conntrack,
-Suggests: arptables,
+Recommends: conntrack,
+            iptables,
+Suggests: ipset,
+          arptables,
           ebtables,
-Description: Shorewall-compatible iptables firewall (IPv4)
+Description: Shorewall-compatible nftables firewall (IPv4)
  shorewallng is a Rust port of the Shorewall 5.2.9 firewall: the
  configuration compiler and the shorewall command-line tool. It reads a
  Shorewall-style configuration (zones, interfaces, policy, rules and so on)
  from /etc/shorewallng and generates and runs a firewall script that
- configures iptables, routing and traffic shaping.
+ configures nftables, routing and traffic shaping.
+ .
+ The firewall uses nftables by default. BACKEND=iptables in
+ shorewallng.conf selects iptables instead, which needs the iptables
+ package (and ipset and arptables for the features that use them).
  .
  This package provides the shorewallng program, the IPv4 configuration in
  /etc/shorewallng, the systemd unit, the SysV init script and the manual
@@ -39,7 +44,7 @@ Package: shorewallng6
 Architecture: all
 Depends: shorewallng (= ${source:Version}),
          ${misc:Depends},
-Description: Shorewall-compatible iptables firewall (IPv6)
+Description: Shorewall-compatible nftables firewall (IPv6)
  shorewallng is a Rust port of the Shorewall 5.2.9 firewall: the
  configuration compiler and the shorewall command-line tool.
  .

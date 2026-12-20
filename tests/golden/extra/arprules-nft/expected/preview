@@ -1,0 +1,68 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A INPUT -j tcin
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:fw-net - [0:0]
+:net-all - [0:0]
+-A INPUT -i eth0 -j net-all
+-A INPUT -i lo -j ACCEPT
+-A INPUT -j DROP
+-A FORWARD -j DROP
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o lo -j ACCEPT
+-A OUTPUT -j DROP
+-A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-net -j ACCEPT -m comment --comment "from the firewall: $HOME `id` back\\slash it's"
+-A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j DROP
+COMMIT
+__EOF__
+
+
+#
+#
+*filter
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:FORWARD ACCEPT
+-A -i eth0 -s 10.0.0.1 -j DROP
+-A -i eth0 -s 10.0.0.0/8 --source-mac 00:11:22:33:44:55 --opcode 1 -j ACCEPT
+-A -i eth0 -j mangle --mangle-ip-s 10.0.0.9
+-A -i eth0 --h-length 6 -j mangle --mangle-mac-s 00:11:22:33:44:66
+-A -i eth0 -j ACCEPT
+-A -o eth0 -d ! 192.168.1.0/24 --opcode ! 2 -j DROP
+-A -o eth0 -j mangle --mangle-ip-d 10.0.0.8 --mangle-target CONTINUE
+-A -o eth0 --h-length 6 -j mangle --mangle-mac-d 00:11:22:33:44:77 --mangle-target CONTINUE
+-A -o eth0 -d 10.1.0.0/16 --destination-mac 00:11:22:33:44:66 --opcode 8 -j DROP
+

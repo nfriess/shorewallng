@@ -1,0 +1,1 @@
+@CFG@/tcfilters:7: The nftables back end (BACKEND=nftables) does not support sets in the tcfilters file (+myset[2]): tc cannot see the sets of nftables. Mark the packets in the mangle file and filter on the mark, or set BACKEND=iptables

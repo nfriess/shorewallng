@@ -804,7 +804,7 @@ impl RuleBuilder<'_> {
         }
         // Often, fw->all has an ACCEPT policy. This code allows optimization in that case.
         if let Some(out) = self.chains.find(Table::Filter, "OUTPUT") {
-            if self.chains.get(out).rules.last().map(|r| r.target == "ACCEPT").unwrap_or(false) {
+            if self.chains.get(out).rules.last().map(|r| r.target.name() == "ACCEPT").unwrap_or(false) {
                 self.chains.optimize_chain(out);
             }
         }

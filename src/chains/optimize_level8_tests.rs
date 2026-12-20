@@ -46,7 +46,7 @@ fn refs(c: &Chains, id: ChainId) -> Vec<(String, u32)> {
 }
 
 fn targets(c: &Chains, id: ChainId) -> Vec<String> {
-    c.get(id).rules.iter().map(|r| r.target.clone()).collect()
+    c.get(id).rules.iter().map(|r| r.target.name().to_string()).collect()
 }
 
 fn pairs(v: &[(&str, u32)]) -> Vec<(String, u32)> {
@@ -63,7 +63,7 @@ fn assert_references_match_jumps(c: &Chains, t: Table) {
         let name = &c.get(to).name;
         let mut actual: Vec<(String, u32)> = live
             .iter()
-            .map(|&from| (c.get(from).name.clone(), c.get(from).rules.iter().filter(|r| r.cmd.is_none() && r.target == *name).count() as u32))
+            .map(|&from| (c.get(from).name.clone(), c.get(from).rules.iter().filter(|r| r.cmd.is_none() && r.target.name() == *name).count() as u32))
             .filter(|(_, n)| *n > 0)
             .collect();
         actual.sort();
@@ -463,14 +463,15 @@ fn renames_in_nat_do_not_change_filter_zone_pairs() {
 }
 
 /// The chain table of a golden case under `tests/golden/extra` (compiled
-/// as committed, `check -r`).
+/// as the golden test does, from a copy with BACKEND=iptables, `check -r`).
 fn golden_ruleset(name: &str) -> crate::ruleset::RuleSet {
     use crate::compiler::cases::{root, share_parent, Case};
     let case = Case::load(&root().join("tests/golden/extra"), name);
+    let copy = case.config_copy();
     let mut o = crate::options::Options::new(crate::options::Command::Check, Family::Ipv4);
     o.preview = true;
     o.test = true;
-    o.directory = Some(case.config_dir());
+    o.directory = Some(copy.path().to_path_buf());
     o.capabilities = Some(case.capabilities_file());
     o.share_parent = Some(share_parent());
     let mut ctx = crate::context::Ctx::new(o, Box::new(crate::system::FakeSystem::new()), crate::diag::Diag::buffered(1));
@@ -498,7 +499,7 @@ fn golden_nat_case_records_renames_per_table() {
     let pre = c.find(Table::Nat, "PREROUTING").unwrap();
     let comb = c.find(Table::Nat, "~comb0").unwrap();
     assert_eq!(refs(c, comb), pairs(&[("PREROUTING", 3)]));
-    assert!(c.get(pre).rules.iter().filter(|r| r.target.starts_with("~comb")).all(|r| r.target == "~comb0"));
+    assert!(c.get(pre).rules.iter().filter(|r| r.target.name().starts_with("~comb")).all(|r| r.target.name() == "~comb0"));
     for &t in &rs.tables {
         assert_references_match_jumps(c, t);
     }

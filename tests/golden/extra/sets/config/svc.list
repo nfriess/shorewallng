@@ -1,0 +1,3 @@
+# The hosts of loc and the ports of the firewall that they may reach
+192.168.1.3 . 8080
+192.168.1.2 . 25	# mail

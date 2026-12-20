@@ -1,0 +1,9 @@
+# Golden-only case: the sets file of an IPv6 configuration (BACKEND=
+# nftables): networks and ranges, a concatenation of address, protocol and
+# port read from a file, interface names, marks, and a set with a timeout
+# that ADD and DEL rules of the rules and mangle files change; the dynamic
+# blacklist set (DYNAMIC_BLACKLIST=ipset,...) and the set of a dynamic zone
+# (nets=dynamic), whose elements a load carries over, as it does those of
+# every set of the file with SAVE_IPSETS=Yes.
+family = 6
+capabilities = "full6"

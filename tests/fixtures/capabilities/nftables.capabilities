@@ -1,0 +1,21 @@
+#
+# Test fixture: the nftables capabilities (as probed with nft 1.0.9 on Linux
+# 7.0). The tests append it to an iptables fixture for the nftables back end
+# (cases.rs, Case::nftables_capabilities_file).
+#
+NFT_ARP=Yes
+NFT_AVAILABLE=Yes
+NFT_BRIDGE=Yes
+NFT_CONNLIMIT=Yes
+NFT_FIB=Yes
+NFT_JSON=Yes
+NFT_LOG_PREFIX_MAX=126
+NFT_NAT=Yes
+NFT_NFLOG=Yes
+NFT_QUEUE=Yes
+NFT_REG_BITWISE=
+NFT_SECMARK=
+NFT_SOCKET=Yes
+NFT_TPROXY=Yes
+NFT_VERSION=1.0.9
+NFT_XFRM=Yes

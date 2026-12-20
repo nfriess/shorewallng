@@ -1,0 +1,1 @@
+The nftables back end (BACKEND=nftables) cannot write the character " in a comment (nat chain NET_IF_masq)

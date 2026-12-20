@@ -1,0 +1,10 @@
+# Golden-only case: raw iptables text in spellings other than the
+# compiler's own (option abbreviations and other names, lower-case flag
+# names, -m udp/-m icmp, -m pkttype, a log prefix before the level,
+# --set-xmark, --nfmask/--ctmask, an unquoted comment), which the nftables
+# back end reads as iptables does; nftables text after ';;nft' and in
+# NFT(...) in the rules, mangle, conntrack, snat and accounting files,
+# alone and with ';;' text on the same line (inside ?if $BACKEND eq
+# 'nftables', which the iptables back end leaves out); the DNSAmp action.
+family = 4
+capabilities = "full"

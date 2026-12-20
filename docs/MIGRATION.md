@@ -21,6 +21,7 @@ ends with a checklist.
 * [12. Command-line changes](#12-command-line-changes)
 * [13. Enabling the service](#13-enabling-the-service)
 * [14. Checklist](#14-checklist)
+* [15. The nftables back end](#15-the-nftables-back-end)
 
 Every difference from Shorewall 5.2.9 is listed in
 [DIFFERENCES.md](DIFFERENCES.md); this guide covers the ones that need
@@ -44,6 +45,11 @@ reference.
 * **No Shorewall-init.** Nothing closes the firewall before the network
   comes up, and a failed start leaves the host unfiltered. Read "When a
   start fails" in the README before you enable the service.
+* **nftables by default.** shorewallng writes the ruleset for nftables
+  unless `shorewallng.conf` sets `BACKEND=iptables`. Section 15 says what
+  a Shorewall configuration may need for nftables. To move in two steps,
+  set `BACKEND=iptables` first (the rules Shorewall wrote, in the same
+  iptables tables), and change to nftables later.
 
 ## 2. Installing next to or instead of Shorewall
 
@@ -63,9 +69,9 @@ while Shorewall is still installed:
 | Installation paths | `shorewallrc` | built in; `--rc FILE` overrides them |
 | Man pages | shorewall(8), shorewall-rules(5), ... | shorewallng(8), shorewallng-rules(5), ... |
 
-**Do not run both at the same time.** Both load complete iptables rulesets,
-so whichever starts last replaces the other's rules, and each one's
-`stop` or `clear` removes the other's. Before you start shorewallng, stop
+**Do not run both at the same time.** Both load complete rulesets, so
+whichever starts last replaces or overrides the other's rules, and each
+one's `stop` or `clear` can remove the other's. Before you start shorewallng, stop
 and disable Shorewall (and Shorewall-init, if installed):
 
     systemctl disable --now shorewall shorewall6          # systemd
@@ -161,6 +167,7 @@ Removed by shorewallng:
 | PAGER | The PAGER environment variable; `-p` turns the pager off |
 | LOGFILE | The log commands find the packet log themselves; `--log-file=PATH` names another file (section 10) |
 | STARTUP_LOG, LOG_VERBOSITY | The init system keeps the start-up output (section 10) |
+| DISABLE_IPV6 | The sysctl `net.ipv6.conf.all.disable_ipv6=1` (for example in a file under `/etc/sysctl.d`), or shorewallng6 with a configuration whose policies drop |
 | PERL, PERL_HASH_SEED, SHOREWALL_COMPILER | Nothing: shorewallng does not use Perl and has one compiler |
 | RSH_COMMAND, RCP_COMMAND, FIREWALL | Nothing: the remote commands are not supported |
 | PKTTYPE, FAST_STOP | Nothing: Shorewall 5.2.9 ignored them too |
@@ -240,6 +247,10 @@ Shorewall 5.2.9".
   must be valid kernel names, and the text after `;;` or in
   `IPTABLES(...)` may not contain `$(`, back-quotes, unbalanced quotes or
   a trailing backslash. Such lines are errors at their line.
+
+* **BACKEND.** A new option: `nftables` (the default) or `iptables`.
+  Without it a Shorewall configuration compiles for nftables; section 15
+  describes what that needs.
 
 ## 8. Where variables come from
 
@@ -430,7 +441,9 @@ not an open firewall.
    (section 12).
 9. Consider allowing management access in `stoppedrules` (see "When a
    start fails" in the README).
-10. Stop and disable Shorewall and Shorewall-init (section 2).
+10. Stop and disable Shorewall and Shorewall-init (section 2). For the
+    nftables back end (the default), also go through section 15, or set
+    `BACKEND=iptables`.
 11. Run `shorewallng check` (and `shorewallng6 check`) until it reports no
     error, also with the boot environment if the configuration uses the
     environment or shell code (section 9).
@@ -442,3 +455,102 @@ not an open firewall.
 
 After every later upgrade of shorewallng, run `shorewallng check` again
 before the next reboot (see "Upgrading" in the README).
+
+## 15. The nftables back end
+
+shorewallng writes the ruleset for nftables, which the script loads with
+`nft` into shorewallng's own table (`table ip shorewallng`, `table ip6
+shorewallng`), unless `shorewallng.conf` (`shorewallng6.conf`) sets
+`BACKEND=iptables`. This is the default (`BACKEND=nftables`, empty, or not
+set); earlier shorewallng versions used iptables by default. A
+configuration that works with iptables (Shorewall's, or shorewallng's
+with `BACKEND=iptables`) usually needs no change; the exceptions are
+below, and every difference is in
+[DIFFERENCES.md](DIFFERENCES.md#the-nftables-back-end). The steps are
+written for a firewall that runs with iptables now; for a new
+installation, steps 1 to 5 apply. Change one address family at a time.
+
+To stay with iptables, set `BACKEND=iptables` (a configuration from an
+earlier shorewallng version without a BACKEND setting must get it, or it
+compiles for nftables and `restart` refuses to run while the iptables
+rules are loaded), and install the iptables packages: Debian's
+`iptables` (recommended by the package, plus `ipset` and `arptables` for
+the features that use them); on OpenWrt `iptables-nft`, `kmod-ipt-conntrack`,
+`kmod-ipt-nat`, `kmod-ipt-raw`, `kmod-ipt-hashlimit` and
+`iptables-mod-hashlimit` (`ip6tables-nft`, `kmod-ipt-raw6`, `kmod-ipt-nat6`
+for IPv6).
+
+1. **Check first.** Run `shorewallng check <directory>` on a copy of the
+   configuration with `BACKEND=nftables` (or without a BACKEND setting;
+   `check -r` shows the nft commands). A feature that nftables cannot express (the SWITCH column,
+   bport zones, ACCOUNT, TARPIT, `TTL(+1)`, `CT --timeout`, the IPsec
+   options `mode=`, `proto=` and `strict`, the hit count of the recent
+   match and the shipped AutoBL, IfEvent and Limit actions that use it,
+   ...) is an error that names the line. Remove or replace those lines. A `"` in a `?COMMENT` or log tag,
+   and a `$` in a log tag or LOGFORMAT, are errors as well.
+2. **Sets.** ipsets are not used. Declare every set that the configuration
+   names (`+name` in a column, ADD and DEL rules, SAVE_IPSETS) in the new
+   `sets` file (shorewallng-sets(5)), with its type and options. The
+   dynamic blacklist set and the sets of dynamic zones are declared by the
+   compiler. A set in the `tcfilters` file is an error: mark the packets in
+   `mangle` and filter on the mark instead. Sets that other programs fill
+   with `ipset` must be filled with `nft add element` instead.
+3. **Raw iptables text.** The text after `;;` and in `IPTABLES(...)` is
+   translated; text that has no nftables form (`-m u32`, `-m string`, ...)
+   is an error. Write the nftables form after `;;nft` or in
+   `NFT(...)`, and if the configuration must work with both back ends,
+   select the text with `?if $BACKEND eq 'nftables'`.
+4. **Settings that are ignored.** IPTABLES, IP6TABLES, ARPTABLES and
+   IPSET are not used, and each one that is set gives a warning: empty
+   them. A capabilities file written by an older version has no nftables
+   part and is an error: write it again with `shorewallng show -f
+   capabilities > /etc/shorewallng/capabilities`.
+5. **Other nftables rules.** Every load, `stop` and `clear` replaces all
+   `ip` and `arp` tables (IPv4) or `ip6` tables (IPv6), whichever program
+   made them (with DOCKER=Yes, not Docker's). Disable services that load
+   their own rules into those families. Tables of the `inet`, `bridge` and
+   `netdev` families are never touched, so their rules still apply:
+   disable the programs that make them too.
+   * Debian and Ubuntu: `systemctl disable --now nftables` (its
+     `/etc/nftables.conf` starts with `flush ruleset`, which would delete
+     shorewallng's table at boot).
+   * OpenWrt: `/etc/init.d/firewall disable` and `/etc/init.d/firewall
+     stop` (firewall4's `table inet fw4` would filter the traffic as
+     well).
+6. **Switch.** Run `shorewallng clear` (`shorewallng6 clear`) with the old
+   setting (`BACKEND=iptables`), then set `BACKEND=nftables` (or remove
+   the setting) and start with a way back:
+   `shorewallng safe-start` or `shorewallng try /etc/shorewallng 60`.
+   `start` refuses to run while the iptables rules of shorewallng (or any
+   rule in the legacy iptables tables) are loaded. Snapshots saved with
+   `save` belong to the back end that saved them: run `save` again after
+   the change.
+7. **Tools.** `nft list table ip shorewallng` (or `shorewallng show`)
+   lists the ruleset; the chain names are those of iptables, with the
+   table in front for raw, nat and mangle (`nat/PREROUTING`), and a few
+   characters and keywords written differently (`.kreject`). `nft monitor
+   trace` shows what `shorewallng iptrace` traces. The recent lists of the
+   shipped actions and of RATE rules are sets of the table
+   (`recent.<name>`).
+8. **UPnP.** miniupnpd's rules go into chains of shorewallng's table,
+   which a `reload` keeps. miniupnpd (2.3.6 or later, its nftables build)
+   must be told to use them, in its configuration file:
+
+   ```
+   upnp_nftables_family_split=yes
+   upnp_table_name=shorewallng
+   upnp_nat_table_name=shorewallng
+   upnp_nat_chain=nat/UPnP
+   upnp_nat_postrouting_chain=nat/MINIUPNPD-POSTROUTING
+   upnp_forward_chain=forwardUPnP
+   ```
+
+   `upnp_nat_postrouting_chain` needs MINIUPNPD=Yes, and
+   `upnp_forward_chain` the forwardUPnP action in the `rules` file. On
+   OpenWrt the miniupnpd init script writes firewall4's table and chains
+   into the configuration it generates; give it a configuration file of
+   your own (the `config_file` option in `/etc/config/upnpd`) with these
+   lines instead.
+
+To go back, run `clear` with `BACKEND=nftables`, set `BACKEND=iptables`
+and start again.

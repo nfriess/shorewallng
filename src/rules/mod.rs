@@ -4,7 +4,7 @@
 //! [`crate::ruleset::RuleBuilder`]: rules, blrules, policies, actions and
 //! macros (Perl: Rules.pm), the common rules and the zone matrix (Perl:
 //! Misc.pm), and the accounting, arprules, conntrack, maclist, mangle,
-//! secmarks, nat, netmap, snat and tunnels files. One submodule per file
+//! secmarks, nat, netmap, sets, snat and tunnels files. One submodule per file
 //! or Perl module.
 //!
 //! This module holds what they share: the rules sections, the action table,
@@ -25,6 +25,7 @@ pub mod mangle;
 pub mod natfile;
 pub mod tunnels;
 pub mod rule;
+pub mod sets;
 pub mod snat;
 pub mod targets;
 
@@ -317,6 +318,19 @@ impl RulesState {
 
 fn cfg_err(kind: ErrorKind, msg: impl Into<String>) -> Error {
     Error::config(kind, msg, None)
+}
+
+/// The target of an `NFT(text)` action: the nftables text (statements and
+/// verdict, written after the rule's matches) in its iptables-text form
+/// ([`crate::config::columns::nft_text_target`]). Only BACKEND=nftables
+/// takes nftables text.
+pub fn nft_action(cx: &crate::context::Ctx, text: &str) -> Result<String> {
+    let loc = cx.location.as_ref();
+    if cx.cfg.conf.backend != crate::config::values::Backend::Nftables {
+        return Err(cfg_err(ErrorKind::InvalidValue, format!("nftables text (NFT({})) needs BACKEND=nftables", text)).locate(loc));
+    }
+    crate::config::columns::check_nft_text(text).map_err(|e| e.locate(loc))?;
+    Ok(crate::config::columns::nft_text_target(text))
 }
 
 /// Split an ACTION column into the action and the log level/tag.

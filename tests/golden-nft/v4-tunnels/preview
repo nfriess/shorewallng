@@ -1,0 +1,212 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip shorewallng
+add set ip shorewallng hashlimit.lograte { type ipv4_addr; flags dynamic,timeout; timeout 10s; size 65535; }
+add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add rule ip shorewallng mangle/FORWARD tcp flags & (syn|rst) == syn counter tcp option maxseg size set rt mtu
+add rule ip shorewallng mangle/FORWARD counter meta mark set meta mark & 0xffffff00
+add chain ip shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip shorewallng .kdynamic
+add chain ip shorewallng fw-loc
+add chain ip shorewallng fw-net
+add chain ip shorewallng fw-vpn
+add chain ip shorewallng loc-fw
+add chain ip shorewallng loc-vpn
+add chain ip shorewallng loc_frwd
+add chain ip shorewallng .klogdrop
+add chain ip shorewallng .klogflags
+add chain ip shorewallng .klogreject
+add chain ip shorewallng net-fw
+add chain ip shorewallng net-loc
+add chain ip shorewallng net-vpn
+add chain ip shorewallng net_frwd
+add chain ip shorewallng .kreject
+add chain ip shorewallng .ksfilter
+add chain ip shorewallng .ksmurflog
+add chain ip shorewallng .ksmurfs
+add chain ip shorewallng .ktcpflags
+add chain ip shorewallng vpn-fw
+add chain ip shorewallng vpn-loc
+add chain ip shorewallng vpn-net
+add chain ip shorewallng vpn_frwd
+add rule ip shorewallng INPUT iifname "eth0" counter jump net-fw
+add rule ip shorewallng INPUT iifname "eth1" counter jump loc-fw
+add rule ip shorewallng INPUT iifname "tun0" counter jump vpn-fw
+add rule ip shorewallng INPUT meta iiftype loopback counter accept
+add rule ip shorewallng INPUT fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng INPUT update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "INPUT REJECT " level info
+add rule ip shorewallng INPUT counter goto .kreject
+add rule ip shorewallng FORWARD iifname "eth0" counter jump net_frwd
+add rule ip shorewallng FORWARD iifname "eth1" counter jump loc_frwd
+add rule ip shorewallng FORWARD iifname "tun0" counter jump vpn_frwd
+add rule ip shorewallng FORWARD fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng FORWARD update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "FORWARD REJECT " level info
+add rule ip shorewallng FORWARD counter goto .kreject
+add rule ip shorewallng OUTPUT oifname "eth0" counter jump fw-net
+add rule ip shorewallng OUTPUT oifname "eth1" counter jump fw-loc
+add rule ip shorewallng OUTPUT oifname "tun0" counter jump fw-vpn
+add rule ip shorewallng OUTPUT meta oiftype loopback counter accept
+add rule ip shorewallng OUTPUT fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng OUTPUT update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "OUTPUT REJECT " level info
+add rule ip shorewallng OUTPUT counter goto .kreject
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip shorewallng fw-loc meta l4proto 50 ip daddr 4.33.99.124 counter accept
+add rule ip shorewallng fw-loc udp dport 500 ip daddr 4.33.99.124 ct state new,untracked counter accept
+add rule ip shorewallng fw-loc ct state established,related counter accept
+add rule ip shorewallng fw-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng fw-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "fw-loc REJECT " level info
+add rule ip shorewallng fw-loc counter goto .kreject
+add rule ip shorewallng fw-net udp dport 67-68 counter accept
+add rule ip shorewallng fw-net meta l4proto 50 ip daddr 4.33.99.124 counter accept
+add rule ip shorewallng fw-net udp dport 500 ip daddr 4.33.99.124 ct state new,untracked counter accept
+add rule ip shorewallng fw-net meta l4proto 50 ip daddr 4.33.99.125 counter accept
+add rule ip shorewallng fw-net meta l4proto 51 ip daddr 4.33.99.125 counter accept
+add rule ip shorewallng fw-net udp dport 500 ip daddr 4.33.99.125 ct state new,untracked counter accept
+add rule ip shorewallng fw-net meta l4proto 50 counter accept
+add rule ip shorewallng fw-net udp dport { 500, 4500 } ct state new,untracked counter accept
+add rule ip shorewallng fw-net meta l4proto 4 ip daddr 4.33.99.126 counter accept
+add rule ip shorewallng fw-net meta l4proto 47 ip daddr 4.33.99.127 counter accept
+add rule ip shorewallng fw-net meta l4proto 41 ip daddr 206.191.148.9 counter accept
+add rule ip shorewallng fw-net meta l4proto 47 ip daddr 192.168.1.4 counter accept
+add rule ip shorewallng fw-net tcp dport 1723 ip daddr 192.168.1.4 counter accept
+add rule ip shorewallng fw-net meta l4proto 47 counter accept
+add rule ip shorewallng fw-net udp dport 1194 ip daddr 4.33.99.128 counter accept
+add rule ip shorewallng fw-net tcp dport 1194 ip daddr 4.33.99.129 counter accept
+add rule ip shorewallng fw-net udp dport 7777 ip daddr 4.33.99.130 counter accept
+add rule ip shorewallng fw-net tcp dport 1195 ip daddr 4.33.99.131 counter accept
+add rule ip shorewallng fw-net udp sport 1194 ip daddr { 4.33.99.132, 4.33.99.133 } counter accept
+add rule ip shorewallng fw-net udp sport 1701 udp dport 1701 ip daddr 4.33.99.134 counter accept
+add rule ip shorewallng fw-net udp dport 655 ip daddr 4.33.99.135 counter accept
+add rule ip shorewallng fw-net tcp dport 655 ip daddr 4.33.99.135 counter accept
+add rule ip shorewallng fw-net udp dport 4000 ip daddr 4.33.99.136 counter accept
+add rule ip shorewallng fw-net meta l4proto 47 ip daddr 4.33.99.137 counter accept
+add rule ip shorewallng fw-net ct state established,related counter accept
+add rule ip shorewallng fw-net fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng fw-net update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "fw-net REJECT " level info
+add rule ip shorewallng fw-net counter goto .kreject
+add rule ip shorewallng fw-vpn meta l4proto 50 counter accept
+add rule ip shorewallng fw-vpn udp dport { 500, 4500 } ct state new,untracked counter accept
+add rule ip shorewallng fw-vpn meta l4proto 17 counter accept
+add rule ip shorewallng fw-vpn ct state established,related counter accept
+add rule ip shorewallng fw-vpn fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng fw-vpn update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "fw-vpn REJECT " level info
+add rule ip shorewallng fw-vpn counter goto .kreject
+add rule ip shorewallng loc-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc-fw ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng loc-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc-fw meta l4proto 50 ip saddr 4.33.99.124 counter accept
+add rule ip shorewallng loc-fw udp dport 500 ip saddr 4.33.99.124 ct state new,untracked counter accept
+add rule ip shorewallng loc-fw ct state established,related counter accept
+add rule ip shorewallng loc-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng loc-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "loc-fw REJECT " level info
+add rule ip shorewallng loc-fw counter goto .kreject
+add rule ip shorewallng loc-vpn ct state established,related counter accept
+add rule ip shorewallng loc-vpn fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng loc-vpn update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "loc-vpn REJECT " level info
+add rule ip shorewallng loc-vpn counter goto .kreject
+add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng loc_frwd oifname "eth0" counter accept
+add rule ip shorewallng loc_frwd oifname "tun0" counter jump loc-vpn
+add rule ip shorewallng .klogdrop counter drop
+add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
+add rule ip shorewallng .klogflags counter drop
+add rule ip shorewallng .klogreject counter jump .kreject
+add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng net-fw udp dport 67-68 counter accept
+add rule ip shorewallng net-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net-fw meta l4proto 50 ip saddr 4.33.99.124 counter accept
+add rule ip shorewallng net-fw udp dport 500 ip saddr 4.33.99.124 ct state new,untracked counter accept
+add rule ip shorewallng net-fw meta l4proto 50 ip saddr 4.33.99.125 counter accept
+add rule ip shorewallng net-fw meta l4proto 51 ip saddr 4.33.99.125 counter accept
+add rule ip shorewallng net-fw udp dport 500 ip saddr 4.33.99.125 ct state new,untracked counter accept
+add rule ip shorewallng net-fw meta l4proto 50 counter accept
+add rule ip shorewallng net-fw udp dport { 500, 4500 } ct state new,untracked counter accept
+add rule ip shorewallng net-fw meta l4proto 4 ip saddr 4.33.99.126 counter accept
+add rule ip shorewallng net-fw meta l4proto 47 ip saddr 4.33.99.127 counter accept
+add rule ip shorewallng net-fw meta l4proto 41 ip saddr 206.191.148.9 counter accept
+add rule ip shorewallng net-fw meta l4proto 47 ip saddr 192.168.1.4 counter accept
+add rule ip shorewallng net-fw meta l4proto 47 counter accept
+add rule ip shorewallng net-fw tcp dport 1723 counter accept
+add rule ip shorewallng net-fw udp dport 1194 ip saddr 4.33.99.128 counter accept
+add rule ip shorewallng net-fw tcp dport 1194 ip saddr 4.33.99.129 counter accept
+add rule ip shorewallng net-fw udp dport 7777 ip saddr 4.33.99.130 counter accept
+add rule ip shorewallng net-fw tcp sport 1195 ip saddr 4.33.99.131 counter accept
+add rule ip shorewallng net-fw udp dport 1194 ip saddr { 4.33.99.132, 4.33.99.133 } counter accept
+add rule ip shorewallng net-fw udp sport 1701 udp dport 1701 ip saddr 4.33.99.134 counter accept
+add rule ip shorewallng net-fw udp dport 655 ip saddr 4.33.99.135 counter accept
+add rule ip shorewallng net-fw tcp dport 655 ip saddr 4.33.99.135 counter accept
+add rule ip shorewallng net-fw udp dport 4000 ip saddr 4.33.99.136 counter accept
+add rule ip shorewallng net-fw meta l4proto 47 ip saddr 4.33.99.137 counter accept
+add rule ip shorewallng net-fw ct state established,related counter accept
+add rule ip shorewallng net-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-fw DROP " level info
+add rule ip shorewallng net-fw counter drop
+add rule ip shorewallng net-loc ct state established,related counter accept
+add rule ip shorewallng net-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-loc DROP " level info
+add rule ip shorewallng net-loc counter drop
+add rule ip shorewallng net-vpn ct state established,related counter accept
+add rule ip shorewallng net-vpn fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng net-vpn update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "net-vpn DROP " level info
+add rule ip shorewallng net-vpn counter drop
+add rule ip shorewallng net_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng net_frwd ct state new,invalid,untracked counter jump .ksmurfs
+add rule ip shorewallng net_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng net_frwd oifname "eth1" counter jump net-loc
+add rule ip shorewallng net_frwd oifname "tun0" counter jump net-vpn
+add rule ip shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip shorewallng .kreject ip saddr 224.0.0.0/4 counter drop
+add rule ip shorewallng .kreject meta l4proto 2 counter drop
+add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .kreject meta l4proto 17 counter reject
+add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
+add rule ip shorewallng .kreject counter reject with icmp host-prohibited
+add rule ip shorewallng .ksfilter update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "sfilter DROP " level info
+add rule ip shorewallng .ksfilter counter drop
+add rule ip shorewallng .ksmurflog update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "smurfs DROP " level info
+add rule ip shorewallng .ksmurflog counter drop
+add rule ip shorewallng .ksmurfs ip saddr 0.0.0.0 counter return
+add rule ip shorewallng .ksmurfs fib saddr type broadcast counter goto .ksmurflog
+add rule ip shorewallng .ksmurfs ip saddr 224.0.0.0/4 counter goto .ksmurflog
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter goto .klogflags
+add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter goto .klogflags
+add rule ip shorewallng vpn-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng vpn-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng vpn-fw meta l4proto 50 counter accept
+add rule ip shorewallng vpn-fw udp dport { 500, 4500 } ct state new,untracked counter accept
+add rule ip shorewallng vpn-fw meta l4proto 17 counter accept
+add rule ip shorewallng vpn-fw ct state established,related counter accept
+add rule ip shorewallng vpn-fw fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng vpn-fw update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "vpn-fw REJECT " level info
+add rule ip shorewallng vpn-fw counter goto .kreject
+add rule ip shorewallng vpn-loc ct state established,related counter accept
+add rule ip shorewallng vpn-loc fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng vpn-loc update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "vpn-loc REJECT " level info
+add rule ip shorewallng vpn-loc counter goto .kreject
+add rule ip shorewallng vpn-net ct state established,related counter accept
+add rule ip shorewallng vpn-net fib daddr type { broadcast, anycast, multicast } counter drop
+add rule ip shorewallng vpn-net update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "vpn-net REJECT " level info
+add rule ip shorewallng vpn-net counter goto .kreject
+add rule ip shorewallng vpn_frwd oifname "tun0" counter goto .ksfilter
+add rule ip shorewallng vpn_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip shorewallng vpn_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip shorewallng vpn_frwd oifname "eth0" counter jump vpn-net
+add rule ip shorewallng vpn_frwd oifname "eth1" counter jump vpn-loc
+__EOF__
+
+

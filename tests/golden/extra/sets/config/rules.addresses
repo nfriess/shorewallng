@@ -1,0 +1,19 @@
+#ACTION		SOURCE			DEST		PROTO	DPORT
+#
+# The rules file with each set replaced by its elements, for the iptables
+# run that make test-packets compares with the nftables run of the case.
+# The probes run in parallel, so the ADD and DEL rules change no probe's
+# result: the test puts the host of net in the set blocked before the
+# probes (so here there is no rule for its port 8080), and checks the
+# sets after them.
+#
+?SECTION NEW
+Ping(ACCEPT)	loc			$FW
+ACCEPT		loc:192.168.1.2		$FW		tcp	22
+ACCEPT		loc:192.168.1.3		$FW		tcp	8080
+ACCEPT		loc:192.168.1.2		$FW		tcp	25
+REJECT		loc:!192.168.1.2	$FW		tcp	80
+ACCEPT		loc			$FW		tcp	80
+ACCEPT		loc:192.168.1.0/30,10.0.0.0/8	$FW	tcp	443
+ACCEPT		loc:~02-00-00-00-02-02	$FW		tcp	1000
+REJECT		$FW			loc:!192.168.1.2	tcp	8080

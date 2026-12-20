@@ -54,7 +54,7 @@ pub fn literal(text: &str, quote: Quote) -> Cow<'_, str> {
 /// into a tab. Such a rule is written with `printf '%s\n'` instead.
 fn needs_printf(r: &Rule) -> bool {
     let odd = |t: &str| t.contains(['"', '\\']) || t.contains("        ");
-    odd(&r.comment) || log_prefix(r).is_some_and(|(_, t)| odd(t))
+    odd(&r.comment) || log_prefix(r).is_some_and(odd)
 }
 
 /// Where the lines of a load go.
@@ -133,6 +133,20 @@ impl<S: Sink> Load<S> {
     /// A line of iptables-restore input; the caller is in here-document mode.
     pub fn text(&mut self, line: &str) {
         self.sink.text(line);
+    }
+
+    /// A shell command between the lines of the load, nested `level` steps
+    /// (command mode).
+    pub fn command(&mut self, level: u32, line: &str) {
+        self.ensure_cmd();
+        self.sink.command(level, line);
+    }
+
+    /// As [`Self::command`], for a command whose text after the indentation
+    /// must be written exactly as it is.
+    pub fn literal_command(&mut self, level: u32, line: &str) {
+        self.ensure_cmd();
+        self.sink.literal_command(level, line);
     }
 
     /// The sections of `tables`, each ending with COMMIT. `sha1` declares the

@@ -1,0 +1,1 @@
+@CFG@/accounting:6: The nftables back end (BACKEND=nftables) does not support the target ACCOUNT (the ACCOUNT column, ACCOUNT() in the accounting file) (filter chain accountin); set BACKEND=iptables to compile this configuration

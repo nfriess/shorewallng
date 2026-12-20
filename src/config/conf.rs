@@ -13,7 +13,7 @@ use super::capabilities::{Cap, Capabilities};
 use super::columns::split_list;
 pub use super::optdesc::{Kind, Opt, Values};
 use super::values::{self, perl_true, Automake, Clampmss, DynamicBlacklist, LogZone, Optimize, RouteFilter, SaveIpsets, Spelled, TableOption, TcEnabled, TrackRules, TriValue};
-use crate::diag::{Diag, Error, ErrorKind, Result};
+use crate::diag::{Diag, Error, ErrorKind, Location, Result};
 use crate::family::Family;
 use indexmap::IndexMap;
 use std::borrow::Cow;
@@ -77,6 +77,10 @@ pub const REMOVED_OPTIONS: &[RemovedOption] = &[
         instead: "the init system keeps the start-up output (journalctl -u {product} under systemd), and errors of start, restart and reload go to the system log when standard error is neither a terminal nor the journal; delete the line",
     },
     RemovedOption { name: "LOG_VERBOSITY", instead: "the start-up log is gone with STARTUP_LOG; delete the line" },
+    RemovedOption {
+        name: "DISABLE_IPV6",
+        instead: "to disable IPv6, set the sysctl net.ipv6.conf.all.disable_ipv6=1 (or give shorewallng6 a configuration whose policies drop); delete the line",
+    },
 ];
 
 impl RemovedOption {
@@ -356,6 +360,12 @@ fn conf_err(kind: ErrorKind, msg: impl Into<String>) -> Error {
     Error::config(kind, msg, None)
 }
 
+/// Where `opt` was set, from an `origin` map (`file:line`), if it was.
+pub fn origin_location(origin: &IndexMap<Opt, String>, opt: Opt) -> Option<Location> {
+    let (file, line) = origin.get(&opt)?.rsplit_once(':')?;
+    Some(Location::new(file.to_string(), line.parse().ok()?))
+}
+
 /// The text of an option as written, `None` if it is not set or empty.
 fn supplied(raw: &RawConf, opt: Opt) -> Option<String> {
     raw.get(opt).filter(|v| !v.is_empty()).map(str::to_string)
@@ -534,7 +544,7 @@ impl Conf {
                     value = format!("{}({})", value, options);
                 }
             }
-            caps.require(Cap::LogTarget, &describe(&level), true, None)?;
+            caps.require_feature(Cap::LogTarget, &describe(&level), true, None)?;
             return Ok(value);
         }
         if value.is_empty() {
@@ -545,7 +555,7 @@ impl Conf {
         }
         // valid_level leaves NFLOG or LOGMARK here
         let target = if value == "NFLOG" { Cap::NflogTarget } else { Cap::LogmarkTarget };
-        caps.require(target, &describe(&level), true, None)?;
+        caps.require_feature(target, &describe(&level), true, None)?;
         if value == "NFLOG" {
             let suffixes = if self.nflog_size {
                 ["group", "size", "threshold", "nlgroup", "cprange", "qthreshold"]
@@ -656,6 +666,8 @@ impl Conf {
     /// set by earlier ones (FASTACCEPT, MANGLE_ENABLED, MACLIST_DISPOSITION,
     /// ...).
     fn validate_options(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+        self.validate_backend(raw)?;
+        env.caps.set_nftables_writer(self.backend == values::Backend::Nftables);
         self.select_helpers(raw, env.caps)?;
         self.validate_loglimit(raw, env.caps)?;
         self.validate_forwarding(raw, env.caps)?;
@@ -688,6 +700,15 @@ impl Conf {
         self.validate_lockfile()?;
         self.require_option_capabilities(env)?;
         self.validate_mutex_timeout(raw)
+    }
+
+    /// BACKEND (`nftables` when it is empty or not set). NFT is a program
+    /// name, kept as written.
+    fn validate_backend(&mut self, raw: &RawConf) -> Result<()> {
+        let v = raw.text(Opt::Backend);
+        let backend = values::backend(v).ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid value for BACKEND ({v}): use iptables or nftables")))?;
+        self.set(Opt::Backend, backend);
+        Ok(())
     }
 
     /// LOGLIMIT.
@@ -770,7 +791,7 @@ impl Conf {
                 };
                 // Perl's truth: an MSS of 0 counts as not set here
                 if perl_true(&self.text(Opt::Clampmss)) {
-                    env.caps.require(Cap::TcpmssTarget, &format!("CLAMPMSS={}", v), true, None)?;
+                    env.caps.require_feature(Cap::TcpmssTarget, &format!("CLAMPMSS={}", v), true, None)?;
                 }
             }
             None => self.values.clampmss = Clampmss::No,
@@ -784,14 +805,13 @@ impl Conf {
         Ok(())
     }
 
-    /// ADMINISABSENTMINDED, DISABLE_IPV6, the unsupported DYNAMIC_ZONES,
+    /// ADMINISABSENTMINDED, the unsupported DYNAMIC_ZONES,
     /// BRIDGING and RFC1918_STRICT, SAVE_IPSETS, SAVE_ARPTABLES,
     /// DELAYBLACKLISTLOAD, LOGTAGONLY and FASTACCEPT.
     fn validate_save_and_start(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
         let v6 = self.family == Family::Ipv6;
         let version = env.version;
         self.yes_no(raw, Opt::Adminisabsentminded)?;
-        self.yes_no(raw, Opt::DisableIpv6)?;
 
         self.unsupported_yes_no_warning(raw, Opt::DynamicZones, version, env.diag)?;
         self.unsupported_yes_no(raw, Opt::Bridging, version)?;
@@ -807,7 +827,7 @@ impl Conf {
                     if v6 {
                         return Err(conf_err(ErrorKind::InvalidValue, "SAVE_IPSETS=ipv4 is invalid in shorewallng6.conf"));
                     }
-                    env.caps.require(Cap::IpsetV5, &format!("SAVE_IPSETS={}", val), true, None)?;
+                    env.caps.require_feature(Cap::IpsetV5, &format!("SAVE_IPSETS={}", val), true, None)?;
                     SaveIpsets::Ipv4
                 } else {
                     self.globals.saved_ipsets = split_list(&val, "ipset")?;
@@ -846,12 +866,12 @@ impl Conf {
                     return Err(conf_err(ErrorKind::InvalidValue, "ESTABLISHED state may not be specified when FASTACCEPT=Yes"));
                 }
                 if states.contains(&"UNTRACKED") {
-                    caps.require(Cap::RawTable, "UNTRACKED state", true, None)?;
+                    caps.require_feature(Cap::RawTable, "UNTRACKED state", true, None)?;
                 }
                 let ordered: Vec<&str> = ["NEW", "ESTABLISHED", "RELATED", "INVALID", "UNTRACKED"].into_iter().filter(|s| states.contains(s)).collect();
                 self.globals.blacklist_states = ordered.join(",");
             }
-        } else if caps.have(Cap::RawTable) {
+        } else if caps.feature(Cap::RawTable) {
             self.globals.blacklist_states = if self.fastaccept { "NEW,INVALID,UNTRACKED" } else { "NEW,ESTABLISHED,INVALID,UNTRACKED" }.into();
         } else {
             self.globals.blacklist_states = if self.fastaccept { "NEW,INVALID" } else { "NEW,INVALID,ESTABLISHED" }.into();
@@ -903,8 +923,8 @@ impl Conf {
             if v6 {
                 return Err(conf_err(ErrorKind::InvalidValue, "DOCKER=Yes is not allowed in shorewallng6"));
             }
-            env.caps.require(Cap::IptablesS, "DOCKER=Yes", true, None)?;
-            env.caps.require(Cap::Addrtype, "  DOCKER=Yes", true, None)?;
+            env.caps.require_feature(Cap::IptablesS, "DOCKER=Yes", true, None)?;
+            env.caps.require_feature(Cap::Addrtype, "  DOCKER=Yes", true, None)?;
             if self.docker_bridge.is_empty() {
                 self.values.docker_bridge = "docker0".into();
             }
@@ -927,7 +947,7 @@ impl Conf {
         }
 
         if self.basic_filters {
-            caps.require(Cap::BasicEmatch, "BASIC_FILTERS=Yes", true, None)?;
+            caps.require_feature(Cap::BasicEmatch, "BASIC_FILTERS=Yes", true, None)?;
         }
 
         let val = self.reject_action.clone();
@@ -940,7 +960,7 @@ impl Conf {
         }
 
         if self.track_rules != TrackRules::No {
-            caps.require(Cap::Comments, "TRACK_RULES=Yes", true, None)?;
+            caps.require_feature(Cap::Comments, "TRACK_RULES=Yes", true, None)?;
         }
         Ok(())
     }
@@ -948,7 +968,7 @@ impl Conf {
     /// MANGLE_ENABLED, the provider options, USE_NFLOG_SIZE, AUTOMAKE and
     /// NULL_ROUTE_RFC1918.
     fn validate_routing(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
-        let mangle_default = caps.have(Cap::MangleEnabled);
+        let mangle_default = caps.feature(Cap::MangleEnabled);
         self.yes_no_or(raw, Opt::MangleEnabled, mangle_default)?;
         let use_default_rt = self.yes_no(raw, Opt::UseDefaultRt)?;
         self.yes_no(raw, Opt::RestoreDefaultRoute)?;
@@ -1016,7 +1036,7 @@ impl Conf {
     /// MARK capability), and IPSET.
     fn validate_marks_and_misc(&mut self, raw: &RawConf, caps: &Capabilities) -> Result<()> {
         self.yes_no(raw, Opt::RequireInterface)?;
-        let fcm = caps.have(Cap::Mark);
+        let fcm = caps.feature(Cap::Mark);
         self.yes_no_or(raw, Opt::ForwardClearMark, fcm)?;
         self.yes_no(raw, Opt::Complete)?;
         self.yes_no(raw, Opt::Exportmodules)?;
@@ -1060,7 +1080,7 @@ impl Conf {
             return Err(conf_err(ErrorKind::InvalidValue, "BLACKLIST_DISPOSITION must be 'DROP', 'A_DROP', 'REJECT' or 'A_REJECT'"));
         }
         if val.starts_with("A_") {
-            caps.require(Cap::AuditTarget, &format!("BLACKLIST_DISPOSITION={}", val), true, None)?;
+            caps.require_feature(Cap::AuditTarget, &format!("BLACKLIST_DISPOSITION={}", val), true, None)?;
         }
 
         if self.smurf_disposition.is_empty() {
@@ -1071,7 +1091,7 @@ impl Conf {
             return Err(conf_err(ErrorKind::InvalidValue, "SMURF_DISPOSITION must be 'DROP' or 'A_DROP'"));
         }
         if val.starts_with("A_") {
-            caps.require(Cap::AuditTarget, &format!("SMURF_DISPOSITION={}", val), true, None)?;
+            caps.require_feature(Cap::AuditTarget, &format!("SMURF_DISPOSITION={}", val), true, None)?;
         }
         Ok(())
     }
@@ -1133,7 +1153,7 @@ impl Conf {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid SFILTER_DISPOSITION setting ({})", v)));
                 }
                 if v.starts_with("A_") {
-                    caps.require(Cap::AuditTarget, &format!("SFILTER_DISPOSITION={}", v), true, None)?;
+                    caps.require_feature(Cap::AuditTarget, &format!("SFILTER_DISPOSITION={}", v), true, None)?;
                 }
             }
             None => self.values.sfilter_disposition = "DROP".into(),
@@ -1155,7 +1175,7 @@ impl Conf {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid RPFILTER_DISPOSITION setting ({})", v)));
                 }
                 if v.starts_with("A_") {
-                    caps.require(Cap::AuditTarget, &format!("RPFILTER_DISPOSITION={}", v), true, None)?;
+                    caps.require_feature(Cap::AuditTarget, &format!("RPFILTER_DISPOSITION={}", v), true, None)?;
                 }
             }
             None => self.values.rpfilter_disposition = "DROP".into(),
@@ -1175,7 +1195,7 @@ impl Conf {
                     _ => return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for MACLIST_DISPOSITION", v))),
                 };
                 if v.starts_with("A_") {
-                    caps.require(Cap::AuditTarget, &format!("MACLIST_DISPOSITION={}", v), true, None)?;
+                    caps.require_feature(Cap::AuditTarget, &format!("MACLIST_DISPOSITION={}", v), true, None)?;
                 }
             }
             None => {
@@ -1215,7 +1235,7 @@ impl Conf {
                     return Err(conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for TCP_FLAGS_DISPOSITION", v)));
                 }
                 if v.starts_with("A_") {
-                    caps.require(Cap::AuditTarget, &format!("TCP_FLAGS_DISPOSITION={}", v), true, None)?;
+                    caps.require_feature(Cap::AuditTarget, &format!("TCP_FLAGS_DISPOSITION={}", v), true, None)?;
                 }
             }
             None => self.values.tcp_flags_disposition = "DROP".into(),
@@ -1298,7 +1318,7 @@ impl Conf {
         };
         self.values.optimize = optimize;
         if optimize.contains(Optimize::MULTIPORT) {
-            caps.require(Cap::Xmultiport, "OPTIMIZE level 16", true, None)?;
+            caps.require_feature(Cap::Xmultiport, "OPTIMIZE level 16", true, None)?;
         }
         Ok(())
     }
@@ -1323,15 +1343,15 @@ impl Conf {
     /// The capabilities that the options need, and WARNOLDCAPVERSION.
     fn require_option_capabilities(&mut self, env: &mut ValidateEnv) -> Result<()> {
         let version = env.version;
-        env.caps.require(Cap::Multiport, &format!("Shorewallng {}", version), true, None)?;
+        env.caps.require_feature(Cap::Multiport, &format!("Shorewallng {}", version), true, None)?;
         if perl_true(&self.maclist_ttl) {
-            env.caps.require(Cap::RecentMatch, "MACLIST_TTL", true, None)?;
+            env.caps.require_feature(Cap::RecentMatch, "MACLIST_TTL", true, None)?;
         }
         if self.provider_offset > 0 {
-            env.caps.require(Cap::Xconnmark, "PROVIDER_OFFSET > 0", true, None)?;
+            env.caps.require_feature(Cap::Xconnmark, "PROVIDER_OFFSET > 0", true, None)?;
         }
         if self.tc_enabled.value != TcEnabled::No {
-            env.caps.require(Cap::MangleEnabled, "Traffic Shaping", true, None)?;
+            env.caps.require_feature(Cap::MangleEnabled, "Traffic Shaping", true, None)?;
         }
 
         if self.warnoldcapversion {
@@ -1381,7 +1401,7 @@ impl Conf {
                 };
                 target_slot(&mut self.globals, t);
                 if v.starts_with("A_") {
-                    caps.require(Cap::AuditTarget, &format!("{}={}", opt, v), true, None)?;
+                    caps.require_feature(Cap::AuditTarget, &format!("{}={}", opt, v), true, None)?;
                 }
             }
             None => {
@@ -1409,7 +1429,7 @@ impl Conf {
     // Perl: Config.pm::require_mangle_capability
     pub fn require_mangle_capability(&self, caps: &Capabilities, cap: Cap, description: &str, singular: bool) -> Result<()> {
         if self.mangle_enabled {
-            caps.require(cap, description, singular, None)
+            caps.require_feature(cap, description, singular, None)
         } else {
             Err(conf_err(
                 ErrorKind::Capability,
@@ -1466,7 +1486,7 @@ impl Conf {
                         enabled.push(h);
                     }
                 } else {
-                    caps.require(cap, &format!("The {} helper", name), true, None)?;
+                    caps.require_feature(cap, &format!("The {} helper", name), true, None)?;
                     enabled.push(h);
                 }
             }
@@ -1478,7 +1498,7 @@ impl Conf {
             for cap in ZERO {
                 caps.set(cap, "");
             }
-        } else if caps.have(Cap::CtTarget) {
+        } else if caps.feature(Cap::CtTarget) {
             caps.clear_helpers();
         }
         Ok(())
@@ -1506,7 +1526,7 @@ impl Conf {
                 self.globals.dbl_ipset_name = d.set.clone();
                 d.level = self.validate_level(env.caps, &d.level, None)?;
                 self.values.dynamic_blacklist = DynamicBlacklist::Ipset(d.clone());
-                env.caps.require(Cap::IpsetV5, "DYNAMIC_BLACKLIST=ipset...", true, None)?;
+                env.caps.require_feature(Cap::IpsetV5, "DYNAMIC_BLACKLIST=ipset...", true, None)?;
                 let timeout = self.globals.dbl_timeout.to_string();
                 self.set_sw_dbl(&d.set, &timeout);
                 self.globals.dbl = setting;
@@ -1537,7 +1557,7 @@ impl Conf {
         let zone_bits = u64::from(self.numeric_option(raw, Opt::ZoneBits)?);
 
         if zone_bits != 0 {
-            env.caps.require(Cap::MarkAnywhere, "A non-zero ZONE_BITS setting", true, None)?;
+            env.caps.require_feature(Cap::MarkAnywhere, "A non-zero ZONE_BITS setting", true, None)?;
         }
 
         let zone_offset;
@@ -1675,7 +1695,7 @@ fn parse_loglimit(rate: &str, caps: &Capabilities) -> Result<String> {
     let nonzero = |s: &str| s.parse::<u64>().map(|n| n != 0).unwrap_or(false);
 
     if rate.starts_with("s:") || rate.starts_with("d:") {
-        caps.require(Cap::HashlimitMatch, "Per-ip log rate limiting", false, None)?;
+        caps.require_feature(Cap::HashlimitMatch, "Per-ip log rate limiting", false, None)?;
         let mut limit = String::from("-m hashlimit ");
         let rest = &rate[2..];
         let (r, burst) = match rest.split_once(':') {
@@ -1797,6 +1817,27 @@ mod tests {
         let mut env = ValidateEnv { caps: &mut caps, diag: &mut diag, find_file: &ff, version: "5.2.9-Beta1" };
         let c = Conf::validate(&raw, &mut env)?;
         Ok((c, diag))
+    }
+
+    #[test]
+    fn backend() {
+        use crate::config::values::Backend;
+        for f in [Family::Ipv4, Family::Ipv6] {
+            assert_eq!(validated(f, &[]).unwrap().0.backend, Backend::Nftables);
+            for (v, b) in [("", Backend::Nftables), ("iptables", Backend::Iptables), ("nftables", Backend::Nftables)] {
+                let (c, d) = validated(f, &[(Opt::Backend, v)]).unwrap();
+                assert_eq!(c.backend, b, "{}", v);
+                assert_eq!(c.text(Opt::Backend), b.as_str());
+                // the warning is the reader's (get_configuration), not the validator's
+                assert!(d.captured().is_empty(), "{}", d.captured());
+            }
+            for v in ["nft", "NFTABLES", "Iptables", "ip6tables"] {
+                let e = validated(f, &[(Opt::Backend, v)]).unwrap_err();
+                assert_eq!(e.to_string(), format!("invalid value for BACKEND ({v}): use iptables or nftables"));
+            }
+            let (c, _) = validated(f, &[(Opt::Nft, "/usr/local/sbin/nft")]).unwrap();
+            assert_eq!(c.nft, "/usr/local/sbin/nft");
+        }
     }
 
     #[test]
@@ -2190,7 +2231,7 @@ mod tests {
         assert_eq!(c.globals.invalid_target, "");
         assert!(validated(Family::Ipv4, &[(Opt::SmurfDisposition, "REJECT")]).is_err());
         // audit targets need AUDIT_TARGET, absent in the fixture
-        let e = validated(Family::Ipv4, &[(Opt::BlacklistDisposition, "A_DROP")]).unwrap_err();
+        let e = validated(Family::Ipv4, &[(Opt::Backend, "iptables"), (Opt::BlacklistDisposition, "A_DROP")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Capability));
     }
 
@@ -2209,7 +2250,7 @@ mod tests {
         let e = validated(Family::Ipv4, &[(Opt::RpfilterDisposition, "ACCEPT")]).unwrap_err();
         assert!(e.to_string().contains("invalid RPFILTER_DISPOSITION setting (ACCEPT)"), "{}", e);
         // the audited form still needs AUDIT_TARGET, absent in the fixture
-        let e = validated(Family::Ipv4, &[(Opt::RpfilterDisposition, "A_DROP")]).unwrap_err();
+        let e = validated(Family::Ipv4, &[(Opt::Backend, "iptables"), (Opt::RpfilterDisposition, "A_DROP")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Capability));
     }
 

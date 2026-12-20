@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The capabilities of the target iptables/netfilter: parsed from a
-//! `capabilities` file or probed ([`super::probe`]).
+//! The capabilities of the target system: parsed from a `capabilities`
+//! file or probed ([`super::probe`], [`super::nftprobe`]). They cover both
+//! back ends: the iptables capabilities with `IPTABLES_AVAILABLE`, and the
+//! nftables capabilities (`NFT_...`) with `NFT_AVAILABLE`; either group is
+//! `None` when its program is missing. A capabilities file without the
+//! `NFT_AVAILABLE` line (written before the nftables capabilities existed)
+//! is read as before: iptables available, nftables not known.
 
-pub use super::capdesc::Cap;
+pub use super::capdesc::{Cap, CapGroup};
 use super::probe::LazyProbe;
 use crate::diag::{Error, ErrorKind, Location, Result};
 use indexmap::IndexMap;
@@ -30,7 +35,77 @@ pub struct Capabilities {
     probe_failed: Cell<bool>,
     /// That failure, until the compile reports it ([`Self::take_probe_failure`]).
     probe_failure: RefCell<Option<(ErrorKind, String)>>,
+    /// A capabilities file listed `NFT_AVAILABLE` (a probe always sets it).
+    nftables_listed: bool,
+    /// Why the probe found a back end's program not usable (`None`
+    /// availability), for the error of a back end that needs it.
+    pub(crate) iptables_unusable: Option<String>,
+    pub(crate) nft_unusable: Option<String>,
+    /// The compile writes for the nftables back end ([`Self::feature`]).
+    nftables_writer: bool,
 }
+
+/// The iptables capabilities of features that the nftables writer writes,
+/// with the nftables capability that gives each feature with that back
+/// end: [`Cap::NftAvailable`] for what nftables always has (the tables and
+/// hooks, goto, port lists, rate limits per address, logging, ...), or the
+/// capability of the kernel module it needs.
+const NFTABLES_FEATURES: [(Cap, Cap); 54] = [
+    (Cap::NatEnabled, Cap::NftNat),
+    (Cap::NatInputChain, Cap::NftNat),
+    (Cap::MangleEnabled, Cap::NftAvailable),
+    (Cap::MangleForward, Cap::NftAvailable),
+    (Cap::GotoTarget, Cap::NftAvailable),
+    (Cap::Multiport, Cap::NftAvailable),
+    (Cap::Xmultiport, Cap::NftAvailable),
+    (Cap::Emultiport, Cap::NftAvailable),
+    (Cap::HashlimitMatch, Cap::NftAvailable),
+    (Cap::RawTable, Cap::NftAvailable),
+    (Cap::LogTarget, Cap::NftAvailable),
+    (Cap::AuditTarget, Cap::NftAvailable),
+    (Cap::ConntrackMatch, Cap::NftAvailable),
+    (Cap::OwnerMatch, Cap::NftAvailable),
+    (Cap::LengthMatch, Cap::NftAvailable),
+    (Cap::IprangeMatch, Cap::NftAvailable),
+    (Cap::TcpmssTarget, Cap::NftAvailable),
+    (Cap::Addrtype, Cap::NftFib),
+    (Cap::MasqueradeTgt, Cap::NftNat),
+    (Cap::NetmapTarget, Cap::NftNat),
+    (Cap::PersistentSnat, Cap::NftNat),
+    (Cap::CtTarget, Cap::NftAvailable),
+    (Cap::StatisticMatch, Cap::NftAvailable),
+    (Cap::NflogTarget, Cap::NftNflog),
+    (Cap::NfqueueTarget, Cap::NftQueue),
+    (Cap::ConnlimitMatch, Cap::NftConnlimit),
+    (Cap::PolicyMatch, Cap::NftXfrm),
+    (Cap::Mark, Cap::NftAvailable),
+    (Cap::Xmark, Cap::NftAvailable),
+    (Cap::Exmark, Cap::NftAvailable),
+    (Cap::MarkAnywhere, Cap::NftAvailable),
+    (Cap::Connmark, Cap::NftAvailable),
+    (Cap::Xconnmark, Cap::NftAvailable),
+    (Cap::ConnmarkMatch, Cap::NftAvailable),
+    (Cap::XconnmarkMatch, Cap::NftAvailable),
+    (Cap::RecentMatch, Cap::NftAvailable),
+    (Cap::RealmMatch, Cap::NftAvailable),
+    (Cap::RpfilterMatch, Cap::NftFib),
+    (Cap::ClassifyTarget, Cap::NftAvailable),
+    (Cap::IpmarkTarget, Cap::NftAvailable),
+    (Cap::DscpTarget, Cap::NftAvailable),
+    (Cap::TproxyTarget, Cap::NftTproxy),
+    (Cap::NfacctMatch, Cap::NftAvailable),
+    (Cap::IpsetMatch, Cap::NftAvailable),
+    (Cap::IpsetV5, Cap::NftAvailable),
+    (Cap::TimeMatch, Cap::NftAvailable),
+    (Cap::HeaderMatch, Cap::NftAvailable),
+    (Cap::NewTosMatch, Cap::NftAvailable),
+    (Cap::Comments, Cap::NftAvailable),
+    (Cap::EnhancedReject, Cap::NftAvailable),
+    (Cap::IfaceMatch, Cap::NftAvailable),
+    (Cap::IptablesS, Cap::NftAvailable),
+    (Cap::Kludgefree, Cap::NftAvailable),
+    (Cap::PhysdevMatch, Cap::NftAvailable),
+];
 
 impl Default for Capabilities {
     fn default() -> Self {
@@ -55,6 +130,10 @@ impl Capabilities {
             lazy: None,
             probe_failed: Cell::new(false),
             probe_failure: RefCell::new(None),
+            nftables_listed: false,
+            iptables_unusable: None,
+            nft_unusable: None,
+            nftables_writer: false,
         }
     }
 
@@ -91,8 +170,11 @@ impl Capabilities {
             } else {
                 val
             };
-            if cap.is_version() {
+            if cap.is_value() {
                 c.set(cap, val);
+            } else if cap.is_availability() {
+                c.set_flag(cap, !val.is_empty() && val != "None");
+                c.nftables_listed |= cap == Cap::NftAvailable;
             } else {
                 // as in Perl: any value but the empty one is available
                 c.set_flag(cap, !val.is_empty());
@@ -117,7 +199,13 @@ impl Capabilities {
                 c.set_flag(cap, true);
             }
         }
-        c.lacking = Cap::ALL.iter().copied().filter(|&cap| c.value(cap).is_none() && super::probe::is_probed(cap)).collect();
+        // a file without IPTABLES_AVAILABLE was written for iptables
+        if c.value(Cap::IptablesAvailable).is_none() {
+            c.set_flag(Cap::IptablesAvailable, true);
+        }
+        if c.flag(Cap::IptablesAvailable) {
+            c.lacking = Cap::ALL.iter().copied().filter(|&cap| c.value(cap).is_none() && super::probe::is_probed(cap)).collect();
+        }
         for v in &mut c.values {
             if v.get().is_none() {
                 *v = OnceCell::from(String::new());
@@ -137,6 +225,17 @@ impl Capabilities {
             self.values[cap.index()] = OnceCell::new();
         }
         self.lazy = Some(lazy);
+    }
+
+    /// Did the capabilities come with the nftables group (probed, or a
+    /// capabilities file with the `NFT_AVAILABLE` line)?
+    pub fn lists_nftables(&self) -> bool {
+        self.nftables_listed
+    }
+
+    /// Record that the nftables group is known (the probe sets it).
+    pub(crate) fn set_nftables_listed(&mut self) {
+        self.nftables_listed = true;
     }
 
     /// Raw value if known.
@@ -240,6 +339,63 @@ impl Capabilities {
         self.value(cap).and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
+    /// The compile writes for the nftables back end (BACKEND=nftables):
+    /// [`Self::feature`] answers for it.
+    pub fn set_nftables_writer(&mut self, on: bool) {
+        self.nftables_writer = on;
+    }
+
+    /// The nftables capability that gives the feature of the iptables
+    /// capability `cap` when the compile writes for the nftables back end.
+    fn nftables_feature(&self, cap: Cap) -> Option<Cap> {
+        if !self.nftables_writer {
+            return None;
+        }
+        NFTABLES_FEATURES.iter().find(|(c, _)| *c == cap).map(|(_, n)| *n)
+    }
+
+    /// Does the back end the compile writes for have the feature of `cap`?
+    /// With the iptables back end, the capability itself. With the nftables
+    /// back end, a feature that its writer writes goes by nftables: one that
+    /// nftables always has is there whatever the iptables capabilities say
+    /// (nft itself is required for that back end on its own, as
+    /// NFT_AVAILABLE), one that needs a kernel module goes by the nftables
+    /// capability of that module (NFT_CONNLIMIT, ...). The capabilities
+    /// themselves ([`Self::have`], `show capabilities`) do not depend on the
+    /// back end; the preprocessor's tests answer the feature
+    /// ([`Self::preprocessor_value`]).
+    pub fn feature(&self, cap: Cap) -> bool {
+        match self.nftables_feature(cap) {
+            Some(Cap::NftAvailable) => true,
+            Some(n) => self.have(n),
+            None => self.have(cap),
+        }
+    }
+
+    /// The answer of a capability test in the preprocessor (`?IF __CAP`,
+    /// `$CAP`, `?REQUIRE`): `None` when not available, otherwise the value
+    /// it expands to. With the iptables back end, the capability
+    /// ([`Self::have_known`], [`Self::value`]). With the nftables back end, a
+    /// capability whose feature the nftables writer writes answers that
+    /// feature ([`Self::feature`]), as `1`, so a configuration reads the
+    /// same whether iptables is installed or not; any other capability
+    /// answers itself.
+    pub fn preprocessor_value(&self, cap: Cap) -> Result<Option<String>> {
+        if self.nftables_feature(cap).is_some() {
+            return Ok(self.feature(cap).then(|| "1".to_string()));
+        }
+        Ok(if self.have_known(cap)? { Some(self.value(cap).unwrap_or("1").to_string()) } else { None })
+    }
+
+    /// [`Self::require`] for the feature of `cap` ([`Self::feature`]).
+    pub fn require_feature(&self, cap: Cap, description: &str, singular: bool, loc: Option<Location>) -> Result<()> {
+        match self.nftables_feature(cap) {
+            Some(Cap::NftAvailable) => Ok(()),
+            Some(n) => self.require(n, description, singular, loc),
+            None => self.require(cap, description, singular, loc),
+        }
+    }
+
     /// Require a capability. If a lazy probe failed, that failure is the
     /// error.
     // Perl: Config.pm::require_capability
@@ -250,11 +406,22 @@ impl Capabilities {
         if let Some((kind, msg)) = self.probe_failure.borrow().clone() {
             return Err(Error::config(kind, msg, None));
         }
-        Err(Error::config(
-            ErrorKind::Capability,
-            format!("{} require{} {} in your kernel and iptables", description, if singular { "s" } else { "" }, cap.description()),
-            loc,
-        ))
+        Err(Error::config(ErrorKind::Capability, self.missing_message(cap, description, singular, cfg!(feature = "openwrt")), loc))
+    }
+
+    /// The error for a missing capability: what needs it, and the program
+    /// of its group (nft for a conntrack helper when the compile writes for
+    /// the nftables back end, which answers it). On OpenWrt (`openwrt`), when the compile writes for
+    /// the nftables back end, also the package that gives it
+    /// ([`Cap::openwrt_package`]): the shorewallng package depends only on
+    /// the core of nftables.
+    fn missing_message(&self, cap: Cap, description: &str, singular: bool, openwrt: bool) -> String {
+        let tool = if cap.group() == CapGroup::Nftables || (cap.group() == CapGroup::Kernel && self.nftables_writer) { "nft" } else { "iptables" };
+        let mut m = format!("{} require{} {} in your kernel and {}", description, if singular { "s" } else { "" }, cap.description(), tool);
+        if let Some(p) = cap.openwrt_package().filter(|_| openwrt && (cap.group() == CapGroup::Nftables || self.nftables_writer)) {
+            m.push_str(&format!(" (install the package {})", p));
+        }
+        m
     }
 
     /// Disable the helper capabilities (CT target in use, HELPERS empty).
@@ -338,6 +505,63 @@ mod tests {
     }
 
     #[test]
+    fn an_old_file_has_iptables_and_no_nftables_capabilities() {
+        // written before the nftables capabilities: no IPTABLES_AVAILABLE,
+        // no NFT_ lines
+        assert!(!V4.contains("_AVAILABLE") && !V4.contains("NFT_"));
+        let c = Capabilities::parse(V4, "x", &mut Vec::new()).unwrap();
+        assert!(c.have(Cap::IptablesAvailable));
+        assert!(!c.lists_nftables());
+        for &cap in Cap::ALL.iter().filter(|c| c.group() == CapGroup::Nftables) {
+            assert_eq!(c.value(cap), Some(""), "{}", cap.name());
+        }
+        // and none of them is probed when needed
+        assert!(c.lacking.iter().all(|c| c.group() != CapGroup::Nftables && !c.is_availability()));
+    }
+
+    #[test]
+    fn both_groups_and_none() {
+        let text = format!("{}NFT_AVAILABLE=Yes\nNFT_VERSION=1.1.6\nNFT_LOG_PREFIX_MAX=127\nNFT_JSON=Yes\nNFT_XFRM=\n", V4);
+        let c = Capabilities::parse(&text, "x", &mut Vec::new()).unwrap();
+        assert!(c.lists_nftables() && c.have(Cap::NftAvailable) && c.have(Cap::NftJson) && !c.have(Cap::NftXfrm));
+        assert_eq!(c.value(Cap::NftVersion), Some("1.1.6"));
+        assert_eq!(c.value(Cap::NftLogPrefixMax), Some("127"));
+        // a group recorded as None (or empty) is not available
+        for v in ["None", ""] {
+            let text = format!("IPTABLES_AVAILABLE={v}\nNFT_AVAILABLE={v}\nKERNELVERSION=61200\n");
+            let c = Capabilities::parse(&text, "x", &mut Vec::new()).unwrap();
+            assert!(!c.have(Cap::IptablesAvailable) && !c.have(Cap::NftAvailable) && c.lists_nftables(), "{v:?}");
+            // without iptables nothing is probed with it
+            assert!(c.lacking.is_empty(), "{v:?}");
+        }
+        let c = Capabilities::parse("IPTABLES_AVAILABLE=Yes\nKERNELVERSION=61200\n", "x", &mut Vec::new()).unwrap();
+        assert!(c.have(Cap::IptablesAvailable) && !c.lists_nftables() && !c.lacking.is_empty());
+    }
+
+    #[test]
+    fn a_missing_capability_names_the_program_of_its_group() {
+        let c = Capabilities::parse(V4, "x", &mut Vec::new()).unwrap();
+        let e = c.require(Cap::NftConnlimit, "CONNLIMIT", true, None).unwrap_err();
+        assert_eq!(e.to_string(), "CONNLIMIT requires nftables Connection Count in your kernel and nft");
+        let e = c.require(Cap::Addrtype, "DOCKER=Yes", true, None).unwrap_err();
+        assert!(e.to_string().ends_with("in your kernel and iptables"), "{}", e);
+    }
+
+    /// On OpenWrt, the error names the package that gives a missing
+    /// capability of the nftables back end; a conntrack helper only when
+    /// the compile writes for nftables, an iptables capability never.
+    #[test]
+    fn a_missing_capability_names_the_openwrt_package() {
+        let mut c = Capabilities::parse(V4, "x", &mut Vec::new()).unwrap();
+        assert_eq!(c.missing_message(Cap::NftConnlimit, "CONNLIMIT", true, true), "CONNLIMIT requires nftables Connection Count in your kernel and nft (install the package kmod-nft-connlimit)");
+        assert_eq!(c.missing_message(Cap::NftConnlimit, "CONNLIMIT", true, false), "CONNLIMIT requires nftables Connection Count in your kernel and nft");
+        assert_eq!(c.missing_message(Cap::SipHelper, "The sip helper", true, true), "The sip helper requires SIP Helper in your kernel and iptables");
+        assert_eq!(c.missing_message(Cap::Addrtype, "DOCKER=Yes", true, true), "DOCKER=Yes requires Address Type Match in your kernel and iptables");
+        c.set_nftables_writer(true);
+        assert_eq!(c.missing_message(Cap::SipHelper, "The sip helper", true, true), "The sip helper requires SIP Helper in your kernel and nft (install the package kmod-nf-nathelper-extra)");
+    }
+
+    #[test]
     fn a_file_that_lacks_a_capability_records_it() {
         let text = V4.replace("\nMULTIPORT=Yes\n", "\n").replace("\nOLD_HL_MATCH=\n", "\n");
         let c = Capabilities::parse(&text, "x", &mut Vec::new()).unwrap();
@@ -345,5 +569,33 @@ mod tests {
         assert!(!c.have(Cap::Multiport));
         assert_eq!(c.lacking, [Cap::Multiport]);
         assert!(Capabilities::parse(V4, "x", &mut Vec::new()).unwrap().lacking.is_empty());
+    }
+
+    /// The nftables back end always has port lists, rate limits per address,
+    /// the raw table, logging, ...; connlimit and the like go by the
+    /// nftables capability of their module; the iptables back end, and
+    /// every other capability, go by the capabilities.
+    #[test]
+    fn features_of_the_back_ends() {
+        let mut c = Capabilities::parse("IPTABLES_AVAILABLE=None\nNFT_AVAILABLE=Yes\nKERNELVERSION=61200\nCAPVERSION=50207\n", "f", &mut Vec::new()).unwrap();
+        for (cap, _) in NFTABLES_FEATURES {
+            assert!(!c.feature(cap), "{:?}", cap);
+            assert!(c.require_feature(cap, "x", true, None).is_err(), "{:?}", cap);
+        }
+        c.set_nftables_writer(true);
+        for (cap, nft) in NFTABLES_FEATURES {
+            assert_eq!(c.feature(cap), nft == Cap::NftAvailable, "{:?}", cap);
+            assert_eq!(c.require_feature(cap, "x", true, None).is_ok(), nft == Cap::NftAvailable, "{:?}", cap);
+            // the capability itself does not change
+            assert!(!c.have(cap), "{:?}", cap);
+        }
+        let e = c.require_feature(Cap::ConnlimitMatch, "CONNLIMIT", true, None).unwrap_err().to_string();
+        assert!(e.contains("nftables Connection Count") && e.contains("and nft"), "{}", e);
+        // a capability of a feature that the nftables writer does not write
+        assert!(!c.feature(Cap::ConditionMatch));
+        let mut c = Capabilities::parse(&format!("{}NFT_AVAILABLE=Yes\nNFT_CONNLIMIT=Yes\n", V4), "v4", &mut Vec::new()).unwrap();
+        assert!(!c.feature(Cap::ConnlimitMatch) && !c.feature(Cap::Addrtype));
+        c.set_nftables_writer(true);
+        assert!(c.feature(Cap::Multiport) && c.feature(Cap::ConnlimitMatch) && !c.feature(Cap::Addrtype));
     }
 }

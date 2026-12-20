@@ -17,8 +17,9 @@
 //! * this file, which holds the patterns and examples of what they catch;
 //! * `docs/CRITIC.md`, a dated code review that keeps its own section and
 //!   finding numbers;
-//! * the golden snapshots (`tests/golden/<case>/` and
-//!   `tests/golden/extra/<name>/expected/`) and the Perl reference outputs
+//! * the golden snapshots (`tests/golden/<case>/`,
+//!   `tests/golden/extra/<name>/expected/` and `tests/golden-nft/`) and the
+//!   Perl reference outputs
 //!   (`tests/cases/<case>/perl/`): program output, which contains the
 //!   compiler's progress message "MAC Filtration -- Phase 1...";
 //! * `largetest/` (private, not in the repository) and `target/`, which are
@@ -82,6 +83,8 @@ fn skipped(rel: &str) -> bool {
         ["tests", "golden", "extra", ..] => false,
         // tests/golden/<case>/... and tests/golden/cli/...: snapshots
         ["tests", "golden", _, ..] => true,
+        // tests/golden-nft/...: the nftables snapshots
+        ["tests", "golden-nft", ..] => true,
         _ => false,
     }
 }

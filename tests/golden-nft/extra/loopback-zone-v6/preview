@@ -1,0 +1,131 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip6 shorewallng
+add chain ip6 shorewallng nat/OUTPUT { type nat hook output priority dstnat; policy accept; }
+add chain ip6 shorewallng nat/lb_dnat
+add rule ip6 shorewallng nat/OUTPUT oifname "lo" ip6 saddr ::1 counter return
+add rule ip6 shorewallng nat/OUTPUT oifname "lo" counter jump nat/lb_dnat
+add rule ip6 shorewallng nat/lb_dnat tcp dport 2227 counter redirect to :2226
+add chain ip6 shorewallng mangle/PREROUTING { type filter hook prerouting priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/INPUT { type filter hook input priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/OUTPUT { type route hook output priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/POSTROUTING { type filter hook postrouting priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/tcfor
+add chain ip6 shorewallng mangle/tcin
+add chain ip6 shorewallng mangle/tcout
+add chain ip6 shorewallng mangle/tcpost
+add chain ip6 shorewallng mangle/tcpre
+add rule ip6 shorewallng mangle/PREROUTING counter jump mangle/tcpre
+add rule ip6 shorewallng mangle/INPUT counter jump mangle/tcin
+add rule ip6 shorewallng mangle/FORWARD counter meta mark set meta mark & 0xffffff00
+add rule ip6 shorewallng mangle/FORWARD counter jump mangle/tcfor
+add rule ip6 shorewallng mangle/OUTPUT counter jump mangle/tcout
+add rule ip6 shorewallng mangle/POSTROUTING counter jump mangle/tcpost
+add chain ip6 shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip6 shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip6 shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip6 shorewallng all-all
+add chain ip6 shorewallng .kdynamic
+add chain ip6 shorewallng fw-all
+add chain ip6 shorewallng fw-self
+add chain ip6 shorewallng lb-fw
+add chain ip6 shorewallng lb_frwd
+add chain ip6 shorewallng lo_fwd
+add chain ip6 shorewallng lo_in
+add chain ip6 shorewallng lo_out
+add chain ip6 shorewallng loc-fw
+add chain ip6 shorewallng loc-net
+add chain ip6 shorewallng loc_frwd
+add chain ip6 shorewallng .klogdrop
+add chain ip6 shorewallng .klogreject
+add chain ip6 shorewallng net-all
+add chain ip6 shorewallng net_frwd
+add chain ip6 shorewallng .kreject
+add chain ip6 shorewallng self-fw
+add chain ip6 shorewallng self_frwd
+add chain ip6 shorewallng .ksfilter
+add chain ip6 shorewallng .ktcpflags
+add rule ip6 shorewallng INPUT iifname "lo" counter jump lo_in
+add rule ip6 shorewallng INPUT iifname "eth0" counter jump net-all
+add rule ip6 shorewallng INPUT iifname "eth1" counter jump loc-fw
+add rule ip6 shorewallng INPUT counter log prefix "Shorewall:INPUT:REJECT:" level info
+add rule ip6 shorewallng INPUT counter goto .kreject
+add rule ip6 shorewallng FORWARD iifname "lo" counter jump lo_fwd
+add rule ip6 shorewallng FORWARD iifname "eth0" counter jump net_frwd
+add rule ip6 shorewallng FORWARD iifname "eth1" counter jump loc_frwd
+add rule ip6 shorewallng FORWARD counter log prefix "Shorewall:FORWARD:REJECT:" level info
+add rule ip6 shorewallng FORWARD counter goto .kreject
+add rule ip6 shorewallng OUTPUT oifname "lo" counter jump lo_out
+add rule ip6 shorewallng OUTPUT oifname "eth0" counter jump fw-all
+add rule ip6 shorewallng OUTPUT oifname "eth1" counter jump fw-all
+add rule ip6 shorewallng OUTPUT counter accept
+add rule ip6 shorewallng all-all counter log prefix "Shorewall:all-all:REJECT:" level info
+add rule ip6 shorewallng all-all counter goto .kreject
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip6 shorewallng fw-all counter accept
+add rule ip6 shorewallng fw-self ct state established,related counter accept
+add rule ip6 shorewallng fw-self tcp dport 23 counter drop
+add rule ip6 shorewallng fw-self counter goto fw-all
+add rule ip6 shorewallng lb-fw ct state established,related counter accept
+add rule ip6 shorewallng lb-fw icmpv6 type 128 counter accept
+add rule ip6 shorewallng lb-fw tcp dport 2226 ct original proto-dst 2227 counter accept
+add rule ip6 shorewallng lb-fw counter log prefix "Shorewall:lb-fw:DROP:" level info
+add rule ip6 shorewallng lb-fw counter drop
+add rule ip6 shorewallng lb_frwd oifname "lo" ip6 daddr ::1 counter jump all-all
+add rule ip6 shorewallng lo_fwd ip6 saddr ::1 counter jump self_frwd
+add rule ip6 shorewallng lo_fwd counter jump lb_frwd
+add rule ip6 shorewallng lo_in ip6 saddr ::1 counter jump self-fw
+add rule ip6 shorewallng lo_in counter jump lb-fw
+add rule ip6 shorewallng lo_out ip6 daddr ::1 counter jump fw-self
+add rule ip6 shorewallng lo_out counter jump fw-all
+add rule ip6 shorewallng loc-fw ct state new,established,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng loc-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng loc-fw ct state established,related counter accept
+add rule ip6 shorewallng loc-fw tcp dport 22 counter accept
+add rule ip6 shorewallng loc-fw counter goto all-all
+add rule ip6 shorewallng loc-net ct state established,related counter accept
+add rule ip6 shorewallng loc-net counter accept
+add rule ip6 shorewallng loc_frwd oifname "eth1" counter goto .ksfilter
+add rule ip6 shorewallng loc_frwd ct state new,established,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng loc_frwd oifname "eth0" counter jump loc-net
+add rule ip6 shorewallng .klogdrop counter drop
+add rule ip6 shorewallng .klogreject counter jump .kreject
+add rule ip6 shorewallng net-all ct state new,established,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng net-all meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip6 shorewallng net-all counter drop
+add rule ip6 shorewallng net_frwd oifname "eth0" counter goto .ksfilter
+add rule ip6 shorewallng net_frwd ct state new,established,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng net_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng net_frwd oifname "eth1" counter jump net-all
+add rule ip6 shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip6 shorewallng .kreject ip6 saddr ff00::/8 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 2 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip6 shorewallng .kreject meta l4proto 17 counter reject
+add rule ip6 shorewallng .kreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
+add rule ip6 shorewallng .kreject counter reject with icmpv6 admin-prohibited
+add rule ip6 shorewallng self-fw ct state established,related counter accept
+add rule ip6 shorewallng self-fw tcp dport 22 counter accept
+add rule ip6 shorewallng self-fw counter goto all-all
+add rule ip6 shorewallng self_frwd oifname "lo" counter jump all-all
+add rule ip6 shorewallng .ksfilter counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip6 shorewallng .ksfilter counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == fin|urg|psh counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter drop
+__EOF__
+
+

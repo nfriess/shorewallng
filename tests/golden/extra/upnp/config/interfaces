@@ -1,0 +1,5 @@
+#
+# Golden-only case upnp
+#
+net	eth0	-	upnp,tcpflags=0
+loc	eth1	-	tcpflags=0

@@ -3,7 +3,19 @@
 //! Capability probing (Perl: Config.pm::determine_capabilities and the
 //! `%detect_capability` functions).
 //!
-//! The probes are the same iptables commands that Perl runs, against two
+//! [`determine_capabilities`] runs both probes, whatever back end the
+//! configuration selects: first the nftables probe ([`super::nftprobe`]),
+//! which also answers the conntrack helpers when nft is usable, then the
+//! iptables probe for what is still unknown. Without an iptables program,
+//! `IPTABLES_AVAILABLE` is None and the iptables capabilities are empty; the
+//! ones probed with tc or ip alone ([`CapGroup::Tool`]) are still probed.
+//! With BACKEND=nftables ([`ProbeEnv::iptables_optional`]) an iptables
+//! program that does not work counts as none: one that fails the first
+//! commands of the probe (it cannot create the scratch chains with a state
+//! match, for example a link to a busybox without that applet). With
+//! BACKEND=iptables that is an error.
+//!
+//! The iptables probes are the same iptables commands that Perl runs, against two
 //! scratch chains (`fooX<pid>`, `foo1X<pid>`, and `fooX<pid>` in the other
 //! tables a probe needs), a scratch ipset and a scratch nfacct object, all
 //! removed afterwards. Without a capabilities file every capability is
@@ -27,7 +39,7 @@
 //!   too ([`remove_scratch_objects_before_exit`]), with the same cleanup
 //!   ([`Scratch::remove`]).
 
-use super::capabilities::{Cap, Capabilities};
+use super::capabilities::{Cap, CapGroup, Capabilities};
 use crate::diag::{Error, ErrorKind, Result};
 use crate::family::Family;
 use crate::system::{xtables_lock_conflict, CmdOutput, System, XtablesWait};
@@ -40,15 +52,37 @@ pub const CAPVERSION: &str = "50207";
 /// Inputs of the probes taken from the configuration.
 pub struct ProbeEnv<'a> {
     pub family: Family,
-    /// iptables/ip6tables program.
+    /// iptables/ip6tables program; empty when there is none.
     pub iptables: String,
+    /// nft program; empty when there is none.
+    pub nft: String,
     pub ipset: String,
     pub tc: String,
     pub ip: String,
     pub arptables: String,
     /// How long iptables commands wait for the xtables lock.
     pub lock_wait: XtablesWait,
+    /// An iptables program that does not work is taken as missing
+    /// (BACKEND=nftables), rather than an error.
+    pub iptables_optional: bool,
     pub sys: &'a dyn System,
+}
+
+/// Why the iptables probe could not start.
+enum StartFailure {
+    /// iptables does not work: it could not create the scratch chains with
+    /// a state match. The capabilities as they were before the probe.
+    NotWorking(Box<Capabilities>, Error),
+    /// The xtables lock or a signal stopped the probe.
+    Stopped(Error),
+}
+
+impl From<StartFailure> for Error {
+    fn from(f: StartFailure) -> Error {
+        match f {
+            StartFailure::NotWorking(_, e) | StartFailure::Stopped(e) => e,
+        }
+    }
 }
 
 /// The capabilities that are set rather than probed, or always absent:
@@ -67,10 +101,10 @@ const NOT_PROBED: [Cap; 9] = [
     Cap::UlogTarget,
 ];
 
-/// Can the capability be probed on its own (for a capabilities file that
-/// does not list it)?
+/// Can the capability be probed on its own with iptables (for a
+/// capabilities file that does not list it)?
 pub(crate) fn is_probed(cap: Cap) -> bool {
-    !NOT_PROBED.contains(&cap)
+    !NOT_PROBED.contains(&cap) && !cap.is_availability() && cap.group() != CapGroup::Nftables
 }
 
 /// The scratch objects a probe may have created and not yet removed. Each
@@ -252,7 +286,7 @@ impl<'a> Prober<'a> {
     /// chains and check for state match support. `caps` holds what is
     /// known already (it is not probed again).
     // Perl: Config.pm::get_capabilities (-w) and determine_capabilities
-    fn start(e: &'a ProbeEnv<'a>, caps: Capabilities, wait_option: Option<bool>) -> Result<Prober<'a>> {
+    fn start(e: &'a ProbeEnv<'a>, caps: Capabilities, wait_option: Option<bool>) -> std::result::Result<Prober<'a>, StartFailure> {
         let pid = std::process::id();
         let signals = SignalBlock::new();
         let scratch = Scratch {
@@ -283,12 +317,15 @@ impl<'a> Prober<'a> {
         p.ipt(&["-N", &silly1]);
         let state = p.a("-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT") || p.a("-m state --state ESTABLISHED,RELATED -j ACCEPT");
         if !state {
-            // a lock or signal stop comes first; dropping p removes the chains
-            p.finish()?;
-            return Err(Error::config(
-                ErrorKind::Capability,
-                format!("Your kernel/iptables ({}) do not include state match support (are you root? otherwise use a capabilities file)", e.iptables),
-                None,
+            // a lock or signal stop comes first; finishing removes the chains
+            let caps = p.finish().map_err(StartFailure::Stopped)?;
+            return Err(StartFailure::NotWorking(
+                Box::new(caps),
+                Error::config(
+                    ErrorKind::Capability,
+                    format!("Your kernel/iptables ({}) do not include state match support (are you root? otherwise use a capabilities file)", e.iptables),
+                    None,
+                ),
             ));
         }
         Ok(p)
@@ -691,8 +728,26 @@ impl<'a> Prober<'a> {
                 self.check_signal();
                 matches!(r, Ok(o) if o.stdout.is_empty() && o.stderr.is_empty()) && self.stop.is_none()
             }
-            // set by determine_capabilities, or never available
-            Cap::Capversion
+            // set by determine_capabilities or the nftables probe, or never
+            // available
+            Cap::IptablesAvailable
+            | Cap::NftAvailable
+            | Cap::NftVersion
+            | Cap::NftJson
+            | Cap::NftNat
+            | Cap::NftFib
+            | Cap::NftRegBitwise
+            | Cap::NftLogPrefixMax
+            | Cap::NftConnlimit
+            | Cap::NftXfrm
+            | Cap::NftNflog
+            | Cap::NftQueue
+            | Cap::NftTproxy
+            | Cap::NftSocket
+            | Cap::NftBridge
+            | Cap::NftArp
+            | Cap::NftSecmark
+            | Cap::Capversion
             | Cap::Kernelversion
             | Cap::LogOptions
             | Cap::WaitOption
@@ -719,13 +774,38 @@ pub fn kernel_version(release: &str) -> Result<String> {
     }
 }
 
-/// Probe all capabilities.
+/// The capabilities probed with tc or ip alone, without iptables: as
+/// [`Prober::detect`] probes them.
+fn probe_tools(e: &ProbeEnv, caps: &mut Capabilities) {
+    let usage = |prog: &str, args: &[&str], f: &dyn Fn(&str) -> bool| -> bool {
+        !prog.is_empty() && e.sys.run(prog, args).is_ok_and(|o| o.stdout.lines().chain(o.stderr.lines()).any(f))
+    };
+    let (tc, ip) = (e.tc.as_str(), e.ip.as_str());
+    let basic = usage(tc, &["filter", "add", "basic", "help"], &|l| l.starts_with("Usage"));
+    caps.set_flag(Cap::FlowFilter, usage(tc, &["filter", "add", "flow", "help"], &|l| l.starts_with("Usage")));
+    caps.set_flag(Cap::BasicFilter, basic);
+    caps.set_flag(Cap::ConnmarkAction, usage(tc, &["action", "add", "connmark", "help"], &|l| l.starts_with("Usage")));
+    caps.set_flag(Cap::BasicEmatch, basic && usage(tc, &["filter", "add", "basic", "help"], &|l| l.contains("match")));
+    caps.set_flag(Cap::FwmarkRtMask, usage(ip, &["rule", "add", "help"], &|l| l.contains("/MASK")));
+}
+
+/// Probe all capabilities: nftables first, then iptables (see the module
+/// comment).
 // Perl: Config.pm::determine_capabilities (+ lazy detect_capability)
 pub fn determine_capabilities(e: &ProbeEnv) -> Result<Capabilities> {
     let mut caps = Capabilities::new();
     caps.set(Cap::Capversion, CAPVERSION);
     caps.set(Cap::Kernelversion, &kernel_version(&e.sys.uname_release())?);
-    let mut p = Prober::start(e, caps, None)?;
+    super::nftprobe::probe(e.family, &e.nft, e.sys, &mut caps);
+    if e.iptables.is_empty() {
+        return Ok(without_iptables(e, caps, format!("Can't find {} executable", e.family.tool_name())));
+    }
+    caps.set_flag(Cap::IptablesAvailable, true);
+    let mut p = match Prober::start(e, caps, None) {
+        Ok(p) => p,
+        Err(StartFailure::NotWorking(caps, why)) if e.iptables_optional => return Ok(without_iptables(e, *caps, why.to_string())),
+        Err(f) => return Err(f.into()),
+    };
     // Perl: $capabilities{WAIT_OPTION} = $iptablesw
     let wait = p.scratch.wait_option;
     p.caps.set_flag(Cap::WaitOption, wait);
@@ -740,6 +820,22 @@ pub fn determine_capabilities(e: &ProbeEnv) -> Result<Capabilities> {
     Ok(caps)
 }
 
+/// The capabilities without iptables (`why` it is not used): the
+/// iptables group None and empty, the tc and ip capabilities probed, and
+/// every capability that is still unknown empty.
+fn without_iptables(e: &ProbeEnv, mut caps: Capabilities, why: String) -> Capabilities {
+    caps.set_flag(Cap::IptablesAvailable, false);
+    caps.iptables_unusable = Some(why);
+    probe_tools(e, &mut caps);
+    for &cap in Cap::ALL {
+        if caps.value(cap).is_none() {
+            caps.set(cap, "");
+        }
+    }
+    caps.loaded = true;
+    caps
+}
+
 /// Probes, one at a time and when first needed, the capabilities that a
 /// capabilities file does not list. Kept by [`Capabilities`]; holds what a
 /// [`ProbeEnv`] borrows.
@@ -751,6 +847,9 @@ pub struct LazyProbe {
     pub ip: String,
     pub arptables: String,
     pub lock_wait: XtablesWait,
+    /// As [`ProbeEnv::iptables_optional`]: an iptables program that does
+    /// not work leaves the capabilities absent instead of failing.
+    pub iptables_optional: bool,
     pub sys: Rc<dyn System>,
     /// Whether iptables accepts `-w SECONDS`, once the first probe has found
     /// out.
@@ -767,19 +866,27 @@ impl LazyProbe {
     /// Probe `cap` (and what its probe depends on) with scratch objects of
     /// its own, removed before this returns. `known` holds the capabilities
     /// known so far, which are not probed again; the result adds what was
-    /// found.
+    /// found. When iptables does not work and is optional, every capability
+    /// that is still unknown is absent (the tc and ip ones probed), so no
+    /// other probe runs.
     pub(crate) fn probe(&self, cap: Cap, known: Capabilities) -> Result<Capabilities> {
         let e = ProbeEnv {
             family: self.family,
             iptables: self.iptables.clone(),
+            nft: String::new(),
             ipset: self.ipset.clone(),
             tc: self.tc.clone(),
             ip: self.ip.clone(),
             arptables: self.arptables.clone(),
             lock_wait: self.lock_wait,
+            iptables_optional: self.iptables_optional,
             sys: &*self.sys,
         };
-        let mut p = Prober::start(&e, known, self.wait_option.get())?;
+        let mut p = match Prober::start(&e, known, self.wait_option.get()) {
+            Ok(p) => p,
+            Err(StartFailure::NotWorking(known, why)) if self.iptables_optional => return Ok(without_iptables(&e, *known, why.to_string())),
+            Err(f) => return Err(f.into()),
+        };
         self.wait_option.set(Some(p.scratch.wait_option));
         p.have(cap);
         p.finish()
@@ -803,7 +910,7 @@ mod tests {
     }
 
     fn env(sys: &dyn System) -> ProbeEnv<'_> {
-        ProbeEnv { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, sys }
+        ProbeEnv { family: Family::Ipv4, iptables: "iptables".into(), nft: String::new(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, iptables_optional: false, sys }
     }
 
     /// `iptables` accepts the scratch chains and the state match.
@@ -993,6 +1100,60 @@ mod tests {
         );
     }
 
+    /// iptables as a link to a busybox without the applet: every command
+    /// fails with status 127.
+    fn applet_not_found() -> CmdOutput {
+        CmdOutput { status: 127, stdout: String::new(), stderr: "iptables: applet not found\n".into() }
+    }
+
+    /// An iptables program that does not work: an error with the iptables
+    /// back end, as no iptables with the nftables back end (the
+    /// capabilities of nft, tc and ip are still probed, the iptables group
+    /// is None and empty, and the scratch chains are removed either way).
+    #[test]
+    fn an_iptables_that_does_not_work() {
+        let mut sys = FakeSystem::new();
+        sys.program_output.insert("iptables".into(), applet_not_found());
+        sys.program_output.insert("nft".into(), ok());
+        sys.commands.insert("tc filter add basic help".into(), CmdOutput { status: 0, stdout: String::new(), stderr: "Usage: ... match\n".into() });
+        let mut e = env(&sys);
+        e.nft = "nft".into();
+        e.tc = "tc".into();
+        let err = determine_capabilities(&e).unwrap_err();
+        assert!(err.to_string().contains("Your kernel/iptables (iptables) do not include state match support"), "{}", err);
+        e.iptables_optional = true;
+        let c = determine_capabilities(&e).unwrap();
+        assert!(c.loaded);
+        assert_eq!(c.value(Cap::IptablesAvailable), Some(""));
+        assert!(c.iptables_unusable.as_deref().is_some_and(|w| w.contains("do not include state match support")), "{:?}", c.iptables_unusable);
+        assert!(c.have(Cap::NftAvailable) && c.have(Cap::NftNat) && c.have(Cap::FtpHelper));
+        assert!(c.have(Cap::BasicFilter) && c.have(Cap::BasicEmatch));
+        for cap in [Cap::Multiport, Cap::ConntrackMatch, Cap::WaitOption, Cap::MangleEnabled] {
+            assert_eq!(c.value(cap), Some(""), "{}", cap.name());
+        }
+        let pid = std::process::id();
+        let log = sys.log.borrow();
+        for cmd in [format!("iptables -F fooX{}", pid), format!("iptables -X foo1X{}", pid)] {
+            assert_eq!(log.iter().filter(|l| **l == cmd).count(), 2, "{} in {:?}", cmd, log);
+        }
+        // nothing but the start of the probe ran with the broken program
+        assert!(!log.iter().any(|l| l.contains("multiport")), "{:?}", log);
+    }
+
+    /// A lock held during the start is an error with either back end: the
+    /// program works.
+    #[test]
+    fn a_held_lock_is_an_error_with_either_back_end() {
+        let mut sys = FakeSystem::new();
+        sys.program_output.insert("iptables".into(), locked());
+        for optional in [false, true] {
+            let mut e = env(&sys);
+            e.iptables_optional = optional;
+            let err = determine_capabilities(&e).unwrap_err();
+            assert!(err.to_string().contains("could not get the xtables lock"), "{}", err);
+        }
+    }
+
     #[test]
     fn a_blocked_signal_waits_until_the_block_ends() {
         let b = SignalBlock::new();
@@ -1021,7 +1182,7 @@ mod tests {
         let c = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
         // without a probe they are absent, as the file reader always had it
         assert!(!c.have(Cap::Multiport));
-        let lazy = LazyProbe { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, sys: sys.clone(), wait_option: Default::default() };
+        let lazy = LazyProbe { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, iptables_optional: false, sys: sys.clone(), wait_option: Default::default() };
         let mut c = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
         c.probe_lacking(lazy);
         assert!(sys.log.borrow().is_empty());
@@ -1041,7 +1202,7 @@ mod tests {
         assert!(c.take_probe_failure().is_none());
         // a probe that fails: absent, and the failure is kept for the compile
         let failing = Rc::new(FakeSystem::new());
-        let lazy = LazyProbe { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, sys: failing.clone(), wait_option: Default::default() };
+        let lazy = LazyProbe { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, iptables_optional: false, sys: failing.clone(), wait_option: Default::default() };
         let mut c = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
         c.probe_lacking(lazy);
         assert!(!c.have(Cap::Multiport));
@@ -1052,6 +1213,23 @@ mod tests {
         let e = c.require(Cap::Multiport, "x", false, None).unwrap_err();
         assert!(e.to_string().contains("do not include state match support"), "{}", e);
         assert_eq!(c.take_probe_failure().unwrap().to_string(), e.to_string());
+        assert!(c.take_probe_failure().is_none());
+        // with the nftables back end an iptables that does not work leaves
+        // the capabilities absent, with no failure and no other probe
+        let mut broken = FakeSystem::new();
+        broken.program_output.insert("iptables".into(), applet_not_found());
+        let broken = Rc::new(broken);
+        let lazy = LazyProbe { family: Family::Ipv4, iptables: "iptables".into(), ipset: String::new(), tc: String::new(), ip: String::new(), arptables: String::new(), lock_wait: NO_WAIT, iptables_optional: true, sys: broken.clone(), wait_option: Default::default() };
+        let mut c = Capabilities::parse(&text, "caps", &mut Vec::new()).unwrap();
+        c.probe_lacking(lazy);
+        assert!(!c.have(Cap::Multiport));
+        let runs = broken.log.borrow().len();
+        assert!(runs > 0);
+        assert!(!c.have(Cap::Xmultiport));
+        assert_eq!(broken.log.borrow().len(), runs);
+        // listed capabilities keep the file's values
+        assert!(c.have(Cap::Comments));
+        assert!(c.require(Cap::Comments, "x", false, None).is_ok());
         assert!(c.take_probe_failure().is_none());
     }
 }

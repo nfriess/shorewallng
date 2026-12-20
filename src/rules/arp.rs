@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! The arprules file (Perl: ARP.pm).
+//!
+//! Each entry is kept twice: as arptables text, which the iptables back end
+//! loads with arptables-restore, and as an [`ArpRule`], which the nftables
+//! back end writes into its `arp` table.
 
 use crate::config::capabilities::Cap;
 use crate::config::columns::{split_line, SplitOpts};
@@ -15,6 +19,77 @@ pub struct ArpTables {
     pub jf: bool,
     /// Builtin chains with their rules, in output order.
     pub chains: Vec<(&'static str, Vec<String>)>,
+    /// The entries, in the order of the file.
+    pub rules: Vec<ArpRule>,
+}
+
+/// The chain of an [`ArpRule`]: the ARP packets that the firewall receives,
+/// those that it sends, and those that a bridge forwards between two of its
+/// ports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArpChain {
+    Input,
+    Output,
+    Forward,
+}
+
+/// A MAC address of an [`ArpAddr`], with its mask when given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArpMac {
+    pub invert: bool,
+    pub addr: String,
+    pub mask: Option<String>,
+}
+
+/// The sender or the target of an ARP packet: its IP address or network,
+/// and its MAC address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArpAddr {
+    pub invert: bool,
+    pub net: String,
+    pub mac: Option<ArpMac>,
+}
+
+/// The field of an ARP packet that a mangling action changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArpField {
+    /// The sender's IP address (SNAT).
+    SenderIp,
+    /// The target's IP address (DNAT).
+    TargetIp,
+    /// The sender's MAC address (SMAT).
+    SenderMac,
+    /// The target's MAC address (DMAT).
+    TargetMac,
+}
+
+/// What an [`ArpRule`] does with the packets it matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArpAction {
+    Accept,
+    Drop,
+    /// Change a field to `value`; then accept the packet, or, with `cont`
+    /// (the actions ending in C), go on to the next rule.
+    Mangle { field: ArpField, value: String, cont: bool },
+}
+
+/// One entry of the arprules file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArpRule {
+    pub chain: ArpChain,
+    /// The interface the packet comes in on (SOURCE).
+    pub iif: Option<String>,
+    /// The interface it goes out on (DEST).
+    pub oif: Option<String>,
+    /// The sender (SOURCE).
+    pub sender: Option<ArpAddr>,
+    /// The target (DEST).
+    pub target: Option<ArpAddr>,
+    /// The operation (OPCODE): inverted, and the number.
+    pub opcode: Option<(bool, usize)>,
+    pub action: ArpAction,
+    /// The position of the line in the arprules file.
+    pub origin: String,
 }
 
 const OPCODES: [&str; 10] = ["0", "Request", "Reply", "Request_Reverse", "Reply_Reverse", "DRARP_Request", "DRARP_Reply", "DRARP_Error", "InARP_Request", "ARP_NAK"];
@@ -104,9 +179,10 @@ impl ArpTables {
 
 impl RuleBuilder<'_> {
     // Perl: ARP.pm::match_arp_net
-    fn match_arp_net(&self, t: &ArpTables, net: Option<&str>, mac: Option<&str>, source: bool) -> Result<String> {
+    fn match_arp_net(&self, t: &ArpTables, net: Option<&str>, mac: Option<&str>, source: bool) -> Result<(String, ArpAddr)> {
         let (sourcemac, destmac, _, _) = t.names();
         let mut r = String::new();
+        let mut typed = ArpAddr { invert: false, net: String::new(), mac: None };
         if let Some(net) = net.filter(|n| !n.is_empty()) {
             let (invert, net) = match net.strip_prefix('!') {
                 Some(n) => ("! ", n),
@@ -115,6 +191,8 @@ impl RuleBuilder<'_> {
             let ip = crate::ipaddrs::IpCtx::new(self.cx.family, self.cx.cfg.conf.defer_dns_resolution, &*self.cx.sys);
             ip.validate_net(net, false)?;
             r = format!("{} {}{} ", if source { "-s" } else { "-d" }, invert, net);
+            typed.invert = !invert.is_empty();
+            typed.net = net.to_string();
         }
         if let Some(mac) = mac.filter(|n| !n.is_empty()) {
             let (addr, mask) = match mac.split_once('/') {
@@ -128,6 +206,7 @@ impl RuleBuilder<'_> {
             if !is_mac(addr) {
                 return Err(self.err(ErrorKind::InvalidValue, format!("Invalid MAC address ({})", addr)));
             }
+            typed.mac = Some(ArpMac { invert: !invert.is_empty(), addr: addr.to_string(), mask: mask.filter(|m| !m.is_empty()).map(str::to_string) });
             match mask.filter(|m| !m.is_empty()) {
                 Some(mask) => {
                     if !is_mac(mask) {
@@ -143,7 +222,7 @@ impl RuleBuilder<'_> {
                 None => r.push_str(&format!("{} {}{} ", if source { sourcemac } else { destmac }, invert, addr)),
             }
         }
-        Ok(r)
+        Ok((r, typed))
     }
 
     // Perl: ARP.pm::process_arprule
@@ -175,6 +254,7 @@ impl RuleBuilder<'_> {
         }
         let mut rule = String::new();
         let mut chain: Option<usize> = None;
+        let mut typed = ArpRule { chain: ArpChain::Input, iif: None, oif: None, sender: None, target: None, opcode: None, action: ArpAction::Accept, origin: self.cx.location.as_ref().map(|l| l.to_string()).unwrap_or_default() };
         let mut iiface = String::new();
         let mut ibridge = String::new();
         let (_, _, addrlen, hw) = t.names();
@@ -193,9 +273,12 @@ impl RuleBuilder<'_> {
                 return Err(self.err(ErrorKind::InvalidValue, format!("Wildcard Interfaces ( {} )may not be used in this context", iiface)));
             }
             rule.push_str(&format!("-i {} ", iiface));
+            typed.iif = Some(iiface.clone());
             // Perl ignores the MAC when the address is empty
             if saddr.is_some_and(|a| !a.is_empty()) {
-                rule.push_str(&self.match_arp_net(t, saddr, smac, true)?);
+                let (text, addr) = self.match_arp_net(t, saddr, smac, true)?;
+                rule.push_str(&text);
+                typed.sender = Some(addr);
             }
             chain = Some(0);
         }
@@ -222,8 +305,11 @@ impl RuleBuilder<'_> {
                 chain = Some(1);
             }
             rule.push_str(&format!("-o {} ", diface));
+            typed.oif = Some(diface.clone());
             if daddr.is_some_and(|a| !a.is_empty()) {
-                rule.push_str(&self.match_arp_net(t, daddr, dmac, false)?);
+                let (text, addr) = self.match_arp_net(t, daddr, dmac, false)?;
+                rule.push_str(&text);
+                typed.target = Some(addr);
             }
         }
         if let Some(opcode) = opcode {
@@ -238,6 +324,7 @@ impl RuleBuilder<'_> {
             if n == 0 {
                 return Err(self.err(ErrorKind::InvalidValue, format!("Invalid ARP OPCODE ({})", op)));
             }
+            typed.opcode = Some((!invert.is_empty(), n));
             if t.jf {
                 rule.push_str(&format!(" --arpop {}{} ", invert, OPCODES[n]));
             } else {
@@ -257,22 +344,30 @@ impl RuleBuilder<'_> {
             Some(b) if action != "ACCEPT" => (b, " --mangle-target CONTINUE"),
             _ => (action.as_str(), ""),
         };
+        let mangle = |field| ArpAction::Mangle { field, value: na.clone(), cont: !cont.is_empty() };
         match base {
-            "DROP" => rule.push_str("-j DROP"),
+            "DROP" => {
+                rule.push_str("-j DROP");
+                typed.action = ArpAction::Drop;
+            }
             "ACCEPT" => rule.push_str("-j ACCEPT"),
             "SNAT" | "DNAT" => {
                 ip.validate_address(&na, false)?;
                 rule.push_str(&format!("-j mangle --mangle-ip-{} {}{}", if base == "SNAT" { "s" } else { "d" }, na, cont));
+                typed.action = mangle(if base == "SNAT" { ArpField::SenderIp } else { ArpField::TargetIp });
             }
             _ => {
                 check_mac(self)?;
                 rule.push_str(&format!("{} 6 -j mangle --mangle-{}-{} {}{}", addrlen, hw, if base == "SMAT" { "s" } else { "d" }, na, cont));
+                typed.action = mangle(if base == "SMAT" { ArpField::SenderMac } else { ArpField::TargetMac });
             }
         }
         let Some(ci) = chain else {
             return Err(self.err(ErrorKind::Missing, "Either SOURCE or DEST must be specified"));
         };
         t.chains[ci].1.push(rule);
+        typed.chain = [ArpChain::Input, ArpChain::Output, ArpChain::Forward][ci];
+        t.rules.push(typed);
         Ok(())
     }
 
@@ -280,7 +375,7 @@ impl RuleBuilder<'_> {
     // Perl: ARP.pm::process_arprules
     pub fn process_arprules(&mut self) -> Result<Option<ArpTables>> {
         let jf = self.cx.cfg.caps.have(Cap::Arptablesjf);
-        let mut t = ArpTables { jf, chains: if jf { vec![("IN", vec![]), ("OUT", vec![]), ("FORWARD", vec![])] } else { vec![("INPUT", vec![]), ("OUTPUT", vec![]), ("FORWARD", vec![])] } };
+        let mut t = ArpTables { jf, chains: if jf { vec![("IN", vec![]), ("OUT", vec![]), ("FORWARD", vec![])] } else { vec![("INPUT", vec![]), ("OUTPUT", vec![]), ("FORWARD", vec![])] }, rules: Vec::new() };
         let mut result = false;
         if self.open_file("arprules", 1, false, false, 1)? {
             while let Some(l) = self.read_line()? {
@@ -302,7 +397,7 @@ mod tests {
 
     #[test]
     fn preview_omits_chain_names_like_perl() {
-        let t = ArpTables { jf: false, chains: vec![("INPUT", vec!["-i eth0 -j DROP".into()]), ("OUTPUT", vec![]), ("FORWARD", vec![])] };
+        let t = ArpTables { jf: false, chains: vec![("INPUT", vec!["-i eth0 -j DROP".into()]), ("OUTPUT", vec![]), ("FORWARD", vec![])], rules: Vec::new() };
         let p = t.preview(true, "Fri Jan 15 08:00:00 2027");
         assert!(p.starts_with("#\n#\n*filter\n"), "{}", p);
         assert!(p.contains("\n-A -i eth0 -j DROP\n"));
@@ -311,7 +406,7 @@ mod tests {
 
     #[test]
     fn load_function_names_each_chain() {
-        let t = ArpTables { jf: true, chains: vec![("IN", vec!["-i eth0 -j DROP".into()]), ("OUT", vec![]), ("FORWARD", vec![])] };
+        let t = ArpTables { jf: true, chains: vec![("IN", vec!["-i eth0 -j DROP".into()]), ("OUT", vec![]), ("FORWARD", vec![])], rules: Vec::new() };
         let mut w = Writer::new();
         t.create_load(&mut w, true, "Fri Jan 15 08:00:00 2027");
         assert!(w.out.contains("\n-A IN -i eth0 -j DROP\n"));

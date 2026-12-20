@@ -1,0 +1,1 @@
+@CFG@/conntrack:9: The nftables back end (BACKEND=nftables) does not support the target CT --expevents (CT:expevents in the conntrack file; nftables cannot set the events of an expectation) (raw chain loc_notrack); set BACKEND=iptables to compile this configuration

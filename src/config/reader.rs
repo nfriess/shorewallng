@@ -879,7 +879,7 @@ impl Reader {
         let derr = |msg: String| Self::err_at(ErrorKind::Preprocessor, msg, file, lineno);
         if self.comments_allowed {
             if !self.nocomment {
-                if env.ex.caps.have_known(Cap::Comments)? {
+                if env.ex.caps.preprocessor_value(Cap::Comments)?.is_some() {
                     let c = line.trim_start();
                     let c = c[1..].trim_start_matches(|ch: char| ch.is_ascii_alphabetic()).trim().to_string();
                     self.comment = c;
@@ -927,7 +927,7 @@ impl Reader {
         let Some(cap) = Cap::from_name(expression) else {
             return Err(derr(format!("unknown capability ({})", expression)));
         };
-        if !env.ex.caps.have_known(cap)? {
+        if env.ex.caps.preprocessor_value(cap)?.is_none() {
             let (f, l) = (env.ex.act.call_file.clone(), env.ex.act.call_line);
             return Err(Self::err_at(
                 ErrorKind::Capability,
@@ -1497,5 +1497,36 @@ mod tests {
         let mut rd = Reader::new();
         rd.open_text("test", "?require COMMENTS\n", 2, true);
         assert!(g.read_all(&mut rd, NORMAL).is_err());
+    }
+
+    /// The preprocessor's capability tests (`__NAME`, `__{NAME}`, `$NAME`,
+    /// `?REQUIRE`) answer the capability with the iptables back end, and the
+    /// feature of the nftables writer with the nftables back end: here a
+    /// host without iptables' address types, CT target and audit target,
+    /// whose nft has fib but no connlimit. A capability the nftables writer
+    /// does not write answers itself with either.
+    #[test]
+    fn capability_tests_answer_the_feature_of_the_back_end() {
+        let text = "?if __ADDRTYPE\naddrtype\n?endif\n?if $CT_TARGET\nct\n?endif\n?if __{CONNLIMIT_MATCH}\nconnlimit\n?endif\n\
+                    ?if __CONDITION_MATCH\ncondition\n?endif\n?if __KERNELVERSION == 61212\nkernel\n?endif\n?if __NFT_FIB\nfib\n?endif\n";
+        let caps = "ADDRTYPE=\nCT_TARGET=\nAUDIT_TARGET=\nCONNLIMIT_MATCH=Yes\nCONDITION_MATCH=Yes\nNFT_AVAILABLE=Yes\nNFT_FIB=Yes\nNFT_CONNLIMIT=\n\
+                    KERNELVERSION=61212\nCAPVERSION=50207\n";
+        for nftables in [false, true] {
+            let mut f = Fixture::new();
+            f.caps = Capabilities::parse(caps, "t", &mut Vec::new()).unwrap();
+            f.caps.set_nftables_writer(nftables);
+            f.act.active = true;
+            f.act.action = "Foo".into();
+            f.act.set("chain", "Foo");
+            let mut rd = Reader::new();
+            rd.open_text("test", text, 2, true);
+            let expected: &[&str] = if nftables { &["addrtype", "ct", "condition", "kernel", "fib"] } else { &["connlimit", "condition", "kernel", "fib"] };
+            assert_eq!(f.read_all(&mut rd, NORMAL).unwrap(), expected, "nftables {}", nftables);
+            let mut rd = Reader::new();
+            rd.open_text("test", "?require AUDIT_TARGET\nok\n", 2, true);
+            assert_eq!(f.read_all(&mut rd, NORMAL).is_ok(), nftables, "nftables {}", nftables);
+            // `show capabilities` and the compiler's own checks still see the capability
+            assert!(!f.caps.have(Cap::Addrtype) && f.caps.have(Cap::ConnlimitMatch));
+        }
     }
 }

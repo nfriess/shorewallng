@@ -8,10 +8,10 @@
 use super::{CliError, Globals};
 use crate::config::conf::Opt;
 use crate::config::shorewallrc::{self, Paths};
-pub use crate::config::values::Automake;
+pub use crate::config::values::{Automake, Backend};
 use crate::config::values::{self, is_executable, DynamicBlacklist};
 use crate::config::{read_conf_file, ConfigInput};
-use crate::diag::Diag;
+use crate::diag::{Diag, Warning};
 use crate::family::Family;
 use crate::system::System;
 use std::collections::BTreeMap;
@@ -175,7 +175,9 @@ pub struct CliConf {
     pub mutex_timeout: i64,
     /// SHOREWALL_SHELL (default /bin/sh).
     pub shell: String,
-    /// IPTABLES or IP6TABLES, resolved (root only, as in the shell).
+    /// IPTABLES or IP6TABLES, resolved (root only, as in the shell); empty
+    /// when there is none, for `show capabilities`
+    /// ([`get_config_without_iptables`]) and with BACKEND=nftables.
     pub iptables: String,
     pub ip: String,
     pub tc: String,
@@ -206,6 +208,15 @@ pub struct CliConf {
     /// ([`values::dynamic_blacklist`]; empty is the chain form); `Err` with
     /// the text if invalid, an error only in the commands that use it.
     pub dynamic_blacklist: Result<DynamicBlacklist, String>,
+    /// BACKEND (an invalid value is an error for every command).
+    pub backend: Backend,
+    /// The warnings given for the settings that BACKEND ignores
+    /// ([`crate::backend::ignored_options`]).
+    pub backend_warnings: Vec<Warning>,
+    /// NFT as written (empty: `nft` from PATH).
+    pub nft: String,
+    /// The address family of the command.
+    pub family: Family,
 }
 
 /// Resolve a program setting the way std_get_config does: a path must be
@@ -236,9 +247,21 @@ pub fn read_dynamic_blacklist(v: &str, family: Family) -> Result<DynamicBlacklis
 /// Read the configuration in CLI mode and check the options the CLI uses.
 /// `compiling`: the command compiles the configuration (start, restart,
 /// reload, try, safe-*), so a removed option is an error, as for the
-/// compiler; the other commands show it as a warning and go on.
+/// compiler; the other commands show it as a warning and go on. As root,
+/// an iptables program must exist unless BACKEND=nftables.
 // Perl/shell: lib.cli-std std_get_config
 pub fn get_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool) -> Result<CliConf, CliError> {
+    read_config(env, g, sys, compiling, true)
+}
+
+/// [`get_config`] for `show capabilities`, which also works as root
+/// without an iptables program: IPTABLES or IP6TABLES is then empty, and
+/// the probe reports the iptables capabilities as not available.
+pub fn get_config_without_iptables(env: &CliEnv, g: &Globals, sys: &dyn System) -> Result<CliConf, CliError> {
+    read_config(env, g, sys, false, false)
+}
+
+fn read_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool, need_iptables: bool) -> Result<CliConf, CliError> {
     let family = env.family;
     let is_root = sys.euid() == 0;
     if let Some(d) = &env.shorewalldir {
@@ -267,6 +290,11 @@ pub fn get_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool) 
     }
     let config_path = cf.config_path.dirs.clone();
     let raw = cf.conf;
+    let backend = values::backend(raw.text(Opt::Backend)).ok_or_else(|| CliError::fatal(format!("Invalid BACKEND setting ({}): use iptables or nftables", raw.text(Opt::Backend))))?;
+    let backend_warnings = crate::backend::ignored_options(&raw);
+    for w in &backend_warnings {
+        eprintln!("{}", w);
+    }
     // only the options marked CLI in the option table
     let get = |o: Opt| -> String {
         debug_assert!(o.cli(), "{} is not marked CLI in the option table", o);
@@ -285,7 +313,15 @@ pub fn get_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool) 
         r if r.is_empty() => "restore".to_string(),
         r => r,
     };
-    let root = if is_root { root_settings(env, sys, &get, &restorefile)? } else { RootSettings::default() };
+    // the nftables back end needs no iptables program
+    let need_iptables = need_iptables && backend == Backend::Iptables;
+    // with BACKEND=nftables, the settings of the iptables programs are
+    // ignored (a warning above): the programs come from PATH
+    let get_program = |o: Opt| {
+        debug_assert!(o.cli(), "{} is not marked CLI in the option table", o);
+        crate::backend::used_setting(&raw, o).to_string()
+    };
+    let root = if is_root { root_settings(env, sys, &get_program, &restorefile, need_iptables)? } else { RootSettings::default() };
 
     let mut shell = get(Opt::ShorewallShell);
     if shell.is_empty() {
@@ -334,7 +370,7 @@ pub fn get_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool) 
         ip,
         tc: root.tc,
         ipset: root.ipset,
-        arptables: get(Opt::Arptables),
+        arptables: get_program(Opt::Arptables),
         nfacct: get(Opt::Nfacct),
         path,
         logformat: get(Opt::Logformat),
@@ -345,6 +381,10 @@ pub fn get_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool) 
         save_arptables: yes_no_or(&get(Opt::SaveArptables), false),
         save_ipsets,
         dynamic_blacklist: read_dynamic_blacklist(&get(Opt::DynamicBlacklist), family),
+        backend,
+        backend_warnings,
+        nft: get(Opt::Nft),
+        family,
     })
 }
 
@@ -363,7 +403,7 @@ impl Default for RootSettings {
 }
 
 // Perl/shell: lib.cli-std std_get_config (the root part)
-fn root_settings(env: &CliEnv, sys: &dyn System, get: &dyn Fn(Opt) -> String, restorefile: &str) -> Result<RootSettings, CliError> {
+fn root_settings(env: &CliEnv, sys: &dyn System, get: &dyn Fn(Opt) -> String, restorefile: &str, need_iptables: bool) -> Result<RootSettings, CliError> {
     let family = env.family;
     let (opt, tool) = if family == Family::Ipv4 { (Opt::Iptables, "iptables") } else { (Opt::Ip6tables, "ip6tables") };
     let v = get(opt);
@@ -373,7 +413,11 @@ fn root_settings(env: &CliEnv, sys: &dyn System, get: &dyn Fn(Opt) -> String, re
         }
         v
     } else {
-        sys.which(tool).map(|p| p.display().to_string()).ok_or_else(|| CliError::fatal(format!("Can't find {} executable", tool)))?
+        match sys.which(tool) {
+            Some(p) => p.display().to_string(),
+            None if !need_iptables => String::new(),
+            None => return Err(CliError::fatal(format!("Can't find {} executable", tool))),
+        }
     };
     let ipset = match get(Opt::Ipset).as_str() {
         // old configuration files had this as the default
@@ -532,7 +576,7 @@ mod tests {
 
     #[test]
     fn conf_subset_values_and_errors() {
-        let (_d, env, mut g) = setup("VERBOSITY=0\nMUTEX_TIMEOUT=5\nLOCKFILE=/run/x.lock\nAUTOMAKE=12\nIPTABLES=/bin/true\n");
+        let (_d, env, mut g) = setup("VERBOSITY=0\nMUTEX_TIMEOUT=5\nLOCKFILE=/run/x.lock\nAUTOMAKE=12\nBACKEND=iptables\nIPTABLES=/bin/true\n");
         let mut sys = FakeSystem::new();
         sys.uid = 0;
         g.verbose_offset = 1;
@@ -555,7 +599,7 @@ mod tests {
             ("IPTABLES=/no/such\n", "IPTABLES"),
             ("RESTOREFILE=a/b\n", "simple file name"),
         ] {
-            let conf = if conf.starts_with("IPTABLES") { conf.to_string() } else { format!("IPTABLES=/bin/true\n{}", conf) };
+            let conf = if conf.starts_with("IPTABLES") { format!("BACKEND=iptables\n{}", conf) } else { format!("BACKEND=iptables\nIPTABLES=/bin/true\n{}", conf) };
             let (_d, env, g) = setup(&conf);
             let e = get_config(&env, &g, &sys, false).unwrap_err();
             // an invalid setting is a failure
@@ -664,6 +708,38 @@ mod tests {
         // 10 rows changed for the CLI: 7 forms it now accepts, and
         // MUTEX_TIMEOUT 0, -1 and +5, which it now rejects
         assert_eq!(changed, 10);
+    }
+
+    /// BACKEND: both front ends accept the same words, and the CLI keeps the
+    /// back end and NFT.
+    #[test]
+    fn backend_and_nft() {
+        for (v, ok) in [("", true), ("iptables", true), ("nftables", true), ("NFTABLES", false), ("Iptables", false), ("nft", false), ("iptables-legacy", false)] {
+            assert_eq!(compiler_accepts("BACKEND", v), ok, "compiler: BACKEND={}", v);
+            if !v.is_empty() {
+                assert_eq!(cli_accepts("BACKEND", v), ok, "CLI: BACKEND={}", v);
+            }
+        }
+        let mut sys = FakeSystem::new();
+        sys.uid = 0;
+        // nftables without a setting; IPTABLES is ignored with it
+        let (_d, env, g) = setup("IPTABLES=/bin/true\n");
+        let c = get_config(&env, &g, &sys, false).unwrap();
+        assert_eq!((c.backend, c.nft.as_str(), c.iptables.as_str()), (Backend::Nftables, "", ""));
+        let (_d, env, g) = setup("IPTABLES=/bin/true\nBACKEND=iptables\n");
+        let c = get_config(&env, &g, &sys, false).unwrap();
+        assert_eq!((c.backend, c.nft.as_str(), c.iptables.as_str()), (Backend::Iptables, "", "/bin/true"));
+        let (_d, env, g) = setup("IPTABLES=/bin/true\nBACKEND=nftables\nNFT=/usr/sbin/nft\n");
+        let c = get_config(&env, &g, &sys, false).unwrap();
+        assert_eq!((c.backend, c.nft.as_str()), (Backend::Nftables, "/usr/sbin/nft"));
+        // BACKEND=nftables ignores the settings of the iptables programs
+        let (_d, env, g) = setup("IPTABLES=/no/such\nIPSET=/no/such\nARPTABLES=/no/such\nBACKEND=nftables\n");
+        let c = get_config(&env, &g, &sys, false).unwrap();
+        assert_eq!((c.iptables.as_str(), c.ipset.as_str(), c.arptables.as_str()), ("", "", ""));
+        assert_eq!(c.backend_warnings.iter().map(|w| w.message.as_str()).collect::<Vec<_>>(), ["IPTABLES is not used with BACKEND=nftables; the setting is ignored", "ARPTABLES is not used with BACKEND=nftables; the setting is ignored", "IPSET is not used with BACKEND=nftables; the setting is ignored"]);
+        // an invalid value is an error for the commands that do not compile too
+        let (_d, env, g) = setup("IPTABLES=/bin/true\nBACKEND=nft\n");
+        assert_eq!(get_config(&env, &g, &sys, false).unwrap_err().msg, "Invalid BACKEND setting (nft): use iptables or nftables");
     }
 
     /// What the CLI makes of the forms it newly accepts.

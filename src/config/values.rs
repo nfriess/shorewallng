@@ -232,6 +232,43 @@ pub fn is_automake_depth(v: &str) -> bool {
     (1..=2).contains(&b.len()) && (b'1'..=b'9').contains(&b[0]) && b.iter().all(u8::is_ascii_digit)
 }
 
+/// BACKEND: what the compiler writes the rules for, and what the commands
+/// act on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Backend {
+    /// `iptables`: iptables-restore input.
+    Iptables,
+    /// `nftables`: nft commands, loaded into shorewallng's own table (the
+    /// default).
+    #[default]
+    Nftables,
+}
+
+impl Backend {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Backend::Iptables => "iptables",
+            Backend::Nftables => "nftables",
+        }
+    }
+}
+
+impl OptionValue for Backend {
+    fn text(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.as_str())
+    }
+}
+
+/// BACKEND: `iptables` or `nftables`, as written (lower case); the empty
+/// value is `nftables`. Anything else is `None`.
+pub fn backend(v: &str) -> Option<Backend> {
+    match v {
+        "iptables" => Some(Backend::Iptables),
+        "" | "nftables" => Some(Backend::Nftables),
+        _ => None,
+    }
+}
+
 /// TC_ENABLED.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TcEnabled {

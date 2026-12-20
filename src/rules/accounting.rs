@@ -58,8 +58,8 @@ impl AcctLine {
     const COLUMNS: [&'static str; 11] = ["action", "chain", "source", "dest", "proto", "dport", "sport", "user", "mark", "ipsec", "headers"];
 
     /// The line and the text after `;;`.
-    fn parse(text: &str) -> Result<(AcctLine, String)> {
-        let mut sp = split_line(text, "Accounting File", &Self::COLUMNS, &SplitOpts { inline: true, ..Default::default() })?;
+    fn parse(text: &str, nft: bool) -> Result<(AcctLine, String)> {
+        let mut sp = split_line(text, "Accounting File", &Self::COLUMNS, &SplitOpts { inline: true, nft, ..Default::default() })?;
         let [action, chain, source, dest, proto, ports, sports, user, mark, ipsec, headers] = sp.take();
         Ok((AcctLine { action, chain, source, dest, proto, ports, sports, user, mark, ipsec, headers }, sp.inline_matches))
     }
@@ -509,7 +509,7 @@ impl RuleBuilder<'_> {
                 Item::Line(l) => l,
                 Item::Builtin(_) => return Err(self.err(ErrorKind::Rejected, BUILTIN_ONLY_IN_ACTIONS)),
             };
-            let (c, inline_matches) = AcctLine::parse(&l.text)?;
+            let (c, inline_matches) = AcctLine::parse(&l.text, self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables)?;
             self.rules.inline_matches = inline_matches;
             let Some(action) = &c.action else {
                 return Err(self.err(ErrorKind::Missing, "ACTION must be specified"));

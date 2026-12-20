@@ -1,0 +1,5 @@
+# Golden-only case: raw iptables text that has no nftables form (-m u32).
+# The iptables back end writes it as it is; the nftables back end stops
+# with an error that names the text and its line of the rules file.
+family = 4
+capabilities = "ipv4"

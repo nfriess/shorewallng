@@ -75,6 +75,12 @@ impl<'a> Rep<'a> {
         }
     }
 
+    /// BACKEND=nftables: the reports list shorewallng's nftables table
+    /// ([`super::nft`]) where they would run iptables.
+    pub fn nftables(&self) -> bool {
+        self.cc.backend == crate::backend::Backend::Nftables
+    }
+
     /// `$g_tool`: IPTABLES or IP6TABLES, resolved by get_config (root only).
     pub fn tool(&self) -> &str {
         &self.cc.iptables

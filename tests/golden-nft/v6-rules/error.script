@@ -1,0 +1,1 @@
+@CFG@/rules:64: Unknown set (bad6): with BACKEND=nftables a set must be declared in the sets file

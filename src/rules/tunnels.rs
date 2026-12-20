@@ -201,7 +201,7 @@ impl RuleBuilder<'_> {
                 return Err(self.err(ErrorKind::InvalidValue, format!("Invalid IPSEC modifier ({})", q)));
             }
         }
-        let options = self.state_imatch(if self.cx.cfg.caps.have(Cap::RawTable) { "NEW,UNTRACKED" } else { "NEW" });
+        let options = self.state_imatch(if self.cx.cfg.caps.feature(Cap::RawTable) { "NEW,UNTRACKED" } else { "NEW" });
         let esp_ah = |noah: bool| {
             let mut v = vec![r(true, p("50")), r(false, p("50"))];
             if !noah {

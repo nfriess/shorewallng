@@ -1,0 +1,9 @@
+#DISPOSITION	INTERFACE	MAC			IP ADDRESSES
+# The MAC addresses that make test-packets gives the hosts of each link
+# (the second link's hosts share 02:00:00:00:02:02): the net host is not
+# listed and is rejected (MACLIST_DISPOSITION), 2001:db8:2::2 passes and
+# is logged, 2001:db8:2::3 is rejected by its own rule, 2001:db8:2::4 by
+# MACLIST_DISPOSITION.
+ACCEPT		eth0		02:00:00:00:01:99
+ACCEPT:info	eth1		02:00:00:00:02:02	2001:db8:2::2
+REJECT		eth1		-			2001:db8:2::3

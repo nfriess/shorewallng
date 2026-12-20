@@ -1,0 +1,3 @@
+#ACTION	SOURCE	DEST
+?COMMENT from the firewall: $HOME `id` back\\slash it's
+ACCEPT	$FW	net

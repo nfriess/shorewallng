@@ -6,18 +6,24 @@
 //! `IndexMap` from chain name to id. Rules are typed (`Rule`/`Match`) and rendered to
 //! iptables-restore syntax only by the emitter.
 
+pub mod census;
 pub mod emit;
 pub mod expand;
 pub mod heredoc;
 pub mod logging;
 pub mod matches;
+pub mod matchtypes;
+pub mod modargs;
 pub mod names;
 pub mod optimize;
+pub mod targetargs;
+pub mod targettypes;
 
 use crate::diag::{Error, ErrorKind, Result};
 use crate::family::Family;
 use indexmap::{IndexMap, IndexSet};
 
+pub use targettypes::Target;
 pub use matches::{add_match, merge_matches, transform, Header, Match, MatchSeq, OptType, Parsed};
 
 /// A handle on a chain in the chain table. Only [`Chains`] makes one (when
@@ -149,14 +155,18 @@ pub enum Jump {
 pub struct Rule {
     pub matches: Vec<Match>,
     pub jump: Option<Jump>,
-    pub target: String,
-    pub targetopts: String,
-    /// `targetopts` ends with a log prefix built from the configuration (a
-    /// log tag and LOGFORMAT): `--log-prefix "<text>"` or
-    /// `--nflog-prefix "<text>"`. The script writes that text literally
-    /// (`emit::log_prefix`, `heredoc::literal`).
+    pub target: Target,
+    /// The log prefix of the target is text built from the configuration (a
+    /// log tag and LOGFORMAT), which the script writes literally
+    /// (`emit::log_prefix`, `heredoc::literal`); the log prefix of a target
+    /// given as iptables text keeps its shell expansions. Not part of the
+    /// target, so that a rule compares by its target alone.
     pub logprefix: bool,
     pub comment: String,
+    /// Where the rule comes from: the position of the configuration line
+    /// that added it ([`Chains::origin`]), else its chain's origin; the
+    /// optimizer joins the origins of the rules it combines. Empty for a
+    /// rule that no line of the configuration gave.
     pub origin: String,
     pub cmdlevel: u32,
     /// Shell command (the rule is then not an iptables rule).
@@ -176,18 +186,15 @@ impl Rule {
         self.matches.iter().find(|m| m.header_opt() == Some(h)).map(|m| m.value_text())
     }
 
-    /// The arguments of the first match of `module`.
-    pub fn module(&self, module: &str) -> Option<&str> {
-        self.matches.iter().find_map(|m| match m {
-            Match::Module { module: n, args } if n == module => Some(args.as_str()),
-            _ => None,
-        })
+    /// The arguments of the first match of `module`, as text.
+    pub fn module(&self, module: &str) -> Option<String> {
+        self.matches.iter().find(|m| m.module_name() == Some(module)).map(|m| m.value_text())
     }
 
     /// The states of the first `-m conntrack --ctstate` match.
     pub fn ctstate(&self) -> Option<String> {
         self.matches.iter().find_map(|m| match m {
-            Match::Conntrack { option, invert: false, value } if option == "--ctstate" => Some(value.clone()),
+            Match::Conntrack { field: matchtypes::CtField::State, invert: false, value } => Some(value.clone()),
             _ => None,
         })
     }
@@ -211,6 +218,8 @@ pub struct Chain {
     /// Rule counter used by `LOG_RULE_NUMBERS`.
     pub log: u32,
     pub cmdlevel: u32,
+    /// The origin of the rules that no configuration line adds (a policy
+    /// chain's policy line).
     pub origin: String,
     pub restriction: Restriction,
     /// Number of interface-filter rules at the head of the chain.
@@ -497,8 +506,24 @@ const BUILTIN_TARGETS: &[&str] = &[
     "REJECT", "RETURN", "SAME", "SECMARK", "SET", "SNAT", "STEAL", "SYSRQ", "TARPIT", "TCPMSS", "TCPOPTSTRIP", "TEE", "TOS", "TPROXY", "TRACE", "TTL", "ULOG",
 ];
 
+/// Is `name` one of Docker's own chains (`DOCKER`, `DOCKER-USER`, ...),
+/// which DOCKER=Yes keeps?
+pub fn is_docker_chain(name: &str) -> bool {
+    name == "DOCKER" || name.starts_with("DOCKER-")
+}
+
+/// Is `cmd` one of the commands of DOCKER=Yes that write Docker's own
+/// rules into the iptables-restore input: the replay of a saved Docker chain
+/// (`${VARDIR}/.nat_DOCKER`, `.filter_FORWARD`, ...) or a jump to one of
+/// Docker's chains?
+pub fn is_docker_command(cmd: &str) -> bool {
+    cmd.ends_with(">&3") && (cmd.contains("${VARDIR}/.nat_") || cmd.contains("${VARDIR}/.filter_") || cmd.contains(" -j DOCKER"))
+}
+
+/// Is `t` a target of iptables or nftables text from the configuration
+/// (`NFT(...)`, see [`crate::config::columns::NFT_TEXT`])?
 pub fn is_builtin_target(t: &str) -> bool {
-    BUILTIN_TARGETS.contains(&t)
+    BUILTIN_TARGETS.contains(&t) || t == crate::config::columns::NFT_TEXT
 }
 
 
@@ -521,7 +546,10 @@ pub struct Chains {
     pub kludgefree: bool,
     /// Current `?COMMENT` text, attached to new rules.
     pub comment: String,
-    /// `TRACK_RULES=Yes|File` origin comments are not supported; origins are kept for diagnostics.
+    /// The position of the configuration line being processed (as errors
+    /// give it), which the rules it adds record as their origin; empty when
+    /// no line is (the rule builder sets it as it reads). `TRACK_RULES`
+    /// comments are not supported: the origins are kept for diagnostics.
     pub origin: String,
     /// Sequence numbers for generated chain names (`~excl%d`, ...).
     pub chainseq: IndexMap<String, u32>,
@@ -594,7 +622,7 @@ impl Chains {
         if self.find(t, name).is_some() || is_builtin_target(name) {
             return Err(Error::config(ErrorKind::Duplicate, format!("internal error: chain {} already exists", name), None));
         }
-        let id = self.arena.push(Chain::new(t, name, self.origin.clone(), kind));
+        let id = self.arena.push(Chain::new(t, name, String::new(), kind));
         self.tables[t.index()].insert(name.to_string(), id);
         Ok(id)
     }
@@ -696,6 +724,7 @@ impl Chains {
     }
 
     /// The DOCKER part of Chains.pm::initialize_chain_table (after the builtin chains).
+    /// Its commands are the ones [`is_docker_command`] knows.
     pub fn init_docker_chains(&mut self, full: bool) -> Result<()> {
         let flags = OptFlags::DONT_OPTIMIZE | OptFlags::DONT_DELETE | OptFlags::DONT_MOVE;
         if full {
@@ -716,7 +745,8 @@ impl Chains {
         Ok(())
     }
 
-    /// Perl: Misc.pm::create_docker_rules (`established` is the ESTABLISHED,RELATED state match)
+    /// Perl: Misc.pm::create_docker_rules (`established` is the ESTABLISHED,RELATED state match).
+    /// Its commands that write rules are the ones [`is_docker_command`] knows.
     pub fn create_docker_rules(&mut self, bridge: &str, bridge_known: bool, bridge_routeback: bool, established: Vec<Match>) -> Result<()> {
         let pre = self.id(Table::Nat, "PREROUTING")?;
         self.add_commands(pre, &["[ -n \"$g_docker\" ] && echo \"-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER\" >&3"]);
@@ -825,8 +855,8 @@ impl Chains {
 
     fn new_rule(&mut self, from: ChainId, jump: Jump, target: &str, matches0: Vec<Match>) -> Result<Rule> {
         let (t, targetopts) = match target.split_once(' ') {
-            Some((t, o)) => (t.to_string(), o.trim_start().to_string()),
-            None => (target.to_string(), String::new()),
+            Some((t, o)) => (t, o.trim_start()),
+            None => (target, ""),
         };
         let table = self.arena[from].table;
         let cmdlevel = self.arena[from].cmdlevel;
@@ -834,17 +864,17 @@ impl Chains {
         for m in matches0 {
             add_match(&mut matches, m, self.kludgefree)?;
         }
-        let mut r = Rule { matches, jump: None, target: String::new(), targetopts: String::new(), logprefix: false, comment: self.comment.clone(), origin: self.arena[from].origin.clone(), cmdlevel, cmd: None, dhcp: false };
+        let origin = if self.origin.is_empty() { self.arena[from].origin.clone() } else { self.origin.clone() };
+        let mut r = Rule { matches, jump: None, target: Target::None, logprefix: false, comment: self.comment.clone(), origin, cmdlevel, cmd: None, dhcp: false };
         if jump != Jump::None {
             r.jump = Some(jump);
             if t == "RETURN" {
                 self.arena[from].optflags |= OptFlags::RETURNS_DONT_MOVE;
             }
-            if r.matches.is_empty() && (jump == Jump::G || self.is_terminating(table, &t)) {
+            if r.matches.is_empty() && (jump == Jump::G || self.is_terminating(table, t)) {
                 self.arena[from].complete = true;
             }
-            r.target = t;
-            r.targetopts = targetopts;
+            r.target = Target::read(t, targetopts);
         }
         self.arena[from].referenced = true;
         // Perl: Chains.pm::push_matches -- negated header matches make the chain unoptimizable
@@ -978,9 +1008,9 @@ impl Chains {
         let name = self.arena[id].name.clone();
         let referrers: Vec<ChainId> = self.arena[id].references.keys().copied().collect();
         for rid in referrers {
-            self.arena[rid].rules.retain(|x| x.target != name || x.cmd.is_some());
+            self.arena[rid].rules.retain(|x| x.target.name() != name || x.cmd.is_some());
         }
-        let targets: Vec<String> = self.arena[id].rules.iter().filter(|r| r.cmd.is_none() && !r.target.is_empty()).map(|r| r.target.clone()).collect();
+        let targets: Vec<String> = self.arena[id].rules.iter().filter(|r| r.cmd.is_none() && !r.target.is_empty()).map(|r| r.target.name().to_string()).collect();
         for t in targets {
             if let Some(tid) = self.find(table, &t) {
                 self.decrement_reference_count(tid, id);
@@ -1034,7 +1064,7 @@ impl Chains {
         let count = moved.len();
         for r in &moved {
             if r.cmd.is_none() && !r.target.is_empty() {
-                let t = self.find(table, &r.target);
+                let t = self.find(table, r.target.name());
                 self.adjust_reference_counts(t, chain1, chain2);
             }
         }
@@ -1119,6 +1149,32 @@ mod tests {
         let mut c = Chains::new(Family::Ipv4, true);
         c.initialize_chain_table(true, true, true).unwrap();
         c
+    }
+
+    /// Every command of DOCKER=Yes that writes rules is one that
+    /// `is_docker_command` knows, and no other command is.
+    #[test]
+    fn docker_commands() {
+        let mut c = Chains::new(Family::Ipv4, true);
+        c.initialize_chain_table(true, true, true).unwrap();
+        c.init_docker_chains(true).unwrap();
+        c.create_docker_rules("docker0", true, true, vec![Match::state("ESTABLISHED,RELATED")]).unwrap();
+        let mut writers = 0;
+        for t in [Table::Filter, Table::Nat] {
+            for id in c.table(t).values() {
+                for r in &c.get(*id).rules {
+                    if let Some(cmd) = &r.cmd {
+                        assert_eq!(is_docker_command(cmd), cmd.contains(">&3"), "{}", cmd);
+                        writers += usize::from(cmd.contains(">&3"));
+                    } else if let Target::Chain(n) = &r.target {
+                        assert!(is_docker_chain(n) || !n.starts_with("DOCKER"), "{}", n);
+                    }
+                }
+            }
+        }
+        assert_eq!(writers, 15);
+        assert!(!is_docker_command(crate::rules::common::DYNAMIC_RULES));
+        assert!(is_docker_chain("DOCKER-ISOLATION-STAGE-2") && is_docker_chain("DOCKER") && !is_docker_chain("DOCKERS") && !is_docker_chain("SHOREWALL"));
     }
 
     #[test]
@@ -1210,7 +1266,7 @@ mod tests {
         assert_eq!(c.move_rules(a, b), 1);
         assert!(!c.get(a).referenced);
         assert_eq!(c.get(b).rules.len(), 2);
-        assert_eq!(c.get(b).rules[0].target, "t");
+        assert_eq!(c.get(b).rules[0].target.name(), "t");
         assert_eq!(c.get(t).references.keys().copied().collect::<Vec<_>>(), vec![b]);
     }
 

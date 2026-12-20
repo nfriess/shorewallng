@@ -1,0 +1,127 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip6 shorewallng
+add set ip6 shorewallng hashlimit.lograte { type ipv6_addr; flags dynamic,timeout; timeout 10s; size 65535; }
+add chain ip6 shorewallng nat/POSTROUTING { type nat hook postrouting priority srcnat; policy accept; }
+add rule ip6 shorewallng nat/POSTROUTING oifname "eth0" ip6 saddr 2001:db8:2::/64 counter snat to 2001:db8::2-2001:db8::3
+add chain ip6 shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add rule ip6 shorewallng mangle/FORWARD counter meta mark set meta mark & 0xffffff00
+add chain ip6 shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip6 shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip6 shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip6 shorewallng AllowICMPs
+add chain ip6 shorewallng Broadcast
+add chain ip6 shorewallng .kdynamic
+add chain ip6 shorewallng fw-loc
+add chain ip6 shorewallng fw-net
+add chain ip6 shorewallng loc-fw
+add chain ip6 shorewallng loc_frwd
+add chain ip6 shorewallng .klogdrop
+add chain ip6 shorewallng .klogflags
+add chain ip6 shorewallng .klogreject
+add chain ip6 shorewallng net-fw
+add chain ip6 shorewallng net-loc
+add chain ip6 shorewallng net_frwd
+add chain ip6 shorewallng .kreject
+add chain ip6 shorewallng .ksfilter
+add chain ip6 shorewallng .ktcpflags
+add rule ip6 shorewallng INPUT iifname "eth0" counter jump net-fw
+add rule ip6 shorewallng INPUT iifname "eth1" counter jump loc-fw
+add rule ip6 shorewallng INPUT meta iiftype loopback counter accept
+add rule ip6 shorewallng INPUT meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng INPUT counter jump Broadcast
+add rule ip6 shorewallng INPUT fib daddr type multicast counter drop
+add rule ip6 shorewallng INPUT update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "INPUT REJECT " level info
+add rule ip6 shorewallng INPUT counter goto .kreject
+add rule ip6 shorewallng FORWARD iifname "eth0" counter jump net_frwd
+add rule ip6 shorewallng FORWARD iifname "eth1" counter jump loc_frwd
+add rule ip6 shorewallng FORWARD meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng FORWARD counter jump Broadcast
+add rule ip6 shorewallng FORWARD fib daddr type multicast counter drop
+add rule ip6 shorewallng FORWARD update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "FORWARD REJECT " level info
+add rule ip6 shorewallng FORWARD counter goto .kreject
+add rule ip6 shorewallng OUTPUT oifname "eth0" counter jump fw-net
+add rule ip6 shorewallng OUTPUT oifname "eth1" counter jump fw-loc
+add rule ip6 shorewallng OUTPUT meta oiftype loopback counter accept
+add rule ip6 shorewallng OUTPUT meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng OUTPUT counter jump Broadcast
+add rule ip6 shorewallng OUTPUT fib daddr type multicast counter drop
+add rule ip6 shorewallng OUTPUT update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "OUTPUT REJECT " level info
+add rule ip6 shorewallng OUTPUT counter goto .kreject
+add rule ip6 shorewallng AllowICMPs icmpv6 type { 1, 2, 3, 4, 133, 135, 136, 141, 142 } counter accept comment "Needed ICMP types (RFC4890)"
+add rule ip6 shorewallng AllowICMPs ip6 saddr fe80::/10 icmpv6 type { 130, 131, 132, 134 } counter accept comment "Needed ICMP types (RFC4890)"
+add rule ip6 shorewallng AllowICMPs ip6 saddr { ::, fe80::/10 } icmpv6 type 143 counter accept comment "Needed ICMP types (RFC4890)"
+add rule ip6 shorewallng AllowICMPs ip6 saddr { ::, fe80::/10 } icmpv6 type 148 counter accept comment "Needed ICMP types (RFC4890)"
+add rule ip6 shorewallng AllowICMPs ip6 saddr fe80::/10 icmpv6 type { 149, 151, 152, 153 } counter accept comment "Needed ICMP types (RFC4890)"
+add rule ip6 shorewallng Broadcast fib daddr type { broadcast, anycast } counter drop
+__EOF__
+
+    [ -f ${VARDIR}/.nft-dynamic ] && cat ${VARDIR}/.nft-dynamic >&3
+
+    cat << __EOF__ >&3
+add rule ip6 shorewallng fw-loc ct state established,related counter accept
+add rule ip6 shorewallng fw-loc meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng fw-loc counter jump Broadcast
+add rule ip6 shorewallng fw-loc fib daddr type multicast counter drop
+add rule ip6 shorewallng fw-loc update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "fw-loc REJECT " level info
+add rule ip6 shorewallng fw-loc counter goto .kreject
+add rule ip6 shorewallng fw-net ct state established,related counter accept
+add rule ip6 shorewallng fw-net meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng fw-net counter jump Broadcast
+add rule ip6 shorewallng fw-net fib daddr type multicast counter drop
+add rule ip6 shorewallng fw-net update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "fw-net REJECT " level info
+add rule ip6 shorewallng fw-net counter goto .kreject
+add rule ip6 shorewallng loc-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng loc-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng loc-fw ct state established,related counter accept
+add rule ip6 shorewallng loc-fw meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng loc-fw counter jump Broadcast
+add rule ip6 shorewallng loc-fw fib daddr type multicast counter drop
+add rule ip6 shorewallng loc-fw update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "loc-fw REJECT " level info
+add rule ip6 shorewallng loc-fw counter goto .kreject
+add rule ip6 shorewallng loc_frwd oifname "eth1" counter goto .ksfilter
+add rule ip6 shorewallng loc_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng loc_frwd oifname "eth0" counter accept
+add rule ip6 shorewallng .klogdrop counter drop
+add rule ip6 shorewallng .klogflags update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
+add rule ip6 shorewallng .klogflags counter drop
+add rule ip6 shorewallng .klogreject counter jump .kreject
+add rule ip6 shorewallng net-fw ct state new,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng net-fw meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng net-fw ct state established,related counter accept
+add rule ip6 shorewallng net-fw meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng net-fw counter jump Broadcast
+add rule ip6 shorewallng net-fw fib daddr type multicast counter drop
+add rule ip6 shorewallng net-fw update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "net-fw DROP " level info
+add rule ip6 shorewallng net-fw counter drop
+add rule ip6 shorewallng net-loc ct state established,related counter accept
+add rule ip6 shorewallng net-loc meta l4proto 58 counter jump AllowICMPs
+add rule ip6 shorewallng net-loc counter jump Broadcast
+add rule ip6 shorewallng net-loc fib daddr type multicast counter drop
+add rule ip6 shorewallng net-loc update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "net-loc DROP " level info
+add rule ip6 shorewallng net-loc counter drop
+add rule ip6 shorewallng net_frwd oifname "eth0" counter goto .ksfilter
+add rule ip6 shorewallng net_frwd ct state new,invalid,untracked counter jump .kdynamic
+add rule ip6 shorewallng net_frwd meta l4proto 6 counter jump .ktcpflags
+add rule ip6 shorewallng net_frwd oifname "eth1" counter jump net-loc
+add rule ip6 shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip6 shorewallng .kreject ip6 saddr ff00::/8 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 2 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip6 shorewallng .kreject meta l4proto 17 counter reject
+add rule ip6 shorewallng .kreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
+add rule ip6 shorewallng .kreject counter reject with icmpv6 admin-prohibited
+add rule ip6 shorewallng .ksfilter update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "sfilter DROP " level info
+add rule ip6 shorewallng .ksfilter counter drop
+add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
+add rule ip6 shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
+add rule ip6 shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
+add rule ip6 shorewallng .ktcpflags tcp flags & (syn|fin) == syn|fin counter goto .klogflags
+add rule ip6 shorewallng .ktcpflags tcp flags & (ack|psh|fin) == psh|fin counter goto .klogflags
+add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|ack) == syn tcp sport 0 counter goto .klogflags
+__EOF__
+
+

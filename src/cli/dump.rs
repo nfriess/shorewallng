@@ -2,12 +2,15 @@
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
 //! `dump [-x] [-l] [-m] [-c]`: everything the other
 //! reporting commands show, in one listing, through the user's `dumpfilter`
-//! file when there is one.
+//! file when there is one. With BACKEND=nftables, shorewallng's nftables
+//! table as `nft list table` lists it takes the place of the iptables
+//! tables, and the modules listed are those of nftables.
 //!
 //! Perl/shell: lib.cli do_dump_command, dump_command, dump_filter.
 
 use super::lifecycle;
 use super::log::{self, LogReader};
+use super::nft;
 use super::report::{heading, Rep};
 use super::args::CmdOpts;
 use super::show::{self, perip_accounting, resolve_arptables, show_events, show_ipsec, show_nfacct, show_routing, show_tc1};
@@ -45,9 +48,19 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
     let (status, _) = lifecycle::show_status(rep.env, rep.cc, rep.sys, &rep.runner(), rep.verbosity.max(2));
     out.text(&status);
     rep.show_reset(out);
-    rep.cat(out, tool, &with_opts(&["-L"]));
+    if rep.nftables() {
+        // the whole table: the chains of every iptables table, and the sets
+        nft::list(rep, nft::Select::All, false, out);
+    } else {
+        rep.cat(out, tool, &with_opts(&["-L"]));
+    }
 
-    if let Some(a) = &arptables {
+    if rep.nftables() {
+        if let Some(l) = nft::arp_listing(rep).filter(|_| rep.v4()) {
+            heading(out, "ARP rules");
+            out.text(&l);
+        }
+    } else if let Some(a) = &arptables {
         heading(out, "ARP rules");
         rep.cat(out, a, &["-L", "-n", "-v"]);
     }
@@ -56,7 +69,7 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
     log::packet_log(rep, log, 20, out);
 
     for (table, title) in [("nat", "NAT Table"), ("mangle", "Mangle Table"), ("raw", "Raw Table")] {
-        if rep.quiet(tool, &["-t", table, "-L", "-n"]) {
+        if !rep.nftables() && rep.quiet(tool, &["-t", table, "-L", "-n"]) {
             heading(out, title);
             let mut a = vec!["-t", table, "-L"];
             a.extend(&opts);
@@ -142,7 +155,11 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
 
     if let Some(l) = rep.which("lsmod") {
         heading(out, "Modules");
-        let re = if rep.v4() { static_re!("^(ip_|ipt_|iptable_|nf_|xt_)") } else { static_re!("^(x_|ip6|nf_|xt_)") };
+        let re = match (rep.v4(), rep.nftables()) {
+            (_, true) => static_re!("^(nf_|nft_)"),
+            (true, false) => static_re!("^(ip_|ipt_|iptable_|nf_|xt_)"),
+            (false, false) => static_re!("^(x_|ip6|nf_|xt_)"),
+        };
         let mut mods: Vec<String> = rep.stdout(&l, &[]).lines().filter(|l| re.is_match(l)).map(str::to_string).collect();
         mods.sort();
         for m in mods {

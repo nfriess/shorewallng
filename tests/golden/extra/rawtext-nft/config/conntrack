@@ -1,0 +1,9 @@
+#
+# Shorewall - conntrack file of the rawtext-nft case
+#
+?FORMAT 3
+IPTABLES(CT --notrack):P	NET_IF		-	udp	123
+?if $BACKEND eq 'nftables'
+NFT(notrack):P		NET_IF		-	udp	124
+CT:notrack:P		NET_IF		-	udp	125 ;;nft ip ttl 1
+?endif

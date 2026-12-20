@@ -6,9 +6,11 @@
 use super::args::command_options;
 use super::env::{get_config, CliConf, CliEnv};
 use super::log;
+use super::nft;
 use super::report::*;
 use super::{only_root, CliError, Globals, Output};
-use crate::config::capabilities::{Cap, Capabilities};
+use crate::chains::Table;
+use crate::config::capabilities::{Cap, CapGroup, Capabilities};
 use crate::config::probe::{self, ProbeEnv};
 use crate::system::XtablesWait;
 use crate::config::shorewallrc::{DEFAULT_SBINDIR, DEFAULT_VARLIB};
@@ -78,8 +80,9 @@ pub fn show(env: &CliEnv, g: &Globals, sys: &dyn System, args: &[String], out: &
     if o.log_file.is_some() && rest.first().map(String::as_str) != Some("log") {
         return Err(CliError::usage("--log-file is only valid with show log"));
     }
-    // the shell reads the configuration before every show command
-    let cc = get_config(env, g, sys, false)?;
+    // the shell reads the configuration before every show command;
+    // `show capabilities` probes nftables too, so it needs no iptables
+    let cc = if rest.first().map(String::as_str) == Some("capabilities") { super::env::get_config_without_iptables(env, g, sys)? } else { get_config(env, g, sys, false)? };
     let mut rep = Rep::new(env, &cc, g, sys);
     rep.exact |= o.exact;
     rep.line_numbers = o.line_numbers;
@@ -324,7 +327,10 @@ fn show_tc(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
     out.line(&rep.header("Traffic Control"));
     out.line("");
     let dev = s.rest.get(1).map(String::as_str);
-    if dev.is_none() {
+    if dev.is_none() && rep.nftables() {
+        nft::list(rep, nft::Select::Table(Table::Mangle), s.o.brief, out);
+        out.line("");
+    } else if dev.is_none() {
         let t = rep.stdout(rep.tool(), &["-t", "mangle", "-L", "-n", "-v"]);
         out.text(&brief_if(s.o.brief, t));
         out.line("");
@@ -396,6 +402,17 @@ fn show_vardir_file(s: &ShowCtx, title: &str, name: &str, out: &mut Output) -> R
 /// `show arptables`.
 fn show_arptables(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
     let rep = s.rep;
+    // with nftables, shorewallng's arp table
+    if rep.nftables() {
+        s.pager(out);
+        out.line(&rep.header("arptables"));
+        out.line("");
+        match nft::arp_listing(rep) {
+            Some(l) => out.text(&l),
+            None => out.line("   No arp table (the arprules file has no entries, or the firewall is not started)"),
+        }
+        return Ok(0);
+    }
     match resolve_arptables(rep) {
         Some(a) => {
             s.pager(out);
@@ -415,6 +432,10 @@ fn show_blacklists(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
     s.pager(out);
     out.line(&rep.header("blacklist chains"));
     out.line("");
+    if rep.nftables() {
+        nft::show_blacklists(rep, set.as_deref(), out);
+        return Ok(0);
+    }
     if let Some(set) = set {
         out.text(&blacklist_members(&rep.stdout("ipset", &["-L", &set])));
         out.line("");
@@ -429,6 +450,10 @@ fn show_blacklists(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
 fn show_opens(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
     let rep = s.rep;
     out.line(&rep.header("Temporarily opened connections"));
+    if rep.nftables() {
+        nft::show_opens(rep, s.o.brief, out);
+        return Ok(0);
+    }
     if rep.quiet(rep.tool(), &["-t", "filter", "-L", "dynamic", "-n"]) {
         let mut a = vec!["-t", "filter", "-L", "dynamic"];
         a.extend(rep.ipt_options());
@@ -473,6 +498,15 @@ fn show_named_chains(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
     let rep = s.rep;
     let table = match &s.o.table {
         Some(t) => t.clone(),
+        None if rep.nftables() => {
+            for chain in s.rest {
+                if nft::has_filter_chain(rep, chain) == Some(false) {
+                    eprintln!("   ERROR: Chain '{}' is not recognized by {}.", chain, nft::setting(rep));
+                    return Ok(1);
+                }
+            }
+            "filter".to_string()
+        }
         None => {
             for chain in s.rest {
                 let mut a = vec!["-t", "filter", "-L", chain.as_str()];
@@ -503,9 +537,23 @@ fn show_table(rep: &Rep, table: &str, brief: bool, out: &mut Output) {
     out.line(&rep.header(&format!("{} Table", table)));
     out.line("");
     rep.show_reset(out);
+    if rep.nftables() {
+        nft::list(rep, nft::Select::Table(table_of(table)), brief, out);
+        return;
+    }
     let mut a = vec!["-t", table, "-L"];
     a.extend(rep.ipt_options());
     out.text(&brief_if(brief, rep.stdout(rep.tool(), &a)));
+}
+
+/// The iptables table of a `-t` value (checked by [`ShowOptions::from_args`]).
+fn table_of(name: &str) -> Table {
+    match name {
+        "raw" => Table::Raw,
+        "nat" => Table::Nat,
+        "mangle" => Table::Mangle,
+        _ => Table::Filter,
+    }
 }
 
 /// lib.cli show_chains (and show_chain, whose heading is garbled in 5.2.9).
@@ -513,6 +561,10 @@ fn show_chains(rep: &Rep, chains: &[String], table: &str, brief: bool, out: &mut
     out.line(&rep.header(&format!("{}{}", if chains.len() > 1 { "Chains " } else { "Chain " }, chains.join(" "))));
     out.line("");
     rep.show_reset(out);
+    if rep.nftables() {
+        nft::list(rep, nft::Select::Chains(table_of(table), chains), brief, out);
+        return;
+    }
     for c in chains {
         let mut a = vec!["-t", table, "-L", c.as_str()];
         a.extend(rep.ipt_options());
@@ -669,6 +721,11 @@ pub fn perip_accounting(rep: &Rep, out: &mut Output) {
 
 /// lib.cli show_nfacct.
 pub fn show_nfacct(rep: &Rep, out: &mut Output) {
+    if rep.nftables() {
+        nft::show_counters(rep, out);
+        out.line("");
+        return;
+    }
     let configured = rep.cc.nfacct.as_str();
     let nfacct = if !configured.is_empty() && !is_executable(std::path::Path::new(configured)) {
         eprintln!("   WARNING: NFACCT={} does not exist or is not executable", configured);
@@ -765,7 +822,8 @@ fn show_saves(rep: &Rep, out: &mut Output) {
     out.line("Saved snapshots are:");
     out.line("");
     for name in rep.sys.list_dir(&rep.env.vardir).unwrap_or_default() {
-        let Some(base) = name.strip_suffix("-iptables") else { continue };
+        let suffix = if rep.nftables() { "-nft" } else { "-iptables" };
+        let Some(base) = name.strip_suffix(suffix) else { continue };
         let mtime = std::fs::metadata(rep.env.vardir.join(&name)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
         let label = if base == rep.cc.restorefile { format!("{} (default)", base) } else { base.to_string() };
         out.line(&format!("   {} {}", ls_time(rep.sys, mtime), label));
@@ -776,6 +834,10 @@ fn show_saves(rep: &Rep, out: &mut Output) {
 /// `show dynamic <zone>`: the members of a dynamic zone's ipsets.
 // Perl/shell: lib.cli list_zone, find_sets
 fn list_zone(rep: &Rep, zone: &str, out: &mut Output) -> Result<(), CliError> {
+    if rep.nftables() {
+        nft::show_zone_sets(rep, zone, out);
+        return Ok(());
+    }
     let ipset = match rep.cc.ipset.as_str() {
         "" => rep.which("ipset").ok_or_else(|| CliError::fatal("The ipset utility cannot be located"))?,
         s => s.to_string(),
@@ -859,14 +921,23 @@ pub fn probe_capabilities(rep: &Rep) -> Result<Capabilities, CliError> {
     // CLI (which sets PATH itself) finds them
     let resolve = |t: &str| if t.contains('/') { t.to_string() } else { rep.which(t).unwrap_or_else(|| t.to_string()) };
     let arptables = cc.arptables.clone();
+    // NFT as the compiler finds it: a path that exists, or a name in PATH
+    let nft = match cc.nft.as_str() {
+        "" => rep.sys.which("nft").map(|p| p.display().to_string()).unwrap_or_default(),
+        n if n.contains('/') => if rep.sys.exists(std::path::Path::new(n)) { n.to_string() } else { String::new() },
+        n => rep.sys.which(n).map(|p| p.display().to_string()).unwrap_or_default(),
+    };
     let pe = ProbeEnv {
         family: rep.family(),
         iptables: cc.iptables.clone(),
+        nft,
         ipset: cc.ipset.clone(),
         tc: resolve(&cc.tc),
         ip: resolve(&cc.ip),
         arptables,
         lock_wait: XtablesWait::DEFAULT,
+        // as the compiler: the nftables back end works without iptables
+        iptables_optional: rep.nftables(),
         sys: rep.sys,
     };
     // WAIT_OPTION is the probe's own detection of `-w`
@@ -1025,6 +1096,7 @@ const REPORT: &[(&str, Cap, &[Cap])] = &[
     ("--nflog-size support (NFLOG_SIZE)", Cap::NflogSize, &[]),
     ("INPUT chain in nat table (NAT_INPUT_CHAIN)", Cap::NatInputChain, &[]),
     ("TC connmark support (CONNMARK_ACTION)", Cap::ConnmarkAction, &[]),
+    ("{tool} (IPTABLES_AVAILABLE)", Cap::IptablesAvailable, &[]),
 ];
 
 /// Not in `show capabilities` or a capabilities file written by `show -f
@@ -1034,39 +1106,83 @@ fn reported(cap: Cap) -> bool {
     !matches!(cap, Cap::Capversion | Cap::Kernelversion | Cap::LogOptions)
 }
 
+/// Reported in the nftables part of `show capabilities` and of a
+/// capabilities file.
+fn nftables(cap: Cap) -> bool {
+    cap.group() == CapGroup::Nftables
+}
+
 fn available(caps: &Capabilities, cap: Cap) -> bool {
     caps.value(cap).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-/// `show capabilities`: a header and the sorted report lines.
+/// How `show capabilities` shows a value.
+fn shown(caps: &Capabilities, cap: Cap) -> String {
+    match caps.value(cap) {
+        Some(v) if cap.is_value() && !v.is_empty() => v.to_string(),
+        _ if available(caps, cap) => "Available".into(),
+        _ if cap.is_availability() => "None".into(),
+        _ => "Not available".into(),
+    }
+}
+
+/// How a capabilities file records a value.
+fn recorded(caps: &Capabilities, cap: Cap) -> String {
+    match caps.value(cap) {
+        Some(v) if cap.is_value() => v.to_string(),
+        _ if available(caps, cap) => "Yes".into(),
+        _ if cap.is_availability() => "None".into(),
+        _ => String::new(),
+    }
+}
+
+/// `show capabilities`: for each back end a header and the sorted report
+/// lines; the iptables part as Shorewall 5.2.9 shows it, with
+/// IPTABLES_AVAILABLE.
 // Perl/shell: lib.cli report_capabilities
 pub fn report_capabilities(family: Family, caps: &Capabilities) -> String {
     let tool = family.tool_name();
     let mut lines: Vec<String> = REPORT
         .iter()
         .filter(|(_, _, cond)| cond.iter().all(|&c| available(caps, c)))
-        .map(|&(desc, cap, _)| format!("   {}: {}", desc.replace("{tool}", tool), if available(caps, cap) { "Available" } else { "Not available" }))
+        .map(|&(desc, cap, _)| format!("   {}: {}", desc.replace("{tool}", tool), shown(caps, cap)))
         .collect();
     lines.push(format!("   Kernel Version (KERNELVERSION): {}", caps.value(Cap::Kernelversion).unwrap_or("")));
     lines.push(format!("   Capabilities Version (CAPVERSION): {}", caps.value(Cap::Capversion).unwrap_or("")));
     lines.sort();
-    format!("{} has detected the following iptables/netfilter capabilities:\n{}\n", super::env::display_product(family), lines.join("\n"))
+    let mut nft: Vec<String> = Cap::ALL.iter().filter(|&&c| nftables(c)).map(|&c| format!("   {} ({}): {}", c.description(), c.name(), shown(caps, c))).collect();
+    nft.sort();
+    let product = super::env::display_product(family);
+    format!(
+        "{} has detected the following iptables/netfilter capabilities:\n{}\n{} has detected the following nftables capabilities:\n{}\n",
+        product,
+        lines.join("\n"),
+        product,
+        nft.join("\n")
+    )
 }
 
-/// `show -f capabilities`: a capabilities file the compiler reads.
+/// `show -f capabilities`: a capabilities file the compiler reads. The
+/// iptables part (with the kernel's and the tools' capabilities and the
+/// versions) as Shorewall 5.2.9 writes it, with IPTABLES_AVAILABLE; then
+/// the nftables part.
 // Perl/shell: lib.cli report_capabilities1
 pub fn report_capabilities_file(family: Family, caps: &Capabilities, date: &str) -> String {
     // sorted below, so the table order does not matter
-    let mut lines: Vec<String> = Cap::ALL.iter().filter(|&&c| reported(c)).map(|&c| format!("{}={}", c.name(), if available(caps, c) { "Yes" } else { "" })).collect();
+    let line = |c: Cap| format!("{}={}", c.name(), recorded(caps, c));
+    let mut lines: Vec<String> = Cap::ALL.iter().filter(|&&c| reported(c) && !nftables(c)).map(|&c| line(c)).collect();
     lines.push(format!("CAPVERSION={}", caps.value(Cap::Capversion).unwrap_or(probe::CAPVERSION)));
     lines.push(format!("KERNELVERSION={}", caps.value(Cap::Kernelversion).unwrap_or("")));
     lines.sort();
+    let mut nft: Vec<String> = Cap::ALL.iter().filter(|&&c| nftables(c)).map(|&c| line(c)).collect();
+    nft.sort();
     format!(
-        "#\n# {} {} detected the following iptables/netfilter capabilities - {}\n#\n{}\n",
+        "#\n# {} {} detected the following iptables/netfilter capabilities - {}\n#\n{}\n#\n# nftables\n#\n{}\n",
         super::env::display_product(family),
         crate::VERSION,
         date,
-        lines.join("\n")
+        lines.join("\n"),
+        nft.join("\n")
     )
 }
 
@@ -1103,13 +1219,45 @@ mod tests {
             assert_eq!(available(&back, cap), available(&c, cap), "{}", cap.name());
             assert_eq!(text.lines().filter(|l| l.split_once('=').is_some_and(|(n, _)| n == cap.name())).count(), 1, "{}", cap.name());
         }
-        assert_eq!(text.lines().skip(3).count(), Cap::COUNT - 1);
+        // every capability but LOG_OPTIONS, and the nftables heading
+        assert_eq!(text.lines().skip(3).count(), Cap::COUNT - 1 + 3);
         assert_eq!(back.value(Cap::Kernelversion), c.value(Cap::Kernelversion));
+        // each part sorted: the iptables part, then the nftables part
         let body: Vec<&str> = text.lines().skip(3).collect();
-        let mut sorted = body.clone();
-        sorted.sort();
-        assert_eq!(body, sorted);
-        assert!(body.contains(&"NAT_ENABLED=Yes"));
+        let at = body.iter().position(|l| *l == "# nftables").unwrap();
+        assert_eq!(body[at - 1..at + 2], ["#", "# nftables", "#"]);
+        for part in [&body[..at - 1], &body[at + 2..]] {
+            let mut sorted = part.to_vec();
+            sorted.sort();
+            assert_eq!(part, &sorted[..]);
+        }
+        assert!(body[..at].contains(&"NAT_ENABLED=Yes"));
+        assert!(body[..at].contains(&"IPTABLES_AVAILABLE=Yes"));
+        assert!(body[at..].iter().all(|l| l.starts_with('#') || l.starts_with("NFT_")));
+        // the fixture is an old file: nothing is known about nftables
+        assert!(body.contains(&"NFT_AVAILABLE=None") && body.contains(&"NFT_VERSION="));
+        assert!(back.lists_nftables());
+    }
+
+    #[test]
+    fn capability_file_records_values_and_none() {
+        let mut c = caps();
+        c.set_flag(Cap::IptablesAvailable, false);
+        c.set_flag(Cap::NftAvailable, true);
+        c.set(Cap::NftVersion, "1.1.6");
+        c.set(Cap::NftLogPrefixMax, "127");
+        c.set_flag(Cap::NftConnlimit, true);
+        let text = report_capabilities_file(Family::Ipv4, &c, "x");
+        for l in ["IPTABLES_AVAILABLE=None", "NFT_AVAILABLE=Yes", "NFT_VERSION=1.1.6", "NFT_LOG_PREFIX_MAX=127", "NFT_CONNLIMIT=Yes", "NFT_XFRM="] {
+            assert!(text.lines().any(|x| x == l), "{} in\n{}", l, text);
+        }
+        let back = Capabilities::parse(&text, "x", &mut Vec::new()).unwrap();
+        assert!(!back.have(Cap::IptablesAvailable) && back.have(Cap::NftAvailable) && back.have(Cap::NftConnlimit) && !back.have(Cap::NftXfrm));
+        assert_eq!(back.value(Cap::NftVersion), Some("1.1.6"));
+        let report = report_capabilities(Family::Ipv4, &c);
+        for l in ["   iptables (IPTABLES_AVAILABLE): None", "   nft (NFT_AVAILABLE): Available", "   nft Version (NFT_VERSION): 1.1.6", "   nftables Log Prefix Length (NFT_LOG_PREFIX_MAX): 127", "   nftables IPsec Match (NFT_XFRM): Not available"] {
+            assert!(report.lines().any(|x| x == l), "{} in\n{}", l, report);
+        }
     }
 
     #[test]
@@ -1124,6 +1272,13 @@ mod tests {
         // conditional lines follow their base capability
         assert_eq!(text.contains("(XMULTIPORT)"), available(&c, Cap::Multiport));
         assert!(!text.contains("OLD_CONNTRACK_MATCH"));
+        assert!(text.contains("   ip6tables (IPTABLES_AVAILABLE): Available\n"));
+        // then the nftables part: nothing known from an old file
+        let (ipt, nft) = text.split_once("Shorewallng6 has detected the following nftables capabilities:\n").unwrap();
+        assert!(!ipt.contains("NFT_"));
+        assert_eq!(nft.lines().count(), 16);
+        assert!(nft.starts_with("   nft (NFT_AVAILABLE): None\n"), "{}", nft);
+        assert!(nft.lines().skip(1).all(|l| l.ends_with(": Not available")), "{}", nft);
     }
 
     /// A label that names its capability names it correctly; only the
@@ -1142,7 +1297,7 @@ mod tests {
     #[test]
     fn capability_report_covers_every_capability_once() {
         for &cap in Cap::ALL {
-            let n = REPORT.iter().filter(|(_, c, _)| *c == cap).count();
+            let n = REPORT.iter().filter(|(_, c, _)| *c == cap).count() + usize::from(nftables(cap));
             assert_eq!(n, usize::from(reported(cap)), "{}", cap.name());
         }
     }

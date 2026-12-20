@@ -1,0 +1,8 @@
+#
+# Shorewall - accounting file of the rawtext-nft case
+#
+?SECTION INPUT
+INLINE			-	-		-		;; -m length --len 100:200
+?if $BACKEND eq 'nftables'
+INLINE			-	-		-		;;nft meta length 1-99
+?endif

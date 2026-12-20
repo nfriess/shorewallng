@@ -1,0 +1,1 @@
+@CFG@/rules:50: The nftables back end (BACKEND=nftables) has no translation of the iptables text (-m u32 --u32 "0>>22&0x3C@12>>26&0x3C@0=0x10") (filter chain loc-fw); write it as nftables text (NFT(...) or after ;;nft) or set BACKEND=iptables

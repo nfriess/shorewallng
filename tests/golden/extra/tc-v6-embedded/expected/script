@@ -277,7 +277,6 @@ initialize()
     [ -n "${CONFDIR:=/etc}" ]
     [ -n "${SHAREDIR:=@ROOT@/target/test-share}" ]
     TEMPFILE=
-    DISABLE_IPV6=""
     MODULESDIR=""
     LOCKFILE=""
     SUBSYSLOCK=""

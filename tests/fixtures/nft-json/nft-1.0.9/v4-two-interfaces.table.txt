@@ -1,0 +1,180 @@
+table ip shorewallng {
+	set hashlimit.lograte {
+		type ipv4_addr
+		size 65535
+		flags dynamic,timeout
+		timeout 10s
+	}
+
+	chain nat/POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "eth0" counter packets 0 bytes 0 jump nat/NET_IF_masq
+	}
+
+	chain nat/NET_IF_masq {
+		ip saddr 10.0.0.0/8 counter packets 0 bytes 0 masquerade
+		ip saddr 169.254.0.0/16 counter packets 0 bytes 0 masquerade
+		ip saddr 172.16.0.0/12 counter packets 0 bytes 0 masquerade
+		ip saddr 192.168.0.0/16 counter packets 0 bytes 0 masquerade
+	}
+
+	chain mangle/FORWARD {
+		type filter hook forward priority mangle; policy accept;
+		tcp flags syn / syn,rst counter packets 0 bytes 0 tcp option maxseg size set rt mtu
+		counter packets 0 bytes 0 meta mark set meta mark & 0xffffff00
+	}
+
+	chain INPUT {
+		type filter hook input priority filter; policy drop;
+		iifname "eth0" counter packets 0 bytes 0 jump net-fw
+		iifname "eth1" counter packets 0 bytes 0 jump loc-fw
+		iifname "lo" counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "INPUT REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain FORWARD {
+		type filter hook forward priority filter; policy drop;
+		iifname "eth0" counter packets 0 bytes 0 jump net_frwd
+		iifname "eth1" counter packets 0 bytes 0 jump loc_frwd
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "FORWARD REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain OUTPUT {
+		type filter hook output priority filter; policy drop;
+		oifname "eth0" counter packets 0 bytes 0 jump fw-net
+		oifname "eth1" counter packets 0 bytes 0 jump fw-loc
+		oifname "lo" counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "OUTPUT REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain Broadcast {
+	}
+
+	chain Multicast {
+		ip daddr 224.0.0.0/4 counter packets 0 bytes 0 drop
+	}
+
+	chain .kdynamic {
+	}
+
+	chain fw-loc {
+		ct state established,related counter packets 0 bytes 0 accept
+		meta l4proto icmp counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "fw-loc REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain fw-net {
+		udp dport 67-68 counter packets 0 bytes 0 accept
+		ct state established,related counter packets 0 bytes 0 accept
+		udp dport 53 counter packets 0 bytes 0 accept comment "DNS"
+		tcp dport 53 counter packets 0 bytes 0 accept comment "DNS"
+		meta l4proto icmp counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "fw-net REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain loc-fw {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		ct state established,related counter packets 0 bytes 0 accept
+		tcp dport 22 counter packets 0 bytes 0 accept comment "SSH"
+		icmp type echo-request counter packets 0 bytes 0 accept comment "Ping"
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "loc-fw REJECT " level info
+		counter packets 0 bytes 0 goto .kreject
+	}
+
+	chain loc_frwd {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		oifname "eth0" counter packets 0 bytes 0 accept
+	}
+
+	chain .klogdrop {
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .klogflags {
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "logflags DROP " level info flags ip options
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .klogreject {
+		counter packets 0 bytes 0 jump .kreject
+	}
+
+	chain net-fw {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		udp dport 67-68 counter packets 0 bytes 0 accept
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		ct state established,related counter packets 0 bytes 0 accept
+		ct state invalid meta l4proto tcp counter packets 0 bytes 0 drop
+		icmp type echo-request counter packets 0 bytes 0 drop comment "Ping"
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "net-fw DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain net-loc {
+		ct state established,related counter packets 0 bytes 0 accept
+		ct state invalid meta l4proto tcp counter packets 0 bytes 0 drop
+		counter packets 0 bytes 0 jump Broadcast
+		counter packets 0 bytes 0 jump Multicast
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "net-loc DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain net_frwd {
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .kdynamic
+		ct state invalid,new,untracked counter packets 0 bytes 0 jump .ksmurfs
+		meta l4proto tcp counter packets 0 bytes 0 jump .ktcpflags
+		oifname "eth1" counter packets 0 bytes 0 jump net-loc
+	}
+
+	chain .kreject {
+		ip saddr 224.0.0.0/4 counter packets 0 bytes 0 drop
+		meta l4proto igmp counter packets 0 bytes 0 drop
+		meta l4proto tcp counter packets 0 bytes 0 reject with tcp reset
+		meta l4proto udp counter packets 0 bytes 0 reject
+		meta l4proto icmp counter packets 0 bytes 0 reject with icmp host-unreachable
+		counter packets 0 bytes 0 reject with icmp host-prohibited
+	}
+
+	chain .ksmurflog {
+		update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter packets 0 bytes 0 log prefix "smurfs DROP " level info
+		counter packets 0 bytes 0 drop
+	}
+
+	chain .ksmurfs {
+		ip saddr 224.0.0.0/4 counter packets 0 bytes 0 goto .ksmurflog
+	}
+
+	chain .ktcpflags {
+		tcp flags fin,psh,urg / fin,syn,rst,psh,ack,urg counter packets 0 bytes 0 goto .klogflags
+		tcp flags ! fin,syn,rst,psh,ack,urg counter packets 0 bytes 0 goto .klogflags
+		tcp flags syn,rst / syn,rst counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,rst / fin,rst counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,syn / fin,syn counter packets 0 bytes 0 goto .klogflags
+		tcp flags fin,psh / fin,psh,ack counter packets 0 bytes 0 goto .klogflags
+		tcp flags syn / fin,syn,rst,ack tcp sport 0 counter packets 0 bytes 0 goto .klogflags
+	}
+}

@@ -58,6 +58,12 @@
     start with a letter and may be composed of alphanumeric characters, "-"
     and "_".</para>
 
+    <para>With BACKEND=nftables (<citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    the name refers to a set declared in the <filename>sets</filename> file
+    (<citerefentry><refentrytitle>shorewallng-sets</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    not to an ipset, and the reference gives <option>src</option> or
+    <option>dst</option> for each field of the set's elements.</para>
+
     <para>Whether the set is matched against the packet source or destination
     is determined by which column the set name appears (SOURCE or DEST). For
     those set types that specify a tuple, two alternative syntaxes are

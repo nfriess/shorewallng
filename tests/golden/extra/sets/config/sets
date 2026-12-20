@@ -1,0 +1,11 @@
+#
+# The sets of shorewallng's nftables table (BACKEND=nftables)
+#
+#NAME		TYPE			FLAGS		TIMEOUT	ELEMENTS
+trusted		addr			-		-	192.168.1.2
+nets		addr			interval	-	192.168.1.0/30,10.0.0.0/8
+svc		addr.inet_service	-		-	<svc.list
+macs		ether_addr		-		-	02-00-00-00-02-02
+blocked		addr			timeout		1h	-
+seen		ipv4_addr		dynamic,counter	-	-
+gone		addr			-		-	192.168.1.2,192.168.1.3

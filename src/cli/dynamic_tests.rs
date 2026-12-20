@@ -47,7 +47,9 @@ impl Inst {
         std::fs::create_dir_all(&etc).unwrap();
         std::fs::create_dir_all(d.path().join("var").join(product)).unwrap();
         let tool = if family == Family::Ipv4 { "IPTABLES" } else { "IP6TABLES" };
-        std::fs::write(etc.join(format!("{}.conf", product)), format!("{}={}\nCONFIG_PATH={}\nVERBOSITY=1\n{}", tool, T, etc.display(), conf)).unwrap();
+        // the iptables back end unless the test sets BACKEND
+        let backend = if conf.contains("BACKEND=") { "" } else { "BACKEND=iptables\n" };
+        std::fs::write(etc.join(format!("{}.conf", product)), format!("{}={}\nCONFIG_PATH={}\nVERBOSITY=1\n{}{}", tool, T, etc.display(), conf, backend)).unwrap();
         let rc = d.path().join("rc");
         std::fs::write(&rc, format!("CONFDIR={0}/etc\nVARLIB={0}/var\n", d.path().display())).unwrap();
         let mut sys = FakeSystem::new();
@@ -418,4 +420,211 @@ fn iptrace_and_noiptrace() {
     i.cmd("$T -t raw -A OUTPUT -s 203.0.113.8 -j TRACE", ok(""));
     let r = i.run("iptrace", &["-s", "203.0.113.8"]);
     assert_eq!((r.status, r.log.len()), (4, 2));
+}
+
+/// nft as the configuration names it in the BACKEND=nftables tests.
+const N: &str = "/usr/sbin/nft";
+
+/// `nft -j` output: a rule of a chain of shorewallng's IPv4 table, as
+/// (chain, handle, statements).
+fn nft_rules(rules: &[(&str, u64, &str)]) -> String {
+    let items: Vec<String> = rules.iter().map(|(c, h, e)| format!(r#"{{"rule": {{"family": "ip", "table": "shorewallng", "chain": "{}", "handle": {}, "expr": [{}]}}}}"#, c, h, e)).collect();
+    format!(r#"{{"nftables": [{{"metainfo": {{"version": "1.0.9", "json_schema_version": 1}}}}, {}]}}"#, items.join(", "))
+}
+
+/// The match `ip <field> == <value>` in nft's JSON.
+fn ip_match(field: &str, value: &str) -> String {
+    format!(r#"{{"match": {{"op": "==", "left": {{"payload": {{"protocol": "ip", "field": "{}"}}}}, "right": "{}"}}}}"#, field, value)
+}
+
+const COUNTER: &str = r#"{"counter": {"packets": 0, "bytes": 0}}"#;
+
+impl Inst {
+    /// BACKEND=nftables, started; with (or without) the dynamic chain.
+    fn nft_started(mut self, dynamic: bool) -> Inst {
+        self.cmd(&format!("{} list chain ip shorewallng .kshorewall", N), ok(""));
+        if dynamic {
+            self.cmd(&format!("{} list chain ip shorewallng .kdynamic", N), ok(""));
+        }
+        self
+    }
+
+    /// nft writes the rule `body` as `expr` (its statements in JSON, the
+    /// counter left out): the scratch chain's commands.
+    fn nft_canonical(&mut self, body: &str, expr: &str) {
+        let c = "ip shorewallng cli/rule";
+        self.cmd(&format!("{N} add chain {c}; flush chain {c}; add rule {c} {body}"), ok(""));
+        self.cmd(&format!("{N} -j list chain {c}"), ok(&nft_rules(&[("cli/rule", 99, &format!("{}, {}", expr, COUNTER))])));
+        self.cmd(&format!("{N} flush chain {c}; delete chain {c}"), ok(""));
+    }
+
+    fn nft_ok(&mut self, cmds: &str) {
+        self.cmd(&format!("{} {}", N, cmds), ok(""));
+    }
+}
+
+fn nft_inst(conf: &str) -> Inst {
+    Inst::new(Family::Ipv4, &format!("BACKEND=nftables\nNFT={}\n{}", N, conf))
+}
+
+/// drop and its kind replace the rules of the dynamic chain for the
+/// address (found by nft's own form of the match), allow deletes the
+/// first by the order of targets; a rule that accepts stays.
+#[test]
+fn nftables_drop_reject_and_allow() {
+    let mut i = nft_inst("").nft_started(true);
+    let saddr1 = ip_match("saddr", "203.0.113.1");
+    i.nft_canonical("ip saddr 203.0.113.1/32 counter", &saddr1);
+    let rules = nft_rules(&[
+        (".kdynamic", 7, &format!("{}, {}, {}", saddr1, COUNTER, r#"{"accept": null}"#)),
+        (".kdynamic", 5, &format!("{}, {}, {}", saddr1, COUNTER, r#"{"jump": {"target": ".klogdrop"}}"#)),
+        (".kdynamic", 6, &format!("{}, {}, {}", ip_match("saddr", "203.0.113.2"), COUNTER, r#"{"drop": null}"#)),
+        (".kdynamic", 8, &format!("{}, {}, {}", saddr1, COUNTER, r#"{"jump": {"target": ".kreject"}}"#)),
+    ]);
+    i.cmd(&format!("{} -j list chain ip shorewallng .kdynamic", N), ok(&rules));
+    i.nft_ok("delete rule ip shorewallng .kdynamic handle 5; delete rule ip shorewallng .kdynamic handle 8; add rule ip shorewallng .kdynamic ip saddr 203.0.113.1/32 counter drop");
+    let r = i.run("drop", &["203.0.113.1/32"]);
+    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (0, "203.0.113.1/32 Dropped\n", &[][..]), "{:?}", r.log);
+    // allow: the rule that rejects goes before the one that logs
+    i.nft_ok("delete rule ip shorewallng .kdynamic handle 8");
+    let r = i.run("allow", &["203.0.113.1/32"]);
+    assert_eq!((r.status, r.stdout.as_str()), (0, "203.0.113.1/32 Allowed\n"), "{:?} {:?}", r.stderr, r.log);
+    // nothing for the address: a warning
+    i.nft_canonical("ip saddr 203.0.113.9 counter", &ip_match("saddr", "203.0.113.9"));
+    let r = i.run("allow", &["203.0.113.9"]);
+    assert_eq!((r.status, r.stderr.as_slice()), (0, &["   WARNING: 203.0.113.9 already allowed (not dynamically blacklisted)".to_string()][..]));
+    // a range, to: the iprange match, written as nft writes a range
+    i.nft_canonical("ip daddr 10.0.0.1-10.0.0.3 counter", r#"{"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "daddr"}}, "right": {"range": ["10.0.0.1", "10.0.0.3"]}}}"#);
+    i.nft_ok("add rule ip shorewallng .kdynamic ip daddr 10.0.0.1-10.0.0.3 counter jump .klogreject");
+    let r = i.run("logreject", &["to", "10.0.0.1-10.0.0.3"]);
+    assert_eq!((r.status, r.stdout.as_str()), (0, "10.0.0.1-10.0.0.3 Rejected\n"), "{:?} {:?}", r.stderr, r.log);
+    // nft refuses the address: its message, exit status 1
+    i.cmd(&format!("{N} add chain ip shorewallng cli/rule; flush chain ip shorewallng cli/rule; add rule ip shorewallng cli/rule ip saddr 999.1.1.1 counter"), failed(1, "Error: Could not resolve hostname\n"));
+    let r = i.run("reject", &["999.1.1.1"]);
+    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (1, "", &["Error: Could not resolve hostname".to_string()][..]));
+    // without the dynamic chain
+    let n = nft_inst("DYNAMIC_BLACKLIST=No\n").nft_started(false);
+    assert_eq!(n.run("drop", &["1.2.3.4"]).stdout, "Dynamic blacklisting is not supported in the current Shorewallng configuration\n");
+    assert_eq!(n.run("reject", &["1.2.3.4"]).stderr, ["Dynamic blacklisting is not enabled in the current Shorewallng configuration"]);
+    assert_eq!(n.run("allow", &["1.2.3.4"]).stderr, ["ERROR: Dynamic blacklisting is not enabled in the current Shorewallng configuration"]);
+    // no iptables ran
+    assert!(!r.log.iter().any(|l| l.starts_with(T)), "{:?}", r.log);
+}
+
+/// blacklist and allow with the set of DYNAMIC_BLACKLIST=ipset...
+#[test]
+fn nftables_blacklist_set() {
+    let mut i = nft_inst("DYNAMIC_BLACKLIST=\"ipset-only,timeout=60\"\n").nft_started(false);
+    let set = |flags: &str| format!(r#"{{"nftables": [{{"set": {{"family": "ip", "name": "SW_DBL4", "table": "shorewallng", "type": "ipv4_addr", "flags": [{}]}}}}]}}"#, flags);
+    i.cmd(&format!("{} -j list set ip shorewallng SW_DBL4", N), ok(&set(r#""timeout""#)));
+    let s = "ip shorewallng SW_DBL4";
+    for (a, e) in [("203.0.113.1", "203.0.113.1 timeout 60s"), ("203.0.113.2", "203.0.113.2"), ("203.0.113.3", "203.0.113.3 timeout 5s"), ("203.0.113.4", "203.0.113.4")] {
+        i.nft_ok(&format!("add element {s} {{ {a} }}; delete element {s} {{ {a} }}; add element {s} {{ {e} }}"));
+    }
+    assert_eq!(i.run("blacklist", &["203.0.113.1"]).stdout, "203.0.113.1 Blacklisted\n");
+    // for ever: no timeout
+    assert_eq!(i.run("blacklist!", &["203.0.113.2"]).stdout, "203.0.113.2 Blacklisted\n");
+    assert_eq!(i.run("blacklist", &["203.0.113.3", "timeout", "5"]).stdout, "203.0.113.3 Blacklisted\n");
+    assert_eq!(i.run("blacklist", &["203.0.113.4", "timeout", "0"]).stdout, "203.0.113.4 Blacklisted\n");
+    let r = i.run("blacklist", &["203.0.113.5", "nomatch"]);
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: The blacklist option nomatch is not supported with BACKEND=nftables (only timeout <seconds>)".to_string()][..]));
+    // a network: only when the set takes networks
+    let r = i.run("blacklist", &["10.0.0.0/8"]);
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["   ERROR: Address 10.0.0.0/8 not blacklisted: the dynamic blacklist set holds single addresses, because rules of the configuration add to it".to_string()][..]));
+    i.cmd(&format!("{} -j list set ip shorewallng SW_DBL4", N), ok(&set(r#""interval", "timeout""#)));
+    i.nft_ok(&format!("add element {s} {{ 10.0.0.0/8 }}; delete element {s} {{ 10.0.0.0/8 }}; add element {s} {{ 10.0.0.0/8 timeout 60s }}"));
+    assert_eq!(i.run("blacklist", &["10.0.0.0/8"]).stdout, "10.0.0.0/8 Blacklisted\n");
+    // nft refuses: the message, then the error
+    i.cmd(&format!("{N} add element {s} {{ 10.1.0.0/16 }}; delete element {s} {{ 10.1.0.0/16 }}; add element {s} {{ 10.1.0.0/16 timeout 60s }}"), failed(1, "Error: interval overlaps with an existing one\n"));
+    let r = i.run("blacklist", &["10.1.0.0/16"]);
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["Error: interval overlaps with an existing one".to_string(), "   ERROR: Address 10.1.0.0/16 not blacklisted".to_string()][..]));
+    // allow: the element goes; one that is not there is a warning
+    i.nft_ok(&format!("delete element {s} {{ 203.0.113.1 }}"));
+    let r = i.run("allow", &["203.0.113.1", "203.0.113.9"]);
+    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (0, "203.0.113.1 Allowed\n", &["   WARNING: 203.0.113.9 already allowed (not dynamically blacklisted)".to_string()][..]));
+    // the chain form only: blacklist has no set
+    let n = nft_inst("").nft_started(true);
+    assert_eq!(n.run("blacklist", &["1.2.3.4"]).stderr, ["ERROR: The blacklist command is not supported in the current Shorewallng configuration"]);
+}
+
+/// open inserts an accepting rule; close deletes it by its arguments (nft's
+/// own form) or by its handle.
+#[test]
+fn nftables_open_and_close() {
+    let mut i = nft_inst("").nft_started(true);
+    i.nft_ok("insert rule ip shorewallng .kdynamic ip daddr 192.168.1.1 tcp dport 22 counter accept");
+    assert_eq!(i.run("open", &["all", "192.168.1.1", "tcp", "22"]).stdout, "Firewall dynamically opened for connections from all to 192.168.1.1 tcp port 22\n");
+    i.nft_ok("insert rule ip shorewallng .kdynamic ip saddr 10.0.0.0/8 icmp type 8 counter accept");
+    assert_eq!(i.run("open", &["10.0.0.0/8", "all", "icmp", "8"]).stdout, "Firewall dynamically opened for connections from 10.0.0.0/8 to all icmp type 8\n");
+    let daddr = ip_match("daddr", "192.168.1.1");
+    let dport = r#"{"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 22}}"#;
+    let accept = r#"{"accept": null}"#;
+    i.nft_canonical("ip daddr 192.168.1.1 tcp dport 22 counter accept", &format!("{}, {}, {}", daddr, dport, accept));
+    let rules = nft_rules(&[(".kdynamic", 12, &format!("{}, {}, {}, {}", daddr, dport, COUNTER, accept)), (".kdynamic", 4, &format!("{}, {}, {}", ip_match("saddr", "1.2.3.4"), COUNTER, r#"{"drop": null}"#))]);
+    i.cmd(&format!("{} -j list chain ip shorewallng .kdynamic", N), ok(&rules));
+    i.nft_ok("delete rule ip shorewallng .kdynamic handle 12");
+    let r = i.run("close", &["all", "192.168.1.1", "tcp", "22"]);
+    assert_eq!((r.status, r.stdout.as_str()), (0, "Firewall dynamically closed for connections from all to 192.168.1.1 tcp port 22 (may still be permitted by rules/policies)\n"));
+    assert_eq!(i.run("close", &["12"]).stdout, "Temporary open #12 closed\n");
+    // a handle of a rule that does not accept is no open
+    assert_eq!(i.run("close", &["4"]).stderr, ["ERROR: 4 is not a valid temporary open number"]);
+    // not opened
+    i.nft_canonical("ip daddr 192.168.1.1 tcp dport 23 counter accept", &format!("{}, {}", daddr, accept));
+    assert_eq!(i.run("close", &["all", "192.168.1.1", "tcp", "23"]).stderr, ["ERROR: Connections from all to 192.168.1.1 tcp port 23 are not currently opened"]);
+    // IPv6 ICMP
+    let mut s = Inst::new(Family::Ipv6, &format!("BACKEND=nftables\nNFT={}\n", N));
+    s.cmd(&format!("{} list chain ip6 shorewallng .kshorewall", N), ok(""));
+    s.cmd(&format!("{} list chain ip6 shorewallng .kdynamic", N), ok(""));
+    s.nft_ok("insert rule ip6 shorewallng .kdynamic icmpv6 type 128 counter accept");
+    assert_eq!(s.run("open", &["all", "all", "icmp", "128"]).stdout, "Firewall dynamically opened for connections from all to all icmp type 128\n");
+    // not running
+    let n = nft_inst("");
+    assert_eq!(n.run("open", &["all", "all", "tcp", "22"]).stderr, ["ERROR: The open command requires the firewall to be running"]);
+}
+
+/// add and delete change the elements of the dynamic zones' sets.
+#[test]
+fn nftables_dynamic_zones() {
+    let mut i = nft_inst("").nft_started(false);
+    let set = |name: &str| format!(r#"{{"nftables": [{{"set": {{"family": "ip", "name": "{}", "table": "shorewallng", "type": "ipv4_addr", "flags": ["interval"]}}}}]}}"#, name);
+    i.cmd(&format!("{} -j list set ip shorewallng loc_eth1", N), ok(&set("loc_eth1")));
+    i.cmd(&format!("{} -j list set ip shorewallng .kdmz", N), ok(&set(".kdmz")));
+    i.nft_ok("add element ip shorewallng loc_eth1 { 192.168.1.5 }");
+    i.nft_ok("add element ip shorewallng loc_eth1 { 10.0.0.0/8 }");
+    i.cmd(&format!("{N} delete element ip shorewallng loc_eth1 {{ 192.168.1.6 }}"), failed(1, "Error: element does not exist\n"));
+    i.nft_ok("add element ip shorewallng .kdmz { 10.9.0.1 }");
+    let r = i.run("add", &["eth1:192.168.1.5,10.0.0.0/8", "loc"]);
+    assert_eq!((r.status, r.stdout.as_str()), (0, "Host eth1:192.168.1.5 added to zone loc\nHost eth1:10.0.0.0/8 added to zone loc\n"), "{:?}", r.stderr);
+    let r = i.run("delete", &["eth1:192.168.1.6", "loc"]);
+    assert_eq!((r.status, r.stderr.as_slice()), (0, &["Error: element does not exist".to_string(), "   WARNING: Unable to delete host 192.168.1.6 from zone loc".to_string()][..]));
+    // the set form: the set's name in the configuration
+    assert_eq!(i.run("add", &["dmz", "10.9.0.1"]).stdout, "Host 10.9.0.1 added to zone dmz\n");
+    assert_eq!(i.run("add", &["nosuch", "10.9.0.1"]).stderr, ["ERROR: Zone nosuch is not dynamic"]);
+    assert_eq!(i.run("add", &["eth2:10.0.0.1", "loc"]).stderr, ["ERROR: Zone loc, interface eth2 does not have a dynamic host list"]);
+    let n = nft_inst("");
+    assert_eq!(n.run("add", &["eth1:192.168.1.5", "loc"]).stderr, ["ERROR: Shorewallng Not Started"]);
+}
+
+/// iptrace adds a rule that sets nftrace to the raw base chains (made if
+/// missing); noiptrace deletes it, and fails where there is none.
+#[test]
+fn nftables_iptrace() {
+    let mut i = nft_inst("").nft_started(false);
+    for (c, hook) in [("PREROUTING", "prerouting"), ("OUTPUT", "output")] {
+        i.nft_ok(&format!("add chain ip shorewallng raw/{c} {{ type filter hook {hook} priority raw; policy accept; }}; add rule ip shorewallng raw/{c} ip saddr 203.0.113.7 tcp dport 80 counter meta nftrace set 1"));
+    }
+    let r = i.run("iptrace", &["-s", "203.0.113.7", "-p", "tcp", "--dport", "80"]);
+    assert_eq!((r.status, r.log.len()), (0, 3), "{:?} {:?}", r.stderr, r.log);
+    let trace = r#"{"mangle": {"key": {"meta": {"key": "nftrace"}}, "value": 1}}"#;
+    let saddr = ip_match("saddr", "203.0.113.7");
+    i.nft_canonical("ip saddr 203.0.113.7 counter meta nftrace set 1", &format!("{}, {}", saddr, trace));
+    i.cmd(&format!("{} -j list chain ip shorewallng raw/PREROUTING", N), ok(&nft_rules(&[("raw/PREROUTING", 3, &format!("{}, {}, {}", saddr, COUNTER, trace))])));
+    i.cmd(&format!("{} -j list chain ip shorewallng raw/OUTPUT", N), ok(&nft_rules(&[])));
+    i.nft_ok("delete rule ip shorewallng raw/PREROUTING handle 3");
+    let r = i.run("noiptrace", &["-s", "203.0.113.7"]);
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["   ERROR: The chain raw/OUTPUT has no rule that traces these packets".to_string()][..]), "{:?}", r.log);
+    // text the writer cannot write
+    let r = i.run("iptrace", &["-m", "connlimit", "--connlimit-above", "2"]);
+    assert_eq!(r.status, 1);
+    assert!(r.stderr[0].contains("only the configuration can declare"), "{:?}", r.stderr);
 }

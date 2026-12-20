@@ -1,0 +1,10 @@
+# Golden-only case: the maclist file in the filter table with MACLIST_TTL
+# and the REJECT disposition, IPv6: the hosts that pass and those that the
+# maclist rules reject are seen by make test-packets (whose hosts have
+# fixed MAC addresses, named in the maclist file).
+family = 6
+capabilities = "full6"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+topology = "eth0 2001:db8:1::1/64 2001:db8:1::2 default"
+topology = "eth1 2001:db8:2::1/64 2001:db8:2::2 2001:db8:2::3 2001:db8:2::4"

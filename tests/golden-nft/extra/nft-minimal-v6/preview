@@ -1,0 +1,39 @@
+
+    cat << __EOF__ >&3
+#
+#
+add table ip6 shorewallng
+add chain ip6 shorewallng mangle/PREROUTING { type filter hook prerouting priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/INPUT { type filter hook input priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/OUTPUT { type route hook output priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/POSTROUTING { type filter hook postrouting priority mangle; policy accept; }
+add chain ip6 shorewallng mangle/tcfor
+add chain ip6 shorewallng mangle/tcin
+add chain ip6 shorewallng mangle/tcout
+add chain ip6 shorewallng mangle/tcpost
+add chain ip6 shorewallng mangle/tcpre
+add rule ip6 shorewallng mangle/PREROUTING counter jump mangle/tcpre
+add rule ip6 shorewallng mangle/INPUT counter jump mangle/tcin
+add rule ip6 shorewallng mangle/FORWARD counter jump mangle/tcfor
+add rule ip6 shorewallng mangle/OUTPUT counter jump mangle/tcout
+add rule ip6 shorewallng mangle/POSTROUTING counter jump mangle/tcpost
+add chain ip6 shorewallng INPUT { type filter hook input priority filter; policy drop; }
+add chain ip6 shorewallng FORWARD { type filter hook forward priority filter; policy drop; }
+add chain ip6 shorewallng OUTPUT { type filter hook output priority filter; policy drop; }
+add chain ip6 shorewallng fw-net
+add chain ip6 shorewallng net-all
+add rule ip6 shorewallng INPUT iifname "eth0" counter jump net-all
+add rule ip6 shorewallng INPUT meta iiftype loopback counter accept
+add rule ip6 shorewallng INPUT counter drop
+add rule ip6 shorewallng FORWARD counter drop
+add rule ip6 shorewallng OUTPUT oifname "eth0" counter jump fw-net
+add rule ip6 shorewallng OUTPUT meta oiftype loopback counter accept
+add rule ip6 shorewallng OUTPUT counter drop
+add rule ip6 shorewallng fw-net ct state established,related counter accept
+add rule ip6 shorewallng fw-net counter accept comment "from the firewall: $HOME `id` back\\slash it's"
+add rule ip6 shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip6 shorewallng net-all counter drop
+__EOF__
+
+

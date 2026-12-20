@@ -1,0 +1,330 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd">
+<refentry>
+  <refentryinfo>
+    <author>
+      <firstname>Tom</firstname>
+
+      <surname>Eastep</surname>
+
+      <contrib>Shorewall</contrib>
+    </author>
+
+    <date>@DATE@</date>
+
+    <productname>shorewallng</productname>
+
+    <productnumber>@VERSION@</productnumber>
+  </refentryinfo>
+
+  <refmeta>
+    <refentrytitle>shorewallng-sets</refentrytitle>
+
+    <manvolnum>5</manvolnum>
+
+    <refmiscinfo class="manual">Configuration Files</refmiscinfo>
+  </refmeta>
+
+  <refnamediv>
+    <refname>shorewallng-sets</refname>
+
+    <refpurpose>The shorewallng file that declares the sets of the nftables
+    back end.</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+    <cmdsynopsis>
+      <command>/etc/shorewallng[6]/sets</command>
+    </cmdsynopsis>
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para>With <option>BACKEND=nftables</option> (<citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
+    this file declares the named sets of shorewallng's nftables table. A
+    <option>+</option><replaceable>name</replaceable> in an address column
+    (<citerefentry><refentrytitle>shorewallng-ipsets</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+    and the <option>ADD</option> and <option>DEL</option> actions of the
+    rules and mangle files refer to a set of this file; a reference to a set
+    that the file does not declare is an error.</para>
+
+    <para>With <option>BACKEND=iptables</option> this file is not read: a
+    <option>+</option><replaceable>name</replaceable> refers to an ipset,
+    which you create with <command>ipset</command>(8) as before.</para>
+
+    <warning>
+      <para>Changes to this file do not take effect until after the next
+      <command>shorewallng start</command>, <command>shorewallng reload</command>,
+      <command>shorewallng restart</command>, or <option>shorewallng
+      compile</option> command.</para>
+    </warning>
+
+    <para>The columns in the file are as follows.</para>
+
+    <variablelist>
+      <varlistentry>
+        <term><emphasis role="bold">NAME</emphasis> -
+        <replaceable>name</replaceable></term>
+
+        <listitem>
+          <para>The name of the set: a letter, then letters, digits,
+          <option>_</option> and <option>-</option>, as in the
+          <option>+</option><replaceable>name</replaceable> references. A
+          name that nftables reserves as a word of its language (such as
+          <option>limit</option> or <option>counter</option>) is given a
+          prefix in the table: <command>nft list table</command> shows the
+          set <option>trusted</option> as <option>.ktrusted</option>.</para>
+
+          <para>The names of the sets that shorewallng declares itself may
+          not be used: the dynamic blacklist set
+          (<option>DYNAMIC_BLACKLIST=ipset</option>..., <option>SW_DBL4</option>
+          or <option>SW_DBL6</option> unless named there) and the sets of the
+          zones with dynamic hosts (<option>nets=dynamic</option> and
+          <option>dynamic_shared</option>).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">TYPE</emphasis> -
+        <replaceable>type</replaceable>[<option>.</option><replaceable>type</replaceable>]...</term>
+
+        <listitem>
+          <para>The type of the elements: one of the following, or several
+          joined by <option>.</option> for elements made of several fields
+          (a concatenation):</para>
+
+          <variablelist>
+            <varlistentry>
+              <term><option>addr</option></term>
+
+              <listitem>
+                <para>The address type of the family being compiled:
+                <option>ipv4_addr</option> for shorewallng,
+                <option>ipv6_addr</option> for shorewallng6. One file can
+                declare the sets of both families (with elements, it serves
+                only the family of its addresses).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>ipv4_addr</option>,
+              <option>ipv6_addr</option></term>
+
+              <listitem>
+                <para>An address. A set of the other family's addresses is
+                declared, but a rule of this family cannot use it.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>ether_addr</option></term>
+
+              <listitem>
+                <para>A MAC address, written with <option>:</option> or
+                <option>-</option> between the bytes. It is the source MAC
+                address of the packet.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>inet_proto</option></term>
+
+              <listitem>
+                <para>A protocol, by name or number.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>inet_service</option></term>
+
+              <listitem>
+                <para>A port, by number or service name. A rule that matches
+                it and does not name a protocol with ports matches only TCP,
+                UDP, UDP-Lite, SCTP and DCCP packets.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>mark</option></term>
+
+              <listitem>
+                <para>A packet mark, the whole mark, in decimal or in
+                hexadecimal (<option>0x</option>...).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>ifname</option></term>
+
+              <listitem>
+                <para>An interface name: the input interface when the
+                reference is in a SOURCE column, the output interface in a
+                DEST column. A name ending in <option>+</option> matches the
+                interfaces whose name starts with the rest (it needs the
+                <option>interval</option> flag).</para>
+              </listitem>
+            </varlistentry>
+          </variablelist>
+
+          <para>A reference to a set gives <option>src</option> or
+          <option>dst</option> for each field, in order
+          (<option>+svc[src,dst]</option>: the source address and the
+          destination port); a reference with fewer is an error.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">FLAGS</emphasis> -
+        {<option>-</option>|<replaceable>flag</replaceable>[<option>,</option><replaceable>flag</replaceable>]...}</term>
+
+        <listitem>
+          <para>The flags of the set, or <option>-</option> for none:</para>
+
+          <variablelist>
+            <varlistentry>
+              <term><option>interval</option></term>
+
+              <listitem>
+                <para>The elements may be networks
+                (<replaceable>address</replaceable>/<replaceable>length</replaceable>),
+                ranges (<replaceable>low</replaceable>-<replaceable>high</replaceable>)
+                and interface name patterns. The <option>ADD</option> and
+                <option>DEL</option> actions cannot change such a set: nftables
+                does not change interval sets from a rule.</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>timeout</option></term>
+
+              <listitem>
+                <para>Elements may have a timeout, after which nftables
+                removes them (<option>ADD(+</option><replaceable>name</replaceable><option>:src:</option><replaceable>seconds</replaceable><option>)</option>,
+                or <command>nft add element</command> ... <option>timeout</option>).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>dynamic</option></term>
+
+              <listitem>
+                <para>The set is filled by the rules (nftables adds this
+                flag itself to a set that an <option>ADD</option> action
+                changes).</para>
+              </listitem>
+            </varlistentry>
+
+            <varlistentry>
+              <term><option>counter</option></term>
+
+              <listitem>
+                <para>Each element counts the packets and bytes that matched
+                it (<command>nft list set</command>).</para>
+              </listitem>
+            </varlistentry>
+          </variablelist>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">TIMEOUT</emphasis> -
+        {<option>-</option>|<replaceable>time</replaceable>}</term>
+
+        <listitem>
+          <para>The timeout of the elements that are given none of their
+          own: a number of seconds, or an nftables time made of numbers with
+          the units <option>d</option>, <option>h</option>,
+          <option>m</option>, <option>s</option> and <option>ms</option>, in
+          that order (<option>1h</option>, <option>1d12h</option>). A
+          TIMEOUT lets elements have a timeout, as the
+          <option>timeout</option> flag does. <option>-</option>: the
+          elements stay until they are deleted.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">ELEMENTS</emphasis> -
+        {<option>-</option>|<replaceable>element</replaceable>[<option>,</option><replaceable>element</replaceable>]...|<option>&lt;</option><replaceable>file</replaceable>}</term>
+
+        <listitem>
+          <para>The elements that the set has when the firewall is started,
+          separated by commas, or <option>-</option> for none. Each element is
+          checked against the TYPE: an element that is a network or a range
+          needs the <option>interval</option> flag.</para>
+
+          <para><option>&lt;</option><replaceable>file</replaceable> reads
+          the elements from <replaceable>file</replaceable> when the
+          configuration is compiled, one element per line; a
+          <option>#</option> starts a comment, and a relative file name is
+          taken from the directory of the sets file. The fields of an element
+          of a concatenation are joined by <option> . </option>, a dot
+          between spaces (<option>192.168.1.3 . 8080</option>), so such
+          elements are given in a file.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1>
+    <title>Elements across a start, reload or stop</title>
+
+    <para>The sets are part of shorewallng's nftables table, which every
+    <command>start</command>, <command>reload</command>,
+    <command>restart</command> and <command>stop</command> replaces. The
+    elements of the sets that shorewallng declares itself (the dynamic
+    blacklist set and the sets of the dynamic zones) are carried over: the
+    script lists them before it loads the new table and adds them to the
+    new sets, with what is left of their timeouts. So are the elements of
+    the sets of this file that <option>SAVE_IPSETS</option>
+    (<citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+    names: <option>Yes</option> means every set (with shorewallng6,
+    <option>ipv4</option> means none); a list of set names means those
+    sets. The other sets of this file get the elements of the ELEMENTS
+    column again.</para>
+
+    <para>When the new sets do not take the elements carried over (a set
+    whose TYPE or flags changed), the script shows a warning and loads the
+    table without them.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>Example</title>
+
+    <programlisting>#NAME     TYPE               FLAGS             TIMEOUT  ELEMENTS
+trusted   addr               interval          -        10.0.0.0/8,192.168.1.5
+blocked   addr               timeout           1h       -
+svc       addr.inet_service  -                 -        &lt;svc.list</programlisting>
+
+    <para>with <filename>svc.list</filename> holding</para>
+
+    <programlisting>192.168.1.3 . 8080
+192.168.1.4 . 25     # mail</programlisting>
+
+    <para>and the rules</para>
+
+    <programlisting>#ACTION               SOURCE             DEST   PROTO  DPORT
+DROP                  net:+blocked       $FW
+ADD(+blocked:src:600) net                $FW    tcp    23
+ACCEPT                loc:+trusted       $FW    tcp    22
+ACCEPT                loc:+svc[src,dst]  $FW    tcp</programlisting>
+  </refsect1>
+
+  <refsect1>
+    <title>FILES</title>
+
+    <para>/etc/shorewallng/sets</para>
+
+    <para>/etc/shorewallng6/sets</para>
+  </refsect1>
+
+  <refsect1>
+    <title>See ALSO</title>
+
+    <para><citerefentry><refentrytitle>shorewallng-ipsets</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+    <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+    <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+    nft(8)</para>
+  </refsect1>
+</refentry>

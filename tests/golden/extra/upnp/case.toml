@@ -1,0 +1,5 @@
+# Golden-only case: UPnP with miniupnpd (the upnp interface option,
+# MINIUPNPD=Yes and the forwardUPnP action): the UPnP, MINIUPNPD-POSTROUTING
+# and forwardUPnP chains and the commands that put miniupnpd's rules back.
+family = 4
+capabilities = "full"

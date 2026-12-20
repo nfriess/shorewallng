@@ -799,7 +799,7 @@ fn parse_zone_option_list(ctx: &Ctx, list: Option<&str>, ztype: ZoneType, comple
                     return Err(ctx.err(ErrorKind::InvalidValue, msg));
                 }
                 if e == "mss" {
-                    ctx.cfg.caps.require(Cap::TcpmssTarget, &format!("mss={}", v), true, ctx.location.clone())?;
+                    ctx.cfg.caps.require_feature(Cap::TcpmssTarget, &format!("mss={}", v), true, ctx.location.clone())?;
                 }
             }
             // Perl: %zonekey
@@ -966,7 +966,7 @@ fn zone_type(ctx: &mut Ctx, zm: &mut ZoneModel, zf: &mut ZonesFile, zone: &str, 
         if !digit_ok(&lt[5..]) {
             return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid zone type ({})", ztype)));
         }
-        ctx.cfg.caps.require(Cap::PolicyMatch, "IPSEC zones", false, ctx.location.clone())?;
+        ctx.cfg.caps.require_feature(Cap::PolicyMatch, "IPSEC zones", false, ctx.location.clone())?;
         ZoneType::Ipsec
     } else if lt.starts_with("bport") && digit_valid(&lt[5..]) {
         if !digit_ok(&lt[5..]) {
@@ -1200,7 +1200,7 @@ fn add_group_to_zone(ctx: &mut Ctx, zm: &mut ZoneModel, g: &NewGroup, mut option
             if !static_re!(r"^\+(6_)?[a-zA-Z][-\w]*$").is_match(&host) {
                 return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid ipset name ({})", host)));
             }
-            ctx.cfg.caps.require(Cap::IpsetMatch, "Ipset names in host lists", false, ctx.location.clone())?;
+            ctx.cfg.caps.require_feature(Cap::IpsetMatch, "Ipset names in host lists", false, ctx.location.clone())?;
         } else {
             host = ipctx(ctx).validate_host(&host, false)?.to_string();
         }
@@ -1386,8 +1386,8 @@ fn interface_names(ctx: &Ctx, zm: &mut ZoneModel, zone: &str, zone_id: Option<Zo
         if port.bytes().all(|c| c.is_ascii_digit()) {
             return Err(ctx.err(ErrorKind::InvalidValue, "\"Virtual\" interfaces are not supported -- see https://shorewall.org/Shorewall_and_Aliased_Interfaces.html"));
         }
-        ctx.cfg.caps.require(Cap::PhysdevMatch, "Bridge Ports", false, ctx.location.clone())?;
-        if !ctx.cfg.caps.have(Cap::Kludgefree) {
+        ctx.cfg.caps.require_feature(Cap::PhysdevMatch, "Bridge Ports", false, ctx.location.clone())?;
+        if !ctx.cfg.caps.feature(Cap::Kludgefree) {
             return Err(ctx.err(ErrorKind::Capability, "Your iptables is not recent enough to support bridge ports"));
         }
         if !static_re!(r"^[\w.@%-]+\+?$").is_match(&port) {
@@ -1463,7 +1463,7 @@ fn interface_broadcasts(ctx: &mut Ctx, bcasts: Option<&str>) -> Result<Option<Ve
                 return Err(ctx.err(ErrorKind::InvalidValue, "Invalid BROADCAST address"));
             }
         }
-        if ctx.cfg.caps.have(Cap::Addrtype) {
+        if ctx.cfg.caps.feature(Cap::Addrtype) {
             ctx.warn("Shorewall no longer uses broadcast addresses in rule generation when Address Type Match is available");
         } else {
             broadcasts = Some(list);
@@ -1568,7 +1568,7 @@ fn apply_interface_option(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry,
             };
             let n = parse_numeric(&v).filter(|n| *n <= max_if_option(&option)).ok_or_else(|| ctx.err(ErrorKind::InvalidValue, format!("Invalid value ({}) for option {}", v, option)))?;
             if option == "mss" {
-                ctx.cfg.caps.require(Cap::TcpmssTarget, &format!("mss={}", v), true, ctx.location.clone())?;
+                ctx.cfg.caps.require_feature(Cap::TcpmssTarget, &format!("mss={}", v), true, ctx.location.clone())?;
             }
             if option == "routefilter" && n != 0 && ctx.cfg.conf.log_martians == TriValue::Keep {
                 w.ioptions.insert("logmartians".into(), 1);
@@ -1633,7 +1633,7 @@ fn interface_list_option(ctx: &Ctx, w: &mut IfaceEntry, option: &str, value: Opt
             return Err(ctx.err(ErrorKind::Duplicate, format!("Duplicate {} option", option)));
         }
         if v == "dynamic" {
-            ctx.cfg.caps.require(Cap::IpsetV5, "Dynamic nets", false, ctx.location.clone())?;
+            ctx.cfg.caps.require_feature(Cap::IpsetV5, "Dynamic nets", false, ctx.location.clone())?;
             w.hostoptions.insert("dynamic".into(), 1);
             w.nets_dynamic = Some(zid);
         } else {
@@ -1682,7 +1682,7 @@ fn check_interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry
         return Err(ctx.err(ErrorKind::InvalidValue, "The 'required', 'optional' and 'ignore' options are mutually exclusive"));
     }
     if has("rpfilter") {
-        ctx.cfg.caps.require(Cap::RpfilterMatch, "The 'rpfilter' option", true, ctx.location.clone())?;
+        ctx.cfg.caps.require_feature(Cap::RpfilterMatch, "The 'rpfilter' option", true, ctx.location.clone())?;
         if has("routefilter") || !w.filter.is_empty() {
             return Err(ctx.err(ErrorKind::InvalidValue, "The 'routefilter', 'sfilter' and 'rpfilter' options are mutually exclusive"));
         }
@@ -1718,7 +1718,7 @@ fn check_interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry
         zm.add_ipset(&ipset);
     }
     if has("bridge") {
-        ctx.cfg.caps.require(Cap::PhysdevMatch, "The \"bridge\" option", true, ctx.location.clone())?;
+        ctx.cfg.caps.require_feature(Cap::PhysdevMatch, "The \"bridge\" option", true, ctx.location.clone())?;
         if w.physwild {
             return Err(ctx.err(ErrorKind::InvalidValue, "Bridges may not have wildcard names"));
         }
@@ -2004,7 +2004,7 @@ fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<boo
         };
         for option in split_list(&options, "option")? {
             if option == "ipsec" {
-                ctx.cfg.caps.require(Cap::PolicyMatch, "The 'ipsec' option", true, ctx.location.clone())?;
+                ctx.cfg.caps.require_feature(Cap::PolicyMatch, "The 'ipsec' option", true, ctx.location.clone())?;
                 ztype = ZoneType::Ipsec;
                 zm.zone_mut(zid).complex = true;
                 zm.iface_mut(iid).ipsec = true;
@@ -2019,7 +2019,7 @@ fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<boo
                 if n < 500 {
                     return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid mss ({})", &c[1])));
                 }
-                ctx.cfg.caps.require(Cap::TcpmssTarget, &option, true, ctx.location.clone())?;
+                ctx.cfg.caps.require_feature(Cap::TcpmssTarget, &option, true, ctx.location.clone())?;
                 hostopts.insert("mss".into(), n.min(u32::MAX as u64) as u32);
                 // Perl sets $zoneref->{options}{complex}, which nothing reads
             } else if option == "nodbl" {
@@ -2052,7 +2052,7 @@ fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<boo
         if ztype == ZoneType::Vserver {
             return Err(ctx.err(ErrorKind::InvalidValue, "Vserver zones may not be dynamic"));
         }
-        ctx.cfg.caps.require(Cap::IpsetMatch, "Dynamic nets", false, ctx.location.clone())?;
+        ctx.cfg.caps.require_feature(Cap::IpsetMatch, "Dynamic nets", false, ctx.location.clone())?;
         let mut set = if family == Family::Ipv4 { zone.clone() } else { format!("6_{}", zone) };
         if !zm.zone(zid).options.in_out.dynamic_shared {
             let phys = zm.known_interface(&interface).map(|i| i.physical).unwrap_or_else(|| interface.clone());

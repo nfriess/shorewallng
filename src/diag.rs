@@ -280,6 +280,13 @@ impl Diag {
         self.show(Warning { location: loc.cloned(), message: msg.to_string() });
     }
 
+    /// Record a warning that the caller has shown itself (the CLI, before
+    /// it compiles in-process), so that [`Diag::warning_once`] does not
+    /// show it again.
+    pub fn shown_by_caller(&mut self, w: Warning) {
+        self.warnings.shown.push(w);
+    }
+
     /// Show a warning unless the same one was already shown at the same
     /// place: a line that is expanded into several rules warns once.
     pub fn warning_once(&mut self, loc: Option<&Location>, msg: &str) {

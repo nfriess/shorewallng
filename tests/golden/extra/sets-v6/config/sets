@@ -1,0 +1,6 @@
+#NAME		TYPE				FLAGS		TIMEOUT	ELEMENTS
+admins		addr				interval	-	2001:db8:2::/124,2001:db8:9::1-2001:db8:9::9
+svc		addr.inet_proto.inet_service	-		-	<svc.list
+ifs		ifname				interval	-	eth1,ppp+
+marks		mark				-		-	0x1,0x2
+seen		addr				timeout		600	-

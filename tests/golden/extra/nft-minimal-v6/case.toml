@@ -1,0 +1,6 @@
+# Golden-only case: an IPv6 configuration small enough that the nftables back end
+# writes all of it (tests/golden-nft/extra/nft-minimal-v6): interface and
+# connection state matches, ACCEPT, DROP, jumps, a LOG policy and a rule
+# comment with characters the script must escape.
+family = 6
+capabilities = "ipv6"

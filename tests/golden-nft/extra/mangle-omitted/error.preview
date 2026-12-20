@@ -1,0 +1,1 @@
+@CFG@/mangle:12, @CFG@/mangle:13: The nftables back end (BACKEND=nftables) has no translation of the iptables text (-m multiport --dports 81 ! --tcp-flags FIN,SYN,RST,ACK SYN,82 ! --tcp-flags FIN,SYN,RST,ACK SYN) (mangle chain PREROUTING); write it as nftables text (NFT(...) or after ;;nft) or set BACKEND=iptables

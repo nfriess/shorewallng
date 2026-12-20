@@ -1,0 +1,9 @@
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK
+?SECTION NEW
+Ping(ACCEPT)	loc	$FW
+# the mark that the mangle rules give each port
+ACCEPT		loc	$FW	tcp	1001	-	-	-	-	0x507/0xffffff
+ACCEPT		loc	$FW	tcp	1003	-	-	-	-	0x70600/0xffffff
+# only the host whose address gives this mark (2001:db8:2::3)
+ACCEPT		loc	$FW	tcp	1004	-	-	-	-	0x103
+ACCEPT		loc	$FW	tcp	1005

@@ -1,0 +1,5 @@
+#SOURCE	DEST	POLICY
+loc	net	ACCEPT
+$FW	all	ACCEPT
+net	all	DROP
+all	all	REJECT

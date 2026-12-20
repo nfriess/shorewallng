@@ -54,25 +54,44 @@ define Package/shorewallng/Default
   URL:=https://github.com/nfriess/shorewallng
 endef
 
+# The core of nftables only. The kernel modules of the other features are
+# optional (listed in the description): a configuration that needs a
+# missing one fails to compile, and the error names the package (the
+# capability probe). The iptables back end's programs and modules are not
+# dependencies either.
 define Package/shorewallng
   $(call Package/shorewallng/Default)
   TITLE:=Shorewall NG firewall configuration tool (IPv4)
-  DEPENDS:=$(RUST_ARCH_DEPENDS) +ip +iptables +kmod-ipt-conntrack +kmod-ipt-nat \
-	+kmod-ipt-hashlimit +kmod-ipt-raw +iptables-mod-hashlimit
+  DEPENDS:=$(RUST_ARCH_DEPENDS) +ip +nftables-json +kmod-nft-core +kmod-nft-nat \
+	+kmod-nft-fib +kmod-nf-log
 endef
 
 define Package/shorewallng/description
   Shorewall NG is a Rust port of the Shoreline Firewall (Shorewall 5.2.9),
-  a high-level tool for configuring Netfilter (iptables). It compiles the
-  configuration in /etc/shorewallng into a shell script that runs on the
-  router; no Perl is needed. This package is the IPv4 product and the
-  shared files.
+  a high-level tool for configuring Netfilter (nftables, or iptables). It
+  compiles the configuration in /etc/shorewallng into a shell script that
+  runs on the router; no Perl is needed. This package is the IPv4 product
+  and the shared files.
+  .
+  Disable firewall4 (/etc/init.d/firewall disable and stop): its
+  table inet fw4 would filter the traffic as well.
+  .
+  Optional packages, for the features that need them: kmod-nft-connlimit
+  (CONNLIMIT), kmod-nft-xfrm (IPsec zones and options),
+  kmod-nfnetlink-log (NFLOG), kmod-nft-queue (QUEUE, NFQUEUE),
+  kmod-nft-tproxy and kmod-nft-socket (TPROXY), kmod-nft-arp (arprules),
+  kmod-nft-bridge, kmod-nf-nathelper and kmod-nf-nathelper-extra (the
+  conntrack helpers).
+  .
+  BACKEND=iptables in shorewallng.conf needs iptables-nft (ip6tables-nft for
+  IPv6), kmod-ipt-conntrack, kmod-ipt-nat, kmod-ipt-raw, kmod-ipt-hashlimit
+  and iptables-mod-hashlimit (kmod-ipt-raw6 and kmod-ipt-nat6 for IPv6).
 endef
 
 define Package/shorewallng6
   $(call Package/shorewallng/Default)
   TITLE:=Shorewall NG firewall configuration tool (IPv6)
-  DEPENDS:=+shorewallng @IPV6 +ip6tables +kmod-ipt-raw6 +kmod-ipt-nat6
+  DEPENDS:=+shorewallng @IPV6 +kmod-nf-log6
 endef
 
 define Package/shorewallng6/description

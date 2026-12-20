@@ -12,6 +12,7 @@ pub mod env;
 pub mod lifecycle;
 pub mod lock;
 pub mod log;
+pub mod nft;
 pub mod panic_hook;
 pub mod report;
 #[cfg(test)]
@@ -20,6 +21,7 @@ mod args_tests;
 mod report_tests;
 pub mod script;
 pub mod show;
+pub mod switch;
 pub mod syslog;
 
 use crate::diag::{Diag, ErrorKind};

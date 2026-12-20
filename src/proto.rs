@@ -472,7 +472,7 @@ impl RuleBuilder<'_> {
                         self.require_capability(Cap::Multiport, "'=' in the SOURCE PORT(S) column", true)?;
                     }
                     if multiport || ports.contains(',') || sports.contains(',') {
-                        if !self.cx.cfg.caps.have(Cap::Multiport) {
+                        if !self.cx.cfg.caps.feature(Cap::Multiport) {
                             return Err(self.err(ErrorKind::Capability, "Port lists require Multiport support in your kernel/iptables"));
                         }
                         self.check_port_count(&ports, inv, restricted)?;

@@ -996,7 +996,7 @@ impl RuleBuilder<'_> {
     // Perl: Providers.pm::setup_route_marking
     fn setup_route_marking(&mut self) -> Result<()> {
         let mask = in_hex(self.cx.cfg.conf.globals.provider_mask);
-        let exmask = if self.cx.cfg.caps.have(Cap::Exmark) { format!("/{}", mask) } else { String::new() };
+        let exmask = if self.cx.cfg.caps.feature(Cap::Exmark) { format!("/{}", mask) } else { String::new() };
         for c in [Cap::ConnmarkMatch, Cap::Connmark] {
             self.require_capability(c, "The provider 'track' option", true)?;
         }
@@ -1031,9 +1031,9 @@ impl RuleBuilder<'_> {
                         let target = format!("CONNMARK --set-mark 0{}", exmask);
                         let mut m = self.state_imatch("NEW");
                         m.push(Match::module("policy", "--dir in --pol ipsec"));
-                        if let (true, Some(fc)) = (self.cx.cfg.caps.have(Cap::MarkAnywhere), self.chains.find(Table::Filter, &fwd)) {
+                        if let (true, Some(fc)) = (self.cx.cfg.caps.feature(Cap::MarkAnywhere), self.chains.find(Table::Filter, &fwd)) {
                             self.chains.add_ijump(fc, Jump::J, target.as_str(), m)?;
-                        } else if self.cx.cfg.caps.have(Cap::MangleForward) {
+                        } else if self.cx.cfg.caps.feature(Cap::MangleForward) {
                             let mf = self.mangle("FORWARD")?;
                             let mut m2 = vec![Match::i(p.physical.clone())];
                             m2.extend(m);
@@ -1090,16 +1090,15 @@ impl RuleBuilder<'_> {
             let tcout = self.mangle("tcout")?;
             for name in self.prov.routemarked_providers.clone() {
                 let mark = self.prov.table[&name].mark_text();
-                let pre_rules: Vec<_> = self.chains.get(tcpre).rules.iter().filter(|r| r.cmd.is_none() && r.target == "sticky").cloned().collect();
+                let pre_rules: Vec<_> = self.chains.get(tcpre).rules.iter().filter(|r| r.cmd.is_none() && r.target.name() == "sticky").cloned().collect();
                 for r in pre_rules {
                     let stickyref = self.chains.ensure_mangle_chain("sticky")?;
                     let list = format!("sticky{:03}", sticky);
                     sticky += 1;
-                    let t = r.module("t").unwrap_or("").to_string();
+                    let t = r.module("t").unwrap_or_default();
                     let mut r1 = r.clone();
                     r1.jump = Some(Jump::J);
-                    r1.target = "MARK".into();
-                    r1.targetopts = format!("--set-mark {}", mark);
+                    r1.target = crate::chains::Target::read("MARK", &format!("--set-mark {}", mark));
                     crate::chains::add_match(&mut r1.matches, Match::module("recent", format!("--name {} --update --seconds {} --reap", list, t)), self.chains.kludgefree)?;
                     let mut r2 = r.clone();
                     clear_target(&mut r2);
@@ -1115,16 +1114,15 @@ impl RuleBuilder<'_> {
                         self.add_trule(ss, r1);
                     }
                 }
-                let out_rules: Vec<_> = self.chains.get(tcout).rules.iter().filter(|r| r.cmd.is_none() && r.target == "sticko").cloned().collect();
+                let out_rules: Vec<_> = self.chains.get(tcout).rules.iter().filter(|r| r.cmd.is_none() && r.target.name() == "sticko").cloned().collect();
                 for r in out_rules {
                     let list = format!("sticky{:03}", sticky);
                     sticky += 1;
                     let stickoref = self.chains.ensure_mangle_chain("sticko")?;
-                    let t = r.module("t").unwrap_or("").to_string();
+                    let t = r.module("t").unwrap_or_default();
                     let mut r1 = r.clone();
                     r1.jump = Some(Jump::J);
-                    r1.target = "MARK".into();
-                    r1.targetopts = format!("--set-mark {}", mark);
+                    r1.target = crate::chains::Target::read("MARK", &format!("--set-mark {}", mark));
                     crate::chains::add_match(&mut r1.matches, Match::module("recent", format!(" --name {} --rdest --update --seconds {} --reap", list, t)), self.chains.kludgefree)?;
                     let mut r2 = r.clone();
                     clear_target(&mut r2);
@@ -1162,7 +1160,7 @@ impl RuleBuilder<'_> {
     // Perl: Chains.pm::add_trule
     fn add_trule(&mut self, chain: ChainId, r: crate::chains::Rule) {
         let c = self.chains.get_mut(chain);
-        if r.target == "RETURN" {
+        if r.target.name() == "RETURN" {
             c.optflags |= OptFlags::RETURNS_DONT_MOVE;
         }
         c.rules.push(r);
@@ -1173,7 +1171,6 @@ impl RuleBuilder<'_> {
 // Perl: Chains.pm::clear_rule_target
 fn clear_target(r: &mut crate::chains::Rule) {
     r.jump = None;
-    r.target.clear();
-    r.targetopts.clear();
+    r.target = crate::chains::Target::None;
     r.logprefix = false;
 }

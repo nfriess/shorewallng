@@ -7,7 +7,15 @@ prog.footer  line 2   header path comment: the file name only (prog.footer)
 prog.footer  line 51  usage text: "Shorewall" -> "Shorewallng"
 lib.runtime  line 52  header path comment: the file name only (lib.runtime)
 lib.runtime  line 308 progress message: "Shorewall-generated" -> "Shorewallng-generated"
-lib.runtime  line 943 message: shorewall.conf -> shorewallng.conf
+lib.runtime  lines 939-963 (disable_ipv6) and 1080-1087 (the DISABLE_IPV6
+             block of the IPv4 clear_firewall): removed with the
+             DISABLE_IPV6 option, which shorewallng does not have (the
+             compiler no longer sets DISABLE_IPV6 or calls disable_ipv6).
+             find_loopback_interfaces (lib.common), which only
+             disable_ipv6 called, stays for user exits. The test harness
+             accepts the removed lines and function globally
+             (tests/support/script_cmp.rs GLOBAL_ACCEPTED_BLOCKS and
+             GLOBAL_REMOVED_FUNCTIONS).
 lib.common   lines 333 and 387 (reload_kernel_modules, load_kernel_modules):
              the default MODULESDIR starts with /lib/modules/$uname, so modules
              installed flat in that directory (OpenWrt) are found. Applied on
@@ -53,3 +61,22 @@ Not changed on purpose: the netfilter chain named "shorewall" (used by the
 runtime to detect a running firewall) is emitted by the compiler and kept
 for equivalence with the Perl output; the $VARDIR / $SHAREDIR / $CONFDIR
 variables are set by the generated script, so no path edits were needed.
+
+lib.nftables is shorewallng's own (it has no Shorewall original): the
+run-time functions of the scripts compiled for the nftables back end.
+lib.nftables reset_nft_counters: the rules are reset in one nft batch
+             (nft -f -) with "list sets table" of shorewallng's table,
+             first "reset counters table" for the whole table as before.
+             nft 1.0.9 (Ubuntu 24.04) does not load the elements of
+             anonymous sets for "reset rules" alone, and crashes
+             (segmentation fault, exit 139) when it prints a rule with one,
+             such as tcp dport { 80, 443 } or a rule merged by OPTIMIZE
+             category 16; the listing in the same batch makes it load
+             them. Later nft releases (1.1.6 on OpenWrt) do not crash
+             either way. Both outputs go to /dev/null as before. Rules are
+             not reset one by one by handle as a fallback: nft 1.0.9 does
+             not report a missing handle or chain then, and a rule added
+             between the listing and the reset would keep its count.
+lib.nftables reset_command: with chains, every chain named is reset, also
+             after one whose reset fails; each failure is reported and the
+             status is 2. Shorewall's reset stopped at the first failure.

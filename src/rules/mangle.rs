@@ -107,7 +107,7 @@ fn command(cmd: &str) -> Option<CmdSpec> {
         "HL" | "TTL" => (MC::FORWARD, MC::PREROUTING | MC::FORWARD, 1, 1),
         "INLINE" => (MC::empty(), MC::ALLCHAINS, 0, 0),
         "IMQ" => (MC::PREROUTING, MC::PREROUTING, 1, 1),
-        "IPTABLES" | "IP6TABLES" => (MC::empty(), MC::ALLCHAINS, 0, 1),
+        "IPTABLES" | "IP6TABLES" | "NFT" => (MC::empty(), MC::ALLCHAINS, 0, 1),
         "IPMARK" => (MC::empty(), MC::ALLCHAINS, 0, 4),
         "NFLOG" => (MC::empty(), MC::ALLCHAINS, 0, 3),
         "RESTORE" | "SAVE" => (MC::empty(), MC::PREROUTING | MC::INPUT | MC::FORWARD | MC::OUTPUT | MC::POSTROUTING | MC::REALPREROUTING | MC::REALINPUT | MC::REALOUTPUT | MC::REALPOSTROUTING, 0, 1),
@@ -154,7 +154,7 @@ impl RuleBuilder<'_> {
     fn split_mangle_line(&mut self, text: &str, what: &str) -> Result<(Option<String>, MangleCols)> {
         let v4 = self.cx.family == Family::Ipv4;
         let cols: &[&str] = if v4 { &MANGLE_COLUMNS_V4 } else { &MANGLE_COLUMNS_V6 };
-        let sp = split_line(text, what, cols, &SplitOpts { inline: true, comments_allowed: true, have_comments: self.cx.cfg.caps.have(Cap::Comments), ..Default::default() })?;
+        let sp = split_line(text, what, cols, &SplitOpts { inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
         for w in &sp.warnings {
             self.warn(w);
         }
@@ -683,6 +683,10 @@ impl RuleBuilder<'_> {
                 m.target = format!("IMQ --todev {}", imq);
             }
             "IPTABLES" | "IP6TABLES" => self.mangle_iptables(m, cmd, &params)?,
+            "NFT" => {
+                m.target = super::nft_action(self.cx, &params)?;
+                m.usergenerated = true;
+            }
             "IPMARK" => self.mangle_ipmark(m, &params)?,
             "NFLOG" => {
                 m.target = self.cx.cfg.conf.validate_level(&self.cx.cfg.caps, &format!("NFLOG({})", params), None)?;
@@ -726,6 +730,7 @@ impl RuleBuilder<'_> {
         if !static_re!(r"^(dst|src)(,(dst|src)){0,5}$").is_match(flags) {
             return Err(self.mangle_err(format!("Invalid flags ({})", flags)));
         }
+        self.check_set_reference(&setname, flags.split(',').count(), Some(false))?;
         m.target = format!("SET --{} {} {}", if cmd == "ADD" { "add-set" } else { "del-set" }, setname, flags);
         Ok(())
     }
@@ -1010,7 +1015,7 @@ impl RuleBuilder<'_> {
             self.rules.inline_matches = matches.clone();
         }
         self.chains.comment = save_comment;
-        self.cx.pop_open(caller_at)?;
+        self.pop_open(caller_at)?;
         self.sync_comment();
         self.pop_action_params(saved);
         Ok(())
@@ -1125,7 +1130,7 @@ impl RuleBuilder<'_> {
     /// The ecn file.
     // Perl: Misc.pm::setup_ecn
     pub fn setup_ecn(&mut self) -> Result<()> {
-        if !(self.cx.family == Family::Ipv4 && self.cx.cfg.caps.have(Cap::MangleEnabled) && self.cx.cfg.conf.mangle_enabled) {
+        if !(self.cx.family == Family::Ipv4 && self.cx.cfg.caps.feature(Cap::MangleEnabled) && self.cx.cfg.conf.mangle_enabled) {
             return Ok(());
         }
         if !self.open_file("ecn", 1, false, false, 1)? {
@@ -1139,7 +1144,7 @@ impl RuleBuilder<'_> {
                 first = false;
                 self.cx.diag.progress2("Processing ecn...");
                 self.require_capability(Cap::MangleEnabled, "Entries in the ecn file", false)?;
-                if !self.cx.cfg.caps.have(Cap::MangleForward) {
+                if !self.cx.cfg.caps.feature(Cap::MangleForward) {
                     self.warn("ECN will not be applied to forwarded packets");
                 }
             }
@@ -1182,7 +1187,7 @@ impl RuleBuilder<'_> {
             for i in &interfaces {
                 let name = format!("{}_ecn", self.ibase(i));
                 let c = self.chains.ensure_chain(Table::Mangle, &name)?;
-                if self.cx.cfg.caps.have(Cap::MangleForward) {
+                if self.cx.cfg.caps.feature(Cap::MangleForward) {
                     let mut m = vec![Match::p("tcp")];
                     m.extend(self.imatch_dest_dev(i)?);
                     self.chains.add_ijump(post, Jump::J, c, m)?;

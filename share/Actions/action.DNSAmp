@@ -31,4 +31,10 @@
 
 DEFAULTS DROP
 
+# Queries with flags 0x0100 (a standard query, recursion desired) and one
+# question: the two 16-bit words at bytes 10 and 12 of the UDP packet.
+?if $BACKEND eq 'nftables'
+@1	-	-	udp	53	;;nft \@th,80,16 0x0100 \@th,96,16 0x0001
+?else
 @1	-	-	udp	53	;; -m u32 --u32 "0>>22&0x3C\@8&0xffff=0x0100 && 0>>22&0x3C\@12&0xffff0000=0x00010000"
+?endif

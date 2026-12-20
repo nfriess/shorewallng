@@ -1,0 +1,1 @@
+@CFG@/snat:2: The nftables back end (BACKEND=nftables) does not support the IPsec policy match on the mode, --mode (mode= in an IPSEC column or ipsec option; nftables's ipsec expressions test only the reqid, the SPI and the tunnel addresses) (nat chain NET_IF_masq); set BACKEND=iptables to compile this configuration

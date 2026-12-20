@@ -1,0 +1,423 @@
+#
+# shorewallng -- lib.nftables
+#
+#	This program is free software; you can redistribute it and/or modify
+#	it under the terms of the GNU General Public License as published by the
+#       Free Software Foundation, either version 2 of the license or, at your
+#       option, any later version.
+#
+#	This program is distributed in the hope that it will be useful,
+#	but WITHOUT ANY WARRANTY; without even the implied warranty of
+#	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+#	GNU General Public License for more details.
+#
+#	You should have received a copy of the GNU General Public License
+#	along with this program; if not, see <http://www.gnu.org/licenses/>.
+#
+# The run-time functions of the scripts compiled for the nftables back end
+# (BACKEND=nftables). Only code that the nftables back end needs goes here;
+# the run-time code of the iptables back end stays in lib.runtime and
+# lib.common. Like them, this file is built into the shorewallng binary and
+# is not installed. It is copied after lib.common, and its functions take
+# the place of those there and in lib.runtime that would run iptables.
+#
+# $NFT is the nft program and $g_nftable the family and name of
+# shorewallng's table ("ip shorewallng" or "ip6 shorewallng");
+# $g_nftfamilies are the nftables families whose tables a load, stop or
+# clear replaces ("ip arp" or "ip6"), and $g_nftdocker is Yes with DOCKER=Yes.
+# The script's initialize function sets them.
+#
+#########################################################################################
+
+#
+# Determine if Shorewall[6] is "running": the empty chain .kshorewall is in
+# shorewallng's table
+#
+product_is_started() {
+    qt $NFT list chain $g_nftable .kshorewall
+}
+
+?if __IPV4
+shorewall_is_started() {
+    product_is_started
+}
+?else
+shorewall6_is_started() {
+    product_is_started
+}
+?endif
+
+#
+# Add the chain that says the firewall is started
+#
+add_started_chain() {
+    $NFT add chain $g_nftable .kshorewall
+}
+
+#
+# Delete the chain that says the firewall is started, if it is there
+#
+delete_started_chain() {
+    qt $NFT delete chain $g_nftable .kshorewall
+}
+
+#
+# Zero the counters: with no argument, every rule's counter and every named
+# counter of shorewallng's table; with one, the counters of the rules of
+# that chain (named as in the table)
+#
+# The rules are reset in one nft batch with a listing of the table's sets,
+# whose output, like the reset's, is not needed. nft 1.0.9 does not load the
+# elements of anonymous sets for "reset rules" alone, and crashes when it
+# prints a rule with one (tcp dport { 80, 443 }); a listing of the sets in
+# the same batch makes it load them.
+#
+reset_nft_counters() # $1 = chain (optional)
+{
+    if [ $# -eq 0 ]; then
+        $NFT reset counters table $g_nftable >/dev/null &&
+            printf 'list sets table %s\nreset rules table %s\n' "$g_nftable" "$g_nftable" | $NFT -f - >/dev/null
+    else
+        printf 'list sets table %s\nreset rules chain %s %s\n' "$g_nftable" "$g_nftable" "$1" | $NFT -f - >/dev/null
+    fi
+}
+
+#
+# The reset command: zero the counters of the table (no argument) or of the
+# chains named as in the table; every chain named is reset, also after one
+# that fails
+#
+reset_command() {
+    local chain
+
+    if ! product_is_started ; then
+        error_message "$g_product is not running"
+        status=2
+    elif [ $# -eq 0 ]; then
+        if reset_nft_counters; then
+            date > ${VARDIR}/restarted
+            status=0
+            progress_message3 "$g_product Counters Reset"
+        else
+            error_message "ERROR: Counter reset failed"
+            status=2
+        fi
+    else
+        status=0
+        for chain in "$@"; do
+            if qt $NFT list chain $g_nftable "$chain"; then
+                if reset_nft_counters "$chain"; then
+                    progress_message3 "Completed counter reset of chain $chain"
+                else
+                    error_message "ERROR: Reset of chain $chain failed"
+                    status=2
+                fi
+            else
+                error_message "WARNING: chain $chain does not exist"
+            fi
+        done
+    fi
+}
+
+#
+# Write the commands that delete the tables that a load, stop or clear
+# replaces: every table of the families $g_nftfamilies but shorewallng's own,
+# as nft lists them now. With DOCKER=Yes ($g_nftdocker), the tables of
+# iptables-nft (filter, nat, mangle and raw) and the tables whose names
+# start with docker stay. Tables of the other address family and inet,
+# bridge and netdev tables are never in the list.
+#
+delete_family_tables() {
+    local family
+    local keyword
+    local table
+    for family in $g_nftfamilies; do
+	$NFT list tables $family 2>/dev/null | while read keyword table; do
+	    [ "$keyword" = table ] || continue
+	    [ "$table" = "$g_nftable" ] && continue
+	    if [ -n "$g_nftdocker" ]; then
+		case $table in
+		    ip\ filter|ip\ nat|ip\ mangle|ip\ raw|ip6\ filter|ip6\ nat|ip6\ mangle|ip6\ raw|*\ docker*)
+			continue
+			;;
+		esac
+	    fi
+	    echo "delete table $table"
+	done
+    done
+}
+
+#
+# Remove all Shorewall-added rules: after the stop, one transaction deletes
+# shorewallng's table and the others that a load replaces
+#
+clear_firewall() {
+    stop_firewall
+
+    progress_message2 "Deleting the tables..."
+
+    {
+	echo "add table $g_nftable"
+	delete_family_tables
+	echo "delete table $g_nftable"
+    } > ${VARDIR}/.nft-clear-input
+
+    $NFT -f ${VARDIR}/.nft-clear-input || error_message "ERROR: nft Failed. Input is in ${VARDIR}/.nft-clear-input"
+
+    run_clear_exit
+
+    set_state "Cleared"
+
+    logger -p daemon.info "$g_product Cleared"
+}
+
+#
+# Load the nft input file $1 in one transaction. When nft refuses it, its
+# messages name the lines of $1 that it refused; for each of them, say which
+# line of the configuration the rule comes from (nft_origins). nft reads the
+# times of day and the dates of the rules (meta hour, meta time) in its own
+# time zone: the compiled input's are UTC, so nft runs with the time zone
+# UTC, unless $2 is "local" (a listing of nft list table, whose times are
+# in the local time zone)
+#
+nft_load() # $1 = input file, $2 = local (optional)
+{
+    local errors
+    local status
+
+    errors=${VARDIR}/.nft-errors
+
+    if [ "$2" = local ]; then
+	$NFT -f $1 2> $errors
+    else
+	TZ=UTC0 $NFT -f $1 2> $errors
+    fi
+    status=$?
+
+    [ -s $errors ] && cat $errors >&2
+    [ $status -eq 0 ] || nft_origins $1 < $errors
+
+    rm -f $errors
+    return $status
+}
+
+#
+# For each line of the input file $1 that nft's messages (on the standard
+# input) name, say which line of the configuration its rule comes from: the
+# input has a comment "#@ <file>:<line>" before the rules of each line of the
+# configuration ("#@" alone before the rules that come from none)
+#
+nft_origins() # $1 = input file
+{
+    local line
+    local origin
+
+    sed -n "s|^$1:\([0-9][0-9]*\):.*|\1|p" | sort -n -u | while read line; do
+	origin=$(awk -v n=$line 'NR > n { exit } /^#@/ { o = substr($0, 4) } END { print o }' $1)
+	[ -n "$origin" ] && error_message "The rule at line $line of $1 comes from $origin"
+    done
+
+    return 0
+}
+
+#
+# Was the script $1 compiled for the nftables back end (its header says so)?
+#
+nft_script() # $1 = script
+{
+    head -n 10 $1 2>/dev/null | grep -qx '# BACKEND=nftables'
+}
+
+#
+# Load the table that the save command wrote to the file $1 (the output of
+# nft list table) in one transaction that replaces the tables that a load
+# replaces. Without -C ($g_counters), the counters start from zero
+#
+restore_nft_table() # $1 = saved table
+{
+    {
+	echo "add table $g_nftable"
+	delete_family_tables
+	echo "delete table $g_nftable"
+	if [ -n "$g_counters" ]; then
+	    cat $1
+	else
+	    sed 's/packets [0-9][0-9]* bytes [0-9][0-9]*/packets 0 bytes 0/g' $1
+	fi
+    } > ${VARDIR}/.nft-restore-input
+
+    progress_message2 "Running $NFT -f ${VARDIR}/.nft-restore-input..."
+
+    nft_load ${VARDIR}/.nft-restore-input local
+}
+
+#
+# Run nft with the arguments; if it fails, stop the firewall (as run_iptables)
+#
+run_nft()
+{
+    if ! $NFT "$@"; then
+        error_message "ERROR: Command \"$NFT $*\" Failed"
+        stop_firewall
+        exit 2
+    fi
+}
+
+#
+# Share the new connections among the providers $2... by their loads, $1
+# being the total load: the chain mangle/.t<provider> of each enabled
+# provider sets its mark for its share of the connections that reach it
+# (numgen random), as distribute_load in lib.runtime does with iptables'
+# statistic match
+#
+distribute_load() {
+    local provider
+    local interface
+    local currentload # Total load of enabled providers
+    local load        # Specified load of an enabled provider
+    local mark        # Mark of an enabled provider
+    local totalload   # Total load of all providers - usually 1.000000
+    local nload       # Normalized load of an enabled provider
+    local chain       # The provider's chain
+    local statement   # Its mark statement
+    local share       # The share of 2^31 that numgen random must be under
+
+    totalload=$1
+    shift
+
+    currentload=0
+
+    for provider in $@; do
+
+	interface=$(cat ${VARDIR}/${provider}_interface)
+	eval ${provider}_interface=$interface
+
+	if interface_enabled $interface; then
+	    load=$(cat ${VARDIR}/${provider}_load)
+	    eval ${provider}_load=$load
+	    mark=$(cat ${VARDIR}/${provider}_mark)
+	    eval ${provider}_mark=$mark
+	    currentload=$( bc <<EOF
+scale=8
+$currentload + $load
+EOF
+)
+	fi
+    done
+
+    if [ $currentload ]; then
+	for provider in $@; do
+	    chain=mangle/.t$provider
+
+	    qt $NFT flush chain $g_nftable $chain
+
+	    eval load=\$${provider}_load
+	    eval mark=\$${provider}_mark
+
+	    if [ -n "$load" ]; then
+		nload=$(bc <<EOF
+scale=8
+( $load / $currentload ) * $totalload
+EOF
+)
+		currentload=$(bc <<EOF
+scale=8
+$currentload - $load
+EOF
+)
+		case $mark in
+		    */*)
+			statement="meta mark set meta mark & $(printf '0x%x' $(( ~${mark#*/} & 0xffffffff ))) | ${mark%/*}"
+			;;
+		    *)
+			statement="meta mark set $mark"
+			;;
+		esac
+
+		case $nload in
+		    .*|0.*)
+			share=$(bc <<EOF
+scale=0
+( $nload * 2147483648 + 0.5 ) / 1
+EOF
+)
+			run_nft add rule $g_nftable $chain "numgen random mod 2147483648 < $share counter $statement"
+			;;
+		    *)
+			run_nft add rule $g_nftable $chain "counter $statement"
+			;;
+		esac
+	    fi
+	done
+    fi
+}
+
+#
+# Write the rules of the chain $1 of shorewallng's table to the file $2, as
+# the nft commands that add them again; remove $2 when the chain has none
+# or is not there
+#
+save_nft_chain() # $1 = chain, $2 = file
+{
+    local tab
+    tab=$(printf '\t')
+    if $NFT -s list chain $g_nftable $1 2>/dev/null | sed -n "s|^$tab$tab|add rule $g_nftable $1 |p" > $2 && [ -s $2 ]; then
+        return 0
+    fi
+    rm -f $2
+}
+
+#
+# Write the rules of the dynamic blacklist chain $1 to the file $2, as
+# save_nft_chain does, without the rules that accept: the connections that
+# the open command opened stay open only until the next load or stop
+#
+save_nft_dynamic() # $1 = chain, $2 = file
+{
+    save_nft_chain $1 $2
+    if [ -f $2 ]; then
+	grep -v ' accept$' $2 > $2.tmp
+	mv -f $2.tmp $2
+	[ -s $2 ] || rm -f $2
+    fi
+    return 0
+}
+
+#
+# Write the elements of the sets $2... of shorewallng's table to the file $1,
+# as the nft commands that add them again: an element keeps the time it has
+# left as its timeout; counters start again from zero. A set that is not
+# there, or has no elements, writes nothing; $1 is always written
+#
+save_nft_sets() # $1 = file, $2... = sets
+{
+    local file
+    local set
+    local elements
+    file=$1
+    shift
+    : > $file
+    for set in "$@"; do
+	elements=$($NFT list set $g_nftable $set 2>/dev/null | tr '\n\t' '  ' | sed -n -e 's/.*elements = {\([^}]*\)}.*/\1/p' | sed -e 's/  */ /g' -e 's/ counter packets [0-9]* bytes [0-9]*//g' -e 's/ timeout [^ ,]* expires \([^ ,]*\)/ timeout \1/g' -e 's/ expires \([^ ,]*\)/ timeout \1/g')
+	if [ -n "$elements" ]; then
+	    echo "add element $g_nftable $set {$elements}" >> $file
+	fi
+    done
+}
+
+#
+# Is Docker's chain $1 in Docker's table $2 (default filter) of this family?
+#
+docker_chain_exists() # $1 = chain, $2 = table (optional)
+{
+    qt $NFT list chain ${g_nftable%% *} ${2:-filter} $1
+}
+
+#
+# Does nft take $2 as the value of the match $1 ("ip saddr", "tcp dport")?
+# Checked with nft --check, which changes nothing
+#
+nft_takes() # $1 = match, $2 = value
+{
+    printf 'add table %s\nadd chain %s .kcheck\nadd rule %s .kcheck %s %s\n' "$g_nftable" "$g_nftable" "$g_nftable" "$1" "$2" | qt $NFT --check -f -
+}
