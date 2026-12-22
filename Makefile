@@ -45,8 +45,15 @@ golden-update:
 clippy:
 	PATH="$(RUST_BIN):$$PATH" $(CARGO) clippy --all-targets
 
+# What an OpenWrt build leaves in this directory: USE_SOURCE_DIR makes the
+# repository itself the SDK's package build directory (the same list as in
+# .gitignore). The SDK and its built packages are left alone.
+OPENWRT_BUILD_FILES := .source_dir .prepared* .configured* .built* .pkgdir \
+	.quilt_* .dep_files .autoremove ipkg-* apk-*
+
 clean:
 	$(CARGO) clean
+	rm -rf $(OPENWRT_BUILD_FILES)
 
 # Regenerate tests/cases/*/perl/ from the Perl compiler (needs perl and ../old/shorewall).
 perl-ref:
