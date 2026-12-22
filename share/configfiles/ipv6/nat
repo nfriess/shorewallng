@@ -1,9 +1,9 @@
 #
-# Shorewall6 -- /etc/shorewall6/nat
+# shorewallng6 -- /etc/shorewallng6/nat
 #
-# For information about entries in this file, type "man shorewall6-nat"
+# For information about entries in this file, type "man shorewallng-nat"
 #
-# The manpage is also online at
+# The Shorewall 5.2 manpage is online at
 # https://shorewall.org/manpages/shorewall-nat.html
 #
 ###############################################################################

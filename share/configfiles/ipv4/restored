@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/restored
+# shorewallng -- /etc/shorewallng/restored
 #
 # Add commands below that you want to be executed after shorewall has
 # completed a 'restore' command.

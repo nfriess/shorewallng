@@ -268,10 +268,6 @@ options! {
     MutexTimeout = "MUTEX_TIMEOUT", mutex_timeout: Spelled<u64>, Number, CLI;
     Adminisabsentminded = "ADMINISABSENTMINDED", adminisabsentminded: bool, YesNo(No), -;
     Blacklist = "BLACKLIST", blacklist: String, Special, -;
-    // Yes is ignored with a warning
-    Delayblacklistload = "DELAYBLACKLISTLOAD", delayblacklistload: bool, YesNo(No), -;
-    // Yes is ignored with a warning
-    DynamicZones = "DYNAMIC_ZONES", dynamic_zones: bool, YesNo(No), -;
     MaclistTable = "MACLIST_TABLE", maclist_table: TableOption, Choice, -;
     // seconds, not checked
     MaclistTtl = "MACLIST_TTL", maclist_ttl: String, Text, -;
@@ -280,8 +276,6 @@ options! {
     Fastaccept = "FASTACCEPT", fastaccept: bool, YesNo(No), -;
     ImplicitContinue = "IMPLICIT_CONTINUE", implicit_continue: bool, YesNo(No), -;
     IpsetWarnings = "IPSET_WARNINGS", ipset_warnings: bool, YesNo(Yes), -;
-    // No is ignored with a warning
-    UseActions = "USE_ACTIONS", use_actions: bool, YesNo(Yes), -;
     Optimize = "OPTIMIZE", optimize: Optimize, Special, -;
     ExpandPolicies = "EXPAND_POLICIES", expand_policies: bool, YesNo(No), -;
     KeepRtTables = "KEEP_RT_TABLES", keep_rt_tables: bool, YesNo(No), -;
@@ -292,8 +286,6 @@ options! {
     Autocomment = "AUTOCOMMENT", autocomment: bool, YesNo(Yes), -;
     // the default is the MANGLE_ENABLED capability
     MangleEnabled = "MANGLE_ENABLED", mangle_enabled: bool, YesNo(Derived), CLI;
-    // Yes is ignored with a warning
-    Rfc1918Strict = "RFC1918_STRICT", rfc1918_strict: bool, YesNo(No), -;
     NullRouteRfc1918 = "NULL_ROUTE_RFC1918", null_route_rfc1918: String, Special, -;
     UseDefaultRt = "USE_DEFAULT_RT", use_default_rt: bool, YesNo(No), -;
     RestoreDefaultRoute = "RESTORE_DEFAULT_ROUTE", restore_default_route: bool, YesNo(Yes), -;
@@ -385,11 +377,12 @@ mod tests {
             assert_eq!(o.index(), i);
             assert_eq!(Opt::from_name(o.name()), Some(*o));
         }
-        assert_eq!(Opt::COUNT, 126);
+        assert_eq!(Opt::COUNT, 122);
         assert_eq!(Opt::ALL[0].name(), "VERBOSITY");
         assert_eq!(Opt::from_name("STARTUP_ENABLED"), None);
         assert_eq!(Opt::from_name("LOGFILE"), None);
         assert_eq!(Opt::from_name("DISABLE_IPV6"), None);
+        assert_eq!(Opt::from_name("USE_ACTIONS"), None);
         assert_eq!(Opt::ALL[Opt::COUNT - 6].name(), "ZONE_BITS");
         assert_eq!(Opt::from_name("EXPAND_RULES"), None);
         assert_eq!(Opt::from_name("log_level"), None);

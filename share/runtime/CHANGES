@@ -53,6 +53,43 @@ lib.common   lines 47-66 (startup_error), lib.runtime lines 55-86
              harness accepts the changed lines globally
              (tests/support/script_cmp.rs GLOBAL_ACCEPTED_BLOCKS).
 
+lib.runtime  valid_gateway (new, one for each family) and
+             detect_dynamic_gateway, detect_gateway (both families): each
+             source of the gateway (the findgw user exit, find_peer,
+             dhcpcd's info file, dhclient's lease files, nmcli, the default
+             and multipath routes) counts only when valid_gateway accepts
+             its value: IPv4 four decimal fields 0-255, IPv6 hexadecimal
+             digits, colons (at least one) and dots; otherwise the next
+             source is tried and detect_gateway prints nothing. The value
+             is written into the commands of ${VARDIR}/undo_*_routing,
+             which undo_routing sources. The GATEWAYS= line of
+             dhcpcd-<interface>.info is read with sed (quotes removed)
+             instead of eval, and its first gateway is used (Shorewall
+             removed only the last of a list). The test harness accepts
+             the changed lines and the added function globally
+             (tests/support/script_cmp.rs GLOBAL_ACCEPTED_BLOCKS and
+             GLOBAL_ADDED_FUNCTIONS).
+
+lib.common   mutex_on: a missing lock directory is created with umask 077
+             (mode 0700); a lock file that is a symbolic link is refused
+             ("ERROR: Can't lock <file>: it is a symbolic link" on standard
+             error and to the system log, exit status 2), since the lock
+             would write to or create the file it names. Without busybox
+             lock or procmail's lockfile, the lock file is created
+             exclusively with the shell's noclobber option (set -C, in a
+             subshell), tried once a second until MUTEX_TIMEOUT, instead of
+             waiting for it to disappear and then writing it: never over
+             another process's lock file, never through a symbolic link.
+             The test harness accepts the changed lines globally
+             (tests/support/script_cmp.rs GLOBAL_ACCEPTED_BLOCKS).
+prog.footer  touch_subsyslock (new) and its three callers in start_command,
+             reload_command and restore: SUBSYSLOCK is not created when it
+             is a symbolic link (touch would create or change the file it
+             names); error_message gives a warning instead. The test
+             harness accepts the changed lines and the added function
+             globally (tests/support/script_cmp.rs GLOBAL_ACCEPTED_COMMANDS
+             and GLOBAL_ADDED_FUNCTIONS).
+
 These files are built into the shorewallng binary and are not installed,
 so the header comments (and the "Functions imported from lib.common" banner
 that the compiler writes) name no installed path.

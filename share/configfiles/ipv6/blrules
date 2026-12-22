@@ -1,7 +1,7 @@
 #
-# Shorewall6 -- /etc/shorewall6/blrules
+# shorewallng6 -- /etc/shorewallng6/blrules
 #
-# For information about entries in this file, type "man shorewall6-blrules"
+# For information about entries in this file, type "man shorewallng-blrules"
 #
 # Please see https://shorewall.org/blacklisting_support.htm for additional
 # information.

@@ -1042,18 +1042,32 @@ impl Chains {
     /// Move one reference to `to` from `chain1` to `chain2`.
     fn adjust_reference_counts(&mut self, to: Option<ChainId>, chain1: ChainId, chain2: ChainId) {
         if let Some(t) = to {
-            let c = &mut self.arena[t];
-            if let Some(n) = c.references.get_mut(&chain1) {
-                *n = n.saturating_sub(1);
-                if *n == 0 {
-                    c.references.shift_remove(&chain1);
-                }
-            }
-            *c.references.entry(chain2).or_insert(0) += 1;
+            self.drop_reference(to, chain1);
+            *self.arena[t].references.entry(chain2).or_insert(0) += 1;
         }
     }
 
-    /// Move the rules of `chain1` to the head of `chain2` and delete `chain1`.
+    /// One jump from `from` to `to` is gone: lower `to`'s count for `from`.
+    pub(crate) fn drop_reference(&mut self, to: Option<ChainId>, from: ChainId) {
+        if let Some(t) = to {
+            let c = &mut self.arena[t];
+            if let Some(n) = c.references.get_mut(&from) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    c.references.shift_remove(&from);
+                }
+            }
+        }
+    }
+
+    /// Move the rules of `chain1` to the head of `chain2` and delete
+    /// `chain1`; returns the number of rules `chain1` had.
+    ///
+    /// When `chain2` already starts (after its filter rules) with the same
+    /// rules in the same order, they are not moved again: a packet would only
+    /// pass them twice in a row. This happens when several interfaces of a
+    /// zone have the same option rules (tcpflags, ...) and their zone pairs
+    /// share one chain; Shorewall 5.2.9 repeated them once per interface.
     // Perl: Chains.pm::move_rules
     pub fn move_rules(&mut self, chain1: ChainId, chain2: ChainId) -> usize {
         if !self.arena[chain1].referenced {
@@ -1062,11 +1076,27 @@ impl Chains {
         let table = self.arena[chain1].table;
         let mut moved: Vec<Rule> = std::mem::take(&mut self.arena[chain1].rules);
         let count = moved.len();
+        let repeated = {
+            let filtered2 = self.arena[chain2].filtered.min(self.arena[chain2].rules.len());
+            let head = &self.arena[chain2].rules[filtered2..];
+            self.arena[chain1].filtered == 0
+                && !moved.is_empty()
+                && moved.len() <= head.len()
+                && moved.iter().zip(head).all(|(a, b)| a.cmd.is_none() && b.cmd.is_none() && optimize::rule_digest(a, true) == optimize::rule_digest(b, true))
+        };
         for r in &moved {
             if r.cmd.is_none() && !r.target.is_empty() {
                 let t = self.find(table, r.target.name());
-                self.adjust_reference_counts(t, chain1, chain2);
+                if repeated {
+                    // the rule goes away with chain1: its jump no longer counts
+                    self.drop_reference(t, chain1);
+                } else {
+                    self.adjust_reference_counts(t, chain1, chain2);
+                }
             }
+        }
+        if repeated {
+            moved.clear();
         }
         // The filter rules stay at the head of the destination chain.
         let filtered1 = self.arena[chain1].filtered.min(moved.len());
@@ -1268,6 +1298,35 @@ mod tests {
         assert_eq!(c.get(b).rules.len(), 2);
         assert_eq!(c.get(b).rules[0].target.name(), "t");
         assert_eq!(c.get(t).references.keys().copied().collect::<Vec<_>>(), vec![b]);
+    }
+
+    /// Rules that the destination chain already starts with, in the same
+    /// order (the option rules of another interface of the zone), are not
+    /// moved again; their jumps no longer count.
+    #[test]
+    fn move_rules_does_not_repeat_the_head_of_the_destination() {
+        let mut c = chains();
+        let t = c.new_standard_chain("t").unwrap();
+        let all = c.new_standard_chain("all-all").unwrap();
+        c.add_ijump(all, Jump::J, "DROP", vec![]).unwrap();
+        let mut ifs = Vec::new();
+        for name in ["eth0_in", "eth1_in", "eth2_in"] {
+            let i = c.new_standard_chain(name).unwrap();
+            c.add_ijump(i, Jump::J, t, vec![Match::p("tcp")]).unwrap();
+            ifs.push(i);
+        }
+        // eth2 has one more rule: not the same rules, so it is moved
+        c.add_ijump(ifs[2], Jump::J, "ACCEPT", vec![Match::p("udp")]).unwrap();
+        for &i in &ifs[..2] {
+            assert_eq!(c.move_rules(i, all), 1);
+        }
+        assert_eq!(c.get(all).rules.len(), 2);
+        assert_eq!(c.get(t).references.get(&all), Some(&1));
+        assert!(!c.get(t).references.contains_key(&ifs[1]));
+        assert_eq!(c.move_rules(ifs[2], all), 2);
+        assert_eq!(c.get(all).rules.len(), 4);
+        assert_eq!(c.get(t).references.get(&all), Some(&2));
+        assert!(!c.get(ifs[1]).referenced && !c.get(ifs[2]).referenced);
     }
 
     #[test]

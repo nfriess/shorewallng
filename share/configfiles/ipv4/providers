@@ -1,7 +1,7 @@
 #
-# Shorewall -- /etc/shorewall/providers
+# shorewallng -- /etc/shorewallng/providers
 #
-# For information about entries in this file, type "man shorewall-providers"
+# For information about entries in this file, type "man shorewallng-providers"
 #
 # For additional information, see https://shorewall.org/MultiISP.html
 #

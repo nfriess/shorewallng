@@ -748,7 +748,17 @@ mutex_on()
 
 	lockd=$(dirname $LOCKFILE)
 
-	[ -d "$lockd" ] || mkdir -p "$lockd"
+	[ -d "$lockd" ] || ( umask 077; mkdir -p "$lockd" )
+
+	if [ -h "$lockf" ]; then
+	    #
+	    # Never through a symbolic link: the lock would write to (or
+	    # create) the file it names
+	    #
+	    echo "   ERROR: Can't lock ${lockf}: it is a symbolic link" >&2
+	    mylogger daemon.err "ERROR:$g_product $COMMAND failed:Can't lock ${lockf}: it is a symbolic link"
+	    exit 2
+	fi
 
 	lockbin=$(mywhich lock)
 	[ -n "$lockbin" -a -h "$lockbin" ] && openwrt=Yes
@@ -789,16 +799,18 @@ mutex_on()
 		chmod u-w ${lockf}
 	    fi
 	else
-	    while [ -f ${lockf} -a ${try} -lt ${MUTEX_TIMEOUT} ] ; do
+	    while [ ${try} -lt ${MUTEX_TIMEOUT} ] ; do
+		#
+		# Create the lockfile, exclusively (noclobber): never over
+		# another process's lock file or through a symbolic link
+		#
+		if ( set -C; echo $$ > ${lockf} ) 2> /dev/null; then
+		    g_havemutex="rm -f ${lockf}"
+		    break
+		fi
 		sleep 1
 		try=$((${try} + 1))
 	    done
-
-	    if  [ ${try} -lt ${MUTEX_TIMEOUT} ] ; then
-	        # Create the lockfile
-		echo $$ > ${lockf}
-		g_havemutex="rm -f ${lockf}"
-	    fi
 	fi
 
 	if [ -n "$g_havemutex" ]; then

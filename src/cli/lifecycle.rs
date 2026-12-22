@@ -42,11 +42,34 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Environment variable of the hidden test hook: the answer safe-* reads
-/// instead of standard input (`y` accepts; anything else rejects).
+/// instead of standard input (`y` accepts; anything else rejects). Only
+/// debug builds read it ([`test_hook`]).
 pub const TEST_ANSWER: &str = "SHOREWALLNG_TEST_ANSWER";
 /// Environment variable of the hidden test hook: `instant` makes timeouts
-/// elapse at once (try's wait, and safe-*'s wait when no answer is injected).
+/// elapse at once (try's wait, and safe-*'s wait when no answer is
+/// injected). Only debug builds read it ([`test_hook`]).
 pub const TEST_CLOCK: &str = "SHOREWALLNG_TEST_CLOCK";
+
+/// The value of the test hook `name` ([`TEST_ANSWER`], [`TEST_CLOCK`],
+/// `log::TEST_ITERATIONS`) in a debug build, the build that every test
+/// target runs. A release build (the packages) has no test hooks: this is
+/// always `None` there, so a stray variable cannot change what the safe
+/// commands, `try` or `logwatch` do.
+#[cfg(debug_assertions)]
+pub(crate) fn test_hook(sys: &dyn System, name: &str) -> Option<String> {
+    sys.env(name)
+}
+
+/// The value of the test hook `name`: never one in a release build.
+#[cfg(not(debug_assertions))]
+pub(crate) fn test_hook(_sys: &dyn System, _name: &str) -> Option<String> {
+    None
+}
+
+/// Is the test clock ([`TEST_CLOCK`]) `instant`?
+pub(crate) fn instant_clock(sys: &dyn System) -> bool {
+    test_hook(sys, TEST_CLOCK).as_deref() == Some("instant")
+}
 
 /// The state of one lifecycle command: the shell CLI's globals.
 struct Life<'a> {
@@ -150,10 +173,10 @@ pub fn uptodate(file: &Path, automake: Automake, dirs: &[PathBuf]) -> bool {
 /// ([`TEST_ANSWER`], [`TEST_CLOCK`]) replaces the input and the clock.
 // Perl/shell: lib.cli-std read_yesno_with_timeout
 fn read_yesno_with_timeout(timeout: Duration, sys: &dyn System) -> bool {
-    if let Some(a) = sys.env(TEST_ANSWER) {
+    if let Some(a) = test_hook(sys, TEST_ANSWER) {
         return matches!(a.trim(), "y" | "Y");
     }
-    if sys.env(TEST_CLOCK).as_deref() == Some("instant") {
+    if instant_clock(sys) {
         return false;
     }
     let line = read_line_with_timeout(timeout);
@@ -205,6 +228,7 @@ impl<'a> Life<'a> {
     fn new(family: Family, g: &Globals, sys: &'a dyn System, command: &str, compiling: bool, errors: ErrorLog) -> Result<Life<'a>, CliError> {
         let env = CliEnv::new(family, g)?;
         let cc = env::get_config(&env, g, sys, compiling)?;
+        env::check_vardir(&env.vardir, sys, false)?;
         let flags = RunFlags { debugging: g.debugging, noroutes: g.noroutes, timestamp: g.timestamp, ..RunFlags::default() };
         Ok(Life { automake: cc.automake, restorefile: cc.restorefile.clone(), fast: g.fast, env, g: g.clone(), cc, sys, command: command.to_string(), flags, errors })
     }
@@ -300,9 +324,12 @@ impl<'a> Life<'a> {
             self.error(&e.msg);
             return Err(e.status() as i32);
         }
-        if let Err(e) = std::fs::create_dir_all(&self.env.vardir) {
-            self.error(&format!("Can't create {}: {}", self.env.vardir.display(), e));
+        if let Err(e) = env::check_vardir(&self.env.vardir, self.sys, true) {
+            self.error(&e.msg);
             return Err(2);
+        }
+        for w in env::config_dir_warnings(self.env.config_dir(), self.sys) {
+            eprintln!("   WARNING: {}", w);
         }
         self.progress3(&format!("Compiling using {} {}...", self.product(), crate::VERSION));
         let mut o = Options::new(Command::Compile, self.env.family);
@@ -644,7 +671,7 @@ impl<'a> Life<'a> {
             eprintln!("{} isn't started", self.product());
             return Ok(1);
         }
-        let _ = std::fs::create_dir_all(&self.env.vardir);
+        env::check_vardir(&self.env.vardir, self.sys, true)?;
         if restorepath.is_file() && !is_executable(restorepath) {
             eprintln!("   ERROR: {} exists and is not a saved {} configuration", restorepath.display(), self.product());
             return Ok(1);
@@ -681,9 +708,8 @@ impl<'a> Life<'a> {
             let dynamic_accept = static_re!("-A dynamic.* -j ACCEPT");
             let kept: String = saved.lines().filter(|l| !dynamic_accept.is_match(l)).map(|l| format!("{}\n", l)).collect();
             // the shell's pipeline fails when grep selects nothing
-            if !kept.is_empty() && std::fs::copy(&firewall, restorepath).is_ok() && std::fs::write(path_of("-iptables"), kept).is_ok() {
+            if !kept.is_empty() && std::fs::copy(&firewall, restorepath).is_ok() && write_private(&path_of("-iptables"), &kept).is_ok() {
                 set_mode(restorepath, 0o700);
-                set_mode(&path_of("-iptables"), 0o600);
                 println!("   Currently-running Configuration Saved to {}", restorepath.display());
                 self.run_user_exit("save");
             } else {
@@ -704,8 +730,8 @@ impl<'a> Life<'a> {
                 match arptables {
                     Some(a) => {
                         if let Ok(o) = self.sys.run(&format!("{}-save", a.display()), &[]) {
-                            if o.status == 0 && o.stdout.lines().any(|l| l.starts_with("-A")) && std::fs::write(&arpfile, o.stdout).is_ok() {
-                                set_mode(&arpfile, 0o600);
+                            if o.status == 0 && o.stdout.lines().any(|l| l.starts_with("-A")) {
+                                let _ = write_private(&arpfile, &o.stdout);
                             }
                         }
                     }
@@ -748,8 +774,8 @@ impl<'a> Life<'a> {
                     if let Some(ipset) = ipset {
                         if let Ok(o) = self.sys.run(&ipset.display().to_string(), &["-S"]) {
                             let f = path_of("-ipsets");
-                            if o.status == 0 && o.stdout.lines().any(|l| l.starts_with("-N") || l.starts_with("create ")) && std::fs::write(&f, o.stdout).is_ok() {
-                                set_mode(&f, 0o600);
+                            if o.status == 0 && o.stdout.lines().any(|l| l.starts_with("-N") || l.starts_with("create ")) {
+                                let _ = write_private(&f, &o.stdout);
                             }
                         }
                     }
@@ -813,12 +839,11 @@ impl<'a> Life<'a> {
             }
         }
         let text = if self.flags.counters { kept } else { zero_counters(&kept) };
-        if std::fs::copy(&firewall, restorepath).is_err() || std::fs::write(&saved, text).is_err() {
+        if std::fs::copy(&firewall, restorepath).is_err() || write_private(&saved, &text).is_err() {
             eprintln!("   ERROR: Currently-running Configuration Not Saved");
             return 1;
         }
         let _ = std::fs::set_permissions(restorepath, std::fs::Permissions::from_mode(0o700));
-        let _ = std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o600));
         println!("   Currently-running Configuration Saved to {}", restorepath.display());
         self.run_user_exit("save");
         0
@@ -897,7 +922,7 @@ impl<'a> Life<'a> {
 
     /// Wait for try's timeout (or not at all with the test clock).
     fn sleep(&self, d: Duration) {
-        if self.sys.env(TEST_CLOCK).as_deref() != Some("instant") {
+        if !instant_clock(self.sys) {
             std::thread::sleep(d);
         }
     }
@@ -1174,6 +1199,17 @@ fn command_line(command: &str, g: &Globals, args: &[String]) -> Result<(CmdOpts,
     Ok((o, rest))
 }
 
+/// Write `text` to `path`, a saved ruleset or set listing, with mode 0600
+/// from the start: a new file is made with it, and an existing one gets it
+/// before it is written.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    f.write_all(text.as_bytes())
+}
+
 /// Run one lifecycle command; returns the exit status.
 // Perl/shell: lib.cli shorewall_cli (the lifecycle cases), lib.cli-std compiler_command
 pub fn run(family: Family, g: &Globals, command: &str, args: &[String], sys: &dyn System) -> Result<u8, CliError> {
@@ -1216,6 +1252,21 @@ mod tests {
     use super::*;
     use crate::system::{CmdOutput, FakeSystem};
     use std::time::SystemTime;
+
+    /// A saved file is 0600 whether it is new or was there with another
+    /// mode, whatever the umask.
+    #[test]
+    fn saved_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("restore-nft");
+        write_private(&f, "new\n").unwrap();
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o666)).unwrap();
+        write_private(&f, "again\n").unwrap();
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "again\n");
+    }
 
     #[test]
     fn timeouts() {
@@ -1325,6 +1376,8 @@ exit 0
             let fw = var.join("firewall");
             std::fs::write(&fw, FAKE_FIREWALL).unwrap();
             std::fs::set_permissions(&fw, std::fs::Permissions::from_mode(0o700)).unwrap();
+            // VARDIR as root needs it (the umask may leave it group-writable)
+            std::fs::set_permissions(&var, std::fs::Permissions::from_mode(0o700)).unwrap();
             let old = SystemTime::now() - Duration::from_secs(100);
             set_mtime(&etc.join("shorewallng.conf"), old);
             set_mtime(&etc, old);

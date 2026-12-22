@@ -25,7 +25,8 @@ COMMIT
 :outer - [0:0]
 :tcpre - [0:0]
 -A PREROUTING -j tcpre
--A PREROUTING -p 6 -m multiport --dports 81 ! --tcp-flags FIN,SYN,RST,ACK SYN,82 ! --tcp-flags FIN,SYN,RST,ACK SYN -m socket --transparent -i eth0 -g divert
+-A PREROUTING -p 6 --dport 81 ! --tcp-flags FIN,SYN,RST,ACK SYN -m socket --transparent -i eth0 -g divert
+-A PREROUTING -p 6 --dport 82 ! --tcp-flags FIN,SYN,RST,ACK SYN -m socket --transparent -i eth0 -g divert
 -A PREROUTING -p 6 --dport 83 -m socket  -i eth0 -g divert
 -A INPUT -d 10.1.1.2 -p 6 -i eth1 -j MARK --set-mark 6
 -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu

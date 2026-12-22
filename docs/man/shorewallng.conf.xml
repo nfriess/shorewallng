@@ -1670,7 +1670,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           disables IPv4 Packet Forwarding
           (<filename>/proc/sys/net/ipv4/ip_forward</filename>). In an IPv6
           configuration, this parameter determines the setting of
-          <filename>/proc/sys/net/ipv6/config/all/ip_forwarding</filename>.</para>
+          <filename>/proc/sys/net/ipv6/conf/all/forwarding</filename>.</para>
 
           <para>Possible values are:</para>
 
@@ -1680,7 +1680,12 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
               role="bold">on</emphasis></term>
 
               <listitem>
-                <para>packet forwarding will be enabled.</para>
+                <para>packet forwarding will be enabled when the firewall
+                is started, restarted or reloaded, and disabled when it is
+                stopped (<command>stop</command>, or a failed start that
+                stops the firewall) or cleared (<command>clear</command>).
+                Shorewall 5.2.9 enabled it on <command>stop</command> and
+                <command>clear</command> as well.</para>
               </listitem>
             </varlistentry>
 
@@ -1689,7 +1694,8 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
               role="bold">off</emphasis></term>
 
               <listitem>
-                <para>packet forwarding will be disabled.</para>
+                <para>packet forwarding will be disabled, when the firewall
+                is started and when it is stopped or cleared.</para>
               </listitem>
             </varlistentry>
 
@@ -1705,7 +1711,14 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           </variablelist>
 
           <para>If this variable is not set or is given an empty value
-          (IP_FORWARD="") then IP_FORWARD=On is assumed.</para>
+          (IP_FORWARDING="") then IP_FORWARDING=On is assumed.</para>
+
+          <para>Because a stopped or cleared firewall with On or Off does
+          not forward, the rules of
+          <citerefentry><refentrytitle>shorewallng-stoppedrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+          that accept forwarded traffic pass nothing while it is stopped; to
+          forward while stopped, use Keep and set the forwarding sysctl
+          yourself.</para>
         </listitem>
       </varlistentry>
 
@@ -1859,6 +1872,13 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           <option>-N</option>. A command killed by SIGINT, SIGTERM or SIGHUP,
           or stopped by an internal error (exit status 70), removes the lock
           file it holds.</para>
+
+          <para>The lock file must be in a directory that only root can
+          write, as VARDIR is: root creates and writes the file, so whoever
+          can change that directory could otherwise make root write to
+          another file. A lock file that is a symbolic link is refused
+          ("Can't lock <replaceable>file</replaceable>: it is a symbolic
+          link"); a missing directory is created with mode 0700.</para>
         </listitem>
       </varlistentry>
 
@@ -2485,15 +2505,17 @@ LOG:info:,bar                        net                    fw</programlisting>
                 </listitem>
 
                 <listitem>
-                  <para>dynamic</para>
-                </listitem>
-
-                <listitem>
-                  <para>forwardUPnP</para>
-                </listitem>
-
-                <listitem>
-                  <para>UPnP (nat table)</para>
+                  <para>the chains that the run-time commands, miniupnpd or
+                  Docker refer to by name: <literal>logdrop</literal>,
+                  <literal>logreject</literal>, <literal>reject</literal>,
+                  <literal>dynamic</literal>, <literal>UPnP</literal> and
+                  <literal>MINIUPNPD-POSTROUTING</literal> (nat table),
+                  <literal>forwardUPnP</literal>,
+                  <literal>SHOREWALL</literal> (nat table) and the chains
+                  whose names begin with <literal>DOCKER</literal>. These are
+                  never deleted, never have their rules moved into the chains
+                  that branch to them, and are never combined with other
+                  chains or renamed by category 8.</para>
                 </listitem>
               </itemizedlist>
 
@@ -2545,7 +2567,9 @@ LOG:info:,bar                        net                    fw</programlisting>
             <listitem>
               <para>Optimization category 8 - Added in Shorewall 4.4.9. When
               set, causes chains with identical rules to be collapsed into a
-              single chain.</para>
+              single chain. The chains named under category 4 that are
+              referred to by name are left out: they are never combined with
+              another chain.</para>
 
               <warning>
                 <para>While Optimization category 8 can significantly reduce
@@ -2819,7 +2843,15 @@ INLINE          -       -       -       ;; -j REJECT
           beginning with '~comb' or '~blacklist'. This behavior is maintained
           under the default setting RENAME_COMBINED=Yes. If
           RENAMED_COMBINED=No, the chains are combined under the original name
-          of one of the chains.</para>
+          of one of the chains. The chains that the run-time commands,
+          miniupnpd or Docker refer to by name (<literal>logdrop</literal>,
+          <literal>logreject</literal>, <literal>reject</literal>,
+          <literal>dynamic</literal>, <literal>UPnP</literal>,
+          <literal>forwardUPnP</literal>,
+          <literal>MINIUPNPD-POSTROUTING</literal>,
+          <literal>SHOREWALL</literal> and the <literal>DOCKER</literal>
+          chains) are never combined, so they keep their names in either
+          case.</para>
         </listitem>
       </varlistentry>
 
@@ -2904,6 +2936,25 @@ INLINE          -       -       -       ;; -j REJECT
           role="bold">shorewallng [-6] save</emphasis>, <emphasis
           role="bold">shorewallng [-6] restore</emphasis>, <emphasis
           role="bold">shorewallng [-6] forget</emphasis> commands.</para>
+
+          <para>When the generated script fails while it starts, restarts or reloads
+          the firewall, it runs the script of this name, if there is one,
+          to restore the saved configuration; otherwise it puts the
+          firewall into its stopped state (<citerefentry><refentrytitle>shorewallng-stoppedrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
+
+          <para>The name <emphasis role="bold">NONE</emphasis> is reserved,
+          as are names that start with a dot (other than
+          <filename>.safe</filename> and <filename>.try</filename>), and
+          cannot be set here. <emphasis role="bold">shorewallng
+          try</emphasis> and <emphasis role="bold">shorewallng
+          safe-start</emphasis> (and <emphasis role="bold">safe-restart</emphasis>
+          or <emphasis role="bold">safe-reload</emphasis> when the firewall
+          is not running) give it to the script when they start the
+          firewall. With <emphasis role="bold">NONE</emphasis>, a start that
+          fails <emphasis role="bold">clears</emphasis> the firewall
+          completely, as <emphasis role="bold">shorewallng clear</emphasis>
+          does: every packet is accepted, and <filename>stoppedrules</filename>
+          does not apply.</para>
         </listitem>
       </varlistentry>
 
@@ -3118,6 +3169,11 @@ INLINE          -       -       -       ;; -j REJECT
           /run/lock/shorewallng. For Redhat and
           derivatives as well as Debian and derivatives, the pathname should
           be omitted.</para>
+
+          <para>The file must be in a directory that only root can write,
+          like the examples above: the script, run by root, creates it. If
+          <replaceable>pathname</replaceable> is a symbolic link, it is not
+          created, with a warning.</para>
 
           <important>
             <para>In Shorewall 5.1.0 and later, this setting is ignored when
@@ -3837,10 +3893,40 @@ INLINE          -       -       -       ;; -j REJECT
           <para>Obsolete; ignored by Shorewall 5.2.9 as well.</para>
         </listitem>
       </varlistentry>
+
+      <varlistentry>
+        <term>DELAYBLACKLISTLOAD=, RFC1918_STRICT=</term>
+
+        <listitem>
+          <para>Removed by shorewallng. Shorewall 5.2.9 accepted them but
+          did not support the setting Yes (it ignored it with a
+          warning).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>DYNAMIC_ZONES=</term>
+
+        <listitem>
+          <para>Removed by shorewallng. Shorewall 5.2.9 did not support
+          DYNAMIC_ZONES=Yes either; use the dynamic_shared zone option and
+          the <command>add</command> and <command>delete</command>
+          commands.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term>USE_ACTIONS=</term>
+
+        <listitem>
+          <para>Removed by shorewallng: actions are always used. Shorewall
+          5.2.9 did not support USE_ACTIONS=No either.</para>
+        </listitem>
+      </varlistentry>
     </variablelist>
 
     <para>The options below are accepted, but only with the setting given;
-    other settings are errors or are ignored with a warning, as noted.
+    other settings are errors, as noted.
     LOG_BACKEND=ULOG and the ULOG log level are also errors (use
     NFLOG).</para>
 
@@ -3855,24 +3941,6 @@ INLINE          -       -       -       ;; -j REJECT
       </varlistentry>
 
       <varlistentry>
-        <term>DELAYBLACKLISTLOAD=No</term>
-
-        <listitem>
-          <para>Yes is ignored with a warning.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>DYNAMIC_ZONES=No</term>
-
-        <listitem>
-          <para>Yes is ignored with a warning; use the dynamic_shared zone
-          option and the <command>add</command> and
-          <command>delete</command> commands.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
         <term>RFC1918_LOG_LEVEL=</term>
 
         <listitem>
@@ -3881,21 +3949,6 @@ INLINE          -       -       -       ;; -j REJECT
         </listitem>
       </varlistentry>
 
-      <varlistentry>
-        <term>RFC1918_STRICT=No</term>
-
-        <listitem>
-          <para>Yes is ignored with a warning.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>USE_ACTIONS=Yes</term>
-
-        <listitem>
-          <para>No is ignored with a warning.</para>
-        </listitem>
-      </varlistentry>
     </variablelist>
 
     <para>The deprecated/ directory of Shorewall's sample configurations is

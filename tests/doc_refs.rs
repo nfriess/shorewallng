@@ -15,8 +15,6 @@
 //! Scanned: `src/`, `tests/`, `docs/`, `pkg/`, `share/` and the files at the
 //! top of the repository. Not scanned (see [`skipped`]):
 //! * this file, which holds the patterns and examples of what they catch;
-//! * `docs/CRITIC.md`, a dated code review that keeps its own section and
-//!   finding numbers;
 //! * the golden snapshots (`tests/golden/<case>/`,
 //!   `tests/golden/extra/<name>/expected/` and `tests/golden-nft/`) and the
 //!   Perl reference outputs
@@ -70,7 +68,7 @@ fn root() -> PathBuf {
 /// Files that are not scanned (see the module comment), by their path
 /// relative to the repository root, with `/` separators.
 fn skipped(rel: &str) -> bool {
-    if rel == "docs/CRITIC.md" || rel == "tests/doc_refs.rs" {
+    if rel == "tests/doc_refs.rs" {
         return true;
     }
     let parts: Vec<&str> = rel.split('/').collect();

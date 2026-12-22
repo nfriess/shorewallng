@@ -1,7 +1,7 @@
 #
-# Shorewall -- /etc/shorewall/actions
+# shorewallng -- /etc/shorewallng/actions
 #
-# For information about entries in this file, type "man shorewall-actions"
+# For information about entries in this file, type "man shorewallng-actions"
 #
 # Please see https://shorewall.org/Actions.html for additional information.
 #

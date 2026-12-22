@@ -56,9 +56,6 @@ add rule ip shorewallng OUTPUT oifname "eth2" counter jump fw-all
 add rule ip shorewallng OUTPUT meta oiftype loopback counter accept
 add rule ip shorewallng OUTPUT counter accept
 add rule ip shorewallng all-all meta l4proto 6 counter jump .ktcpflags
-add rule ip shorewallng all-all meta l4proto 6 counter jump .ktcpflags
-add rule ip shorewallng all-all meta l4proto 6 counter jump .ktcpflags
-add rule ip shorewallng all-all meta l4proto 6 counter jump .ktcpflags
 add rule ip shorewallng all-all counter goto .kreject
 add rule ip shorewallng dmz_frwd oifname "eth2" counter goto .ksfilter
 add rule ip shorewallng dmz_frwd meta l4proto 6 counter jump .ktcpflags

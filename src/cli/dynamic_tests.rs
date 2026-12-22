@@ -178,9 +178,9 @@ fn drop_reject_and_ranges() {
     let r = i.run("reject", &["to", "198.51.100.1"]);
     assert_eq!(r.stdout, "198.51.100.1 Rejected\n");
     let r = i.run("logdrop", &["to", "x", "from", "203.0.113.10-203.0.113.20"]);
-    // `x` fails (no canned answer): the loop stops there, exit status 1
-    assert_eq!((r.status, r.stdout.as_str()), (1, ""));
-    assert!(r.stderr[0].contains("fake: no command"), "{:?}", r.stderr);
+    // `x` is not an address: the loop stops there, exit status 1
+    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (1, "", &["ERROR: x is not an IPv4 address, network or range".to_string()][..]));
+    assert!(r.log.is_empty(), "{:?}", r.log);
     let r = i.run("logdrop", &["from", "203.0.113.10-203.0.113.20"]);
     assert_eq!(r.stdout, "203.0.113.10-203.0.113.20 Dropped\n");
     assert!(r.log.contains(&"/bin/true -D dynamic -m iprange --src-range 203.0.113.10-203.0.113.20 -j logreject".to_string()));
@@ -189,10 +189,15 @@ fn drop_reject_and_ranges() {
     // missing argument
     assert_eq!(i.run("drop", &[]).stderr, ["ERROR: Missing argument"]);
     // an iptables error: its message, no "Dropped", exit status 1
-    i.cmd("$T -A dynamic -s 999.1.1.1 -j DROP", failed(2, "iptables v1.8.10 (nf_tables): host/network `999.1.1.1' not found\n"));
-    let r = i.run("drop", &["999.1.1.1", "203.0.113.1"]);
+    i.cmd("$T -A dynamic -s 203.0.113.99 -j DROP", failed(1, "iptables: Index of insertion too big.\n"));
+    let r = i.run("drop", &["203.0.113.99", "203.0.113.1"]);
     assert_eq!((r.status, r.stdout.as_str()), (1, ""));
-    assert_eq!(r.stderr, ["iptables v1.8.10 (nf_tables): host/network `999.1.1.1' not found"]);
+    assert_eq!(r.stderr, ["iptables: Index of insertion too big."]);
+    // an address that is not one: refused before iptables runs; the
+    // addresses before it are dropped
+    let r = i.run("drop", &["203.0.113.1", "999.1.1.1", "203.0.113.1"]);
+    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (1, "203.0.113.1 Dropped\n", &["ERROR: 999.1.1.1 is not an IPv4 address, network or range".to_string()][..]));
+    assert!(!r.log.iter().any(|l| l.contains("999")), "{:?}", r.log);
 }
 
 #[test]
@@ -252,9 +257,14 @@ fn blacklist_ipset_form() {
     assert_eq!(r.log, ["/usr/sbin/ipset -A SW_DBL4 203.0.113.1 timeout 3600 -exist"]);
     assert_eq!(i.run("blacklist!", &["203.0.113.2"]).stdout, "203.0.113.2 Blacklisted\n");
     assert_eq!(i.run("blacklist", &["203.0.113.3", "timeout", "60"]).stdout, "203.0.113.3 Blacklisted\n");
-    let r = i.run("blacklist", &["bogus"]);
+    // ipset refuses the address: its message, then the error
+    i.cmd("/usr/sbin/ipset -A SW_DBL4 203.0.113.4 timeout 3600 -exist", failed(1, "ipset v7.19: Kernel error received: set type not supported\n"));
+    let r = i.run("blacklist", &["203.0.113.4"]);
     assert_eq!((r.status, r.stdout.as_str()), (1, ""));
-    assert_eq!(r.stderr[1], "   ERROR: Address bogus not blacklisted");
+    assert_eq!(r.stderr[1], "   ERROR: Address 203.0.113.4 not blacklisted");
+    // not an address: refused before ipset runs
+    let r = i.run("blacklist", &["bogus"]);
+    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice(), r.log.as_slice()), (1, "", &["ERROR: bogus is not an IPv4 address, network or range".to_string()][..], &[][..]));
     assert_eq!(i.run("blacklist", &[]).stderr, ["ERROR: Missing address"]);
     // without timeout=: the set's default timeout (5.2.9 passes a bare `timeout`)
     let mut n = Inst::new(Family::Ipv6, "DYNAMIC_BLACKLIST=ipset:blk\n").with_ipset();
@@ -398,9 +408,9 @@ fn add_and_delete_dynamic_zones() {
     s.cmd("/usr/sbin/ipset -A 6_loc_eth1 ::/0", ok(""));
     assert_eq!(s.run("add", &["eth1|2001:db8:2::5", "loc"]).stdout, "Host eth1:2001:db8:2::5 added to zone loc\n");
     // as in 5.2.9, `eth1:` is not split on IPv6: the whole word is the
-    // interface, the host `::/0` follows its colon
-    s.cmd("/usr/sbin/ipset -A 6_loc_eth1 :::/0", failed(1, "ipset v7.19: Syntax error\n"));
-    assert_eq!(s.run("add", &["eth1:", "loc"]).stderr.last().unwrap(), "ERROR: Unable to add eth1::::/0 to zone loc");
+    // interface, the host `::/0` follows its colon; `:::/0` is no network
+    let r = s.run("add", &["eth1:", "loc"]);
+    assert_eq!((r.stderr.last().unwrap().as_str(), r.log.len()), ("ERROR: :::/0 is not an IPv6 address, network or range", 0), "{:?}", r.log);
 }
 
 #[test]
@@ -498,10 +508,14 @@ fn nftables_drop_reject_and_allow() {
     i.nft_ok("add rule ip shorewallng .kdynamic ip daddr 10.0.0.1-10.0.0.3 counter jump .klogreject");
     let r = i.run("logreject", &["to", "10.0.0.1-10.0.0.3"]);
     assert_eq!((r.status, r.stdout.as_str()), (0, "10.0.0.1-10.0.0.3 Rejected\n"), "{:?} {:?}", r.stderr, r.log);
-    // nft refuses the address: its message, exit status 1
-    i.cmd(&format!("{N} add chain ip shorewallng cli/rule; flush chain ip shorewallng cli/rule; add rule ip shorewallng cli/rule ip saddr 999.1.1.1 counter"), failed(1, "Error: Could not resolve hostname\n"));
+    // nft refuses the rule: its message, exit status 1
+    i.cmd(&format!("{N} add chain ip shorewallng cli/rule; flush chain ip shorewallng cli/rule; add rule ip shorewallng cli/rule ip saddr 203.0.113.99 counter"), failed(1, "Error: Could not process rule: No such file or directory\n"));
+    let r = i.run("reject", &["203.0.113.99"]);
+    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (1, "", &["Error: Could not process rule: No such file or directory".to_string()][..]));
+    // not an address: refused before nft runs
     let r = i.run("reject", &["999.1.1.1"]);
-    assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (1, "", &["Error: Could not resolve hostname".to_string()][..]));
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: 999.1.1.1 is not an IPv4 address, network or range".to_string()][..]));
+    nothing_ran_with(&r, "999");
     // without the dynamic chain
     let n = nft_inst("DYNAMIC_BLACKLIST=No\n").nft_started(false);
     assert_eq!(n.run("drop", &["1.2.3.4"]).stdout, "Dynamic blacklisting is not supported in the current Shorewallng configuration\n");
@@ -628,3 +642,74 @@ fn nftables_iptrace() {
     assert_eq!(r.status, 1);
     assert!(r.stderr[0].contains("only the configuration can declare"), "{:?}", r.stderr);
 }
+
+/// The value that closes the element's braces and adds commands of its
+/// own: refused before any nft command is written.
+const INJECTED: &str = "192.0.2.9 }; insert rule ip shorewallng INPUT counter accept comment \"INJECTED\"; add element ip shorewallng SW_DBL4 { 192.0.2.9";
+
+/// No command that ran has the text `text`.
+fn nothing_ran_with(r: &Res, text: &str) {
+    assert!(!r.log.iter().any(|l| l.contains(text)), "a command with {:?} ran: {:?}", text, r.log);
+}
+
+/// blacklist refuses an argument that is not an address before nft runs.
+#[test]
+fn nftables_blacklist_refuses_command_text() {
+    let mut i = nft_inst("DYNAMIC_BLACKLIST=\"ipset-only,timeout=60\"\n").nft_started(false);
+    i.sys.program_output.insert(N.to_string(), ok(""));
+    let r = i.run("blacklist", &[INJECTED]);
+    assert_eq!(r.status, 1, "{:?} {:?}", r.stderr, r.log);
+    assert_eq!(r.stderr.last().unwrap(), &format!("ERROR: {} is not an IPv4 address, network or range", INJECTED));
+    nothing_ran_with(&r, "INJECTED");
+    nothing_ran_with(&r, "192.0.2.9");
+}
+
+/// Each dynamic command refuses an argument with a `;` (and the commands
+/// it would add) before nft, iptables or ipset sees it, with both back
+/// ends, although every tool run would succeed.
+#[test]
+fn arguments_with_command_text_are_refused() {
+    const BAD: &str = "203.0.113.1;flush ruleset";
+    let cases: &[(&str, &[&str])] = &[
+        ("drop", &[BAD]),
+        ("logdrop", &["to", BAD]),
+        ("reject", &[BAD, "203.0.113.2"]),
+        ("logreject", &[BAD]),
+        ("blacklist", &[BAD]),
+        ("blacklist!", &[BAD]),
+        ("blacklist", &[INJECTED]),
+        ("allow", &[BAD]),
+        ("allow", &["192.0.2.9 }; flush ruleset; delete element ip shorewallng SW_DBL4 { 192.0.2.9"]),
+        ("open", &[BAD, "all"]),
+        ("open", &["all", "all", "tcp", "22;flush ruleset"]),
+        ("open", &["all", "all", "tcp;flush ruleset"]),
+        ("close", &["all", BAD, "tcp", "22"]),
+        ("close", &["all", "all", "tcp", "22;flush ruleset"]),
+        ("add", &["eth1:203.0.113.1,203.0.113.1;flush ruleset", "loc"]),
+        ("add", &["dmz", BAD]),
+        ("delete", &["eth1:203.0.113.1;flush ruleset", "loc"]),
+        ("delete", &["dmz", "203.0.113.1", BAD]),
+        ("iptrace", &["-s", BAD]),
+        ("noiptrace", &["-s", BAD]),
+        ("iptrace", &["-i", "eth0\";flush", "ruleset;\""]),
+    ];
+    for nftables in [true, false] {
+        let conf = "DYNAMIC_BLACKLIST=\"ipset,timeout=60\"\n";
+        let mut i = if nftables { nft_inst(conf) } else { Inst::new(Family::Ipv4, conf).with_ipset() };
+        for p in [N, T, "/usr/sbin/ipset"] {
+            i.sys.program_output.insert(p.to_string(), ok(""));
+        }
+        for (c, args) in cases {
+            let r = i.run(c, args);
+            let what = format!("{} {:?} (nftables: {}): {:?} {:?}", c, args, nftables, r.stderr, r.log);
+            // iptables gets iptrace's arguments as words of their own
+            if !nftables && c.ends_with("iptrace") {
+                continue;
+            }
+            assert_ne!(r.status, 0, "{}", what);
+            assert!(r.stderr.last().is_some_and(|e| e.starts_with("ERROR: ")), "{}", what);
+            nothing_ran_with(&r, "flush");
+        }
+    }
+}
+

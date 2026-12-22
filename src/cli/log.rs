@@ -346,14 +346,15 @@ pub fn hits(rep: &Rep, log: &LogReader, today: bool, out: &mut Output) -> Result
 }
 
 /// Environment variable of a hidden test hook: logwatch stops after this
-/// many screens.
+/// many screens. Only debug builds read it
+/// ([`super::lifecycle::test_hook`]).
 pub const TEST_ITERATIONS: &str = "SHOREWALLNG_TEST_ITERATIONS";
 
 /// Wait up to `secs` for a line on standard input (`read -t`); at end of
 /// input, wait out the time (the shell sleeps when `read -t` fails).
 fn timed_read(rep: &Rep, secs: u64) {
     use std::time::{Duration, Instant};
-    if rep.sys.env(super::lifecycle::TEST_CLOCK).as_deref() == Some("instant") {
+    if super::lifecycle::instant_clock(rep.sys) {
         return;
     }
     let deadline = Instant::now() + Duration::from_secs(secs);
@@ -411,7 +412,7 @@ pub fn logwatch(rep: &mut Rep, log: &LogReader, o: &CmdOpts, interval: i64) -> R
         o.lines().filter(|l| l.contains("LOG")).collect::<Vec<_>>().join("\n")
     };
     let mut oldrejects = rejects(rep);
-    let limit: Option<u64> = rep.sys.env(TEST_ITERATIONS).and_then(|v| v.parse().ok());
+    let limit: Option<u64> = super::lifecycle::test_hook(rep.sys, TEST_ITERATIONS).and_then(|v| v.parse().ok());
     let mut n = 0u64;
     loop {
         if limit.is_some_and(|l| n >= l) {
@@ -438,7 +439,7 @@ pub fn logwatch(rep: &mut Rep, log: &LogReader, o: &CmdOpts, interval: i64) -> R
                 out.line("");
                 out.text("Enter any character to continue: ");
                 out.flush();
-                if rep.sys.env(super::lifecycle::TEST_CLOCK).as_deref() != Some("instant") {
+                if !super::lifecycle::instant_clock(rep.sys) {
                     let mut s = String::new();
                     let _ = std::io::stdin().read_line(&mut s);
                 }

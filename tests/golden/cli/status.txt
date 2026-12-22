@@ -199,11 +199,11 @@
     stderr: Processing @ROOT@/target/golden-cli/cfg/shorewallng.conf...
 [1] shorewallng check -q --test @CAPS@ @SHARE@ @BROKEN@
     stdout:
-    stderr:    WARNING: DELAYBLACKLISTLOAD=Yes is not supported by Shorewallng @VERSION@
+    stderr:    WARNING: a warning before the error
     error:    ERROR: @ROOT@/tests/golden/extra/broken/config/rules:50: Invalid/Unknown tcp port/service (99999)
 [1] shorewallng compile -q --test @CAPS@ @SHARE@ @BROKEN@ @TMP@/broken.sh
     stdout:
-    stderr:    WARNING: DELAYBLACKLISTLOAD=Yes is not supported by Shorewallng @VERSION@
+    stderr:    WARNING: a warning before the error
     error:    ERROR: @ROOT@/tests/golden/extra/broken/config/rules:50: Invalid/Unknown tcp port/service (99999)
 [0] shorewallng compile -q --test @CAPS@ @SHARE@ -c @CFG@ @TMP@/fw.sh
     stdout:

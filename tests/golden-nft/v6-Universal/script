@@ -54,9 +54,9 @@
 #					generated this program
 #
 ################################################################################
-# @IMPORTED@ lib.runtime: 892 lines, SHA-1 95579e3a82a48b768bc82225891c06fd4e1af12e
+# @IMPORTED@ lib.runtime: 913 lines, SHA-1 8173a7f7a5071c93b0f6f7bad73d90289252a98e
 ################################################################################
-# @IMPORTED@ lib.common: 803 lines, SHA-1 f8791634211daadb6228af1ac5e83a1e683be744
+# @IMPORTED@ lib.common: 815 lines, SHA-1 18b1ebce76b01e107ca232e5450bdf485e9d64aa
 ################################################################################
 ################################################################################
 #   Functions imported from lib.nftables
@@ -650,6 +650,7 @@ add chain ip6 shorewallng .kdynamic
 add chain ip6 shorewallng .klogdrop
 add chain ip6 shorewallng .klogflags
 add chain ip6 shorewallng .klogreject
+add chain ip6 shorewallng .kreject
 add chain ip6 shorewallng .ktcpflags
 add rule ip6 shorewallng INPUT meta iiftype loopback counter accept
 add rule ip6 shorewallng INPUT ct state new,invalid,untracked counter jump .kdynamic
@@ -693,13 +694,14 @@ __EOF__
 add rule ip6 shorewallng .klogdrop counter drop
 add rule ip6 shorewallng .klogflags update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
 add rule ip6 shorewallng .klogflags counter drop
-add rule ip6 shorewallng .klogreject fib saddr type broadcast counter drop
-add rule ip6 shorewallng .klogreject ip6 saddr ff00::/8 counter drop
-add rule ip6 shorewallng .klogreject meta l4proto 2 counter drop
-add rule ip6 shorewallng .klogreject meta l4proto 6 counter reject with tcp reset
-add rule ip6 shorewallng .klogreject meta l4proto 17 counter reject
-add rule ip6 shorewallng .klogreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
-add rule ip6 shorewallng .klogreject counter reject with icmpv6 admin-prohibited
+add rule ip6 shorewallng .klogreject counter jump .kreject
+add rule ip6 shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip6 shorewallng .kreject ip6 saddr ff00::/8 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 2 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip6 shorewallng .kreject meta l4proto 17 counter reject
+add rule ip6 shorewallng .kreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
+add rule ip6 shorewallng .kreject counter reject with icmpv6 admin-prohibited
 add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
 add rule ip6 shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
 add rule ip6 shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags
@@ -1120,6 +1122,18 @@ usage() {
     exit $1
 }
 
+#
+# Create SUBSYSLOCK, but never through a symbolic link: touch would create
+# or change the file that it names
+#
+touch_subsyslock() {
+    if [ -h "$SUBSYSLOCK" ]; then
+	error_message "WARNING: $SUBSYSLOCK is a symbolic link; it was not created"
+    else
+	touch "$SUBSYSLOCK"
+    fi
+}
+
 start_command() {
     if product_is_started; then
 	error_message "$g_product is already Running"
@@ -1130,7 +1144,7 @@ start_command() {
 	define_firewall
 	status=$?
 	if [ $status -eq 0 ]; then
-	    [ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	    [ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	    progress_message3 "done."
 	fi
     fi
@@ -1161,7 +1175,7 @@ reload_command() {
     status=$?
 
     if [ $status -eq 0 ]; then
-	[ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	[ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	progress_message3 "done."
     else
 	[ -n "$SUBSYSLOCK" ] && rm -f $SUBSYSLOCK
@@ -1365,7 +1379,7 @@ case "$COMMAND" in
 	define_firewall
 	status=$?
 	if [ -n "$SUBSYSLOCK" ]; then
- 	    [ $status -eq 0 ] && touch $SUBSYSLOCK || rm -f $SUBSYSLOCK
+ 	    [ $status -eq 0 ] && touch_subsyslock || rm -f $SUBSYSLOCK
         fi
 	[ $status -eq 0 ] && progress_message3 "done."
 	;;

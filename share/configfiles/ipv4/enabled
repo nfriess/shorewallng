@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/enabled
+# shorewallng -- /etc/shorewallng/enabled
 #
 # Add commands below that you want executed when an optional
 # interface is successfully enabled using the 'enable' command

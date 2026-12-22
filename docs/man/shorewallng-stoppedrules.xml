@@ -45,6 +45,20 @@
     <para>This file is used to define the hosts that are accessible when the
     firewall is stopped or is being stopped.</para>
 
+    <para>With IP_FORWARDING=On (the default) or Off in
+    <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+    <command>stop</command> turns packet forwarding off, so a rule here
+    that accepts forwarded traffic (from one interface out of another, or
+    back out of the same interface) passes no packets while the firewall is
+    stopped; rules for traffic to and from the firewall itself still work.
+    With IP_FORWARDING=Keep, <command>stop</command> leaves forwarding as it
+    is: to pass forwarded traffic while the firewall is stopped, set
+    IP_FORWARDING=Keep and turn forwarding on by other means (for example
+    <literal>net.ipv4.ip_forward=1</literal> or
+    <literal>net.ipv6.conf.all.forwarding=1</literal> in
+    <filename>/etc/sysctl.conf</filename>). Shorewall 5.2.9 turned
+    forwarding on at <command>stop</command> with On.</para>
+
     <warning>
       <para>Changes to this file do not take effect until after the next
       <command>shorewallng start</command>, <command>shorewallng reload</command>,
@@ -102,7 +116,8 @@
         <listitem>
           <para><option>$FW</option> matches packets addressed the firewall
           itself, while <replaceable>interface</replaceable> specifies packets
-          arriving on the named interface. Neither may be specified if the
+          leaving through the named interface (the outgoing interface).
+          Neither may be specified if the
           target is <option>NOTRACK</option> or <option>DROP</option>.</para>
 
           <para>This column may also include a comma-separated list of

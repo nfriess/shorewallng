@@ -1,9 +1,9 @@
 #
-# Shorewall -- /etc/shorewall/interfaces
+# shorewallng -- /etc/shorewallng/interfaces
 #
-# For information about entries in this file, type "man shorewall-interfaces"
+# For information about entries in this file, type "man shorewallng-interfaces"
 #
-# The manpage is also online at
+# The Shorewall 5.2 manpage is online at
 # https://shorewall.org/manpages/shorewall-interfaces.html
 #
 ?FORMAT 2

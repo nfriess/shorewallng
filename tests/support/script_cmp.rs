@@ -168,7 +168,14 @@ pub fn compare(perl: &str, rust: &str, env: &Env) -> Option<String> {
 
 /// An accepted command difference: a normalized Perl command line and the
 /// normalized Rust line that replaces it (case.toml `accepted_command`).
+/// Either side may hold several consecutive lines joined by
+/// [`ACCEPTED_NEXT_LINE`], the same number on both sides: the run of lines
+/// is replaced, so a line that also occurs elsewhere is replaced only after
+/// the given line.
 pub type AcceptedCommand = (String, String);
+
+/// What joins the consecutive lines of one side of an [`AcceptedCommand`].
+pub const ACCEPTED_NEXT_LINE: &str = " <NL> ";
 
 /// One accepted command difference that applies to every generated script of
 /// a family (`family` 4 or 6) or of both (`family` 0).
@@ -198,6 +205,10 @@ pub const GLOBAL_ACCEPTED_COMMANDS: &[GlobalAccepted] = &[
     GlobalAccepted { family: 0, perl: "cat > ${VARDIR}/zones << __EOF__", rust: "cat > ${VARDIR}/zones << '__EOF__'" },
     GlobalAccepted { family: 0, perl: "cat > ${VARDIR}/policies << __EOF__", rust: "cat > ${VARDIR}/policies << '__EOF__'" },
     GlobalAccepted { family: 0, perl: "cat > ${VARDIR}/marks << __EOF__", rust: "cat > ${VARDIR}/marks << '__EOF__'" },
+    // prog.footer: SUBSYSLOCK is created by touch_subsyslock (an added
+    // function), never through a symbolic link.
+    GlobalAccepted { family: 0, perl: r#"[ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK"#, rust: r#"[ -n "$SUBSYSLOCK" ] && touch_subsyslock"# },
+    GlobalAccepted { family: 0, perl: "[ $status -eq 0 ] && touch $SUBSYSLOCK || rm -f $SUBSYSLOCK", rust: "[ $status -eq 0 ] && touch_subsyslock || rm -f $SUBSYSLOCK" },
 ];
 
 /// An accepted difference of several lines in one runtime function of every
@@ -211,6 +222,28 @@ pub struct GlobalAcceptedBlock {
     pub perl: &'static [&'static str],
     pub rust: &'static [&'static str],
 }
+
+/// Accepted block differences of the generated scripts of some
+/// configurations only, so a script without the Perl run is no error (unlike
+/// `GLOBAL_ACCEPTED_BLOCKS`).
+pub const GLOBAL_CONDITIONAL_BLOCKS: &[GlobalAcceptedBlock] = &[
+    // stop_firewall (generated, not the runtime library): with
+    // IP_FORWARDING=On, stop (and clear, which stops first) turns
+    // forwarding off; Shorewall 5.2.9 turned it on (IP_FORWARDING=Keep
+    // writes neither). Progress messages compare as `<msg>`.
+    GlobalAcceptedBlock {
+        family: 4,
+        function: "stop_firewall",
+        perl: &["echo 1 > /proc/sys/net/ipv4/ip_forward", "progress_message2 <msg>"],
+        rust: &["echo 0 > /proc/sys/net/ipv4/ip_forward", "progress_message2 <msg>"],
+    },
+    GlobalAcceptedBlock {
+        family: 6,
+        function: "stop_firewall",
+        perl: &["echo 1 > /proc/sys/net/ipv6/conf/all/forwarding", "progress_message2 <msg>"],
+        rust: &["echo 0 > /proc/sys/net/ipv6/conf/all/forwarding", "progress_message2 <msg>"],
+    },
+];
 
 /// Accepted block differences of every generated script (both families),
 /// changes to the shared runtime recorded in share/runtime/CHANGES.
@@ -266,20 +299,37 @@ pub const GLOBAL_ACCEPTED_BLOCKS: &[GlobalAcceptedBlock] = &[
             r#"chmod u-w ${lockf}"#,
             r#"fi"#,
             r#"else"#,
-            r#"while [ -f ${lockf} -a ${try} -lt ${MUTEX_TIMEOUT} ] ; do"#,
+            r#"while [ ${try} -lt ${MUTEX_TIMEOUT} ] ; do"#,
+            r#"if ( set -C; echo $$ > ${lockf} ) 2> /dev/null; then"#,
+            r#"g_havemutex="rm -f ${lockf}""#,
+            r#"break"#,
+            r#"fi"#,
             r#"sleep 1"#,
             r#"try=$((${try} + 1))"#,
             r#"done"#,
-            r#"if [ ${try} -lt ${MUTEX_TIMEOUT} ] ; then"#,
-            r#"echo $$ > ${lockf}"#,
-            r#"g_havemutex="rm -f ${lockf}""#,
-            r#"fi"#,
             r#"fi"#,
             r#"if [ -n "$g_havemutex" ]; then"#,
             r#"trap mutex_off EXIT"#,
             r#"else"#,
             r#"echo "   ERROR: Can't lock ${lockf}" >&2"#,
             r#"mylogger daemon.err "ERROR:$g_product $COMMAND failed:Can't lock ${lockf}""#,
+            r#"exit 2"#,
+            r#"fi"#,
+        ],
+    },
+    // lib.common mutex_on: the lock directory is made for root alone, and
+    // a lock file that is a symbolic link is refused; without busybox
+    // lock or procmail's lockfile, the lock file is created exclusively
+    // (noclobber), never through a symbolic link.
+    GlobalAcceptedBlock {
+        family: 0,
+        function: "mutex_on",
+        perl: &[r#"[ -d "$lockd" ] || mkdir -p "$lockd""#],
+        rust: &[
+            r#"[ -d "$lockd" ] || ( umask 077; mkdir -p "$lockd" )"#,
+            r#"if [ -h "$lockf" ]; then"#,
+            r#"echo "   ERROR: Can't lock ${lockf}: it is a symbolic link" >&2"#,
+            r#"mylogger daemon.err "ERROR:$g_product $COMMAND failed:Can't lock ${lockf}: it is a symbolic link""#,
             r#"exit 2"#,
             r#"fi"#,
         ],
@@ -348,6 +398,103 @@ pub const GLOBAL_ACCEPTED_BLOCKS: &[GlobalAcceptedBlock] = &[
         ],
         rust: &[],
     },
+    // lib.runtime detect_dynamic_gateway and detect_gateway: each source of
+    // the gateway counts only when it gives an address of the family
+    // (valid_gateway, an added function), since the gateway is put into
+    // the commands of the routing undo files, which are run later; dhcpcd's
+    // info file is read with sed instead of being run with eval, and its
+    // first gateway is taken.
+    GlobalAcceptedBlock {
+        family: 4,
+        function: "detect_dynamic_gateway",
+        perl: &[
+            r#"if [ -z "$gateway" ]; then"#,
+            r#"gateway=$( find_peer $($IP addr list $interface 2>/dev/null ) )"#,
+            r#"fi"#,
+            r#"file="${VARLIB}/dhcpcd/dhcpcd-${1}.info""#,
+            r#"if [ -z "$gateway" -a -f "${file}" ]; then"#,
+            r#"eval $(grep ^GATEWAYS= "${file}" 2> /dev/null)"#,
+            r#"[ -n "$GATEWAYS" ] && GATEWAYS=${GATEWAYS%,*} && gateway=$GATEWAYS"#,
+            r#"fi"#,
+            r#"for file in \"#,
+            r#""${VARLIB}/dhcp/dhclient-${1}.lease" \"#,
+            r#""${VARLIB}/dhcp/dhclient.${1}.leases""#,
+            r#"do"#,
+            r#"[ -n "$gateway" ] && break"#,
+            r#"if [ -f "${file}" ]; then"#,
+            r#"gateway=$(grep 'option routers' "${file}" | tail -n 1 | while read j1 j2 gateway; do echo "${gateway%\;}" ; return 0; done)"#,
+            r#"fi"#,
+            r#"done"#,
+            r#"if [ -z "$gateway" -a -n "$(mywhich nmcli)" ]; then"#,
+            r#"if [ $g_family = 4 ]; then"#,
+            r#"gateway=$(nmcli --fields DHCP4.OPTION,IP4.GATEWAY device show ${1} 2> /dev/null | sed -rn '/( routers = |IP4.GATEWAY:.*[1-9])/{s/.* //;p;q}')"#,
+            r#"else"#,
+            r#"gateway=$(nmcli --terse --fields IP6.GATEWAY device show ${1} 2> /dev/null | cut -f2- -d':')"#,
+            r#"fi"#,
+        ],
+        rust: &[
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"if [ -z "$gateway" ]; then"#,
+            r#"gateway=$( find_peer $($IP addr list $interface 2>/dev/null ) )"#,
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"fi"#,
+            r#"file="${VARLIB}/dhcpcd/dhcpcd-${1}.info""#,
+            r#"if [ -z "$gateway" -a -f "${file}" ]; then"#,
+            r#"GATEWAYS=$(sed -n 's/^GATEWAYS=//p' "${file}" 2> /dev/null | tail -n 1 | tr -d "\"'")"#,
+            r#"[ -n "$GATEWAYS" ] && gateway=${GATEWAYS%%,*}"#,
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"fi"#,
+            r#"for file in \"#,
+            r#""${VARLIB}/dhcp/dhclient-${1}.lease" \"#,
+            r#""${VARLIB}/dhcp/dhclient.${1}.leases""#,
+            r#"do"#,
+            r#"[ -n "$gateway" ] && break"#,
+            r#"if [ -f "${file}" ]; then"#,
+            r#"gateway=$(grep 'option routers' "${file}" | tail -n 1 | while read j1 j2 gateway; do echo "${gateway%\;}" ; return 0; done)"#,
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"fi"#,
+            r#"done"#,
+            r#"if [ -z "$gateway" -a -n "$(mywhich nmcli)" ]; then"#,
+            r#"if [ $g_family = 4 ]; then"#,
+            r#"gateway=$(nmcli --fields DHCP4.OPTION,IP4.GATEWAY device show ${1} 2> /dev/null | sed -rn '/( routers = |IP4.GATEWAY:.*[1-9])/{s/.* //;p;q}')"#,
+            r#"else"#,
+            r#"gateway=$(nmcli --terse --fields IP6.GATEWAY device show ${1} 2> /dev/null | cut -f2- -d':')"#,
+            r#"fi"#,
+            r#"valid_gateway "$gateway" || gateway="#,
+        ],
+    },
+    GlobalAcceptedBlock {
+        family: 4,
+        function: "detect_gateway",
+        perl: &[
+            r#"[ -z "$gateway" -a -n "$2" ] && gateway=$(find_gateway $($IP -4 route list dev $interface table $2 2>/dev/null | grep ^default))"#,
+            r#"[ -n "$gateway" ] || gateway=$(find_nexthop $interface)"#,
+            r#"[ -n "$gateway" ] && echo $gateway"#,
+        ],
+        rust: &[
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"[ -z "$gateway" -a -n "$2" ] && gateway=$(find_gateway $($IP -4 route list dev $interface table $2 2>/dev/null | grep ^default))"#,
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"[ -n "$gateway" ] || gateway=$(find_nexthop $interface)"#,
+            r#"valid_gateway "$gateway" && echo $gateway"#,
+        ],
+    },
+    GlobalAcceptedBlock {
+        family: 6,
+        function: "detect_gateway",
+        perl: &[
+            r#"[ -n "$gateway" ] || gateway=$(find_gateway $($IP -6 route list dev $interface 2>/dev/null | grep '^default'))"#,
+            r#"[ -n "$gateway" ] || gateway=$(find_nexthop $interface)"#,
+            r#"[ -n "$gateway" ] && echo $gateway"#,
+        ],
+        rust: &[
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"[ -n "$gateway" ] || gateway=$(find_gateway $($IP -6 route list dev $interface 2>/dev/null | grep '^default'))"#,
+            r#"valid_gateway "$gateway" || gateway="#,
+            r#"[ -n "$gateway" ] || gateway=$(find_nexthop $interface)"#,
+            r#"valid_gateway "$gateway" && echo $gateway"#,
+        ],
+    },
 ];
 
 /// Runtime functions of every generated script of a family (4 or 6, 0 for
@@ -356,6 +503,17 @@ pub const GLOBAL_ACCEPTED_BLOCKS: &[GlobalAcceptedBlock] = &[
 pub const GLOBAL_REMOVED_FUNCTIONS: &[(u8, &str)] = &[
     // DISABLE_IPV6 is not an option of shorewallng
     (4, "disable_ipv6"),
+];
+
+/// Runtime functions that shorewallng adds to every generated script of a
+/// family (4 or 6, 0 for both) (share/runtime/CHANGES): removed from the
+/// Rust script before comparing. Each must still be in the runtime files
+/// (`added_functions_are_in_the_runtime`).
+pub const GLOBAL_ADDED_FUNCTIONS: &[(u8, &str)] = &[
+    // lib.runtime: the address check of detect_gateway (one per family)
+    (0, "valid_gateway"),
+    // prog.footer: creates SUBSYSLOCK, never through a symbolic link
+    (0, "touch_subsyslock"),
 ];
 
 /// Variables that the Perl scripts of both families set in `initialize`
@@ -404,11 +562,11 @@ fn find_block(lines: &[String], block: &[String]) -> Option<usize> {
     (0..=lines.len() - block.len()).find(|&i| lines[i..i + block.len()] == *block)
 }
 
-/// Replace the Perl run of every `GLOBAL_ACCEPTED_BLOCKS` entry by its Rust
-/// run, in each function of its name (an entry of the other family finds
-/// nothing to replace).
+/// Replace the Perl run of every `GLOBAL_ACCEPTED_BLOCKS` and
+/// `GLOBAL_CONDITIONAL_BLOCKS` entry by its Rust run, in each function of
+/// its name (an entry of the other family finds nothing to replace).
 fn apply_global_blocks(p: &mut Functions) {
-    for b in GLOBAL_ACCEPTED_BLOCKS {
+    for b in GLOBAL_ACCEPTED_BLOCKS.iter().chain(GLOBAL_CONDITIONAL_BLOCKS) {
         let (from, to) = (normalize_block(b.perl), normalize_block(b.rust));
         for (name, lines) in p.iter_mut() {
             if name != b.function {
@@ -469,6 +627,8 @@ pub fn compare_accepting(perl: &str, rust: &str, env: &Env, accepted: &[Accepted
     }
     apply_global_blocks(&mut p);
     apply_global_removals(&mut p);
+    let mut r = r;
+    r.retain(|(name, _)| !GLOBAL_ADDED_FUNCTIONS.iter().any(|(_, f)| f == name));
     for (from, to) in accepted {
         let (from, to) = (normalize_ws(from), normalize_ws(to));
         let mut used = false;
@@ -478,6 +638,20 @@ pub fn compare_accepting(perl: &str, rust: &str, env: &Env, accepted: &[Accepted
                 // an empty Rust side: the Rust script has no such line
                 lines.retain(|l| *l != from);
                 used |= lines.len() != before;
+                continue;
+            }
+            if from.contains(ACCEPTED_NEXT_LINE.trim()) {
+                // a run of consecutive lines
+                let run_from: Vec<String> = from.split(ACCEPTED_NEXT_LINE.trim()).map(normalize_ws).collect();
+                let run_to: Vec<String> = to.split(ACCEPTED_NEXT_LINE.trim()).map(normalize_ws).collect();
+                assert_eq!(run_from.len(), run_to.len(), "accepted_command: both sides need the same number of lines: {}", from);
+                let mut start = 0;
+                while let Some(i) = find_block(&lines[start..], &run_from) {
+                    let at = start + i;
+                    lines.splice(at..at + run_from.len(), run_to.iter().cloned());
+                    start = at + run_to.len();
+                    used = true;
+                }
                 continue;
             }
             for line in lines.iter_mut() {
@@ -530,6 +704,19 @@ mod tests {
 
     fn env() -> Env<'static> {
         Env { perl_cfg: "/PERLREF/cfg-x/".into(), rust_cfg: "/r/config/".into(), rust_share_parent: "/r/share" }
+    }
+
+    /// Every function that GLOBAL_ADDED_FUNCTIONS takes out of the Rust
+    /// scripts is defined in the runtime files: once, or (family 0) once
+    /// for each family.
+    #[test]
+    fn added_functions_are_in_the_runtime() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("share/runtime");
+        let text: String = ["lib.runtime", "lib.common", "prog.footer"].iter().map(|f| std::fs::read_to_string(root.join(f)).unwrap()).collect();
+        for (family, f) in GLOBAL_ADDED_FUNCTIONS {
+            let n = text.lines().filter(|l| l.starts_with(&format!("{}()", f))).count();
+            assert!(n == 1 || (*family == 0 && n == 2), "{}: {} definitions", f, n);
+        }
     }
 
     #[test]
@@ -621,7 +808,8 @@ mod tests {
         assert!(compare(&pb, &pb, &env()).is_some());
         let moved = pb.replace("mutex_on()", "other()");
         assert!(compare(&moved, &rb.replace("mutex_on()", "other()"), &env()).is_some());
-        assert_eq!(global_accepted_unused(&moved, &env(), 4).len(), commands + 1 + removals(4));
+        let mutex_on = GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.function == "mutex_on").count();
+        assert_eq!(global_accepted_unused(&moved, &env(), 4).len(), commands + mutex_on + removals(4));
         // a block of the other family is not required
         let n6 = GLOBAL_ACCEPTED_COMMANDS.iter().filter(|g| g.family != 4).count() + GLOBAL_ACCEPTED_BLOCKS.iter().filter(|b| b.family != 4).count() + removals(6);
         assert_eq!(global_accepted_unused("foo()\n{\n    true\n}\n", &env(), 6).len(), n6);

@@ -38,6 +38,13 @@
 //! exit status 2, the firewall left alone), in every form; with busybox
 //! `lock` it tries `lock -n` once a second. The CLI polls every 100 ms.
 //!
+//! A lock file that is a symbolic link is refused ("Can't lock <file>: it is
+//! a symbolic link"), and the lock file is never opened through one
+//! (O_NOFOLLOW). The flock form writes its PID only into a regular file
+//! owned by the CLI's user (root) that has no other name; a missing lock
+//! directory is created with mode 0700. LOCKFILE belongs in a directory
+//! that only root can write.
+//!
 //! If the CLI is killed by SIGINT, SIGTERM or SIGHUP, or panics, it removes
 //! `<lockfile>.<pid>` and the PID lock file it holds, the latter only if it
 //! is still the file it linked, holding its PID ([`remove_files_before_exit`]).
@@ -45,7 +52,7 @@
 use super::CliError;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -188,7 +195,7 @@ fn still_ours(h: &Held) -> bool {
     // SAFETY: path is a valid C string; st and buf are plain buffers that the
     // calls fill in; the descriptor is closed before returning.
     unsafe {
-        let fd = libc::open(h.path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC);
+        let fd = libc::open(h.path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC);
         if fd < 0 {
             return false;
         }
@@ -312,7 +319,15 @@ pub fn mutex_on(cfg: &LockConfig, warn: &mut dyn FnMut(&str)) -> Result<Option<M
         return Ok(None);
     }
     if let Some(d) = cfg.lockfile.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(d).map_err(|e| CliError::fatal(format!("Can't create {}: {}", d.display(), e)))?;
+        // only root takes the lock: the directory (VARDIR by default) is
+        // made for root alone
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).map_err(|e| CliError::fatal(format!("Can't create {}: {}", d.display(), e)))?;
+    }
+    // never through a symbolic link: someone who can write the directory
+    // could have it point at a file of root's (the opens below do not
+    // follow one either, should it appear after this check)
+    if std::fs::symlink_metadata(&cfg.lockfile).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(CliError::fatal(format!("Can't lock {}: it is a symbolic link", cfg.lockfile.display())));
     }
     // a timeout too long for an Instant never runs out
     let deadline = Instant::now().checked_add(Duration::from_secs(cfg.timeout as u64));
@@ -327,7 +342,22 @@ pub fn mutex_on(cfg: &LockConfig, warn: &mut dyn FnMut(&str)) -> Result<Option<M
 fn flock_lock(cfg: &LockConfig, deadline: Option<Instant>) -> Result<Mutex, CliError> {
     let lockf = &cfg.lockfile;
     loop {
-        let f = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o644).open(lockf).map_err(|e| cant_lock_because(lockf, e))?;
+        let f = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(lockf)
+            .map_err(|e| cant_lock_because(lockf, e))?;
+        // the PID is written into it: only a file of our own (root's), with
+        // no other name
+        let m = f.metadata().map_err(|e| cant_lock_because(lockf, e))?;
+        // SAFETY: geteuid never fails and has no preconditions.
+        if !m.is_file() || m.uid() != unsafe { libc::geteuid() } || m.nlink() != 1 {
+            return Err(CliError::fatal(format!("Can't lock {}: it is not a regular file of root's with a single name", lockf.display())));
+        }
         loop {
             // SAFETY: the descriptor is open for the duration of the call.
             if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -402,7 +432,7 @@ fn create_exclusive(p: &Path) -> std::io::Result<File> {
 /// The identity and the (first 64 bytes of the) contents of the regular file
 /// at `p`; `None` if there is none or it cannot be read.
 fn read_lock(p: &Path) -> Option<(FileId, String)> {
-    let f = File::open(p).ok()?;
+    let f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(p).ok()?;
     let m = f.metadata().ok()?;
     if !m.is_file() {
         return None;
@@ -524,6 +554,54 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::os::unix::fs::symlink("/bin/true", bin.join("lock")).unwrap();
         bin
+    }
+
+    /// A lock file that is a symbolic link is refused in both forms,
+    /// dangling or not, and what it names is left alone.
+    #[test]
+    fn a_symbolic_link_is_never_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("target");
+        std::fs::write(&target, "keep\n").unwrap();
+        for path in [vec![], vec![busybox_lock(d.path())]] {
+            for to in [target.clone(), d.path().join("missing")] {
+                let c = cfg(d.path(), 1, path.clone());
+                std::fs::create_dir_all(c.lockfile.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(&to, &c.lockfile).unwrap();
+                let e = mutex_on(&c, &mut no_warnings()).unwrap_err();
+                assert_eq!(e.msg, format!("Can't lock {}: it is a symbolic link", c.lockfile.display()));
+                assert!(std::fs::symlink_metadata(&c.lockfile).unwrap().file_type().is_symlink());
+                std::fs::remove_file(&c.lockfile).unwrap();
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+        assert!(!d.path().join("missing").exists());
+    }
+
+    /// The flock form writes its PID only into a regular file of its own
+    /// with no other name: not into a FIFO, nor into a file that is also
+    /// linked elsewhere (which a link planted as the lock file would be).
+    #[test]
+    fn flock_form_writes_only_to_a_private_regular_file() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cfg(d.path(), 1, vec![busybox_lock(d.path())]);
+        std::fs::create_dir_all(c.lockfile.parent().unwrap()).unwrap();
+        let other = d.path().join("other");
+        std::fs::write(&other, "keep\n").unwrap();
+        std::fs::hard_link(&other, &c.lockfile).unwrap();
+        let e = mutex_on(&c, &mut no_warnings()).unwrap_err();
+        assert_eq!(e.msg, format!("Can't lock {}: it is not a regular file of root's with a single name", c.lockfile.display()));
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep\n");
+        std::fs::remove_file(&c.lockfile).unwrap();
+        let fifo = std::ffi::CString::new(c.lockfile.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let e = mutex_on(&c, &mut no_warnings()).unwrap_err();
+        assert!(e.msg.ends_with("it is not a regular file of root's with a single name"), "{}", e.msg);
+        // a file of our own is fine
+        std::fs::remove_file(&c.lockfile).unwrap();
+        let m = mutex_on(&c, &mut no_warnings()).unwrap().unwrap();
+        assert_eq!(m.mode(), Mode::Flock);
     }
 
     #[test]

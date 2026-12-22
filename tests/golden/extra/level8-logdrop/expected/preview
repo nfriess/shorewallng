@@ -1,0 +1,137 @@
+
+    cat << __EOF__ >&3
+#
+#
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:MINIUPNPD-POSTROUTING - [0:0]
+:UPnP - [0:0]
+-A PREROUTING -i eth0 -j UPnP
+-A POSTROUTING -o eth0 -j MINIUPNPD-POSTROUTING
+__EOF__
+
+    [ -s /${VARDIR}/.UPnP ] && cat ${VARDIR}/.UPnP >&3
+    [ -s /${VARDIR}/.MINIUPNPD-POSTROUTING ] && cat ${VARDIR}/.MINIUPNPD-POSTROUTING >&3
+
+    cat << __EOF__ >&3
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:tcfor - [0:0]
+:tcin - [0:0]
+:tcout - [0:0]
+:tcpost - [0:0]
+:tcpre - [0:0]
+-A PREROUTING -j tcpre
+-A INPUT -j tcin
+-A FORWARD -j MARK --set-mark 0/0xff
+-A FORWARD -j tcfor
+-A OUTPUT -j tcout
+-A POSTROUTING -j tcpost
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+:%forwardUPnP - [0:0]
+:dynamic - [0:0]
+:ext-all - [0:0]
+:ext-fw - [0:0]
+:ext-int - [0:0]
+:ext_frwd - [0:0]
+:forwardUPnP - [0:0]
+:fw-all - [0:0]
+:int-ext - [0:0]
+:int-fw - [0:0]
+:int_frwd - [0:0]
+:logdrop - [0:0]
+:logreject - [0:0]
+:reject - [0:0]
+:sfilter - [0:0]
+:tcpflags - [0:0]
+:~comb0 - [0:0]
+-A INPUT -i eth0 -j ext-fw
+-A INPUT -i eth1 -j int-fw
+-A INPUT -m iface --dev-in --loopback -j ACCEPT
+-A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:DROP:"
+-A INPUT -j DROP
+-A FORWARD -i eth0 -j ext_frwd
+-A FORWARD -i eth1 -j int_frwd
+-A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -g reject
+-A OUTPUT -o eth0 -j fw-all
+-A OUTPUT -o eth1 -j fw-all
+-A OUTPUT -m iface --dev-out --loopback -j ACCEPT
+-A OUTPUT -j ACCEPT
+__EOF__
+
+    [ -f ${VARDIR}/.forwardUPnP ] && cat ${VARDIR}/.forwardUPnP >&3
+    [ -f ${VARDIR}/.dynamic ] && cat ${VARDIR}/.dynamic >&3
+
+    cat << __EOF__ >&3
+-A ext-all -j DROP
+-A ext-fw -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A ext-fw -p tcp -j tcpflags
+-A ext-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A ext-fw -p 6 --dport 22 -j ACCEPT
+-A ext-fw -g ext-all
+-A ext-int -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A ext-int -j forwardUPnP
+-A ext-int -g ext-all
+-A ext_frwd -o eth0 -g sfilter
+-A ext_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A ext_frwd -p tcp -j tcpflags
+-A ext_frwd -o eth1 -j ext-int
+__EOF__
+
+    [ -f ${VARDIR}/.forwardUPnP ] && cat ${VARDIR}/.forwardUPnP >&3
+
+    cat << __EOF__ >&3
+-A fw-all -j ACCEPT
+-A int-ext -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A int-ext -j %forwardUPnP
+-A int-ext -g ~comb0
+-A int-fw -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A int-fw -p tcp -j tcpflags
+-A int-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A int-fw -p 6 --dport 22 -j ACCEPT
+-A int-fw -p 6 --dport 23 -g ~comb0
+-A int-fw -g ~comb0
+-A int_frwd -o eth1 -g sfilter
+-A int_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
+-A int_frwd -p tcp -j tcpflags
+-A int_frwd -o eth0 -j int-ext
+-A logdrop -j DROP
+-A logreject -j reject
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
+-A tcpflags -p tcp --tcp-flags ALL NONE -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -j DROP
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -j DROP
+-A tcpflags -p tcp --syn --sport 0 -j DROP
+-A ~comb0 -g reject
+COMMIT
+__EOF__
+
+

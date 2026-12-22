@@ -9,8 +9,17 @@
 #
 # See the file README.txt for further details.
 #------------------------------------------------------------------------------
-# For information about entries in this file, type "man shorewall-stoppedrules"
+# For information about entries in this file, type "man shorewallng-stoppedrules"
 ###############################################################################
+# A stopped firewall does not route: with IP_FORWARDING=On (this sample's
+# setting in shorewallng.conf, and the default) or Off, "shorewallng stop"
+# turns packet forwarding off. While the firewall is stopped, the rules
+# below then let hosts on LOC_IF reach the firewall itself, but pass no
+# traffic between them and the other interfaces. To route that traffic
+# while stopped, set IP_FORWARDING=Keep in shorewallng.conf and turn
+# forwarding on by other means (for example net.ipv4.ip_forward=1 in
+# /etc/sysctl.conf).
+#
 #ACTION		SOURCE		DEST		PROTO	DEST		SOURCE
 #							PORT(S)		PORT(S)
 ACCEPT		LOC_IF		-

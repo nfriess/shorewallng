@@ -1,5 +1,5 @@
 #
-# Shorewall6 -- /etc/shorewall6/tcclear
+# shorewallng6 -- /etc/shorewallng6/tcclear
 #
 # Add commands below that you want to be executed before Shorewall6 clears
 # the traffic shaping configuration.

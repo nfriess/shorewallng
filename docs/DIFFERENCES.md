@@ -61,19 +61,59 @@ versions read a backslash and a different character, or failed).
   `/var/lock/subsys/shorewall[6]`, the original product's lock file), and
   the headers of `shorewallng.conf` and `shorewallng6.conf` name
   shorewallng's files and man pages. Comments in the templates explain
-  `IP_FORWARDING=Keep`, and the one-interface and Universal samples say
+  `IP_FORWARDING=Keep`, the two- and three-interface samples'
+  `stoppedrules` say that their rules pass no forwarded traffic while the
+  firewall is stopped unless forwarding is kept on (`IP_FORWARDING=Keep`
+  and the sysctl set by other means), and the one-interface and Universal samples say
   what a stopped firewall allows with their `ADMINISABSENTMINDED=Yes` and
   no `stoppedrules` entries.
 * The Universal samples allow SSH only from an example address,
   `net:1.2.3.4` (IPv6: `net:[2001:db8::1234]`); Shorewall's allow SSH from
   anywhere. Replace the address with the one you manage the host from before
   you start the firewall, or a remote host loses SSH access.
+* The Universal samples put one example interface, `enp4s0`
+  (`net NET_IF dhcp,physical=enp4s0,routeback`), in the net zone;
+  Shorewall's put every interface there (`net all dhcp,physical=+,routeback`).
+  Set `physical=` to the name of your interface before you start the
+  firewall. The IPv4 sample keeps `IP_FORWARDING=On`, the IPv6 sample
+  `IP_FORWARDING=Keep`.
 * The runtime library's default MODULESDIR also searches `/lib/modules/$(uname -r)`
   itself (as OpenWrt's Shorewall package patches it), on every platform
   (share/runtime/CHANGES). Apart from this, generated scripts differ from
   Shorewall 5.2.9's only in the quoting of values and state files described
   under "Intentional differences from Shorewall 5.2.9" below, and in the
   fixes listed there.
+* The gateway that a script detects at run time (`detect` in the GATEWAY
+  column of the providers file, and the run-time gateway variables of
+  interfaces) must have the form of an address of the family; a source
+  that gives anything else (the `findgw` user exit, a PPP peer, dhcpcd's
+  info file, a dhclient lease, nmcli, a default or multipath route) is
+  skipped for the next one. The value goes into the commands of the
+  routing undo files, which the script runs later. dhcpcd's
+  `dhcpcd-<interface>.info` is read with `sed` instead of being run with
+  `eval`, and the first of its GATEWAYS is used (5.2.9 dropped only the
+  last one). share/runtime/CHANGES lists the change.
+* As root, VARDIR must be a directory owned by root that group and others
+  cannot write: the commands that use it (the lifecycle commands, `dump`,
+  `version -a`, `compile` to `$VARDIR/firewall`) fail with an error naming
+  it and the fix otherwise, before they run anything from it. A missing
+  VARDIR (and the directory of LOCKFILE) is created with mode 0700
+  (Shorewall 5.2.9 used the umask and any existing directory). The
+  commands that compile warn when the configuration directory, or a file
+  in it, is writable by others (not for group write, read access or
+  another owner), since root runs its params file and user exits. The saved rulesets and set
+  listings of `save` are created with mode 0600 (5.2.9 changed the mode
+  after writing them).
+* A lock file (LOCKFILE) that is a symbolic link is refused, by the CLI
+  and by the generated script ("Can't lock <file>: it is a symbolic
+  link", exit status 1 from the CLI, 2 from the script), and the CLI never
+  opens the lock file through one. With busybox `lock`, the CLI writes its
+  PID only into a regular file of root's with no other name. Without
+  busybox `lock` or procmail's `lockfile`, the script creates the lock
+  file exclusively (the shell's noclobber) instead of waiting for it to
+  disappear and then writing it. The script does not create SUBSYSLOCK
+  when it is a symbolic link; it warns instead. Both files belong in a
+  directory that only root can write (shorewallng.conf(5)).
 * The shell runtime (lib.runtime, lib.common, prog.footer) is built into the
   binary and is not installed: there is no `/usr/share/shorewallng/runtime`.
   The generated script names these files without a path (`Functions imported
@@ -109,6 +149,12 @@ versions read a backslash and a different character, or failed).
   share/runtime/CHANGES). To disable IPv6, set the sysctl
   `net.ipv6.conf.all.disable_ipv6=1`, or start shorewallng6 with a
   configuration whose policies drop.
+* DELAYBLACKLISTLOAD, DYNAMIC_ZONES, RFC1918_STRICT and USE_ACTIONS are
+  removed: a setting of one of them, even the default, is an error when
+  compiling, like the other removed options. Shorewall 5.2.9 accepted them
+  and ignored any setting other than the default (DELAYBLACKLISTLOAD=No,
+  DYNAMIC_ZONES=No, RFC1918_STRICT=No, USE_ACTIONS=Yes) with a warning.
+  Delete the lines (docs/MIGRATION.md, section 5).
 * `call <function>` always calls a function of the generated script (Shorewall
   first looked for a function of its own CLI libraries).
 * `-N` works as documented (Shorewall 5.2.9's option loop never consumes the
@@ -401,6 +447,22 @@ or where its behaviour depends on chance.
   shorewallng writes `ip -6 rule add iif eth2 from 2001:db8::/64 ...`, as
   Shorewall does for IPv4, with the interface's physical name. The matching
   delete and stop (undo) commands use the same form.
+* **`stop` and `clear` turn forwarding off with IP_FORWARDING=On.** A
+  stopped or cleared firewall does not route: with IP_FORWARDING=On (the
+  default), `stop` (and a failed start that stops the firewall) and
+  `clear` (which stops the firewall on its way) write 0 to
+  `/proc/sys/net/ipv4/ip_forward`, or for IPv6 to
+  `/proc/sys/net/ipv6/conf/all/forwarding`, with both back ends.
+  Shorewall 5.2.9 wrote 1 there on `stop` and `clear`, so a stopped
+  firewall kept routing, limited only by `stoppedrules`, and a cleared one
+  routed everything. With Off, both write 0, as before; with Keep they
+  leave forwarding alone, as before. A consequence: the rules of
+  `stoppedrules` that accept forwarded traffic (from one interface out of
+  another, such as the samples' `LOC_IF` and `DMZ_IF` rules for traffic to
+  the internet) pass nothing while the firewall is stopped; rules for
+  traffic to and from the firewall itself still work. With Keep, and the
+  sysctl set by other means, they work as before. The two- and
+  three-interface samples' `stoppedrules` files say so.
 * **Providers with `load=` but no `track` providers.** Shorewall 5.2.9
   crashes while compiling this configuration ("Can't use an undefined value as
   an ARRAY reference"). shorewallng compiles it.
@@ -499,6 +561,22 @@ or where its behaviour depends on chance.
   direction; earlier shorewallng versions always failed with "Invalid IPSEC
   Option ()".
 
+* **The `in`/`out` prefix of the accounting IPSEC column is a plain
+  prefix.** In the FORWARD section, an IPSEC value that starts with `in`
+  or `out` takes that direction from it and the rest as the options, also
+  when no separator follows: `outmode=tunnel` is `out` with `mode=tunnel`.
+  Shorewall 5.2.9 took the direction only when `in` or `out` was a whole
+  word (`out`, `out:mode=tunnel`, `out,mode=tunnel`) and refused
+  `outmode=tunnel` ("IPSEC rules in the $asection section require that the
+  value begin with 'in' or 'out'"). In the other sections (INPUT, OUTPUT,
+  PREROUTING, POSTROUTING), which have their own direction, any value that
+  starts with `in` or `out` is refused ("Invalid IPSEC (...)"); Shorewall
+  5.2.9 refused only a whole word and passed the rest on, where no IPSEC
+  option starts with `in` or `out`, so it failed there too, with another
+  message. Values that Shorewall 5.2.9 accepts mean the same. The
+  accounting file without sections takes no direction from the IPSEC
+  column in either.
+
 * **Dynamic commands.** `open`/`close` with protocol `1` (IPv4) take an
   ICMP type as the fourth argument; Shorewall 5.2.9 tests for protocol `6`
   there, so `open all all 6 22` (TCP) failed with an `--icmp-type` error.
@@ -513,6 +591,19 @@ or where its behaviour depends on chance.
   5.2.9's ipset version probe (creating and destroying a scratch set
   `fooX<pid>` to choose between `ipset` and `ipset -n`); the ipset 6+
   form is used.
+  The address arguments of `drop`, `reject`, `logdrop`, `logreject`,
+  `allow`, `blacklist`, `add` and `delete`, and the source and
+  destination of `open` and `close`, must each be an address or a
+  network (`address/length`) of the command's family, or (except for
+  `open` and `close`) a range (`low-high`); anything else, such as a host
+  name or a comma-separated list, is an error ("... is not an IPv4
+  address, network or range", exit status 1) before any tool runs, with
+  either back end. 5.2.9 passed the text on to iptables or ipset, which
+  also took host names. The protocol and port arguments of `open` and
+  `close` may contain only letters, digits and `-_.` (ports also
+  `,:/`). With `BACKEND=nftables`, the arguments of `iptrace` and
+  `noiptrace` may not contain `;`, `{`, `}`, `"`, `#` or control
+  characters, since nft reads the rule as command text.
 
 * **params and `shorewallng.conf` values in the generated script.** The
   variables of the `params` file, and the `shorewallng.conf` values that
@@ -723,6 +814,20 @@ or where its behaviour depends on chance.
   closing quote, white space in a bare value) is an error at its line that
   names the option and shows the accepted forms. What to do: quote the
   whole value, for example `SUBSYSLOCK="/var/lock/it's"`.
+* **Capabilities cannot be tested in shorewallng.conf.** Shorewall 5.2.9
+  read the capabilities file before `shorewall.conf` (and, as root without
+  one, probed a capability when it was first tested), so `?IF __NAME`,
+  `?IF $NAME` and the other preprocessor expressions could test a
+  capability there. shorewallng reads or probes the capabilities after
+  `shorewallng.conf`, because they depend on its settings: BACKEND (which
+  capabilities answer a test), CONFIG_PATH (where the capabilities file is
+  found) and the paths of the programs that the probe runs. A capability
+  tested in `shorewallng.conf` is an error at its line: "the capability
+  NAME cannot be tested in shorewallng.conf: ...". `?COMMENT` is not
+  allowed in `shorewallng.conf`, as in Shorewall 5.2.9, and a `$NAME`
+  capability in an option's value is an undefined variable there in both.
+  The other configuration files see the capabilities as before. What to
+  do: move the test to the file whose entries depend on it.
 * **HELPERS takes only the documented helper names.** Some kernels register
   the FTP, IRC, SANE, SIP and TFTP helpers as `ftp-0`, `irc-0` and so on.
   Shorewall 5.2.9 accepted those names in HELPERS and then always failed
@@ -799,6 +904,57 @@ or where its behaviour depends on chance.
     value is now an error at its line. Earlier shorewallng versions also
     refused an IPv4 network in the snat and accounting IPSEC columns,
     which Shorewall 5.2.9 accepts; it is accepted again.
+* **Basic traffic-shaping filters on a network match it
+  (BASIC_FILTERS=Yes).** The kernel compares (packet data & mask) with the
+  value. Shorewall 5.2.9 wrote each full 32-bit word of an IPv6 address
+  with the mask `0xffffff` (the top byte left out of the data, not out of
+  the value), and kept the host bits of a network written with them
+  (`10.1.2.3/8`) in the value, in both families; such filters never
+  matched (shown with tc in a network namespace). shorewallng writes a
+  full word with the mask `0xffffffff` and clears the host bits in the
+  value (`cmp( u32 at 16 mask 0xff000000 eq 0x0a000000 )`), so the filters
+  match the network. Filters on ports, ipsets and a plain IPv4 network
+  are unchanged.
+* **Basic traffic-shaping filters with a PROTO or a TOS match
+  (BASIC_FILTERS=Yes).** Shorewall 5.2.9 read the protocol as `u8 at 6`
+  and the TOS as `u16 at 1 mask <mask>` in both families. In an IPv4
+  header offset 6 is the fragment field and the low byte of the 16 bits at
+  offset 1 is part of the total length; in an IPv6 header those 16 bits
+  are traffic-class and flow-label bits. So an IPv4 filter with a PROTO
+  (and so every IPv4 filter with ports) and every filter with a TOS never
+  matched (shown with tc in a network namespace). shorewallng reads the
+  IPv4 protocol at offset 9 (`cmp( u8 at 9 mask 0xff eq 6 )`), the IPv4
+  TOS byte at offset 1 (`cmp( u8 at 1 mask 0xfc eq 0x10 )`) and the IPv6
+  traffic class, bits 4 to 11 of the 16 bits at offset 0
+  (`cmp( u16 at 0 mask 0x0fc0 eq 0x0100 )`), with the TOS value masked as
+  the kernel compares it. The IPv6 next header was read at offset 6, which
+  is right, and is unchanged.
+* **Basic traffic-shaping filters with a SOURCE PORT and a DEST PORT match
+  the source port (BASIC_FILTERS=Yes).** Shorewall 5.2.9 wrote the source
+  port of such a filter as `eq 0xsport`, which tc reads as 0: the filter
+  compared the masked source port with 0, so a single source port never
+  matched and a range such as `1024:65535` matched the ports outside it
+  (shown with tc in a network namespace). shorewallng writes the port's
+  value (`cmp( u16 at 0 layer 2 mask 0xffff eq 0x03e8 )`), in both
+  families. A filter with only a SOURCE PORT was right and is unchanged.
+* **An empty port list in the tcfilters file is an omitted column.**
+  shorewallng's alternate syntax accepts an empty value (`dport=""`),
+  which Shorewall 5.2.9 refuses ("Mismatched_quotes"). An empty DEST PORT
+  or SOURCE PORT list now adds no port match, so `udp ; dport="" sport=22`
+  is a filter on the source port. Earlier shorewallng versions wrote a
+  basic filter that tc refuses (`and and`, or a trailing `and`), which
+  stopped `start`, and a u32 filter that classified nothing.
+* **The ipset flags of a set in the tcfilters file give the ematch's
+  directions (BASIC_FILTERS=Yes, BACKEND=iptables).** `+set2[dst]` and
+  `+[set1,set2[dst]]` match the set `set2` with the direction `dst`, and
+  any list of one to six flags (`[src,dst,src]`) is the ematch's list of
+  directions. Shorewall 5.2.9 took only pairs of flags: with one, three or
+  five it kept the flags in the set name (`ipset(set2[dst] dst)`): the
+  filter looked in a set named `set2[dst]`, which the run-time loop
+  creates empty ("ipset set2[dst] does not exist; creating it"), and so
+  never matched (shown with tc and ipsets in a network namespace); with
+  four it used the last two. Pairs (`[src,dst]`) and counts (`[2]`)
+  are unchanged.
 * **Combining three or more identical chains (OPTIMIZE category 8).** A
   chain that has been combined into another is gone: it takes no further
   chains and is not combined a second time. Shorewall 5.2.9 let it do
@@ -810,6 +966,41 @@ or where its behaviour depends on chance.
   configurations now number the combined chains `~comb0`, `~comb1`, ...
   without gaps in each table, and every zone pair names the chain that
   holds its policy. The rules are the same; only `~comb` names change.
+* **OPTIMIZE category 16 merges only plain port lists.** Adjacent rules
+  whose `--dport` match carries more options after the port (the TPROXY
+  rules of the mangle file: `--dport 81 ! --tcp-flags FIN,SYN,RST,ACK
+  SYN`) are no longer merged into one multiport rule. Shorewall 5.2.9
+  merged them into `-m multiport --dports 81 ! --tcp-flags
+  FIN,SYN,RST,ACK SYN,82 ! --tcp-flags ...`, which iptables-restore refuses,
+  so the start failed. Such rules now stay separate.
+* **Option rules are not repeated in a shared zone chain.** When several
+  interfaces of a zone have the same option rules (for example the jump to
+  `tcpflags` of the `tcpflags` option) and their zone pairs share one chain
+  (a policy chain such as `all-all`), Shorewall 5.2.9 put the rules at the
+  head of that chain once per interface, so a packet passed them several
+  times in a row. shorewallng puts them there once. The rule set has fewer
+  rules; what it accepts and drops is the same.
+* **The optimizer leaves the chains that are referred to by name alone.**
+  The chains that the run-time commands, miniupnpd or Docker refer to by
+  name are `logdrop`, `logreject`, `reject`, `dynamic`, `UPnP`,
+  `forwardUPnP`, `MINIUPNPD-POSTROUTING`, `SHOREWALL` and the chains whose
+  names start with `DOCKER`. OPTIMIZE category 8 never combines them with
+  another chain, in either direction, so they are never renamed
+  `~comb<n>`; category 4 never deletes them, never copies their rules into
+  the chains that end with a jump to them, and never replaces them by
+  their only rule. Shorewall 5.2.9 could do all of these. Its category 8
+  combined a DROP policy chain without a log level into `logdrop` (with
+  the classic DYNAMIC_BLACKLIST and no BLACKLIST_LOG_LEVEL) and renamed it,
+  so the `logdrop` command failed; it combined `forwardUPnP` with the
+  chain of a second use of the action with a log level and renamed it, so
+  miniupnpd found no `forwardUPnP` chain and `reload` saved none of its
+  rules; and its category 4 copied the
+  rules of `reject` (which has few) into every chain ending with a jump to
+  it and deleted `reject` when nothing else jumped to it, so the `reject`
+  command failed (its documentation says that `reject` is not copied).
+  shorewallng's rule sets therefore have a `reject` chain and jumps to it
+  where 5.2.9's had its rules copied, a `logdrop` chain next to an
+  identical policy chain, and so on; what they accept and drop is the same.
 * **Capability probing.** When the compiler probes the kernel (no
   capabilities file):
   * It finds out once whether iptables accepts `-w SECONDS` and then runs

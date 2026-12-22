@@ -53,9 +53,9 @@
 #					generated this program
 #
 ################################################################################
-# @IMPORTED@ lib.runtime: 1001 lines, SHA-1 b5e66bf211ff19010c3a27790f656be24f95b581
+# @IMPORTED@ lib.runtime: 1038 lines, SHA-1 4dbd976e32f970ebd22823283a3defdfa7788284
 ################################################################################
-# @IMPORTED@ lib.common: 803 lines, SHA-1 f8791634211daadb6228af1ac5e83a1e683be744
+# @IMPORTED@ lib.common: 815 lines, SHA-1 18b1ebce76b01e107ca232e5450bdf485e9d64aa
 ################################################################################
 ################################################################################
 # Functions to execute the various user exits (extension scripts)
@@ -170,13 +170,13 @@ setup_eth0_tc() {
 	progress_message "   TC Class 1:11 defined."
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 1 basic match\
-	  cmp\( u16 at 1 mask 0xfc eq 0x10 \) and\
+	  cmp\( u8 at 1 mask 0xfc eq 0x10 \) and\
 	   cmp\(u16 at 2 mask 0xffc0 eq 64\) and \
-	   cmp\( u8 at 6 mask 0xff eq 6 \)\
+	   cmp\( u8 at 9 mask 0xff eq 6 \)\
 	   flowid 1:10
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 2 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 17 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 17 \) and\
 	   \(\
 	   cmp\( u16 at 0 layer 2 mask 0xfffc eq 0x03e8 \) or\
 	   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x07d0 \)\
@@ -184,16 +184,16 @@ setup_eth0_tc() {
 	   flowid 1:11
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 3 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 6 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 6 \) and\
 	   \(\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x0050 \) or\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x01bb \)\
 	   \) and\
-	   cmp\( u16 at 0 layer 2 mask 0xffff eq 0xsport \)\
+	   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x0400 \)\
 	   flowid 1:10
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 4 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 1 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 1 \) and\
 	   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x0800 \)\
 	   flowid 1:11
 
@@ -228,7 +228,7 @@ setup_eth2_tc() {
 	progress_message "   TC Class 2:10 defined."
 
 	run_tc filter add dev eth2 protocol ip parent 2:0 prio 1 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 132 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 132 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x1b58 \)\
 	   flowid 2:10
 	progress_message "   TC Device eth2 defined."
@@ -1024,8 +1024,8 @@ __EOF__
 	error_message "ERROR: $command Failed."
     fi
 
-    echo 1 > /proc/sys/net/ipv4/ip_forward
-    progress_message2 IPv4 Forwarding Enabled
+    echo 0 > /proc/sys/net/ipv4/ip_forward
+    progress_message2 IPv4 Forwarding Disabled!
 
     rm -f ${VARDIR}/*.address
     rm -f ${VARDIR}/*.gateway
@@ -1184,6 +1184,18 @@ usage() {
     exit $1
 }
 
+#
+# Create SUBSYSLOCK, but never through a symbolic link: touch would create
+# or change the file that it names
+#
+touch_subsyslock() {
+    if [ -h "$SUBSYSLOCK" ]; then
+	error_message "WARNING: $SUBSYSLOCK is a symbolic link; it was not created"
+    else
+	touch "$SUBSYSLOCK"
+    fi
+}
+
 start_command() {
     if product_is_started; then
 	error_message "$g_product is already Running"
@@ -1194,7 +1206,7 @@ start_command() {
 	define_firewall
 	status=$?
 	if [ $status -eq 0 ]; then
-	    [ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	    [ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	    progress_message3 "done."
 	fi
     fi
@@ -1225,7 +1237,7 @@ reload_command() {
     status=$?
 
     if [ $status -eq 0 ]; then
-	[ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	[ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	progress_message3 "done."
     else
 	[ -n "$SUBSYSLOCK" ] && rm -f $SUBSYSLOCK
@@ -1477,7 +1489,7 @@ case "$COMMAND" in
 	define_firewall
 	status=$?
 	if [ -n "$SUBSYSLOCK" ]; then
- 	    [ $status -eq 0 ] && touch $SUBSYSLOCK || rm -f $SUBSYSLOCK
+ 	    [ $status -eq 0 ] && touch_subsyslock || rm -f $SUBSYSLOCK
         fi
 	[ $status -eq 0 ] && progress_message3 "done."
 	;;

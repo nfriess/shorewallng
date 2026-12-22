@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/action.ResetEvent
+# shorewallng -- /etc/shorewallng/action.ResetEvent
 #
 # Reset an Event
 #

@@ -1,5 +1,5 @@
 #
-# Shorewall6 -- /etc/shorewall6/refresh
+# shorewallng6 -- /etc/shorewallng6/refresh
 #
 # Add commands below that you want to be executed before Shorewall6 has
 # processed the 'refresh' command.

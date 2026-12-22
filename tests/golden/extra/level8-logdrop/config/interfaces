@@ -1,0 +1,3 @@
+?FORMAT 2
+ext	eth0	upnp
+int	eth1	-

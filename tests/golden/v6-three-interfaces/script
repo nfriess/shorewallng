@@ -53,9 +53,9 @@
 #					generated this program
 #
 ################################################################################
-# @IMPORTED@ lib.runtime: 892 lines, SHA-1 95579e3a82a48b768bc82225891c06fd4e1af12e
+# @IMPORTED@ lib.runtime: 913 lines, SHA-1 8173a7f7a5071c93b0f6f7bad73d90289252a98e
 ################################################################################
-# @IMPORTED@ lib.common: 803 lines, SHA-1 f8791634211daadb6228af1ac5e83a1e683be744
+# @IMPORTED@ lib.common: 815 lines, SHA-1 18b1ebce76b01e107ca232e5450bdf485e9d64aa
 ################################################################################
 ################################################################################
 # Functions to execute the various user exits (extension scripts)
@@ -1031,6 +1031,18 @@ usage() {
     exit $1
 }
 
+#
+# Create SUBSYSLOCK, but never through a symbolic link: touch would create
+# or change the file that it names
+#
+touch_subsyslock() {
+    if [ -h "$SUBSYSLOCK" ]; then
+	error_message "WARNING: $SUBSYSLOCK is a symbolic link; it was not created"
+    else
+	touch "$SUBSYSLOCK"
+    fi
+}
+
 start_command() {
     if product_is_started; then
 	error_message "$g_product is already Running"
@@ -1041,7 +1053,7 @@ start_command() {
 	define_firewall
 	status=$?
 	if [ $status -eq 0 ]; then
-	    [ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	    [ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	    progress_message3 "done."
 	fi
     fi
@@ -1072,7 +1084,7 @@ reload_command() {
     status=$?
 
     if [ $status -eq 0 ]; then
-	[ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	[ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	progress_message3 "done."
     else
 	[ -n "$SUBSYSLOCK" ] && rm -f $SUBSYSLOCK
@@ -1324,7 +1336,7 @@ case "$COMMAND" in
 	define_firewall
 	status=$?
 	if [ -n "$SUBSYSLOCK" ]; then
- 	    [ $status -eq 0 ] && touch $SUBSYSLOCK || rm -f $SUBSYSLOCK
+ 	    [ $status -eq 0 ] && touch_subsyslock || rm -f $SUBSYSLOCK
         fi
 	[ $status -eq 0 ] && progress_message3 "done."
 	;;

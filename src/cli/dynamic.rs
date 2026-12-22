@@ -30,6 +30,7 @@ use super::report::Rep;
 use super::{only_root, status, CliError, Globals, Output};
 use crate::config::values::{is_executable, DynamicBlacklist};
 use crate::family::Family;
+use crate::ipaddrs::{parse_addr, parse_tunnel_net};
 use crate::system::{System, XtablesWait};
 use std::cell::RefCell;
 
@@ -108,6 +109,32 @@ fn starts_with_digit(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_digit())
 }
 
+/// Check an address argument of the dynamic commands: an address or a
+/// network (`address/length`) of `family`, or, with `range`, also a range
+/// (`low-high`). Names, lists and anything else are refused, so that only
+/// an address reaches iptables, ipset or nft (which reads its arguments as
+/// command text, where `;` starts a command of its own).
+pub fn check_address(family: Family, a: &str, range: bool) -> Result<(), CliError> {
+    let ok = match a.split_once('-') {
+        Some((low, high)) if range => matches!((parse_addr(family, low), parse_addr(family, high)), (Ok(l), Ok(h)) if l <= h),
+        _ => parse_tunnel_net(family, a).is_ok(),
+    };
+    if ok {
+        return Ok(());
+    }
+    Err(CliError::fatal(format!("{} is not an {} address, network{}", a, family, if range { " or range" } else { "" })))
+}
+
+/// Check the protocol and the port arguments of open and close: a name or
+/// a number, and ports, port ranges, service names or an ICMP type
+/// (`type[/code]`), for iptables or nft to read.
+fn check_open_word(what: &str, w: &str, extra: &[char]) -> Result<(), CliError> {
+    if !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') || extra.contains(&c)) {
+        return Ok(());
+    }
+    Err(CliError::usage(format!("Invalid {} ({})", what, w)))
+}
+
 /// The state of one dynamic command.
 struct Dyn<'a> {
     rep: Rep<'a>,
@@ -156,7 +183,14 @@ impl<'a> Dyn<'a> {
     }
 
     fn prog(&self, out: &mut Output, prog: &str, args: &[&str], quiet_err: bool) -> i32 {
-        match self.sys().run(prog, args) {
+        self.report(out, prog, self.sys().run(prog, args), quiet_err)
+    }
+
+    /// The result of a run of `prog`: standard output to ours, standard
+    /// error passed on unless `quiet_err`; its exit status (127 when it
+    /// could not run).
+    fn report(&self, out: &mut Output, prog: &str, r: std::io::Result<crate::system::CmdOutput>, quiet_err: bool) -> i32 {
+        match r {
             Ok(o) => {
                 out.text(&o.stdout);
                 if !quiet_err && !o.stderr.is_empty() {
@@ -335,6 +369,7 @@ fn block(d: &Dyn, chain: &str, finished: &str, args: &[&str], out: &mut Output) 
             }
             _ => {}
         }
+        check_address(d.rep.family(), a, true)?;
         let spec: Vec<&str> = if a.contains('-') { vec!["-m", "iprange", range, a] } else { vec![which, a] };
         for target in ["reject", "DROP", "logreject", "logdrop"] {
             let mut v = vec!["-D", "dynamic"];
@@ -360,6 +395,7 @@ fn blacklist(d: &Dyn, permanent: bool, args: &[&str], out: &mut Output) -> Resul
     let _m = d.lock()?;
     // check_arguments: there is one
     let first = args[0];
+    check_address(d.rep.family(), first, true)?;
     let Some(set) = &d.dbl.ipset else {
         return Err(CliError::fatal(format!("The blacklist command is not supported in the current {} configuration", d.product())));
     };
@@ -450,6 +486,7 @@ fn allow(d: &Dyn, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
             }
             _ => {}
         }
+        check_address(d.rep.family(), a, true)?;
         let mut allowed = false;
         if let (Some(ipset), Some(set)) = (&ipset, &d.dbl.ipset) {
             if d.qt_prog(ipset, &["-D", set, a]) {
@@ -493,6 +530,17 @@ fn is_open_number(s: &str) -> bool {
 /// arguments after `-I`/`-D`) and its description.
 // Perl/shell: lib.cli open_close_command
 pub fn open_rule(args: &[&str], family: Family) -> Result<(Vec<String>, String), CliError> {
+    for a in &args[..2] {
+        if *a != "all" {
+            check_address(family, a, false).map_err(|e| CliError::usage(e.msg))?;
+        }
+    }
+    if let Some(p) = args.get(2) {
+        check_open_word("protocol", p, &[])?;
+    }
+    if let Some(p) = args.get(3) {
+        check_open_word("port", p, &[',', ':', '/'])?;
+    }
     let mut cmd: Vec<String> = vec!["dynamic".into()];
     if args[0] != "all" {
         cmd.extend(["-s".into(), args[0].into()]);
@@ -607,6 +655,16 @@ enum ZoneHosts {
     Set { set: String, hosts: Vec<String> },
 }
 
+impl ZoneHosts {
+    /// Check every host: an address, a network or a range of `family`.
+    fn check(&self, family: Family) -> Result<(), CliError> {
+        match self {
+            ZoneHosts::Zone { entries, .. } => entries.iter().try_for_each(|(_, e)| check_address(family, &e.host, true)),
+            ZoneHosts::Set { hosts, .. } => hosts.iter().try_for_each(|h| check_address(family, h, true)),
+        }
+    }
+}
+
 /// Read the arguments of add/delete.
 // Perl/shell: lib.cli add_command, delete_command
 fn zone_hosts(d: &Dyn, args: &[&str]) -> ZoneHosts {
@@ -663,6 +721,7 @@ fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
     // determine_ipset_version: only the IPSET lookup matters here
     let ipset_prog = d.ipset()?;
     let hosts = zone_hosts(d, args);
+    hosts.check(d.rep.family())?;
     let (verb, prep) = if add { ("-A", "added to") } else { ("-D", "deleted from") };
     match hosts {
         ZoneHosts::Zone { zone, entries } => {

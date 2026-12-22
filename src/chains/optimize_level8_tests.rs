@@ -10,7 +10,8 @@
 //!   builtin are taken in level-8 order: by first character, highest first,
 //!   and by name within one first character.
 //! * A chain absorbs every later chain with the same rules, unless that
-//!   chain is marked DONT_DELETE. A chain that has been absorbed is gone: it
+//!   chain is marked DONT_DELETE. The chains that `is_kept_chain` names
+//!   take no part: they absorb nothing and nothing absorbs them. A chain that has been absorbed is gone: it
 //!   absorbs nothing and is absorbed by nothing after that.
 //! * Every jump to an absorbed chain, and every policy chain that names one,
 //!   then refers to the chain that absorbed it.
@@ -659,5 +660,103 @@ fn a_dont_delete_chain_may_absorb_later_chains() {
     for old in ["z9", "y1", "x1"] {
         assert_eq!(c.renamed_in(Table::Filter, old), Some("~comb0"), "record of {}", old);
     }
+    assert_references_match_jumps(&c, Table::Filter);
+}
+
+/// One name of each kind that `is_kept_chain` keeps: every name of
+/// `KEPT_CHAINS`, and Docker's chains by their prefix.
+const KEPT_NAMES: &[&str] = &["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALL", "DOCKER", "DOCKER-USER", "DOCKER-INGRESS", "DOCKER-ISOLATION-STAGE-1"];
+
+#[test]
+fn kept_chain_names() {
+    for name in KEPT_NAMES {
+        assert!(is_kept_chain(name), "{}", name);
+    }
+    for name in ["logdrop2", "Reject", "dynamic-x", "upnp", "shorewall", "~comb0", "net-all", "%forwardUPnP1", "DOCKE"] {
+        assert!(!is_kept_chain(name), "{}", name);
+    }
+}
+
+#[test]
+fn kept_chains_are_never_combined_or_renamed() {
+    // For each kept name N (without any flag: the name alone protects it):
+    // N, AA and (in the second run) zz have the same rules. Order: zz, N,
+    // AA ('z' > every first letter of the names > 'A'). Without zz, N does
+    // not absorb AA, and nothing is combined. With zz, zz absorbs AA and is
+    // renamed ~comb0, and N is not absorbed: it keeps its name, its rules
+    // and the jump from INPUT.
+    for &name in KEPT_NAMES {
+        for with_zz in [false, true] {
+            let mut c = chains();
+            let input = c.find(Table::Filter, "INPUT").unwrap();
+            let names: &[&str] = if with_zz { &["zz", name, "AA"] } else { &[name, "AA"] };
+            let mut ids = Vec::new();
+            for (i, n) in names.iter().enumerate() {
+                let ch = c.ensure_chain(Table::Filter, n).unwrap();
+                c.get_mut(ch).referenced = true;
+                c.add_ijump(ch, Jump::J, "ACCEPT", vec![Match::p("tcp")]).unwrap();
+                c.add_ijump(ch, Jump::J, "DROP", vec![]).unwrap();
+                c.add_ijump(input, Jump::J, ch, vec![Match::s(format!("10.0.0.{}", i + 1))]).unwrap();
+                ids.push(ch);
+            }
+            c.optimize_ruleset(&[Table::Filter], level8(true));
+            let kept = ids[names.len() - 2];
+            let aa = ids[names.len() - 1];
+            assert_eq!(c.get(kept).name, name);
+            assert!(c.get(kept).referenced, "{}", name);
+            assert_eq!(targets(&c, kept), ["ACCEPT", "DROP"], "{}", name);
+            assert_eq!(refs(&c, kept), pairs(&[("INPUT", 1)]), "{}", name);
+            assert_eq!(c.renamed_in(Table::Filter, name), None, "{}", name);
+            if with_zz {
+                assert_eq!(c.get(ids[0]).name, "~comb0", "{}", name);
+                assert!(!c.get(aa).referenced, "{}", name);
+                assert_eq!(targets(&c, input)[..3], ["~comb0", name, "~comb0"]);
+                assert_eq!(c.renamed_in(Table::Filter, "AA"), Some("~comb0"));
+            } else {
+                assert_eq!(c.get(aa).name, "AA", "{}", name);
+                assert_eq!(targets(&c, input)[..2], [name, "AA"]);
+            }
+            assert_references_match_jumps(&c, Table::Filter);
+        }
+    }
+}
+
+#[test]
+fn logdrop_and_logreject_keep_their_names() {
+    // logdrop and logreject (DONT_DELETE, as the classic dynamic blacklist
+    // makes them) each have the same rules as a later chain: d1 (`-j DROP`)
+    // and c1 (`-j reject`). Order: logdrop, logreject, kx, d1, c1 (l > k >
+    // d > c). logdrop and logreject take no part (kept chains): d1 and c1
+    // stay as they are; kx (DONT_DELETE too, but not kept) absorbs b1 and
+    // is renamed ~comb0. INPUT's jumps follow; the record maps kx and b1
+    // -> ~comb0 only.
+    let mut c = chains();
+    let reject = c.find(Table::Filter, "reject").unwrap();
+    let input = c.find(Table::Filter, "INPUT").unwrap();
+    let mut ids = Vec::new();
+    for (i, (name, target)) in [("logdrop", "DROP"), ("logreject", "reject"), ("kx", "ACCEPT"), ("d1", "DROP"), ("c1", "reject"), ("b1", "ACCEPT")].into_iter().enumerate() {
+        let ch = c.new_standard_chain(name).unwrap();
+        c.add_ijump(ch, Jump::J, target, vec![]).unwrap();
+        c.add_ijump(input, Jump::J, ch, vec![Match::s(format!("10.0.0.{}", i + 1))]).unwrap();
+        ids.push(ch);
+    }
+    for &id in &ids[..3] {
+        c.set_optflags(id, OptFlags::DONT_DELETE);
+    }
+    c.optimize_ruleset(&[Table::Filter], level8(true));
+    let (logdrop, logreject, kx, d1, c1, b1) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
+    assert_eq!(c.get(logdrop).name, "logdrop");
+    assert_eq!(c.get(logreject).name, "logreject");
+    assert_eq!(c.get(kx).name, "~comb0");
+    assert!(c.get(d1).referenced && c.get(c1).referenced && !c.get(b1).referenced);
+    assert_eq!(targets(&c, input)[..6], ["logdrop", "logreject", "~comb0", "d1", "c1", "~comb0"]);
+    assert_eq!(refs(&c, logdrop), pairs(&[("INPUT", 1)]));
+    assert_eq!(refs(&c, logreject), pairs(&[("INPUT", 1)]));
+    assert_eq!(refs(&c, reject), pairs(&[("c1", 1), ("logreject", 1)]));
+    for n in ["d1", "c1", "logdrop", "logreject"] {
+        assert_eq!(c.renamed_in(Table::Filter, n), None, "{}", n);
+    }
+    assert_eq!(c.renamed_in(Table::Filter, "kx"), Some("~comb0"));
+    assert_eq!(c.renamed_in(Table::Filter, "b1"), Some("~comb0"));
     assert_references_match_jumps(&c, Table::Filter);
 }

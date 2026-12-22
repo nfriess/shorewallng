@@ -1,9 +1,9 @@
 #
-# Shorewall -- /etc/shorewall/hosts
+# shorewallng -- /etc/shorewallng/hosts
 #
-# For information about entries in this file, type "man shorewall-hosts"
+# For information about entries in this file, type "man shorewallng-hosts"
 #
-# The manpage is also online at
+# The Shorewall 5.2 manpage is online at
 # https://shorewall.org/manpages/shorewall-hosts.html
 #
 ###############################################################################

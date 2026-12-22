@@ -441,13 +441,36 @@ fn ematch_text(e: &Ematch) -> String {
     }
 }
 
+/// The `cmp` ematch of a basic filter's TOS value and mask (two-digit hex
+/// numbers). The kernel compares `(data & mask) == value`, so the value is
+/// masked. IPv4: the TOS byte at offset 1. IPv6: the traffic class, bits 4
+/// to 11 of the 16 bits at offset 0 (after the version).
+fn basic_tos(family: Family, tos: &str, mask: &str) -> String {
+    let hex = |v: &str| u16::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or(0);
+    let (t, m) = (hex(tos), hex(mask));
+    if family == Family::Ipv4 {
+        format!("cmp\\( u8 at 1 mask 0x{:02x} eq 0x{:02x} \\)", m, t & m)
+    } else {
+        format!("cmp\\( u16 at 0 mask 0x{:04x} eq 0x{:04x} \\)", m << 4, (t & m) << 4)
+    }
+}
+
 // Perl: Tc.pm::process_tc_filter2 (the filter text)
+//
+// The PROTO match reads the protocol at offset 9 of the IPv4 header and the
+// next header at offset 6 of the IPv6 header, and the TOS match reads the
+// TOS byte or the traffic class (`basic_tos`). Perl read `u8 at 6` (the
+// IPv4 fragment field) and `u16 at 1` (for IPv4 the total length, for IPv6
+// the flow label), so its IPv4 filters with a PROTO, and its filters with a
+// TOS, never matched. A SOURCE PORT given with a DEST PORT is compared with
+// its own value; Perl wrote `eq 0xsport`, which tc reads as port 0.
 fn basic_rule(f: &BasicFilter) -> String {
     let lo = if f.family == Family::Ipv4 { 2 } else { 4 };
+    let proto_at = if f.family == Family::Ipv4 { 9 } else { 6 };
     let mut have_rule = false;
     let mut rule = format!("filter add dev {} protocol {} parent {}:0 prio {} basic match", f.physical, ip_word(f.family), f.devnum, f.prio);
     if let Some((t, m)) = &f.tos {
-        rule.push_str(&format!("\\\n  cmp\\( u16 at 1 mask {} eq {} \\)", m, t));
+        rule.push_str(&format!("\\\n  {}", basic_tos(f.family, t, m)));
         have_rule = true;
     }
     if let Some((mask, len)) = f.length {
@@ -461,7 +484,7 @@ fn basic_rule(f: &BasicFilter) -> String {
         if have_rule {
             rule.push_str(" and ");
         }
-        rule.push_str(&format!("\\\n   cmp\\( u8 at 6 mask 0xff eq {} \\)", n));
+        rule.push_str(&format!("\\\n   cmp\\( u8 at {} mask 0xff eq {} \\)", proto_at, n));
         have_rule = true;
     }
     if let Some(ports) = &f.ports {
@@ -484,12 +507,11 @@ fn basic_rule(f: &BasicFilter) -> String {
                     rule.push_str("\\\n   \\)");
                 }
             }
-            BasicPorts::Dest { dports, smasks } => {
+            BasicPorts::Dest { dports, sports } => {
                 basic_port_list(&mut rule, dports, |(port, mask)| format!("\\\n   cmp\\( u16 at 2 layer 2 mask 0x{:04x} eq 0x{:04x} \\)", mask, port.0));
-                if let Some(smasks) = smasks {
+                if let Some(sports) = sports {
                     rule.push_str(" and");
-                    // Perl quirk: 'eq 0xsport' (missing '$')
-                    basic_port_list(&mut rule, smasks, |smask| format!("\\\n   cmp\\( u16 at 0 layer 2 mask 0x{:04x} eq 0xsport \\)", smask));
+                    basic_port_list(&mut rule, sports, |(sport, smask)| format!("\\\n   cmp\\( u16 at 0 layer 2 mask 0x{:04x} eq 0x{:04x} \\)", smask, sport.0));
                 }
             }
         }
@@ -523,4 +545,82 @@ fn basic_rule(f: &BasicFilter) -> String {
         have_rule = true;
     }
     rule
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filter(family: Family, tos: Option<(&str, &str)>, proto: Option<u32>) -> BasicFilter {
+        BasicFilter {
+            family,
+            physical: "eth0".into(),
+            devnum: "1".into(),
+            prio: 10,
+            class: "10".into(),
+            tos: tos.map(|(t, m)| (t.to_string(), m.to_string())),
+            length: None,
+            proto,
+            ports: None,
+            src: None,
+            dst: None,
+        }
+    }
+
+    /// PROTO reads the IPv4 protocol at offset 9 and the IPv6 next header
+    /// at offset 6; TOS reads the IPv4 TOS byte at offset 1 (u8) and the
+    /// IPv6 traffic class (bits 4-11 of the u16 at offset 0), with the
+    /// value masked.
+    #[test]
+    fn basic_filter_proto_and_tos_offsets() {
+        let v4 = basic_rule(&filter(Family::Ipv4, Some(("0x10", "0xfc")), Some(6)));
+        assert!(v4.contains("cmp\\( u8 at 1 mask 0xfc eq 0x10 \\)"), "{}", v4);
+        assert!(v4.contains("cmp\\( u8 at 9 mask 0xff eq 6 \\)"), "{}", v4);
+        let v6 = basic_rule(&filter(Family::Ipv6, Some(("0x10", "0xfc")), Some(58)));
+        assert!(v6.contains("cmp\\( u16 at 0 mask 0x0fc0 eq 0x0100 \\)"), "{}", v6);
+        assert!(v6.contains("cmp\\( u8 at 6 mask 0xff eq 58 \\)"), "{}", v6);
+        // a value with bits outside the mask is masked
+        assert_eq!(basic_tos(Family::Ipv4, "0x13", "0x1e"), "cmp\\( u8 at 1 mask 0x1e eq 0x12 \\)");
+        assert_eq!(basic_tos(Family::Ipv6, "0xff", "0xff"), "cmp\\( u16 at 0 mask 0x0ff0 eq 0x0ff0 \\)");
+        assert!(!v4.contains("u16 at 1") && !v4.contains("u8 at 6"), "{}", v4);
+    }
+
+    /// A SOURCE PORT given with a DEST PORT is compared with its value, each
+    /// list in parentheses when it has more than one element.
+    #[test]
+    fn basic_filter_source_ports() {
+        use crate::proto::Port;
+        let mut f = filter(Family::Ipv4, None, Some(6));
+        f.ports = Some(BasicPorts::Dest { dports: vec![(Port(80), 0xffff)], sports: Some(vec![(Port(1000), 0xffff)]) });
+        assert_eq!(
+            basic_rule(&f),
+            concat!(
+                r"filter add dev eth0 protocol ip parent 1:0 prio 10 basic match\",
+                "\n",
+                r"   cmp\( u8 at 9 mask 0xff eq 6 \) and\",
+                "\n",
+                r"   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x0050 \) and\",
+                "\n",
+                r"   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x03e8 \)"
+            )
+        );
+        f.ports = Some(BasicPorts::Dest { dports: vec![(Port(53), 0xffff)], sports: Some(vec![(Port(1024), 0xfc00), (Port(2048), 0xf800)]) });
+        let r = basic_rule(&f);
+        let tail = concat!(
+            r"eq 0x0035 \) and\",
+            "\n",
+            r"   \(\",
+            "\n",
+            r"   cmp\( u16 at 0 layer 2 mask 0xfc00 eq 0x0400 \) or\",
+            "\n",
+            r"   cmp\( u16 at 0 layer 2 mask 0xf800 eq 0x0800 \)\",
+            "\n",
+            r"   \)"
+        );
+        assert!(r.ends_with(tail), "{}", r);
+        assert!(!r.contains("sport") && !r.contains("and and"), "{}", r);
+        f.ports = Some(BasicPorts::Source(vec![(Port(22), 0xffff)]));
+        let r = basic_rule(&f);
+        assert!(r.ends_with(concat!(r"eq 6 \) and\", "\n", r"   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x0016 \)")), "{}", r);
+    }
 }

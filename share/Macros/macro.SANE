@@ -14,7 +14,7 @@
 
 #
 # Kernels 2.6.23+ has nf_conntrack_sane module which will handle
-# sane data connection. If you need these, copy this file to /etc/shorewall
+# sane data connection. If you need these, copy this file to /etc/shorewallng
 # and remove comments from one of the entries below.
 #
 # If you don't have sane conntracking support you need to open whole dynamic

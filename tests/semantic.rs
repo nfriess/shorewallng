@@ -69,7 +69,8 @@ fn check_script(case: &str, toml: &CaseToml) -> Result<(), String> {
     }
     let mut perl_p = canon::canonicalize(&perl_ref(case, "preview"), canon::Source::Preview).unwrap();
     apply_accepted_rules(case, toml, &mut perl_p).map_err(|e| format!("preview: {}", e))?;
-    let rust_p = canon::canonicalize(&preview, canon::Source::Preview).map_err(|e| format!("rust preview: {}", e))?;
+    let mut rust_p = canon::canonicalize(&preview, canon::Source::Preview).map_err(|e| format!("rust preview: {}", e))?;
+    apply_kept_chains(case, toml, &perl_p, &mut rust_p).map_err(|e| format!("preview: {}", e))?;
     if let Some(d) = canon::compare(&perl_p, &rust_p, &accepted_of(toml)) {
         return Err(format!("preview differs from Perl\n{}", d));
     }
@@ -93,7 +94,8 @@ fn check_script(case: &str, toml: &CaseToml) -> Result<(), String> {
     }
     let mut pc = canon::canonicalize(&perl, canon::Source::Script).map_err(|e| format!("perl script rulesets: {}", e))?;
     apply_accepted_rules(case, toml, &mut pc).map_err(|e| format!("script: {}", e))?;
-    let rc = canon::canonicalize(&rust, canon::Source::Script).map_err(|e| format!("rust script rulesets: {}", e))?;
+    let mut rc = canon::canonicalize(&rust, canon::Source::Script).map_err(|e| format!("rust script rulesets: {}", e))?;
+    apply_kept_chains(case, toml, &pc, &mut rc).map_err(|e| format!("script: {}", e))?;
     if let Some(d) = canon::compare(&pc, &rc, &accepted_of(toml)) {
         return Err(format!("script rulesets differ from Perl\n{}", d));
     }
@@ -107,7 +109,9 @@ fn check_script(case: &str, toml: &CaseToml) -> Result<(), String> {
 /// script deliberately replaces by the given line; with nothing after the
 /// arrow (`'PERL LINE ==>'`), the Rust script deliberately has no such line.
 /// Only exact whole lines are matched, and an entry that matches no Perl line
-/// fails the case.
+/// fails the case. Lines joined by ` <NL> ` on both sides
+/// (`script_cmp::ACCEPTED_NEXT_LINE`) are a run of consecutive lines, for a
+/// line that is to be replaced only where it follows another.
 fn accepted_commands_of(case: &str, toml: &CaseToml) -> Vec<script_cmp::AcceptedCommand> {
     toml.get_all("accepted_command")
         .into_iter()
@@ -145,6 +149,44 @@ fn apply_accepted_rules(case: &str, toml: &CaseToml, perl: &mut canon::Canon) ->
         }
         if replaced == 0 {
             return Err(format!("accepted_rule matches no Perl rule: {}", v));
+        }
+    }
+    Ok(())
+}
+
+/// `accepted_kept_chain = 'TABLE:CHAIN'` entries of case.toml (the key may
+/// repeat): a chain that shorewallng's optimizer keeps where 5.2.9's copied
+/// its rules into the chains that end with a jump to it (and deleted it
+/// when nothing else jumped to it; `optimize::is_kept_chain`). In every
+/// ruleset of the Rust output, each rule that is only a jump or goto to
+/// CHAIN of table TABLE is replaced by CHAIN's rules before the
+/// comparison, and CHAIN is left out where the Perl reference has no such
+/// chain. An entry that replaces no rule fails the case.
+fn apply_kept_chains(case: &str, toml: &CaseToml, perl: &canon::Canon, rust: &mut canon::Canon) -> Result<(), String> {
+    for v in toml.get_all("accepted_kept_chain") {
+        let (table, chain) = v.split_once(':').unwrap_or_else(|| panic!("{}: accepted_kept_chain needs 'TABLE:CHAIN': {}", case, v));
+        let jumps = [format!("-j {}", chain), format!("-g {}", chain)];
+        let mut replaced = 0;
+        for (f, rs) in rust.iter_mut() {
+            let in_perl = perl.get(f).and_then(|p| p.tables.get(table)).is_some_and(|t| t.chains.contains_key(chain));
+            let Some(t) = rs.tables.get_mut(table) else { continue };
+            let Some(kept) = (if in_perl { t.chains.get(chain).cloned() } else { t.chains.shift_remove(chain) }) else { continue };
+            for c in t.chains.values_mut() {
+                let mut items = Vec::with_capacity(c.items.len());
+                for item in std::mem::take(&mut c.items) {
+                    match item {
+                        canon::Item::Rule(r) if jumps.contains(&r) => {
+                            items.extend(kept.items.iter().cloned());
+                            replaced += 1;
+                        }
+                        other => items.push(other),
+                    }
+                }
+                c.items = items;
+            }
+        }
+        if replaced == 0 {
+            return Err(format!("accepted_kept_chain replaces no jump: {}", v));
         }
     }
     Ok(())
@@ -224,7 +266,11 @@ fn semantic_cases() {
                     failures.push(format!("{}: preview: {}", case, e));
                     continue;
                 }
-                let rustc = canon::canonicalize(&rust, canon::Source::Preview).unwrap_or_else(|e| panic!("{}: rust output: {}", case, e));
+                let mut rustc = canon::canonicalize(&rust, canon::Source::Preview).unwrap_or_else(|e| panic!("{}: rust output: {}", case, e));
+                if let Err(e) = apply_kept_chains(&case, &toml, &perl, &mut rustc) {
+                    failures.push(format!("{}: preview: {}", case, e));
+                    continue;
+                }
                 if let Some(d) = canon::compare(&perl, &rustc, &accepted_of(&toml)) {
                     failures.push(format!("{}: preview differs from Perl\n{}", case, d));
                     continue;

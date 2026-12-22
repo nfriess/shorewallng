@@ -655,6 +655,30 @@ EOF
 #                        IPv4-specific Functions
 #################################################################################
 #
+# Succeed when $1 has the form of an IPv4 address: four decimal fields of
+# at most three digits, each at most 255
+#
+valid_gateway() # $1 = text
+{
+    local IFS
+    local field
+
+    case $1 in
+	*[!0-9.]*|.*|*.|*..*|'')
+	    return 1
+	    ;;
+    esac
+
+    IFS=.
+    set -- $1
+    [ $# -eq 4 ] || return 1
+
+    for field; do
+	[ ${#field} -le 3 ] && [ $field -le 255 ] || return 1
+    done
+}
+
+#
 # Determine if interface is usable from a Netfilter perspective
 #
 interface_is_usable() # $1 = interface
@@ -849,7 +873,8 @@ add_ip_aliases() # $* = List of addresses
 }
 
 #
-# Detect the gateway through a PPP or DHCP-configured interface
+# Detect the gateway through a PPP or DHCP-configured interface. Each
+# source counts only when it gives an address (valid_gateway).
 #
 detect_dynamic_gateway() { # $1 = interface
     local interface
@@ -860,15 +885,22 @@ detect_dynamic_gateway() { # $1 = interface
     local file
 
     gateway=$(run_findgw_exit $1);
+    valid_gateway "$gateway" || gateway=
 
     if [ -z "$gateway" ]; then
 	gateway=$( find_peer $($IP addr list $interface 2>/dev/null ) )
+	valid_gateway "$gateway" || gateway=
     fi
 
     file="${VARLIB}/dhcpcd/dhcpcd-${1}.info"
     if [ -z "$gateway" -a -f "${file}" ]; then
-	eval $(grep ^GATEWAYS= "${file}" 2> /dev/null)
-	[ -n "$GATEWAYS" ] && GATEWAYS=${GATEWAYS%,*} && gateway=$GATEWAYS
+	#
+	# The value of the last GATEWAYS= line, without quotes; the file is
+	# read, never run
+	#
+	GATEWAYS=$(sed -n 's/^GATEWAYS=//p' "${file}" 2> /dev/null | tail -n 1 | tr -d "\"'")
+	[ -n "$GATEWAYS" ] && gateway=${GATEWAYS%%,*}
+	valid_gateway "$gateway" || gateway=
     fi
 
     for file in \
@@ -878,6 +910,7 @@ detect_dynamic_gateway() { # $1 = interface
 	[ -n "$gateway" ] && break
 	if [ -f "${file}" ]; then
 	    gateway=$(grep 'option routers' "${file}" | tail -n 1 | while read j1 j2 gateway; do echo "${gateway%\;}" ; return 0; done)
+	    valid_gateway "$gateway" || gateway=
 	fi
     done
 
@@ -887,6 +920,7 @@ detect_dynamic_gateway() { # $1 = interface
 	else
 	    gateway=$(nmcli --terse --fields IP6.GATEWAY device show ${1} 2> /dev/null | cut -f2- -d':')
 	fi
+	valid_gateway "$gateway" || gateway=
     fi
 
     [ -n "$gateway" ] && echo $gateway
@@ -908,16 +942,19 @@ detect_gateway() # $1 = interface $2 = table number
     # Maybe there's a default route through this gateway already
     #
     [ -n "$gateway" ] || gateway=$(find_gateway $($IP -4 route list dev $interface 2>/dev/null | grep ^default))
+    valid_gateway "$gateway" || gateway=
 
     [ -z "$gateway" -a -n "$2" ] && gateway=$(find_gateway $($IP -4 route list dev $interface table $2 2>/dev/null | grep ^default))
+    valid_gateway "$gateway" || gateway=
     #
     # Last hope -- is there a load-balancing route through the interface?
     #
     [ -n "$gateway" ] || gateway=$(find_nexthop $interface)
     #
-    # Be sure we found one
+    # Be sure we found one, and that it is an address: the value is put
+    # into the commands of the routing undo files, which are run later
     #
-    [ -n "$gateway" ] && echo $gateway
+    valid_gateway "$gateway" && echo $gateway
 }
 
 #
@@ -1055,6 +1092,24 @@ get_all_bcasts()
 #################################################################################
 #                        IPv6-specific Functions
 #################################################################################
+#
+# Succeed when $1 has the form of an IPv6 address: hexadecimal digits and
+# colons (with at least one colon), and dots for an embedded IPv4 part
+#
+valid_gateway() # $1 = text
+{
+    case $1 in
+	*[!0-9a-fA-F:.]*|'')
+	    return 1
+	    ;;
+	*:*)
+	    return 0
+	    ;;
+    esac
+
+    return 1
+}
+
 #
 # Determine if interface is usable from a Netfilter perspective
 #
@@ -1264,18 +1319,21 @@ detect_gateway() # $1 = interface
     # First assume that this is some sort of point-to-point interface
     #
     gateway=$( find_peer $($IP -6 addr list $interface 2>/dev/null ) )
+    valid_gateway "$gateway" || gateway=
     #
     # Maybe there's a default route through this gateway already
     #
     [ -n "$gateway" ] || gateway=$(find_gateway $($IP -6 route list dev $interface 2>/dev/null | grep '^default'))
+    valid_gateway "$gateway" || gateway=
     #
     # Last hope -- is there a load-balancing route through the interface?
     #
     [ -n "$gateway" ] || gateway=$(find_nexthop $interface)
     #
-    # Be sure we found one
+    # Be sure we found one, and that it is an address: the value is put
+    # into the commands of the routing undo files, which are run later
     #
-    [ -n "$gateway" ] && echo $gateway
+    valid_gateway "$gateway" && echo $gateway
 }
 
 #

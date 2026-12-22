@@ -81,6 +81,10 @@ pub const REMOVED_OPTIONS: &[RemovedOption] = &[
         name: "DISABLE_IPV6",
         instead: "to disable IPv6, set the sysctl net.ipv6.conf.all.disable_ipv6=1 (or give shorewallng6 a configuration whose policies drop); delete the line",
     },
+    RemovedOption { name: "DYNAMIC_ZONES", instead: "Shorewall 5.2.9 did not support DYNAMIC_ZONES=Yes either; use the dynamic_shared zone option and the add and delete commands, and delete the line" },
+    RemovedOption { name: "RFC1918_STRICT", instead: "Shorewall 5.2.9 did not support RFC1918_STRICT=Yes either (RFC 1918 filtering was removed); delete the line" },
+    RemovedOption { name: "DELAYBLACKLISTLOAD", instead: "Shorewall 5.2.9 did not support DELAYBLACKLISTLOAD=Yes either; delete the line" },
+    RemovedOption { name: "USE_ACTIONS", instead: "actions are always used (Shorewall 5.2.9 did not support USE_ACTIONS=No either); delete the line" },
 ];
 
 impl RemovedOption {
@@ -675,7 +679,7 @@ impl Conf {
         self.validate_aliases(raw, env)?;
         self.validate_save_and_start(raw, env)?;
         self.validate_blacklist_states(raw, env.caps)?;
-        self.validate_rule_options(raw, env)?;
+        self.validate_rule_options(raw)?;
         self.validate_docker(raw, env)?;
         self.validate_restart_and_actions(raw, env.caps)?;
         self.validate_routing(raw, env.caps)?;
@@ -805,17 +809,14 @@ impl Conf {
         Ok(())
     }
 
-    /// ADMINISABSENTMINDED, the unsupported DYNAMIC_ZONES,
-    /// BRIDGING and RFC1918_STRICT, SAVE_IPSETS, SAVE_ARPTABLES,
-    /// DELAYBLACKLISTLOAD, LOGTAGONLY and FASTACCEPT.
+    /// ADMINISABSENTMINDED, the unsupported BRIDGING, SAVE_IPSETS,
+    /// SAVE_ARPTABLES, LOGTAGONLY and FASTACCEPT.
     fn validate_save_and_start(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
         let v6 = self.family == Family::Ipv6;
         let version = env.version;
         self.yes_no(raw, Opt::Adminisabsentminded)?;
 
-        self.unsupported_yes_no_warning(raw, Opt::DynamicZones, version, env.diag)?;
         self.unsupported_yes_no(raw, Opt::Bridging, version)?;
-        self.unsupported_yes_no_warning(raw, Opt::Rfc1918Strict, version, env.diag)?;
 
         // a yes/no value, `ipv4`, or a list of sets
         let val = raw.text(Opt::SaveIpsets).to_string();
@@ -837,9 +838,6 @@ impl Conf {
         };
 
         self.yes_no(raw, Opt::SaveArptables)?;
-        if self.yes_no(raw, Opt::Delayblacklistload)? {
-            env.diag.warning(None, &format!("DELAYBLACKLISTLOAD=Yes is not supported by Shorewallng {}", version));
-        }
         self.globals.logtagonly = self.yes_no(raw, Opt::Logtagonly)?;
         self.yes_no(raw, Opt::Fastaccept)?;
         Ok(())
@@ -881,12 +879,9 @@ impl Conf {
 
     /// IMPLICIT_CONTINUE to RENAME_COMBINED, TRACK_RULES, BASIC_FILTERS and
     /// WORKAROUNDS.
-    fn validate_rule_options(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
+    fn validate_rule_options(&mut self, raw: &RawConf) -> Result<()> {
         self.yes_no(raw, Opt::ImplicitContinue)?;
         self.yes_no(raw, Opt::TcExpert)?;
-        if !self.yes_no(raw, Opt::UseActions)? {
-            env.diag.warning(None, &format!("USE_ACTIONS=No is not supported by Shorewallng {}", env.version));
-        }
         self.yes_no(raw, Opt::ExpandPolicies)?;
         self.yes_no(raw, Opt::KeepRtTables)?;
         self.yes_no(raw, Opt::UseRtNames)?;
@@ -1415,13 +1410,6 @@ impl Conf {
     fn unsupported_yes_no(&mut self, raw: &RawConf, option: Opt, version: &str) -> Result<()> {
         if self.yes_no(raw, option)? {
             return Err(conf_err(ErrorKind::Rejected, format!("{}=Yes is not supported by Shorewallng {}", option, version)));
-        }
-        Ok(())
-    }
-
-    fn unsupported_yes_no_warning(&mut self, raw: &RawConf, option: Opt, version: &str, diag: &mut Diag) -> Result<()> {
-        if self.yes_no(raw, option)? {
-            diag.warning(None, &format!("{}=Yes is not supported by Shorewallng {}", option, version));
         }
         Ok(())
     }
@@ -2266,8 +2254,6 @@ mod tests {
     fn unsupported_options() {
         let e = validated(Family::Ipv4, &[(Opt::Bridging, "Yes")]).unwrap_err();
         assert_eq!(e.kind(), Some(ErrorKind::Rejected));
-        let (_, d) = validated(Family::Ipv4, &[(Opt::DynamicZones, "Yes")]).unwrap();
-        assert_eq!(d.warnings.len(), 1);
     }
 
     #[test]

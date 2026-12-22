@@ -12,6 +12,7 @@ add chain ip shorewallng .kdynamic
 add chain ip shorewallng .klogdrop
 add chain ip shorewallng .klogflags
 add chain ip shorewallng .klogreject
+add chain ip shorewallng .kreject
 add chain ip shorewallng .ktcpflags
 add rule ip shorewallng INPUT meta iiftype loopback counter accept
 add rule ip shorewallng INPUT ct state new,invalid,untracked counter jump .kdynamic
@@ -36,13 +37,14 @@ __EOF__
 add rule ip shorewallng .klogdrop counter drop
 add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
 add rule ip shorewallng .klogflags counter drop
-add rule ip shorewallng .klogreject fib saddr type broadcast counter drop
-add rule ip shorewallng .klogreject ip saddr 224.0.0.0/4 counter drop
-add rule ip shorewallng .klogreject meta l4proto 2 counter drop
-add rule ip shorewallng .klogreject meta l4proto 6 counter reject with tcp reset
-add rule ip shorewallng .klogreject meta l4proto 17 counter reject
-add rule ip shorewallng .klogreject meta l4proto 1 counter reject with icmp host-unreachable
-add rule ip shorewallng .klogreject counter reject with icmp host-prohibited
+add rule ip shorewallng .klogreject counter jump .kreject
+add rule ip shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip shorewallng .kreject ip saddr 224.0.0.0/4 counter drop
+add rule ip shorewallng .kreject meta l4proto 2 counter drop
+add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip shorewallng .kreject meta l4proto 17 counter reject
+add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
+add rule ip shorewallng .kreject counter reject with icmp host-prohibited
 add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
 add rule ip shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
 add rule ip shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags

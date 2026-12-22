@@ -334,6 +334,7 @@ fn version_command(env: &CliEnv, sys: &dyn System, args: &[String], out: &mut Ou
     out.line(&format!("shorewallng: {} (derived from Shorewall 5.2.9)", crate::VERSION));
     let fw = env.firewall();
     if sys.euid() == 0 && fw.is_file() {
+        env::check_vardir(&env.vardir, sys, false)?;
         let run = |cmd: &str| -> String {
             std::process::Command::new(&fw)
                 .env("VARDIR", &env.vardir)
@@ -360,18 +361,26 @@ fn compiled_by(firewall: &str, info: &str, version: impl FnOnce() -> String) -> 
 /// Run `compile` or `check` with the parsed options.
 fn compiler_command(mut opts: Options) -> ExitCode {
     // compile without an output file: `$VARDIR/firewall`, as in the shell CLI
+    let sys = RealSystem::new();
+    let eg = Globals { rc: opts.rc.clone(), share_dir: opts.share_dir.clone(), ..Globals::default() };
+    let env = CliEnv::new(opts.family, &eg);
     if opts.command == crate::options::Command::Compile && opts.output.is_none() && !opts.preview {
-        let eg = Globals { rc: opts.rc.clone(), share_dir: opts.share_dir.clone(), ..Globals::default() };
-        match CliEnv::new(opts.family, &eg) {
-            Ok(env) => opts.output = Some(env.firewall()),
+        match env.as_ref().map_err(Clone::clone).and_then(|env| env::check_vardir(&env.vardir, &sys, true).map(|_| env.firewall())) {
+            Ok(fw) => opts.output = Some(fw),
             Err(e) => {
                 eprintln!("   ERROR: {}", e.msg);
                 return ExitCode::from(e.status());
             }
         }
     }
+    // root runs the configuration's params file
+    if let Some(dir) = opts.directory.clone().or_else(|| env.as_ref().ok().map(|e| e.confdir.clone())) {
+        for w in env::config_dir_warnings(&dir, &sys) {
+            eprintln!("   WARNING: {}", w);
+        }
+    }
     let diag = Diag::new(opts.verbosity);
-    let mut ctx = crate::context::Ctx::new(opts, Box::new(RealSystem::new()), diag);
+    let mut ctx = crate::context::Ctx::new(opts, Box::new(sys), diag);
     match crate::compiler::compile(&mut ctx) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

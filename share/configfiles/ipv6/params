@@ -1,5 +1,5 @@
 #
-# Shorewall6 -- /etc/shorewall6/params
+# shorewallng6 -- /etc/shorewallng6/params
 #
 # Assign any variables that you need here.
 #
@@ -12,7 +12,7 @@
 #	NET_IF=eth0
 #	NET_OPTIONS=dhcp,nosmurfs
 #
-# Example (/etc/shorewall6/interfaces record):
+# Example (/etc/shorewallng6/interfaces record):
 #
 #	net	$NET_IF		-	$NET_OPTIONS
 #

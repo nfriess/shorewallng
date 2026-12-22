@@ -1,7 +1,7 @@
 #
-# Shorewall -- /etc/shorewall/arprules
+# shorewallng -- /etc/shorewallng/arprules
 #
-# For information about entries in this file, type "man shorewall-arprules"
+# For information about entries in this file, type "man shorewallng-arprules"
 #
 ###############################################################################
 #ACTION		SOURCE			DEST			OPCODE

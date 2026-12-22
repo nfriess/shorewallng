@@ -370,9 +370,8 @@ pub enum BasicPorts {
     Source(Vec<(Port, u16)>),
     /// ICMP `(type << 8) | code` values.
     Icmp(Vec<u16>),
-    /// DEST PORT(S), and the masks of the SOURCE PORT(S): Perl writes the
-    /// source port itself as `0xsport`.
-    Dest { dports: Vec<(Port, u16)>, smasks: Option<Vec<u16>> },
+    /// DEST PORT(S), and the SOURCE PORT(S) when given.
+    Dest { dports: Vec<(Port, u16)>, sports: Option<Vec<(Port, u16)>> },
 }
 
 #[derive(Debug, Clone)]
@@ -621,6 +620,23 @@ mod tests {
         assert_eq!(got, expected, "\n{}\n", got.join("\n"));
     }
 
+    /// The (mask, value) words of a basic filter's network: full words
+    /// with the mask 0xffffffff, and no host bits in the value.
+    #[test]
+    fn basic_filter_network_words() {
+        let words = |case: &str, fam: Family, net: &str| {
+            let mut cx = crate::compiler::tests_support::case_ctx(case);
+            crate::compiler::tests_support::load(&mut cx).unwrap();
+            let c = crate::ruleset::RuleBuilder::new(&mut cx);
+            c.decompose_net_u32(fam, net).unwrap().into_iter().map(|(m, v)| format!("{}/{}", v, m)).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(words("v4-tc-htb", Family::Ipv4, "10.1.2.3/8"), "0x0a000000/0xff000000");
+        assert_eq!(words("v4-tc-htb", Family::Ipv4, "10.1.2.3"), "0x0a010203/0xffffffff");
+        assert_eq!(words("v6-tc", Family::Ipv6, "2001:db8:abcd::5/40"), "0x20010db8/0xffffffff 0xab000000/0xff000000");
+        assert_eq!(words("v6-tc", Family::Ipv6, "2001:db8::/64"), "0x20010db8/0xffffffff 0x00000000/0xffffffff");
+        assert_eq!(words("v6-tc", Family::Ipv6, "::ffff:198.51.100.7/112"), "0x00000000/0xffffffff 0x00000000/0xffffffff 0x0000ffff/0xffffffff 0xc6330000/0xffff0000");
+    }
+
     #[test]
     fn hex_helpers() {
         assert_eq!(hex_value("1F"), Some(31));
@@ -704,6 +720,64 @@ mod tests {
         emit::functions(&mut w, &rs.tc);
         assert_eq!(w.out.matches("u32 divisor 1").count(), 2, "{}", w.out);
         assert_eq!(w.out.matches("prio 10 u32 ht 001:0").count(), 2, "{}", w.out);
+    }
+
+    /// The ipset flags of a tcfilters set (`set[dst]`, `set[src,dst]`, ...)
+    /// leave the set name and give the ematch's directions; `set[2]` repeats
+    /// the column's direction and `set[]` takes it.
+    #[test]
+    fn ematch_set_flags_leave_the_name() {
+        let filters = "eth0:10 - +[set1,set2[dst]] -\neth0:10 +s3[src,dst,src] - -\neth0:10 - +s4[src,dst] -\neth0:10 +s5[2] - -\neth0:10 - +s6[] -\neth0:10 - +s7[dst,src,src,dst,dst,src] -\n";
+        let (mut c, _d) = crate::compiler::tests_support::case_ctx_with("v4-tc-hfsc", &[("tcfilters", filters)]);
+        let rs = crate::compiler::build_ruleset(&mut c).unwrap();
+        let mut w = crate::script::writer::Writer::new();
+        emit::functions(&mut w, &rs.tc);
+        for m in [
+            r"ipset\(set1 dst\) and",
+            r"ipset\(set2 dst\)",
+            r"ipset\(s3 src,dst,src\)",
+            r"ipset\(s4 src,dst\)",
+            r"ipset\(s5 src,src\)",
+            r"ipset\(s6 dst\)",
+            r"ipset\(s7 dst,src,src,dst,dst,src\)",
+        ] {
+            assert!(w.out.contains(m), "{} not in\n{}", m, w.out);
+        }
+        assert!(!w.out.contains('['), "{}", w.out);
+        let sets: Vec<&str> = rs.tc.ipsets.iter().map(String::as_str).collect();
+        assert_eq!(sets, ["s3", "s4", "s5", "s6", "s7", "set1", "set2"]);
+    }
+
+    /// An empty port list (`dport=""`, `sport=""`) is an omitted column: the
+    /// filter matches the other port list alone, in u32 and basic filters.
+    #[test]
+    fn empty_port_lists_are_omitted() {
+        let filters = "eth0:10 - - udp ; dport=\"\" sport=22\neth0:10 - - udp 53 ; sport=\"\"\n";
+        // v4-tc-htb has u32 filters, v4-tc-hfsc basic ones (BASIC_FILTERS=Yes)
+        for (case, basic) in [("v4-tc-htb", false), ("v4-tc-hfsc", true)] {
+            let (mut c, _d) = crate::compiler::tests_support::case_ctx_with(case, &[("tcfilters", filters)]);
+            let rs = crate::compiler::build_ruleset(&mut c).unwrap();
+            let ports: Vec<String> = rs.tc.devices["eth0"]
+                .filters
+                .iter()
+                .map(|f| match f {
+                    TcFilter::U32(U32Filter { ports: Some(p), .. }) => format!("{:?}", p.rules),
+                    TcFilter::Basic(b) => format!("{:?}", b.ports),
+                    other => format!("{:?}", other),
+                })
+                .collect();
+            if basic {
+                assert_eq!(ports, ["Some(Source([(Port(22), 65535)]))", "Some(Dest { dports: [(Port(53), 65535)], sports: None })"]);
+            } else {
+                assert_eq!(
+                    ports,
+                    ["[Ports { dport: None, sport: Some((Port(22), 65535)) }]", "[Ports { dport: Some((Port(53), 65535)), sport: None }]"]
+                );
+            }
+            let mut w = crate::script::writer::Writer::new();
+            emit::functions(&mut w, &rs.tc);
+            assert!(!w.out.contains("and and") && !w.out.contains(") and\\\n\tflowid") && !w.out.contains("sport"), "{}", w.out);
+        }
     }
 
     #[test]

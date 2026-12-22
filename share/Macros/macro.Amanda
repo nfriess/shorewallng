@@ -18,7 +18,7 @@ PARAM	-	-	tcp	10080
 #
 # You may also need this rule.  With AMANDA 2.4.4 on Linux kernel 2.6,
 # it should not be necessary to use this.  The ip_conntrack_amanda
-# kernel module should be loaded (via /etc/shorewall/modules) on all
+# kernel module should be loaded (via /etc/shorewallng/modules) on all
 # systems which need to pass AMANDA traffic through netfilter.
 #PARAM	-	-	tcp	50000:50100
 #

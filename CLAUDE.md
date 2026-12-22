@@ -135,7 +135,7 @@ runtime-library or lifecycle changes also need `make test-kernel`,
   `topology = "<interface> <fw address>/<len> <host>... [default]"`
   (repeatable, one per firewall interface; the network of
   `make test-packets`), and, for deliberate differences from the Perl
-  reference, `accepted`, `accepted_rule` and `accepted_command`. Differences accepted in every case
+  reference, `accepted`, `accepted_rule`, `accepted_command` and `accepted_kept_chain`. Differences accepted in every case
   are in `GLOBAL_ACCEPTED_BLOCKS` in `tests/support/script_cmp.rs`.
 - **Warnings** are not stored in snapshots. The `WARNINGS` table in
   `tests/golden.rs` asserts each expected warning.

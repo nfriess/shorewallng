@@ -53,9 +53,9 @@
 #					generated this program
 #
 ################################################################################
-# @IMPORTED@ lib.runtime: 892 lines, SHA-1 95579e3a82a48b768bc82225891c06fd4e1af12e
+# @IMPORTED@ lib.runtime: 913 lines, SHA-1 8173a7f7a5071c93b0f6f7bad73d90289252a98e
 ################################################################################
-# @IMPORTED@ lib.common: 803 lines, SHA-1 f8791634211daadb6228af1ac5e83a1e683be744
+# @IMPORTED@ lib.common: 815 lines, SHA-1 18b1ebce76b01e107ca232e5450bdf485e9d64aa
 ################################################################################
 ################################################################################
 # Functions to execute the various user exits (extension scripts)
@@ -153,61 +153,61 @@ setup_eth0_tc() {
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 1 basic match\
 	   cmp\( u8 at 6 mask 0xff eq 6 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x0016 \) and\
-	   cmp\( u32 at 8 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 12 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 16 mask 0x00ffffff eq 0x0000ffff \) and\
-	   cmp\( u32 at 20 mask 0x00ffffff eq 0xc0000201 \)\
+	   cmp\( u32 at 8 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 12 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 16 mask 0xffffffff eq 0x0000ffff \) and\
+	   cmp\( u32 at 20 mask 0xffffffff eq 0xc0000201 \)\
 	   flowid 1:10
 
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 2 basic match\
 	   cmp\( u8 at 6 mask 0xff eq 17 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x0035 \) and\
-	   cmp\( u32 at 24 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 28 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 32 mask 0x00ffffff eq 0x0000ffff \) and\
+	   cmp\( u32 at 24 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 28 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 32 mask 0xffffffff eq 0x0000ffff \) and\
 	   cmp\( u32 at 36 mask 0xffffff00 eq 0xc0000200 \)\
 	   flowid 1:10
 
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 3 basic match\
-	  cmp\( u16 at 1 mask 0xfc eq 0x10 \) and\
-	   cmp\( u32 at 8 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 12 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 16 mask 0x00ffffff eq 0x00000000 \)\
+	  cmp\( u16 at 0 mask 0x0fc0 eq 0x0100 \) and\
+	   cmp\( u32 at 8 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 12 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 16 mask 0xffffffff eq 0x00000000 \)\
 	   flowid 1:20
 
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 4 basic match\
-	   cmp\( u32 at 8 mask 0x00ffffff eq 0x00010002 \) and\
-	   cmp\( u32 at 12 mask 0x00ffffff eq 0x00030004 \) and\
-	   cmp\( u32 at 16 mask 0x00ffffff eq 0x00050006 \) and\
-	   cmp\( u32 at 20 mask 0x00ffffff eq 0xc0000209 \)\
+	   cmp\( u32 at 8 mask 0xffffffff eq 0x00010002 \) and\
+	   cmp\( u32 at 12 mask 0xffffffff eq 0x00030004 \) and\
+	   cmp\( u32 at 16 mask 0xffffffff eq 0x00050006 \) and\
+	   cmp\( u32 at 20 mask 0xffffffff eq 0xc0000209 \)\
 	   flowid 1:20
 
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 5 basic match\
-	   cmp\( u32 at 8 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 12 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 16 mask 0x00ffffff eq 0x0000ffff \) and\
-	   cmp\( u32 at 20 mask 0xffff0000 eq 0xc6336407 \)\
+	   cmp\( u32 at 8 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 12 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 16 mask 0xffffffff eq 0x0000ffff \) and\
+	   cmp\( u32 at 20 mask 0xffff0000 eq 0xc6330000 \)\
 	   flowid 1:20
 
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 6 basic match\
 	   cmp\( u8 at 6 mask 0xff eq 6 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x0050 \) and\
-	   cmp\( u32 at 8 mask 0x00ffffff eq 0x20010db8 \) and\
-	   cmp\( u32 at 12 mask 0x00ffffff eq 0x00000000 \)\
+	   cmp\( u32 at 8 mask 0xffffffff eq 0x20010db8 \) and\
+	   cmp\( u32 at 12 mask 0xffffffff eq 0x00000000 \)\
 	   flowid 1:10
 
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 7 basic match\
-	   cmp\( u32 at 8 mask 0x00ffffff eq 0x0064ff9b \) and\
-	   cmp\( u32 at 12 mask 0x00ffffff eq 0x00000000 \) and\
-	   cmp\( u32 at 16 mask 0x00ffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 8 mask 0xffffffff eq 0x0064ff9b \) and\
+	   cmp\( u32 at 12 mask 0xffffffff eq 0x00000000 \) and\
+	   cmp\( u32 at 16 mask 0xffffffff eq 0x00000000 \) and\
 	   cmp\( u32 at 20 mask 0xffffff00 eq 0xc0000200 \)\
 	   flowid 1:20
 
 	run_tc filter add dev eth0 protocol ipv6 parent 1:0 prio 8 basic match\
-	   cmp\( u32 at 24 mask 0x00ffffff eq 0x00000002 \) and\
-	   cmp\( u32 at 28 mask 0x00ffffff eq 0x00030004 \) and\
-	   cmp\( u32 at 32 mask 0x00ffffff eq 0x00050006 \) and\
-	   cmp\( u32 at 36 mask 0x00ffffff eq 0x00070008 \)\
+	   cmp\( u32 at 24 mask 0xffffffff eq 0x00000002 \) and\
+	   cmp\( u32 at 28 mask 0xffffffff eq 0x00030004 \) and\
+	   cmp\( u32 at 32 mask 0xffffffff eq 0x00050006 \) and\
+	   cmp\( u32 at 36 mask 0xffffffff eq 0x00070008 \)\
 	   flowid 1:20
 	progress_message "   TC Device eth0 defined."
     else
@@ -774,8 +774,8 @@ __EOF__
 	error_message "ERROR: $command Failed."
     fi
 
-    echo 1 > /proc/sys/net/ipv6/conf/all/forwarding
-    progress_message2 IPv6 Forwarding Enabled
+    echo 0 > /proc/sys/net/ipv6/conf/all/forwarding
+    progress_message2 IPv6 Forwarding Disabled!
 
     rm -f ${VARDIR}/*.address
     rm -f ${VARDIR}/*.gateway
@@ -909,6 +909,18 @@ usage() {
     exit $1
 }
 
+#
+# Create SUBSYSLOCK, but never through a symbolic link: touch would create
+# or change the file that it names
+#
+touch_subsyslock() {
+    if [ -h "$SUBSYSLOCK" ]; then
+	error_message "WARNING: $SUBSYSLOCK is a symbolic link; it was not created"
+    else
+	touch "$SUBSYSLOCK"
+    fi
+}
+
 start_command() {
     if product_is_started; then
 	error_message "$g_product is already Running"
@@ -919,7 +931,7 @@ start_command() {
 	define_firewall
 	status=$?
 	if [ $status -eq 0 ]; then
-	    [ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	    [ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	    progress_message3 "done."
 	fi
     fi
@@ -950,7 +962,7 @@ reload_command() {
     status=$?
 
     if [ $status -eq 0 ]; then
-	[ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	[ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	progress_message3 "done."
     else
 	[ -n "$SUBSYSLOCK" ] && rm -f $SUBSYSLOCK
@@ -1202,7 +1214,7 @@ case "$COMMAND" in
 	define_firewall
 	status=$?
 	if [ -n "$SUBSYSLOCK" ]; then
- 	    [ $status -eq 0 ] && touch $SUBSYSLOCK || rm -f $SUBSYSLOCK
+ 	    [ $status -eq 0 ] && touch_subsyslock || rm -f $SUBSYSLOCK
         fi
 	[ $status -eq 0 ] && progress_message3 "done."
 	;;

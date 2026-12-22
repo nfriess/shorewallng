@@ -669,6 +669,22 @@ mod tests {
         }
     }
 
+    /// A capability tested in shorewallng.conf (`__NAME` or `$NAME` in an
+    /// expression) is an error at its line: the capabilities are read after
+    /// that file.
+    #[test]
+    fn a_capability_test_is_an_error_at_its_line() {
+        for test in ["?IF __COMMENTS", "?IF $COMMENTS", "?SET X __NAT_ENABLED"] {
+            let (f, file) = read_conf_text(&format!("# c\n{test}\nLOGFORMAT=a\n?ENDIF\n"), true);
+            let e = f.unwrap_err();
+            assert_eq!(e.kind(), Some(ErrorKind::Rejected), "{test}");
+            assert_eq!(e.location().map(|l| l.line), Some(2), "{test}");
+            let s = e.to_string();
+            assert!(s.starts_with(&format!("{}:2: the capability ", file.display())), "{s}");
+            assert!(s.contains("cannot be tested in shorewallng.conf"), "{s}");
+        }
+    }
+
     /// A name that is not an option is an error at its line when compiling,
     /// with a hint; otherwise a warning with the same message, and the rest
     /// of the file is read.

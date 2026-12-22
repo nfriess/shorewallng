@@ -1,7 +1,7 @@
 #
-# Shorewall6 -- /etc/shorewall6/maclist
+# shorewallng6 -- /etc/shorewallng6/maclist
 #
-# For information about entries in this file, type "man shorewall6-maclist"
+# For information about entries in this file, type "man shorewallng-maclist"
 #
 # For additional information, see https://shorewall.org/MAC_Validation.html
 #

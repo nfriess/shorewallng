@@ -433,6 +433,7 @@ shorewallng.conf are errors" in [docs/DIFFERENCES.md](docs/DIFFERENCES.md)).
 | `LOGFILE` | Error | Delete the line. The log commands find the packet log themselves (the journal, `logread`, or `/var/log/kern.log`, `messages` or `syslog`); give `--log-file=PATH` for another file |
 | `STARTUP_LOG`, `LOG_VERBOSITY` | Error | Delete the lines. The init system keeps the start-up output (`journalctl -u shorewallng`); when standard error is neither a terminal nor the journal, the errors of `start`, `restart` and `reload` also go to the system log |
 | `DISABLE_IPV6` | Error | Delete the line. To disable IPv6, set the sysctl `net.ipv6.conf.all.disable_ipv6=1`, or start shorewallng6 with a configuration whose policies drop |
+| `DELAYBLACKLISTLOAD`, `DYNAMIC_ZONES`, `RFC1918_STRICT`, `USE_ACTIONS` | Error | Delete the line. Shorewall 5.2.9 accepted them but ignored every setting other than the default (DELAYBLACKLISTLOAD=No, DYNAMIC_ZONES=No, RFC1918_STRICT=No, USE_ACTIONS=Yes) with a warning; for dynamic zones use the `dynamic_shared` zone option and the `add` and `delete` commands |
 | ULOG logging | Error | Use NFLOG |
 | `RFC1918_LOG_LEVEL` / `norfc1918` | Error | Use `rfc1918` handling in the interface or blrules |
 | Old-kernel / old-iptables workarounds (`OLD_CONNTRACK_MATCH`, `OLD_IPSET_MATCH`, `OLD_HL_MATCH`, `OLD_IPP2P_MATCH`, non-KLUDGEFREE paths, pre-3.x kernel branches) | Capabilities ignored; only the modern syntax is emitted | Nothing |

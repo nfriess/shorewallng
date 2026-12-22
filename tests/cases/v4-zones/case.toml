@@ -4,3 +4,7 @@
 family = 4
 capabilities = "full"
 expect = "script"
+# The optimizer keeps the reject chain (the reject command of the dynamic
+# blacklist jumps to it by name); 5.2.9 copied its rules into each
+# chain that ends with a jump to it and deleted it.
+accepted_kept_chain = 'filter:reject'

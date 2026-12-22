@@ -1,5 +1,5 @@
 #
-# Shorewall6 -- /etc/shorewall6/stopped
+# shorewallng6 -- /etc/shorewallng6/stopped
 #
 # Add commands below that you want to be executed at the completion of a
 # "shorewall6 stop" command.

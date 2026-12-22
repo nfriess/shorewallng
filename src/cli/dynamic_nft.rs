@@ -25,20 +25,26 @@
 //! that chain is deleted, so that addresses, ports and protocols compare as
 //! nft writes them whatever their spelling. Rules are deleted by handle.
 //!
+//! Every address argument is checked to be an address, a network or a
+//! range of the family ([`super::check_address`]) before a command is
+//! written, and nft runs only with text made by [`run`], which checks each
+//! value it puts into a command, so that no argument can add nft commands
+//! of its own.
+//!
 //! The dynamic blacklist chain's rules and the elements of the sets stay
 //! over `reload`, `restart` and `stop`/`start` (the script carries them);
 //! the rules of `open` stay only until the next load or stop, as with the
 //! iptables back end.
 
-use super::{disconnect, open_rule, zone_hosts, Dyn, ZoneHosts};
+use super::{check_address, disconnect, open_rule, zone_hosts, Dyn, ZoneHosts};
 use crate::backend::nftables::command::rule_body;
 use crate::backend::nftables::json::Json;
 use crate::backend::nftables::listing::{RuleItem, SetItem};
 use crate::backend::nftables::names::{chain_name, set_name};
-use crate::backend::nftables::{base_chain, family_name, TABLE};
+use crate::backend::nftables::base_chain;
 use crate::chains::Table;
-use crate::cli::nft::{program, setting};
 use crate::cli::{own_status, status, CliError, Output};
+use run::{Nft, Text, Val};
 
 /// The chain of the table that the commands add the rule they look for
 /// to, to read it as nft writes it. No chain of a configuration has this
@@ -49,62 +55,239 @@ pub const SCRATCH_CHAIN: &str = "cli/rule";
 /// their iptables names, with DROP: the order in which allow takes them.
 const BLOCK_TARGETS: [&str; 4] = ["reject", "DROP", "logdrop", "logreject"];
 
-/// nft, with the family of the table.
-struct Nft<'a> {
-    d: &'a Dyn<'a>,
-    prog: String,
-    family: &'static str,
+/// Running nft. nft reads its arguments as command text, in which `;` and
+/// a line break end a command, so a value that is put into a command must
+/// not be able to add text of its own. Everything this module runs nft
+/// with is a [`Text`], and a `Text` can only be made by [`Nft::text`],
+/// which checks each value it substitutes; outside this module neither
+/// the program nor a `Text`'s contents can be reached.
+mod run {
+    use super::super::Dyn;
+    use crate::backend::nftables::listing::Listing;
+    use crate::backend::nftables::{family_name, TABLE};
+    use crate::cli::nft::{program, setting};
+    use crate::cli::{CliError, Output};
+    use crate::system::CmdOutput;
+
+    /// nft command text, its values checked.
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Text(String);
+
+    impl Text {
+        /// The commands of `texts` as one (one transaction).
+        pub fn join(texts: Vec<Text>) -> Text {
+            Text(texts.into_iter().map(|t| t.0).collect::<Vec<_>>().join("; "))
+        }
+    }
+
+    /// A value substituted into nft command text.
+    #[derive(Clone, Copy)]
+    pub enum Val<'v> {
+        /// One word (an address, a number, an element's timeout, a keyword
+        /// of a base chain): letters, digits and `. : / - _` only.
+        Word(&'v str),
+        /// An object of shorewallng's table by its name (a chain, a set),
+        /// written `<family> shorewallng <name>`: the name a word.
+        Obj(&'v str),
+        /// A rule body written by the nftables writer: no `;`, `#` or line
+        /// break outside its quoted strings, no line break inside them,
+        /// and its quotes paired.
+        Body(&'v str),
+    }
+
+    /// Is `w` a word ([`Val::Word`])?
+    fn is_word(w: &str) -> bool {
+        !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '/' | '-' | '_'))
+    }
+
+    /// Is `b` a rule body ([`Val::Body`])? nft's quoted strings have no
+    /// escapes: a string ends at the next `"`.
+    fn is_body(b: &str) -> bool {
+        let mut quoted = false;
+        for c in b.chars() {
+            match c {
+                '"' => quoted = !quoted,
+                '\n' | '\r' => return false,
+                ';' | '#' if !quoted => return false,
+                c if c.is_control() => return false,
+                _ => {}
+            }
+        }
+        !b.is_empty() && !quoted
+    }
+
+    /// The text `template` with each `%` replaced by the next of `values`,
+    /// an object of the table of the nftables family `family`.
+    fn text(family: &str, template: &'static str, values: &[Val]) -> Result<Text, String> {
+        let mut out = String::with_capacity(template.len() + 64);
+        let mut values = values.iter();
+        for (i, piece) in template.split('%').enumerate() {
+            if i > 0 {
+                let v = values.next().ok_or_else(|| format!("nft command text: a value is missing for {}", template))?;
+                match *v {
+                    Val::Word(w) if is_word(w) => out.push_str(w),
+                    Val::Obj(name) if is_word(name) => out.push_str(&format!("{} {} {}", family, TABLE, name)),
+                    Val::Body(b) if is_body(b) => out.push_str(b),
+                    Val::Word(x) | Val::Obj(x) | Val::Body(x) => return Err(format!("{:?} cannot be written in an nft command", x)),
+                }
+            }
+            out.push_str(piece);
+        }
+        if values.next().is_some() {
+            return Err(format!("nft command text: too many values for {}", template));
+        }
+        Ok(Text(out))
+    }
+
+    /// nft, with the family of the table.
+    pub struct Nft<'a> {
+        pub d: &'a Dyn<'a>,
+        prog: String,
+        family: &'static str,
+    }
+
+    impl<'a> Nft<'a> {
+        pub fn new(d: &'a Dyn<'a>) -> Result<Nft<'a>, CliError> {
+            let prog = program(&d.rep).ok_or_else(|| CliError::fatal(format!("{}: not found", setting(&d.rep))))?;
+            Ok(Nft { d, prog, family: family_name(d.rep.family()) })
+        }
+
+        /// The text `template` (this module's own text) with each `%`
+        /// replaced by the next of `values`; an error when a value is not
+        /// of the form of its kind.
+        pub fn text(&self, template: &'static str, values: &[Val]) -> Result<Text, String> {
+            text(self.family, template, values)
+        }
+
+        /// Run nft with the commands `t`, after `-j` with `json`: the
+        /// only place that runs nft here.
+        fn run(&self, json: bool, t: &Text) -> std::io::Result<CmdOutput> {
+            let args: &[&str] = if json { &["-j", &t.0] } else { &[&t.0] };
+            self.d.sys().run(&self.prog, args)
+        }
+
+        /// Run nft with the commands `t` (one transaction). Its standard
+        /// output goes to `out`, its errors to standard error unless
+        /// `quiet`. Returns its exit status.
+        pub fn exec(&self, out: &mut Output, t: &Text, quiet: bool) -> i32 {
+            self.d.report(out, &self.prog, self.run(false, t), quiet)
+        }
+
+        /// Does nft accept the commands `t`? Nothing is shown.
+        pub fn qt(&self, t: &Text) -> bool {
+            matches!(self.run(false, t), Ok(o) if o.status == 0)
+        }
+
+        /// Run nft with the commands `t` and its nft's message when it
+        /// fails.
+        pub fn checked(&self, t: &Text) -> Result<(), String> {
+            match self.run(false, t) {
+                Ok(o) if o.status == 0 => Ok(()),
+                Ok(o) => Err(o.stderr.trim_end().to_string()),
+                Err(e) => Err(self.message(&e.to_string())),
+            }
+        }
+
+        /// `nft -j <t>`, read: nft's message or the reason it cannot be
+        /// read when it fails.
+        pub fn json(&self, t: &Text) -> Result<Listing, String> {
+            match self.run(true, t) {
+                Ok(o) if o.status == 0 => Listing::read(&o.stdout).map_err(|e| format!("{} -j {}: {}", self.prog, t.0, e)),
+                Ok(o) => Err(o.stderr.trim_end().to_string()),
+                Err(e) => Err(self.message(&e.to_string())),
+            }
+        }
+
+        /// `msg` as a message about nft (the program's name first).
+        pub fn message(&self, msg: &str) -> String {
+            format!("{}: {}", self.prog, msg)
+        }
+
+        /// The nftables family of the table (`ip`, `ip6`).
+        pub fn family(&self) -> &'static str {
+            self.family
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn words_and_bodies() {
+            for w in ["192.0.2.1", "2001:db8::/32", "10.0.0.1-10.0.0.9", ".kdynamic", "cli/rule", "60", "-300"] {
+                assert!(is_word(w), "{}", w);
+            }
+            for w in ["", "a b", "1;2", "x}", "{x", "\"x\"", "a\nb", "#", "$x", "a,b"] {
+                assert!(!is_word(w), "{}", w);
+            }
+            for b in ["ip saddr 10.0.0.1 counter drop", "udp dport { 53, 67-68 } counter accept", "iifname \"eth0\" counter accept", "counter log prefix \"a;b #c\" drop"] {
+                assert!(is_body(b), "{}", b);
+            }
+            for b in ["", "counter drop; flush ruleset", "counter drop\nflush ruleset", "iifname \"eth0\"; flush ruleset; \"\" accept", "counter drop # x", "iifname \"eth0", "log prefix \"a\nb\" drop", "counter\tdrop\x00"] {
+                assert!(!is_body(b), "{:?}", b);
+            }
+        }
+
+        #[test]
+        fn values_in_text() {
+            let t = |tpl: &'static str, v: &[Val]| text("ip", tpl, v);
+            assert_eq!(t("add element % { % timeout %s }", &[Val::Obj("SW_DBL4"), Val::Word("192.0.2.1"), Val::Word("60")]).unwrap().0, "add element ip shorewallng SW_DBL4 { 192.0.2.1 timeout 60s }");
+            assert_eq!(t("insert rule % %", &[Val::Obj(".kdynamic"), Val::Body("tcp dport { 22, 80 } counter accept")]).unwrap().0, "insert rule ip shorewallng .kdynamic tcp dport { 22, 80 } counter accept");
+            let joined = Text::join(vec![t("delete rule % handle %", &[Val::Obj("x"), Val::Word("5")]).unwrap(), t("list chain %", &[Val::Obj("y")]).unwrap()]);
+            assert_eq!(joined.0, "delete rule ip shorewallng x handle 5; list chain ip shorewallng y");
+            // values that would add text of their own
+            for (tpl, v) in [
+                ("add element % { % }", [Val::Obj("SW_DBL4"), Val::Word("192.0.2.9 }; flush ruleset; add element ip shorewallng SW_DBL4 { 192.0.2.9")]),
+                ("add element % { % }", [Val::Obj("SW_DBL4; flush ruleset"), Val::Word("192.0.2.9")]),
+                ("add rule % %", [Val::Obj(".kdynamic"), Val::Body("ip saddr 1.2.3.4 counter drop; flush ruleset")]),
+                ("add rule % %", [Val::Obj(".kdynamic"), Val::Body("ip saddr 1.2.3.4 counter drop\nflush ruleset")]),
+                ("delete rule % handle %", [Val::Obj(".kdynamic"), Val::Word("5\"")]),
+            ] {
+                assert!(t(tpl, &v).is_err(), "{} {:?}", tpl, v.iter().map(|x| match x { Val::Word(s) | Val::Obj(s) | Val::Body(s) => *s }).collect::<Vec<_>>());
+            }
+            // the number of values must be that of the places
+            assert!(t("list chain %", &[]).is_err());
+            assert!(t("list chain %", &[Val::Obj("a"), Val::Obj("b")]).is_err());
+        }
+    }
 }
 
-impl<'a> Nft<'a> {
-    fn new(d: &'a Dyn<'a>) -> Result<Nft<'a>, CliError> {
-        let prog = program(&d.rep).ok_or_else(|| CliError::fatal(format!("{}: not found", setting(&d.rep))))?;
-        Ok(Nft { d, prog, family: family_name(d.rep.family()) })
-    }
-
-    /// Run nft with the commands `cmds` (one transaction). Its standard
-    /// output goes to `out`, its errors to standard error unless `quiet`.
-    /// Returns its exit status.
-    fn exec(&self, out: &mut Output, cmds: &str, quiet: bool) -> i32 {
-        self.d.prog(out, &self.prog, &[cmds], quiet)
-    }
-
-    /// `<family> shorewallng <name>`: an object of the table.
-    fn of(&self, name: &str) -> String {
-        format!("{} {} {}", self.family, TABLE, name)
-    }
-
+impl Nft<'_> {
     fn chain_exists(&self, chain: &str) -> bool {
-        self.d.qt_prog(&self.prog, &["list", "chain", self.family, TABLE, chain])
+        self.text("list chain %", &[Val::Obj(chain)]).is_ok_and(|t| self.qt(&t))
     }
 
     /// The rules of a chain of the table, as nft lists them.
     fn rules(&self, chain: &str) -> Result<Vec<RuleItem>, String> {
-        let l = crate::cli::nft::json(&self.d.rep, &self.prog, &["list", "chain", self.family, TABLE, chain])?;
-        Ok(l.rules(self.family, TABLE).filter(|r| r.chain == chain).cloned().collect())
+        let l = self.json(&self.text("list chain %", &[Val::Obj(chain)])?)?;
+        Ok(l.rules(self.family(), crate::backend::nftables::TABLE).filter(|r| r.chain == chain).cloned().collect())
     }
 
     /// A set of the table, by its name in the table.
     fn set(&self, name: &str) -> Option<SetItem> {
-        let l = crate::cli::nft::json(&self.d.rep, &self.prog, &["list", "set", self.family, TABLE, name]).ok()?;
-        let found = l.sets(self.family, TABLE).find(|s| s.name == name).cloned();
+        let l = self.json(&self.text("list set %", &[Val::Obj(name)]).ok()?).ok()?;
+        let found = l.sets(self.family(), crate::backend::nftables::TABLE).find(|s| s.name == name).cloned();
         found
+    }
+
+    /// The command that deletes the rule `handle` of `chain`.
+    fn delete_rule(&self, chain: &str, handle: &str) -> Result<Text, String> {
+        self.text("delete rule % handle %", &[Val::Obj(chain), Val::Word(handle)])
     }
 
     /// The rule `body` as nft writes it (without its counter), or nft's
     /// message when it refuses the rule.
     fn canonical(&self, body: &str) -> Result<Vec<Json>, String> {
-        let c = self.of(SCRATCH_CHAIN);
-        let r = self.d.sys().run(&self.prog, &[&format!("add chain {c}; flush chain {c}; add rule {c} {body}")]);
-        match r {
-            Ok(o) if o.status == 0 => {}
-            Ok(o) => return Err(o.stderr.trim_end().to_string()),
-            Err(e) => return Err(format!("{}: {}", self.prog, e)),
-        }
+        let c = Val::Obj(SCRATCH_CHAIN);
+        let add = self.text("add chain %; flush chain %; add rule % %", &[c, c, c, Val::Body(body)])?;
+        self.checked(&add)?;
         let rules = self.rules(SCRATCH_CHAIN);
-        self.d.qt_prog(&self.prog, &[&format!("flush chain {c}; delete chain {c}")]);
+        if let Ok(t) = self.text("flush chain %; delete chain %", &[c, c]) {
+            self.qt(&t);
+        }
         let rules = rules?;
-        let rule = rules.first().ok_or_else(|| format!("{}: the rule was not added", self.prog))?;
+        let rule = rules.first().ok_or_else(|| self.message("the rule was not added"))?;
         Ok(rule.uncounted().into_iter().cloned().collect())
     }
 }
@@ -210,19 +393,25 @@ fn block_command(n: &Nft, command: &str, args: &[&str], out: &mut Output) -> Res
             }
             _ => {}
         }
+        check_address(d.rep.family(), a, true)?;
         let spec = address_match(a, to);
-        let (body, matches) = match dynamic_body(n, &format!("{} -j {}", spec, target)).and_then(|b| Ok((b, n.canonical(&dynamic_body(n, &spec)?)?))) {
-            Ok(x) => x,
+        let cmds = (|| -> Result<Text, String> {
+            let body = dynamic_body(n, &format!("{} -j {}", spec, target))?;
+            let matches = n.canonical(&dynamic_body(n, &spec)?)?;
+            let rules = n.rules(&dynamic).unwrap_or_default();
+            // one transaction: the rules for the address go, the new one comes
+            let mut cmds = blocking_rules(&rules, &matches).iter().map(|(h, _)| n.delete_rule(&dynamic, &h.to_string())).collect::<Result<Vec<_>, _>>()?;
+            cmds.push(n.text("add rule % %", &[Val::Obj(&dynamic), Val::Body(&body)])?);
+            Ok(Text::join(cmds))
+        })();
+        let cmds = match cmds {
+            Ok(c) => c,
             Err(e) => {
                 d.err(&e);
                 return Ok(status::FAILURE);
             }
         };
-        let rules = n.rules(&dynamic).unwrap_or_default();
-        // one transaction: the rules for the address go, the new one comes
-        let mut cmds: Vec<String> = blocking_rules(&rules, &matches).iter().map(|(h, _)| format!("delete rule {} handle {}", n.of(&dynamic), h)).collect();
-        cmds.push(format!("add rule {} {}", n.of(&dynamic), body));
-        if n.exec(out, &cmds.join("; "), false) != 0 {
+        if n.exec(out, &cmds, false) != 0 {
             return Ok(status::FAILURE);
         }
         out.line(&format!("{} {}", a, finished));
@@ -269,19 +458,20 @@ fn blacklist(n: &Nft, permanent: bool, args: &[&str], out: &mut Output) -> Resul
         return Err(CliError::fatal(format!("The blacklist command is not supported in the current {} configuration", d.product())));
     };
     let (addr, timeout) = blacklist_element(n, permanent, args)?;
+    check_address(d.rep.family(), &addr, true)?;
     let name = set_name(set);
     if several_addresses(&addr) && n.set(&name).is_some_and(|s| !s.flags.iter().any(|f| f == "interval")) {
         d.error_message(&format!("ERROR: Address {} not blacklisted: the dynamic blacklist set holds single addresses, because rules of the configuration add to it", addr));
         return Ok(status::FAILURE);
     }
-    let element = match &timeout {
-        Some(t) => format!("{} timeout {}s", addr, t),
-        None => addr.clone(),
-    };
     // added, deleted and added again: an element that is there gets the
     // new timeout
-    let s = n.of(&name);
-    let cmds = format!("add element {s} {{ {a} }}; delete element {s} {{ {a} }}; add element {s} {{ {e} }}", a = addr, e = element);
+    let (o, a) = (Val::Obj(&name), Val::Word(&addr));
+    let cmds = match &timeout {
+        Some(t) => n.text("add element % { % }; delete element % { % }; add element % { % timeout %s }", &[o, a, o, a, o, a, Val::Word(t)]),
+        None => n.text("add element % { % }; delete element % { % }; add element % { % }", &[o, a, o, a, o, a]),
+    }
+    .map_err(CliError::fatal)?;
     if n.exec(out, &cmds, false) != 0 {
         d.error_message(&format!("ERROR: Address {} not blacklisted", addr));
         return Ok(status::FAILURE);
@@ -327,10 +517,12 @@ fn allow(n: &Nft, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
             }
             _ => {}
         }
+        check_address(d.rep.family(), a, true)?;
         let mut allowed = false;
         if let Some(set) = &d.dbl.ipset {
             let mut sink = Output::default();
-            if n.exec(&mut sink, &format!("delete element {} {{ {} }}", n.of(&set_name(set)), a), true) == 0 {
+            let cmd = n.text("delete element % { % }", &[Val::Obj(&set_name(set)), Val::Word(a)]).map_err(CliError::fatal)?;
+            if n.exec(&mut sink, &cmd, true) == 0 {
                 allowed = true;
                 if d.dbl.log {
                     d.mylogger("daemon.info", &format!("{}: {} Allowed", d.product(), a));
@@ -343,7 +535,7 @@ fn allow(n: &Nft, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
             let first = BLOCK_TARGETS.iter().find_map(|t| found.iter().find(|(_, ft)| ft == t));
             if let Some((h, _)) = first {
                 let mut sink = Output::default();
-                if n.exec(&mut sink, &format!("delete rule {} handle {}", n.of(&dynamic), h), true) == 0 {
+                if n.exec(&mut sink, &n.delete_rule(&dynamic, &h.to_string()).map_err(CliError::fatal)?, true) == 0 {
                     allowed = true;
                 }
             }
@@ -385,7 +577,7 @@ fn open_close(n: &Nft, command: &str, args: &[&str], out: &mut Output) -> Result
         if !rules.iter().any(|r| accepts(r) && r.handle.is_some_and(|x| x.to_string() == h)) {
             return Err(CliError::fatal(format!("{} is not a valid temporary open number", h)));
         }
-        if n.exec(out, &format!("delete rule {} handle {}", n.of(&dynamic), h), false) == 0 {
+        if n.exec(out, &n.delete_rule(&dynamic, h).map_err(CliError::fatal)?, false) == 0 {
             out.line(&format!("Temporary open #{} closed", h));
             return Ok(0);
         }
@@ -395,7 +587,7 @@ fn open_close(n: &Nft, command: &str, args: &[&str], out: &mut Output) -> Result
     let body = dynamic_body(n, &rule[1..].join(" ")).map_err(CliError::fatal)?;
     let _m = setup()?;
     if command == "open" {
-        if n.exec(out, &format!("insert rule {} {}", n.of(&dynamic), body), false) == 0 {
+        if n.exec(out, &n.text("insert rule % %", &[Val::Obj(&dynamic), Val::Body(&body)]).map_err(CliError::fatal)?, false) == 0 {
             out.line(&format!("Firewall dynamically opened for connections {}", desc));
             return Ok(0);
         }
@@ -406,7 +598,7 @@ fn open_close(n: &Nft, command: &str, args: &[&str], out: &mut Output) -> Result
     let found = rules.iter().find(|r| r.uncounted().into_iter().eq(wanted.iter())).and_then(|r| r.handle);
     if let Some(h) = found {
         let mut sink = Output::default();
-        if n.exec(&mut sink, &format!("delete rule {} handle {}", n.of(&dynamic), h), true) == 0 {
+        if n.exec(&mut sink, &n.delete_rule(&dynamic, &h.to_string()).map_err(CliError::fatal)?, true) == 0 {
             out.line(&format!("Firewall dynamically closed for connections {} (may still be permitted by rules/policies)", desc));
             return Ok(0);
         }
@@ -422,16 +614,21 @@ fn add_delete(n: &Nft, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
     if !d.started() {
         return Err(CliError::fatal(format!("{} Not Started", d.product())));
     }
-    let verb = if add { "add" } else { "delete" };
-    let change = |set: &str, host: &str| -> i32 { n.exec(&mut Output::default(), &format!("{} element {} {{ {} }}", verb, n.of(&set_name(set)), host), false) };
+    let template = if add { "add element % { % }" } else { "delete element % { % }" };
+    let change = |set: &str, host: &str| -> Result<i32, CliError> {
+        let cmd = n.text(template, &[Val::Obj(&set_name(set)), Val::Word(host)]).map_err(CliError::fatal)?;
+        Ok(n.exec(&mut Output::default(), &cmd, false))
+    };
     let exists = |set: &str| !set.is_empty() && n.set(&set_name(set)).is_some();
-    match zone_hosts(d, args) {
+    let hosts = zone_hosts(d, args);
+    hosts.check(d.rep.family())?;
+    match hosts {
         ZoneHosts::Zone { zone, entries } => {
             for (set, e) in entries {
                 if !exists(&set) {
                     return Err(CliError::fatal(format!("Zone {}, interface {} does not have a dynamic host list", zone, e.interface)));
                 }
-                if change(&set, &e.host) == 0 {
+                if change(&set, &e.host)? == 0 {
                     if add {
                         out.line(&format!("Host {}:{} added to zone {}", e.interface, e.host, zone));
                     } else {
@@ -450,7 +647,7 @@ fn add_delete(n: &Nft, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
             }
             let prep = if add { "added to" } else { "deleted from" };
             for h in &hosts {
-                if change(&set, h) == 0 {
+                if change(&set, h)? == 0 {
                     out.line(&format!("Host {} {} zone {}", h, prep, set));
                 } else if add {
                     return Err(CliError::fatal(format!("Unable to add {} to zone {}", h, set)));
@@ -471,6 +668,11 @@ fn iptrace(n: &Nft, on: bool, args: &[&str], out: &mut Output) -> Result<u8, Cli
     if !d.started() {
         return Err(CliError::fatal(format!("{} is not started", d.product())));
     }
+    // the match is iptables text of the user's own: a character that only
+    // nft's command syntax uses is refused here, with its argument
+    if let Some(a) = args.iter().find(|a| a.chars().any(|c| matches!(c, ';' | '{' | '}' | '"' | '#') || c.is_control())) {
+        return Err(CliError::fatal(format!("Invalid {} argument ({}): ; {{ }} \" # and control characters are not allowed", if on { "iptrace" } else { "noiptrace" }, a)));
+    }
     let mut text = args.join(" ");
     text.push_str(" -j TRACE");
     let body = rule_body(d.rep.family(), Table::Raw, text.trim_start(), &[]).map_err(CliError::fatal)?;
@@ -481,13 +683,14 @@ fn iptrace(n: &Nft, on: bool, args: &[&str], out: &mut Output) -> Result<u8, Cli
         let st = match &wanted {
             None => {
                 let (kind, hook, priority) = base_chain(Table::Raw, builtin).expect("the raw table's base chains");
-                let cmds = format!("add chain {c} {{ type {kind} hook {hook} priority {priority}; policy accept; }}; add rule {c} {body}", c = n.of(&chain));
+                let c = Val::Obj(&chain);
+                let cmds = n.text("add chain % { type % hook % priority %; policy accept; }; add rule % %", &[c, Val::Word(kind), Val::Word(hook), Val::Word(priority), c, Val::Body(&body)]).map_err(CliError::fatal)?;
                 n.exec(out, &cmds, false)
             }
             Some(w) => {
                 let found = n.rules(&chain).unwrap_or_default().into_iter().find(|r| r.uncounted().into_iter().eq(w.iter())).and_then(|r| r.handle);
                 match found {
-                    Some(h) => n.exec(out, &format!("delete rule {} handle {}", n.of(&chain), h), false),
+                    Some(h) => n.exec(out, &n.delete_rule(&chain, &h.to_string()).map_err(CliError::fatal)?, false),
                     None => {
                         d.error_message(&format!("ERROR: The chain {} has no rule that traces these packets", chain));
                         1

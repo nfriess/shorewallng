@@ -1,15 +1,24 @@
 #
 # Shorewall version 4 - Interfaces File
 #
-# For information about entries in this file, type "man shorewall-interfaces"
+# For information about entries in this file, type "man shorewallng-interfaces"
 #
-# The manpage is also online at
+# The Shorewall 5.2 manpage is online at
 # https://shorewall.org/manpages/shorewall-interfaces.html
 #
 ###############################################################################
 ?FORMAT 2
 ###############################################################################
+#
+# Change enp4s0 below to the name of your network interface ("ip link"
+# lists them). Only that interface is in the net zone; the firewall does
+# not accept traffic on other interfaces. To add an interface, add a line
+# for it with its own logical name (NET_IF2, ...).
+#
+# routeback lets the firewall route traffic back out of the interface it
+# came in on, which is the only routing a host with one interface can do.
+#
 #ZONE	INTERFACE	OPTIONS
 -	lo		ignore
-net	all		dhcp,physical=+,routeback
+net	NET_IF		dhcp,physical=enp4s0,routeback
 

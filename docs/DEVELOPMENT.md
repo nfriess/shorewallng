@@ -69,7 +69,7 @@ your way, but the Rust code is the source of truth.
 | `src/family.rs` | The `Family` enum (IPv4/IPv6) and per-family constants. |
 | `share/` | Data installed to `/usr/share/shorewallng`: `actions.std`, `Actions/`, `Macros/`, `ipv6/Macros/` (IPv6-only overrides), `configfiles/` (the empty templates installed in `/etc`), `Samples/`, `helpers`, `wait4ifup`. `runtime/` (the shell libraries) is built into the binary and not installed. |
 | `docs/man/` | DocBook XML man pages (`make man` renders them to `target/man`). |
-| `docs/*.md` | `MIGRATION.md` and `DIFFERENCES.md` (user documentation that the README points to and the Debian package installs), `TESTING.md` (the test tiers), this guide, and `CRITIC.md` (a dated code review). |
+| `docs/*.md` | `MIGRATION.md` and `DIFFERENCES.md` (user documentation that the README points to and the Debian package installs), `TESTING.md` (the test tiers) and this guide. |
 | `pkg/` | systemd units, the SysV init script, `/etc/default` file, Debian packaging (`pkg/deb`, copied to `debian/` by `make deb`), and OpenWrt packaging. |
 | `tests/` | Integration tests, differential test cases, the golden snapshot (`tests/golden/`), and helper scripts (section 9). |
 | `Makefile` | Build, test, lint, man pages, install, deb and OpenWrt targets. |
@@ -503,8 +503,11 @@ gave without recording anything.
   the options shorewallng no longer accepts (Shorewall's eliminated,
   renamed and obsolete options, and those shorewallng removed:
   STARTUP_ENABLED, PAGER, PERL, PERL_HASH_SEED, SHOREWALL_COMPILER, the
-  remote-command options, PKTTYPE, FAST_STOP, LOGFILE, STARTUP_LOG and
-  LOG_VERBOSITY), each with what replaces it (`{product}` is replaced by
+  remote-command options, PKTTYPE, FAST_STOP, LOGFILE, STARTUP_LOG,
+  LOG_VERBOSITY, DISABLE_IPV6, and DELAYBLACKLISTLOAD, DYNAMIC_ZONES,
+  RFC1918_STRICT and USE_ACTIONS, which Shorewall 5.2.9 accepted but
+  ignored with a warning when not set to their default), each with what
+  replaces it (`{product}` is replaced by
   the family's product name). They
   are not in the option table. `read_conf_file` reports one as an error
   when `ConfigInput::compiling` is set (the compiler, and the CLI for the
@@ -605,8 +608,10 @@ gave without recording anything.
   returns it, and the compiler reports it (`take_probe_failure`) in place
   of whatever the compile produced. The preprocessor uses
   `preprocessor_value` (below); a capability that answers itself goes
-  through `have_known`, which is an error for a capability while
-  `shorewallng.conf` is read.
+  through `have_known`, which is an error (`Rejected`) for a capability
+  while `shorewallng.conf` is read: the capabilities are read or probed
+  after that file, as they depend on its settings (BACKEND, CONFIG_PATH,
+  the program paths).
   Helper aliases (`ftp` → `ftp-0`) are read with `helper_alias`.
   `caps.require` raises a configuration error that names the missing
   feature (the table's description). The
@@ -751,10 +756,24 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
   (`replace_references`), the absorbed chain's own jumps leave the
   `references` of their targets, and every `policychain` naming it is set
   to the absorbing chain. Renames (`~comb<n>`, only for chains that
-  absorbed others, numbered from 0 in each table) change the index only,
+  absorbed others; numbered from 0 in each table) change the index only,
   so ids stay valid. `Chains::renamed` keeps, for every table, each old
   name mapped to the name of the chain that holds its rules now, following
   later rounds; `rules_chain()` reads the filter table's.
+* The chains that something refers to by name after the compile are left
+  as they are by the optimizer: `optimize::is_kept_chain` (the names of
+  `KEPT_CHAINS`: `logdrop`, `logreject`, `reject`, `dynamic`, `UPnP`,
+  `forwardUPnP`, `MINIUPNPD-POSTROUTING`, `SHOREWALL`; and the prefix of
+  `KEPT_CHAIN_PREFIXES`, `DOCKER`). `optimize_ruleset` first gives them
+  `DONT_DELETE | DONT_MOVE | DONT_OPTIMIZE` (`keep_special_chains`), which
+  keeps level 4 from deleting them, copying or folding their rules into
+  the chains that jump to them, or replacing them by their only rule, and
+  level 8 leaves them out of its list, so they neither absorb nor are
+  absorbed (and so are never renamed). Level 16 and the nftables back end's
+  rule merge (`backend/nftables/merge.rs`) still change the rules inside
+  them, except the `dynamic` chain's, which the nftables merge leaves
+  alone; neither changes chains. `optimize_level0`, which runs before the
+  optimizer, still removes them when nothing jumps to them.
 * `Chain` holds what every chain has: `rules: Vec<Rule>`, reference counts
   (`references`), optimization flags (`optflags: OptFlags`:
   `DONT_OPTIMIZE`, `DONT_DELETE`, `DONT_MOVE`, ...), the `expand_rule`
@@ -991,14 +1010,13 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
 * `Error::Config { kind, msg, location }` is the normal error. `ErrorKind`
   is stable, so tests assert on the kind rather than the wording.
   `Rejected` is input refused on purpose (as Shorewall 5.2.9 does, or by
-  design: `BRIDGING=Yes`, `?BUILTIN` outside action files); `Dropped` is a
+  design: `BRIDGING=Yes`, `?BUILTIN` outside action files, a capability
+  tested in `shorewallng.conf`); `Dropped` is a
   5.2.9 feature that was removed (embedded Perl, the removed options, the
   legacy files of step 2 in section 5.2, ULOG, `-e`/`-u`).
 * `Error::Unsupported { feature, hint, location }` ("... is not supported
-  yet") is only for valid input that shorewallng does not implement: a
-  capability used in `shorewallng.conf` (`Capabilities::have_known`: the
-  capabilities are read after that file), the maclist option without
-  ADDRTYPE, and directives other than
+  yet") is only for valid input that shorewallng does not implement: the
+  maclist option without ADDRTYPE, and directives other than
   `?if __IPV4/__IPV6`, `?else` and `?endif` in copied files (user exits,
   lib.private). `tests/semantic.rs`'s `pending` cases expect this kind.
   `Error::Io` and `Error::Internal` also exist.
@@ -1098,7 +1116,7 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
 |------|------|
 | `args.rs` | The command-line parser: the option table `OPTIONS` (every global, compile/check and per-command option), `parse` (global and compile/check options, the command word), `command_options` (a command's own options), the usage text (`usage`, rendered from `OPTIONS` for the global and compile/check options, plus `COMMAND_LIST`; `compiler_usage` is its compile/check section, for `compile --help`), and the error hints for the forms that Shorewall accepted and shorewallng replaced (`-v0` -> `--verbosity=0`, `nolock`, `co`/`ck`, a lone `-`, `-d`). `args_tests.rs` replays the command lines in `tests/fixtures/cli/corpus.txt` (the results of the earlier parsers, with every change and its reason). |
 | `mod.rs` | The `COMMANDS` table (each command word and its `Kind`), `version_command`, `compiler_command` (`compile`/`check`), the dispatcher (`run_command`), `Output` (buffered standard output with an optional pager), and the exit statuses: `CliError` carries an `ExitKind` (`CliError::fatal` a failure, status 1; `CliError::usage` a usage error, 2), and `ExitKind::status` is the one mapping to a status (the table is in the `status` module's documentation; 70, `status::INTERNAL_ERROR`, is a panic, set only by `panic_hook`). `ExitKind::of` classifies a compiler `Error`, `args::compiler_arg_error_kind` a compile/check command-line error, `failure_status` a generated script's status (0, else 1), and `own_status` a status that is passed on (`run`, `call`, `iptrace`). Usage text that follows a usage error goes to standard error; `help` prints it on standard output. |
-| `env.rs` | `CliEnv` (paths, `VARDIR`, the `vardir` file) and `CliConf` (the CLI-mode view of `shorewallng.conf`, typed: verbosity, `AUTOMAKE`, `LOCKFILE`, tool paths, `SAVE_*`, `DYNAMIC_BLACKLIST`, ..., and the pager, from the `PAGER` environment variable: `resolve_pager`). `get_config` says whether the command compiles, which makes a removed option or an unknown name an error rather than a warning. |
+| `env.rs` | `CliEnv` (paths, `VARDIR`, the `vardir` file) and `CliConf` (the CLI-mode view of `shorewallng.conf`, typed: verbosity, `AUTOMAKE`, `LOCKFILE`, tool paths, `SAVE_*`, `DYNAMIC_BLACKLIST`, ..., and the pager, from the `PAGER` environment variable: `resolve_pager`). `get_config` says whether the command compiles, which makes a removed option or an unknown name an error rather than a warning. As root, `check_vardir` makes a missing VARDIR with mode 0700 and refuses one that is not root's or that group or others can write (the lifecycle commands, `dump`, `version -a`, `compile` to `$VARDIR/firewall`), and `config_dir_warnings` gives the warnings about the configuration directory and its files that others can write, for the commands that compile. |
 | `switch.rs` | The check that `start`, `restart`, `reload`, `restore`, `try` and `safe-*` make before they change anything: with `BACKEND=nftables`, no rules in the legacy iptables tables and no chain `shorewall` in iptables-nft's `filter` table; with `BACKEND=iptables`, no nftables table `shorewallng`. The error says to run `clear` with the old setting. |
 | `lifecycle.rs` | `start`, `stop`, `clear`, `reset`, `restart`, `reload`, `save`, `restore`, `forget`, `savesets`, `enable`/`disable`/`reenable`, `run`, `call`, `status`, `try`, `safe-*`. Uses the `uptodate` check for `AUTOMAKE` (file times, then the environment record in the script's header: `config::environment::script_is_stale`; at verbosity 1 or more it says why it recompiles), takes the lock, compiles in-process to `$VARDIR/.start` (or `.restart`/`.reload`) and runs the script under it (`try` and `safe-*` take it before they check whether the firewall is running). The generated script takes the lock itself only for `enable`/`disable`/`reenable`/`up`/`down`, which the CLI runs without holding it. `command_line` checks the options and operands before the root check, so a usage error is status 2 for everyone; the commands get the parsed options. `run` makes an `ErrorLog` (`syslog.rs`) and `dispatch` runs the command; the compiler's errors and the command's error also go through it, and the runner sets SW_SYSLOG_ERRORS for the script when it is on. `mylogger` runs logger(1) through `System`, found in the configuration's PATH. |
 | `script.rs` | `Runner`: runs a generated script as `$SHOREWALL_SHELL script -[flags]V <verbosity> [-R restorefile] <command>`, with `VARDIR` and `PATH` set, and SW_SYSLOG_ERRORS=Yes when `syslog_errors` is set (removed otherwise), which makes the script's `startup_error` and `fatal_error` send their message to the system log. |
@@ -1108,15 +1126,17 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
 | `report.rs` | `Rep`, the context shared by the reporting commands, and pure text filters over tool output. |
 | `nft.rs` | The reports with `BACKEND=nftables`: `list` prints shorewallng's table as `nft list table` prints it, or the chains of one iptables table or the chains asked for (which chains there are comes from `nft -j list chains`, read with `backend::nftables::listing`; the text is cut into its top-level objects); `-l` lists handles, `-b` keeps the rules whose counter has counted packets. Also `show bl` and `show nfacct` (the named counters), and `reset_chain_names`, which gives the script of this back end the chains' names in the table. `show`, `dump`, `logwatch` and `reset` call it where the iptables back end runs iptables; none of them needs an iptables program then (`get_config` asks for one only with `BACKEND=iptables`). |
 | `show.rs`, `dump.rs`, `log.rs` | `show ...`, `dump`, `hits`, `logwatch`, and log reading: `setup_logread` finds the packet log (`--log-file`, then the journal, `logread` with a circular buffer, `/var/log/kern.log`, `messages`, `syslog`, then any `logread`) and returns a `LogReader` whose `name` the headings show. `dump`, `hits` and `logwatch` get their options parsed (in `mod.rs::report_command`, before the root check); `show` is a table of sub-commands (`SUBCOMMANDS` in `show.rs`): each row gives the checks made before the sub-command runs, in a fixed order (the minimum and maximum number of arguments, IPv4 only, a check of its own, root, the pager), and the function that runs it; anything else is a list of chain names. |
-| `dynamic.rs` | `drop`/`reject`/`allow`/`blacklist`, `open`/`close`, `add`/`delete` (dynamic zones), `iptrace`/`noiptrace`. These run the tools directly with argument vectors (no shell). `check_arguments` makes the command-line checks before the root check. With `BACKEND=nftables` the commands are those of `dynamic_nft.rs` (a child module), which changes shorewallng's table with nft, each command one transaction: the rules that `drop`, `open` and `iptrace` add are written by `backend::nftables::command::rule_body` (the iptables arguments read as a rule of the configuration would be, then written by the nftables writer); a rule to delete is found by the form nft gives it: the rule is added to a scratch chain `cli/rule` (a name that no chain of the configuration can have, as `/` is escaped in theirs), read back with `nft -j list chain` (`backend::nftables::listing`), the chain deleted, and its statements without the counter compared with those of the rules of the chain (`RuleItem::uncounted`); the rule is deleted by its handle. `blacklist` adds the set element in a transaction that adds, deletes and adds it again, so that its timeout is the new one. |
+| `dynamic.rs` | `drop`/`reject`/`allow`/`blacklist`, `open`/`close`, `add`/`delete` (dynamic zones), `iptrace`/`noiptrace`. These run the tools directly with argument vectors (no shell). `check_arguments` makes the command-line checks before the root check. Every address argument (and each host of `add`/`delete`, the source and destination of `open`/`close`) must be an address, a network or a range of the family (`check_address`, with `ipaddrs::parse_addr`/`parse_tunnel_net`) before a command is built for it. With `BACKEND=nftables` the commands are those of `dynamic_nft.rs` (a child module), which changes shorewallng's table with nft, each command one transaction. nft reads its arguments as command text (`;` starts another command), so it runs only through the module's inner module `run`: a `Text` is made only by `Nft::text`, a template of the module's own with each value substituted and checked (`Val::Word`, letters, digits and `.:/-_`; `Val::Obj`, a name of the table; `Val::Body`, a rule body with no `;`, `#` or line break outside its quoted strings), and `Nft` holds the program privately. the rules that `drop`, `open` and `iptrace` add are written by `backend::nftables::command::rule_body` (the iptables arguments read as a rule of the configuration would be, then written by the nftables writer); a rule to delete is found by the form nft gives it: the rule is added to a scratch chain `cli/rule` (a name that no chain of the configuration can have, as `/` is escaped in theirs), read back with `nft -j list chain` (`backend::nftables::listing`), the chain deleted, and its statements without the counter compared with those of the rules of the chain (`RuleItem::uncounted`); the rule is deleted by its handle. `blacklist` adds the set element in a transaction that adds, deletes and adds it again, so that its timeout is the new one. |
 | `addr.rs` | `ipcalc`, `iprange`, `ipdecimal`. |
 
 Three hidden environment variables exist for tests:
 `SHOREWALLNG_TEST_ANSWER` and `SHOREWALLNG_TEST_CLOCK` (`lifecycle.rs`)
 replace the `safe-*` confirmation and the timeout clock, and
 `SHOREWALLNG_TEST_ITERATIONS` (`log.rs`) stops `logwatch` after that many
-screens. They are in the shipped binary; `docs/TESTING.md` documents them,
-with the warning not to set them on a production system.
+screens. They are read through `lifecycle::test_hook`, which only a debug
+build (`cfg(debug_assertions)`, the build of every test target) compiles to
+read the environment; a release build ignores them. `docs/TESTING.md`
+documents them.
 
 ---
 
@@ -1528,7 +1548,9 @@ in one function replaced by a run of another length,
 `GLOBAL_REMOVED_FUNCTIONS` and `GLOBAL_REMOVED_VARIABLES` for a runtime
 function, or an `initialize` setting of a removed option, that the new
 scripts do not have. An entry that a reference does not contain fails that
-case too.
+case too, except those of `GLOBAL_CONDITIONAL_BLOCKS`: generated lines that
+only some configurations have (the `stop_firewall` forwarding line of
+IP_FORWARDING=On), accepted wherever they occur.
 
 ---
 

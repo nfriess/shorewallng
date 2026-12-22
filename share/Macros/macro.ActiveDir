@@ -2,7 +2,7 @@
 # Shorewall -- /usr/share/shorewall/macro.ActiveDir
 #
 # This macro handles ports for Samba 4 Active Directory Service.
-# You can copy this file to /etc/shorewall[6]/ and comment out the ports you
+# You can copy this file to /etc/shorewallng[6]/ and comment out the ports you
 # do not want open.
 #
 ###############################################################################

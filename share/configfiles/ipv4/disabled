@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/disabled
+# shorewallng -- /etc/shorewallng/disabled
 #
 # Add commands below that you want executed when an optional
 # interface is successfully disabled using the 'disable' command

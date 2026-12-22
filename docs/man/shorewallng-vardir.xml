@@ -67,7 +67,16 @@
     here takes precedence over VARLIB or VARDIR in a file given with the
     <option>--rc</option> option of <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>.
     The commands that need the directory create it if it is
-    missing.</para>
+    missing, with mode 0700 when they run as root.</para>
+
+    <para>Root runs the compiled firewall script from this directory, so
+    when a command runs as root the directory must be owned by root and
+    must not be writable by group or others; otherwise the command fails
+    with an error that names the directory and the fix
+    (<command>chown root</command> <replaceable>directory</replaceable>
+    &amp;&amp; <command>chmod go-w</command> <replaceable>directory</replaceable>)
+    before it runs anything from it. Choose a directory whose parents only
+    root can change as well.</para>
   </refsect1>
 
   <refsect1>

@@ -1,9 +1,9 @@
 #
-# Shorewall -- /etc/shorewall/stoppedrules
+# shorewallng -- /etc/shorewallng/stoppedrules
 #
-# For information about entries in this file, type "man shorewall-stoppedrules"
+# For information about entries in this file, type "man shorewallng-stoppedrules"
 #
-# The manpage is also online at
+# The Shorewall 5.2 manpage is online at
 # https://shorewall.org/manpages/shorewall-stoppedrules.html
 #
 # See https://shorewall.org/starting_and_stopping_shorewall.htm for additional

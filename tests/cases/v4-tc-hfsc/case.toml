@@ -5,7 +5,35 @@
 family = 4
 capabilities = "full"
 expect = "script"
-# Set names reach the script as shell words: the name that Perl keeps with
-# its [dst] flag (from tcfilters) is quoted, so the shell never reads it as a
-# file name pattern.
-accepted_command = for set in myset set1 set2[dst]; do ==> for set in myset set1 'set2[dst]'; do
+# The ipset flag of a tcfilters set (set2[dst]) leaves its name and gives
+# the ematch's direction; 5.2.9's pattern took only pairs of flags, so it
+# kept a single flag in the name, matched the set "set2[dst]", which its
+# run-time loop created empty, and never matched set2.
+accepted_command = ipset\(set2[dst] dst\)\ ==> ipset\(set2 dst\)\
+accepted_command = for set in myset set1 set2[dst]; do ==> for set in myset set1 set2; do
+# A basic filter compares the full 32-bit words of an IPv6 address with the
+# mask 0xffffffff; 5.2.9's 0xffffff left the top byte of each word out of the
+# masked packet data but not out of the value, so these filters never matched.
+accepted_command = cmp\( u32 at 8 mask 0x00ffffff eq 0x20010db8 \) and\ ==> cmp\( u32 at 8 mask 0xffffffff eq 0x20010db8 \) and\
+accepted_command = cmp\( u32 at 24 mask 0x00ffffff eq 0x20010db8 \) and\ ==> cmp\( u32 at 24 mask 0xffffffff eq 0x20010db8 \) and\
+accepted_command = cmp\( u32 at 28 mask 0x00ffffff eq 0x00010000 \) and\ ==> cmp\( u32 at 28 mask 0xffffffff eq 0x00010000 \) and\
+# A basic filter reads the IPv4 protocol at offset 9 and the TOS byte at
+# offset 1 (u8); 5.2.9's `u8 at 6` (the fragment field) and `u16 at 1` (the
+# total length) never matched.
+# (The IPv6 filter's `u8 at 6`, the next header, is right: only the IPv4
+# filters' lines are replaced, each after its `filter add` line.)
+accepted_command = run_tc filter add dev eth0 protocol ip parent 1:0 prio 1 basic match\ <NL> cmp\( u8 at 6 mask 0xff eq 6 \) and\ ==> run_tc filter add dev eth0 protocol ip parent 1:0 prio 1 basic match\ <NL> cmp\( u8 at 9 mask 0xff eq 6 \) and\
+accepted_command = run_tc filter add dev eth0 protocol ip parent 1:0 prio 5 basic match\ <NL> cmp\( u8 at 6 mask 0xff eq 6 \) and\ ==> run_tc filter add dev eth0 protocol ip parent 1:0 prio 5 basic match\ <NL> cmp\( u8 at 9 mask 0xff eq 6 \) and\
+accepted_command = run_tc filter add dev eth2 protocol ip parent 2:0 prio 1 basic match\ <NL> cmp\( u8 at 6 mask 0xff eq 6 \) and\ ==> run_tc filter add dev eth2 protocol ip parent 2:0 prio 1 basic match\ <NL> cmp\( u8 at 9 mask 0xff eq 6 \) and\
+accepted_command = cmp\( u8 at 6 mask 0xff eq 17 \) and\ ==> cmp\( u8 at 9 mask 0xff eq 17 \) and\
+accepted_command = cmp\( u8 at 6 mask 0xff eq 1 \) and\ ==> cmp\( u8 at 9 mask 0xff eq 1 \) and\
+accepted_command = cmp\( u16 at 1 mask 0x10 eq 0x10 \) and\ ==> cmp\( u8 at 1 mask 0x10 eq 0x10 \) and\
+# A basic filter compares a SOURCE PORT given with a DEST PORT with its
+# value; 5.2.9 wrote `eq 0xsport`, which tc reads as 0, so the filter
+# matched the wrong ports (here those below 1024 instead of 1024:65535).
+accepted_command = cmp\( u16 at 0 layer 2 mask 0xfc00 eq 0xsport \) or\ ==> cmp\( u16 at 0 layer 2 mask 0xfc00 eq 0x0400 \) or\
+accepted_command = cmp\( u16 at 0 layer 2 mask 0xf800 eq 0xsport \) or\ ==> cmp\( u16 at 0 layer 2 mask 0xf800 eq 0x0800 \) or\
+accepted_command = cmp\( u16 at 0 layer 2 mask 0xf000 eq 0xsport \) or\ ==> cmp\( u16 at 0 layer 2 mask 0xf000 eq 0x1000 \) or\
+accepted_command = cmp\( u16 at 0 layer 2 mask 0xe000 eq 0xsport \) or\ ==> cmp\( u16 at 0 layer 2 mask 0xe000 eq 0x2000 \) or\
+accepted_command = cmp\( u16 at 0 layer 2 mask 0xc000 eq 0xsport \) or\ ==> cmp\( u16 at 0 layer 2 mask 0xc000 eq 0x4000 \) or\
+accepted_command = cmp\( u16 at 0 layer 2 mask 0x8000 eq 0xsport \)\ ==> cmp\( u16 at 0 layer 2 mask 0x8000 eq 0x8000 \)\

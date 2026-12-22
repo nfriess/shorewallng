@@ -1,9 +1,9 @@
 #
-# Shorewall -- /etc/shorewall/started
+# shorewallng -- /etc/shorewallng/started
 #
 # Add commands below that you want to be executed after shorewall has
 # been completely started, reloaded or restarted. The difference between
-# this extension script and /etc/shorewall/start is that this one is
+# this extension script and /etc/shorewallng/start is that this one is
 # invoked after the 'shorewall' chain has been created (thus
 # signaling that the firewall is completely up).
 #

@@ -280,7 +280,7 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
             // Perl adds %config to %variables after reading the configuration
             env.conf.text(opt).into_owned()
         } else if let Some(cap) = Cap::from_name(&var) {
-            env.caps.preprocessor_value(cap)?.unwrap_or_default()
+            env.caps.preprocessor_value(cap).map_err(|e| e.locate(Some(loc)))?.unwrap_or_default()
         } else {
             env.vars.from_environment(&var).unwrap_or("").to_string()
         };
@@ -320,7 +320,7 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
     while let Some((s, e)) = find_cap(&expression) {
         let inner = expression[s + 2..e].trim_start_matches('{').trim_end_matches('}').to_string();
         let val = if let Some(cap) = Cap::from_name(&inner) {
-            match env.caps.preprocessor_value(cap)? {
+            match env.caps.preprocessor_value(cap).map_err(|e| e.locate(Some(loc)))? {
                 Some(v) if v.bytes().all(|c| c.is_ascii_digit()) => v,
                 Some(v) => format!("'{}'", v),
                 None => "''".to_string(),

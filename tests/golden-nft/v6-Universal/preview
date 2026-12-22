@@ -13,6 +13,7 @@ add chain ip6 shorewallng .kdynamic
 add chain ip6 shorewallng .klogdrop
 add chain ip6 shorewallng .klogflags
 add chain ip6 shorewallng .klogreject
+add chain ip6 shorewallng .kreject
 add chain ip6 shorewallng .ktcpflags
 add rule ip6 shorewallng INPUT meta iiftype loopback counter accept
 add rule ip6 shorewallng INPUT ct state new,invalid,untracked counter jump .kdynamic
@@ -43,13 +44,14 @@ __EOF__
 add rule ip6 shorewallng .klogdrop counter drop
 add rule ip6 shorewallng .klogflags update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
 add rule ip6 shorewallng .klogflags counter drop
-add rule ip6 shorewallng .klogreject fib saddr type broadcast counter drop
-add rule ip6 shorewallng .klogreject ip6 saddr ff00::/8 counter drop
-add rule ip6 shorewallng .klogreject meta l4proto 2 counter drop
-add rule ip6 shorewallng .klogreject meta l4proto 6 counter reject with tcp reset
-add rule ip6 shorewallng .klogreject meta l4proto 17 counter reject
-add rule ip6 shorewallng .klogreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
-add rule ip6 shorewallng .klogreject counter reject with icmpv6 admin-prohibited
+add rule ip6 shorewallng .klogreject counter jump .kreject
+add rule ip6 shorewallng .kreject fib saddr type broadcast counter drop
+add rule ip6 shorewallng .kreject ip6 saddr ff00::/8 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 2 counter drop
+add rule ip6 shorewallng .kreject meta l4proto 6 counter reject with tcp reset
+add rule ip6 shorewallng .kreject meta l4proto 17 counter reject
+add rule ip6 shorewallng .kreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
+add rule ip6 shorewallng .kreject counter reject with icmpv6 admin-prohibited
 add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
 add rule ip6 shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags
 add rule ip6 shorewallng .ktcpflags tcp flags & (fin|rst) == fin|rst counter goto .klogflags

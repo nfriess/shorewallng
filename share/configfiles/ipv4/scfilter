@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/scfilter
+# shorewallng -- /etc/shorewallng/scfilter
 #
 # Replace the 'cat' command below to filter the output of
 # 'show connections'.

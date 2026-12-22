@@ -13,6 +13,39 @@ use super::*;
 use crate::config::values::Optimize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// Chains that the optimizer leaves as they are, because something refers
+/// to them by name after the compile:
+///
+/// * `logdrop`, `logreject` and `reject`: the dynamic blacklist commands
+///   add rules to `dynamic` that jump to them;
+/// * `dynamic`: the dynamic commands add rules to it, and the script saves
+///   and restores its rules by name;
+/// * `UPnP`, `forwardUPnP` and `MINIUPNPD-POSTROUTING`: miniupnpd adds its
+///   rules to them, and `reload` saves those by chain name;
+/// * `SHOREWALL` and the chains whose names start with `DOCKER` (see
+///   [`KEPT_CHAIN_PREFIXES`]): Docker's chains, saved and restored by name.
+///
+/// From the first optimizer level on, such a chain is never renamed, never
+/// combined with another chain (level 8 neither lets it absorb a chain with
+/// the same rules nor lets another chain absorb it), never has its rules
+/// moved into the chains that jump to it, and is never deleted (see
+/// [`Chains::keep_special_chains`]). The optimizer may still change the
+/// rules inside it (level 16), and the removal of the chains that nothing
+/// jumps to, which runs before the optimizer, removes it as it removes any
+/// other.
+pub const KEPT_CHAINS: &[&str] = &["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALL"];
+
+/// The name prefixes of the chains that the optimizer leaves as they are,
+/// as [`KEPT_CHAINS`] lists names: Docker's chains (`DOCKER`,
+/// `DOCKER-USER`, `DOCKER-INGRESS`, `DOCKER-ISOLATION*`).
+pub const KEPT_CHAIN_PREFIXES: &[&str] = &["DOCKER"];
+
+/// Is `name` the name of a chain that the optimizer leaves as it is
+/// ([`KEPT_CHAINS`], [`KEPT_CHAIN_PREFIXES`])?
+pub fn is_kept_chain(name: &str) -> bool {
+    KEPT_CHAINS.contains(&name) || KEPT_CHAIN_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
 /// What the optimizer needs to know about the configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct OptConfig {
@@ -124,7 +157,7 @@ fn is_cat_mode(r: &Rule) -> bool {
 /// chains (Perl: the text of irule_to_string): a command as it is, or each
 /// match with every option of its key, the jump and the target.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum RuleDigest {
+pub(super) enum RuleDigest {
     Cmd(String),
     Rule {
         matches: Vec<(OptKey, Vec<Match>)>,
@@ -135,7 +168,7 @@ enum RuleDigest {
 }
 
 /// Perl: irule_to_string (`with_comment`: irule_to_string1).
-fn rule_digest(r: &Rule, with_comment: bool) -> RuleDigest {
+pub(super) fn rule_digest(r: &Rule, with_comment: bool) -> RuleDigest {
     if let Some(c) = &r.cmd {
         return RuleDigest::Cmd(c.clone());
     }
@@ -315,7 +348,20 @@ fn delete_duplicates(rules: Vec<Rule>) -> Vec<Rule> {
     rules.into_iter().zip(keep).filter(|(_, k)| *k).map(|(r, _)| r).collect()
 }
 
+/// The destination ports of a rule, from `--dport` or multiport
+/// `--dports`, as a comma-separated list; empty when the rule has none, or
+/// when the port match has other options after the ports (`--dport 81 !
+/// --tcp-flags FIN,SYN,RST,ACK SYN`): those cannot go into a port list, so
+/// such a rule is never merged.
 fn get_dports(r: &Rule) -> String {
+    let ports = dport_text(r);
+    if ports.contains(char::is_whitespace) {
+        return String::new();
+    }
+    ports
+}
+
+fn dport_text(r: &Rule) -> String {
     if let Some(p) = r.header(Header::Dport) {
         if !p.is_empty() {
             return p;
@@ -942,7 +988,9 @@ impl Chains {
     // and is not absorbed again, so every jump, policy chain and record
     // entry ends on the one chain that holds the rules, and only chains
     // that absorbed others are renamed. The jumps of an absorbed chain no
-    // longer count in the references of their targets.
+    // longer count in the references of their targets. The chains that
+    // `is_kept_chain` names take no part (5.2.9 combined and renamed them
+    // too).
     fn optimize_level8(&mut self, table: Table, mut passes: u32, rename_combined: bool) -> u32 {
         let ti = table.index();
         let mut progress = true;
@@ -952,7 +1000,7 @@ impl Chains {
         // (rules_chain() follows the filter table's)
         self.renamed[ti].clear();
         while progress {
-            let mut chains: Vec<ChainId> = self.table(table).values().copied().filter(|id| self.arena[*id].referenced && !self.arena[*id].rules.is_empty() && !self.arena[*id].is_builtin()).collect();
+            let mut chains: Vec<ChainId> = self.table(table).values().copied().filter(|id| self.arena[*id].referenced && !self.arena[*id].rules.is_empty() && !self.arena[*id].is_builtin() && !is_kept_chain(&self.arena[*id].name)).collect();
             chains.sort_by(|a, b| {
                 let n1 = &self.arena[*a].name;
                 let n2 = &self.arena[*b].name;
@@ -1067,23 +1115,61 @@ impl Chains {
     }
 
     // Perl: Chains.pm::optimize_level16
+    //
+    // The rules that a step deletes or merges into another no longer count
+    // in the references of the chains they jumped to.
     fn optimize_level16(&mut self, table: Table, conntrack_match: bool) -> u32 {
         let chains = self.referenced_sorted(table);
         for &c in &chains {
-            let rules = std::mem::take(&mut self.arena[c].rules);
-            self.arena[c].rules = delete_duplicates(rules);
+            self.rewrite_rules(table, c, delete_duplicates);
         }
         for &c in &chains {
-            let rules = std::mem::take(&mut self.arena[c].rules);
-            self.arena[c].rules = combine_dports(rules);
+            self.rewrite_rules(table, c, combine_dports);
         }
         if conntrack_match {
             for &c in &chains {
-                let rules = std::mem::take(&mut self.arena[c].rules);
-                self.arena[c].rules = combine_states(rules);
+                self.rewrite_rules(table, c, combine_states);
             }
         }
         0
+    }
+
+    /// Replace the rules of chain `c` with `f` of them, and lower the
+    /// references of the chains that the rules `f` dropped jumped to.
+    fn rewrite_rules(&mut self, table: Table, c: ChainId, f: fn(Vec<Rule>) -> Vec<Rule>) {
+        let rules = std::mem::take(&mut self.arena[c].rules);
+        let before = self.jump_counts(table, &rules);
+        self.arena[c].rules = f(rules);
+        let after = self.jump_counts(table, &self.arena[c].rules);
+        for (t, n) in before {
+            for _ in after.get(&t).copied().unwrap_or(0)..n {
+                self.drop_reference(Some(t), c);
+            }
+        }
+    }
+
+    /// The number of rules of `rules` that jump to each chain of `table`.
+    fn jump_counts(&self, table: Table, rules: &[Rule]) -> HashMap<ChainId, u32> {
+        let mut m = HashMap::new();
+        for r in rules.iter().filter(|r| r.cmd.is_none() && !r.target.is_empty()) {
+            if let Some(t) = self.find(table, r.target.name()) {
+                *m.entry(t).or_insert(0) += 1;
+            }
+        }
+        m
+    }
+
+    /// Mark the chains of `table` that [`is_kept_chain`] names so that
+    /// levels 4 and 8 leave them as they are: DONT_DELETE (never deleted,
+    /// never absorbed by another chain), DONT_MOVE (their rules are never
+    /// copied into the chains that jump to them) and DONT_OPTIMIZE (never
+    /// replaced by their only rule). Level 8 also leaves them out of its
+    /// list, so that they absorb nothing either.
+    pub fn keep_special_chains(&mut self, table: Table) {
+        let ids: Vec<ChainId> = self.table(table).values().copied().filter(|id| is_kept_chain(&self.arena[*id].name)).collect();
+        for id in ids {
+            self.arena[id].optflags |= OptFlags::DONT_DELETE | OptFlags::DONT_MOVE | OptFlags::DONT_OPTIMIZE;
+        }
     }
 
     /// Optimize every table listed in `tables`.
@@ -1091,6 +1177,7 @@ impl Chains {
     pub fn optimize_ruleset(&mut self, tables: &[Table], cfg: OptConfig) {
         let mut terminating: HashSet<String> = self.terminating.iter().cloned().collect();
         for &t in tables {
+            self.keep_special_chains(t);
             let mut passes = 0;
             if cfg.optimize.contains(Optimize::SHORT_CHAINS) {
                 passes = self.optimize_level4(t, &mut terminating);
@@ -1259,6 +1346,54 @@ mod tests {
         assert_eq!(texts(&c, "a"), vec!["-A a -p tcp -m multiport --dports 22,80,443 -j ACCEPT", "-A a -p udp -j DROP"]);
     }
 
+    /// A port match followed by other options (the TPROXY rules' `--dport
+    /// 81 ! --tcp-flags ...`) is not merged: the options would end up
+    /// inside the port list.
+    #[test]
+    fn port_rules_with_more_options_are_not_combined() {
+        let mut c = chains();
+        let a = c.new_standard_chain("a").unwrap();
+        for p in ["81", "82"] {
+            c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("6"), Match::dport(format!("{} ! --tcp-flags FIN,SYN,RST,ACK SYN", p))]).unwrap();
+        }
+        let input = c.find(Table::Filter, "INPUT").unwrap();
+        c.add_ijump(input, Jump::J, a, vec![Match::i("eth0")]).unwrap();
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::MULTIPORT));
+        assert_eq!(
+            texts(&c, "a"),
+            vec!["-A a -p 6 --dport 81 ! --tcp-flags FIN,SYN,RST,ACK SYN -j ACCEPT", "-A a -p 6 --dport 82 ! --tcp-flags FIN,SYN,RST,ACK SYN -j ACCEPT"]
+        );
+    }
+
+    /// The rules that level 16 deletes or merges no longer count in the
+    /// references of the chains they jumped to.
+    #[test]
+    fn level16_lowers_the_references_of_the_rules_it_drops() {
+        let mut c = chains();
+        let a = c.new_standard_chain("a").unwrap();
+        let t = c.new_standard_chain("t").unwrap();
+        c.add_ijump(t, Jump::J, "ACCEPT", vec![]).unwrap();
+        let u = c.new_standard_chain("u").unwrap();
+        c.add_ijump(u, Jump::J, "DROP", vec![]).unwrap();
+        // two duplicates of a jump to t, then three port rules to u and two
+        // state rules to u
+        c.add_ijump(a, Jump::J, t, vec![Match::p("udp")]).unwrap();
+        c.add_ijump(a, Jump::J, t, vec![Match::p("udp")]).unwrap();
+        for p in ["22", "80", "443"] {
+            c.add_ijump(a, Jump::J, u, vec![Match::p("tcp"), Match::dport(p)]).unwrap();
+        }
+        c.add_ijump(a, Jump::J, u, vec![Match::state("INVALID")]).unwrap();
+        c.add_ijump(a, Jump::J, u, vec![Match::state("UNTRACKED")]).unwrap();
+        let input = c.find(Table::Filter, "INPUT").unwrap();
+        c.add_ijump(input, Jump::J, a, vec![Match::i("eth0")]).unwrap();
+        assert_eq!(c.get(t).references.get(&a), Some(&2));
+        assert_eq!(c.get(u).references.get(&a), Some(&5));
+        c.optimize_ruleset(&[Table::Filter], cfg(Optimize::MULTIPORT));
+        assert_eq!(texts(&c, "a").len(), 3, "{:?}", texts(&c, "a"));
+        assert_eq!(c.get(t).references.get(&a), Some(&1));
+        assert_eq!(c.get(u).references.get(&a), Some(&2));
+    }
+
     #[test]
     fn adjacent_state_rules_are_combined() {
         let mut c = chains();
@@ -1271,6 +1406,47 @@ mod tests {
         c.add_ijump(input, Jump::J, b, vec![Match::i("eth1")]).unwrap();
         c.optimize_ruleset(&[Table::Filter], cfg(Optimize::MULTIPORT));
         assert_eq!(texts(&c, "b"), vec!["-A b -m conntrack --ctstate INVALID,UNTRACKED -j DROP", "-A b -p tcp -j ACCEPT"]);
+    }
+
+    /// Level 4 leaves the chains that `is_kept_chain` names as they are,
+    /// where it would otherwise (1) copy the rules of a chain that one
+    /// chain ends by jumping to into that chain and delete it, (2) fold a
+    /// short chain with one reference into the chain that jumps to it, and
+    /// (3) replace the jumps to a chain of one simple rule by that rule.
+    #[test]
+    fn level4_leaves_kept_chains_alone() {
+        for name in ["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALL", "DOCKER-USER"] {
+            // (1) and (2): `a` ends with a simple jump to the kept chain,
+            // which has two rules and only that reference
+            let mut c = chains();
+            let k = c.ensure_chain(Table::Filter, name).unwrap();
+            c.get_mut(k).referenced = true;
+            c.add_ijump(k, Jump::J, "DROP", vec![Match::p("tcp")]).unwrap();
+            c.add_ijump(k, Jump::J, "ACCEPT", vec![Match::p("udp")]).unwrap();
+            let a = c.new_standard_chain("a").unwrap();
+            c.add_ijump(a, Jump::J, "ACCEPT", vec![Match::p("icmp")]).unwrap();
+            c.add_ijump(a, Jump::J, k, vec![]).unwrap();
+            let input = c.find(Table::Filter, "INPUT").unwrap();
+            c.add_ijump(input, Jump::J, a, vec![Match::i("eth0")]).unwrap();
+            c.add_ijump(input, Jump::J, a, vec![Match::i("eth1")]).unwrap();
+            c.optimize_ruleset(&[Table::Filter], cfg(Optimize::SHORT_CHAINS));
+            assert!(c.get(k).referenced, "{}", name);
+            assert_eq!(c.find(Table::Filter, name), Some(k));
+            assert_eq!(texts(&c, name), vec![format!("-A {} -p tcp -j DROP", name), format!("-A {} -p udp -j ACCEPT", name)]);
+            assert_eq!(texts(&c, "a"), vec!["-A a -p icmp -j ACCEPT".to_string(), format!("-A a -j {}", name)]);
+            // (3): the kept chain has one simple rule
+            let mut c = chains();
+            let k = c.ensure_chain(Table::Filter, name).unwrap();
+            c.get_mut(k).referenced = true;
+            c.add_ijump(k, Jump::J, "DROP", vec![]).unwrap();
+            let input = c.find(Table::Filter, "INPUT").unwrap();
+            c.add_ijump(input, Jump::J, k, vec![Match::i("eth0")]).unwrap();
+            c.add_ijump(input, Jump::J, k, vec![Match::i("eth1")]).unwrap();
+            c.optimize_ruleset(&[Table::Filter], cfg(Optimize::SHORT_CHAINS));
+            assert!(c.get(k).referenced, "{}", name);
+            assert_eq!(texts(&c, name), vec![format!("-A {} -j DROP", name)]);
+            assert_eq!(texts(&c, "INPUT"), vec![format!("-A INPUT -i eth0 -j {}", name), format!("-A INPUT -i eth1 -j {}", name)]);
+        }
     }
 
     #[test]

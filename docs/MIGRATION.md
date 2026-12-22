@@ -140,7 +140,11 @@ The copied files still name Shorewall's directories. Check these settings:
   you copied one, make it name a directory of shorewallng's. The state of
   Shorewall (its compiled script and the configurations saved with
   `shorewall save`) is not used: after the first start, run `shorewallng
-  save` if you use `restore`.
+  save` if you use `restore`. As root, shorewallng refuses a VARDIR that
+  is not owned by root or that group or others can write
+  (`chown root <dir> && chmod go-w <dir>`), and warns about a
+  configuration directory, or a file in it, that others can write
+  (`chmod o-w <path>`).
 * **Other references** to `/etc/shorewall`, `/var/lib/shorewall`,
   `/usr/share/shorewall` or the `shorewall` command in your own files:
   `params`, INCLUDE lines, user exits (`init`, `start`, `started`, ...),
@@ -171,6 +175,9 @@ Removed by shorewallng:
 | PERL, PERL_HASH_SEED, SHOREWALL_COMPILER | Nothing: shorewallng does not use Perl and has one compiler |
 | RSH_COMMAND, RCP_COMMAND, FIREWALL | Nothing: the remote commands are not supported |
 | PKTTYPE, FAST_STOP | Nothing: Shorewall 5.2.9 ignored them too |
+| DELAYBLACKLISTLOAD, RFC1918_STRICT | Nothing: Shorewall 5.2.9 ignored the setting Yes (with a warning), and No was the default |
+| DYNAMIC_ZONES | The `dynamic_shared` zone option and the `add` and `delete` commands (Shorewall 5.2.9 ignored DYNAMIC_ZONES=Yes too) |
+| USE_ACTIONS | Nothing: actions are always used (Shorewall 5.2.9 ignored USE_ACTIONS=No too) |
 
 Already removed or renamed by Shorewall, and errors in shorewallng too:
 
@@ -247,6 +254,13 @@ Shorewall 5.2.9".
   must be valid kernel names, and the text after `;;` or in
   `IPTABLES(...)` may not contain `$(`, back-quotes, unbalanced quotes or
   a trailing backslash. Such lines are errors at their line.
+
+* **IP_FORWARDING=On, `stop` and `clear`.** With On (the default), `stop`
+  and `clear` now turn packet forwarding off; Shorewall 5.2.9 turned it
+  on. If your `stoppedrules` let local hosts reach other networks through
+  the stopped firewall, or you rely on a cleared firewall routing, that
+  traffic is no longer routed. To keep it, set IP_FORWARDING=Keep and
+  enable forwarding yourself (sysctl).
 
 * **BACKEND.** A new option: `nftables` (the default) or `iptables`.
   Without it a Shorewall configuration compiles for nftables; section 15

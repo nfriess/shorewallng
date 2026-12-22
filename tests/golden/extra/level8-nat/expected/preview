@@ -67,9 +67,6 @@ COMMIT
 -A OUTPUT -m iface --dev-out --loopback -j ACCEPT
 -A OUTPUT -j ACCEPT
 -A all-all -p tcp -j tcpflags
--A all-all -p tcp -j tcpflags
--A all-all -p tcp -j tcpflags
--A all-all -p tcp -j tcpflags
 -A all-all -g reject
 -A dmz_frwd -o eth2 -g sfilter
 -A dmz_frwd -p tcp -j tcpflags

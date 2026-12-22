@@ -1,7 +1,7 @@
 #
-# Shorewall -- /etc/shorewall/accounting
+# shorewallng -- /etc/shorewallng/accounting
 #
-# For information about entries in this file, type "man shorewall-accounting"
+# For information about entries in this file, type "man shorewallng-accounting"
 #
 # Please see https://shorewall.org/Accounting.html for examples and
 # additional information about how to use this file.

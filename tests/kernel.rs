@@ -296,6 +296,297 @@ fn start_stop_v4_providers_and_tc() {
     assert_eq!(count("STOPRULES "), 0, "stop left provider rules\n{}", stdout);
 }
 
+/// Basic tcfilters (BASIC_FILTERS=Yes) on networks: a DEST network written
+/// with host bits (`10.1.2.3/8`) and an IPv6 network, whose full 32-bit words
+/// and partial word the kernel compares as (data & mask) == value. A probe to
+/// an address in the network is put in the filter's class; one outside it is
+/// not.
+#[test]
+#[ignore]
+fn basic_filters_match_their_networks() {
+    if !netns_usable() {
+        eprintln!("unshare -rnm with iptables and dummy links is not usable here; skipping");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // family, zone type, address of eth0, filter DEST, probe outside, probe inside
+    let cases = [
+        (4, "ipv4", "10.0.0.1/8", "10.1.2.3/8", "172.16.0.9", "10.9.9.9"),
+        (6, "ipv6", "2001:db8::1/32", "2001:db8:abcd::5/40", "2001:db8:1200::9", "2001:db8:ab12::9"),
+    ];
+    for (family, ztype, addr, dest, outside, inside) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let conf_name = if family == 4 { "shorewallng.conf" } else { "shorewallng6.conf" };
+        let case = if family == 4 { "v4-tc-htb" } else { "v6-tc" };
+        let conf = std::fs::read_to_string(root.join("tests/cases").join(case).join("config").join(conf_name)).unwrap();
+        let conf = cases::drop_removed_options(&conf)
+            .replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No")
+            .replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=")
+            .replace("BASIC_FILTERS=No", "BASIC_FILTERS=Yes");
+        std::fs::write(cfg.join(conf_name), cases::with_backend(&conf)).unwrap();
+        let files = [
+            ("zones", format!("fw firewall\nnet {}\n", ztype)),
+            ("interfaces", "?FORMAT 2\nnet eth0 -\n".to_string()),
+            ("policy", "$FW all ACCEPT\nnet all DROP\nall all DROP\n".to_string()),
+            ("rules", String::new()),
+            ("tcdevices", "eth0 - 100mbit\n".to_string()),
+            ("tcclasses", "eth0:10 1 50mbit full 1 default\neth0:20 2 10mbit full 2\n".to_string()),
+            ("tcfilters", format!("eth0:20 - {} -\n", dest)),
+        ];
+        for (n, t) in files {
+            std::fs::write(cfg.join(n), t).unwrap();
+        }
+        let rc = tmp.path().join("rc");
+        std::fs::write(&rc, format!("VARLIB={}\n", tmp.path().join("var").display())).unwrap();
+        let script = tmp.path().join("firewall");
+        let compile = format!(
+            "{} --family={} --rc={} --share-dir={} compile -c {} {}",
+            env!("CARGO_BIN_EXE_shorewallng"),
+            family,
+            rc.display(),
+            root.join("share").display(),
+            cfg.display(),
+            script.display()
+        );
+        let out = Command::new("unshare").args(["-rn", "sh", "-c", &compile]).output().unwrap();
+        assert!(out.status.success(), "compile failed: {}", String::from_utf8_lossy(&out.stderr));
+        let s = script.display();
+        let stub = cases::stub_logger_mounts();
+        let (ping, nodad, other) = if family == 4 { ("ping -4", "", "172.16.0.1/12") } else { ("ping -6", " nodad", "2001:db8:1200::1/40") };
+        let body = format!(
+            "set -e; mount -t tmpfs tmpfs /var/log; mount -t tmpfs tmpfs /run; {stub}; ip link set lo up; \
+             ip link add eth0 type dummy; ip addr add {addr} dev eth0{nodad}; ip addr add {other} dev eth0{nodad}; ip link set eth0 up; \
+             {s} start; \
+             sent() {{ tc -s class show dev eth0 | awk '/^class [a-z]+ 1:20 /{{f=1; next}} f && /Sent/{{print $4; exit}}'; }}; \
+             {ping} -c1 -W1 {outside} >/dev/null 2>&1 || true; echo OUTSIDE $(sent); \
+             {ping} -c1 -W1 {inside} >/dev/null 2>&1 || true; echo INSIDE $(sent); \
+             tc filter show dev eth0 | grep -c basic | sed 's/^/FILTERS /'; \
+             {s} stop"
+        );
+        let out = Command::new("unshare").args(["-rnm", "sh", "-c", &body]).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "start/stop failed:\n{}\n{}", stdout, String::from_utf8_lossy(&out.stderr));
+        let count = |tag: &str| -> Option<u64> { stdout.lines().find_map(|l| l.strip_prefix(tag)).and_then(|v| v.trim().parse().ok()) };
+        eprintln!("basic filter {}: {}", dest, stdout.lines().filter(|l| l.chars().next().is_some_and(|c| c.is_ascii_uppercase())).collect::<Vec<_>>().join(", "));
+        assert!(count("FILTERS ").unwrap_or(0) >= 1, "{}: no basic filter\n{}", dest, stdout);
+        assert_eq!(count("OUTSIDE "), Some(0), "{}: a probe to {} was classified\n{}", dest, outside, stdout);
+        assert!(count("INSIDE ").unwrap_or(0) >= 1, "{}: the probe to {} was not classified\n{}", dest, inside, stdout);
+    }
+}
+
+/// Basic tcfilters (BASIC_FILTERS=Yes) with a PROTO (and DEST PORT) or a
+/// TOS: the IPv4 protocol is read at offset 9 and the next header at 6, the
+/// IPv4 TOS byte at offset 1 and the IPv6 traffic class from the 16 bits at
+/// offset 0. A probe that the filter describes is put in its class; one
+/// that it does not describe is not. (Shorewall 5.2.9's `u8 at 6` and
+/// `u16 at 1` made the IPv4 PROTO and every TOS filter match nothing.)
+#[test]
+#[ignore]
+fn basic_filters_match_protocol_and_tos() {
+    if !netns_usable() {
+        eprintln!("unshare -rnm with iptables and dummy links is not usable here; skipping");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tcp80 = |dst: &str| format!("timeout 2 bash -c 'exec 3<>/dev/tcp/{}/80' 2>/dev/null || true", dst);
+    let (v4, v6) = ("10.9.9.9", "2001:db8:ab12::9");
+    // family, tcfilters line, probe outside, probe inside
+    let cases = [
+        (4, "eth0:20 - - tcp 80", format!("ping -4 -c1 -W1 {v4}"), tcp80(v4)),
+        (4, "eth0:20 - - - - - 0x10", format!("ping -4 -c1 -W1 {v4}"), format!("ping -4 -c1 -W1 -Q 0x10 {v4}")),
+        (6, "eth0:20 - - tcp 80", format!("ping -6 -c1 -W1 {v6}"), tcp80(v6)),
+        (6, "eth0:20 - - - - - 0x10", format!("ping -6 -c1 -W1 {v6}"), format!("ping -6 -c1 -W1 -Q 0x10 {v6}")),
+    ];
+    let mut failures = Vec::new();
+    for (family, filter, outside, inside) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let conf_name = if family == 4 { "shorewallng.conf" } else { "shorewallng6.conf" };
+        let case = if family == 4 { "v4-tc-htb" } else { "v6-tc" };
+        let conf = std::fs::read_to_string(root.join("tests/cases").join(case).join("config").join(conf_name)).unwrap();
+        let conf = cases::drop_removed_options(&conf)
+            .replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No")
+            .replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=")
+            .replace("BASIC_FILTERS=No", "BASIC_FILTERS=Yes");
+        std::fs::write(cfg.join(conf_name), cases::with_backend(&conf)).unwrap();
+        let ztype = if family == 4 { "ipv4" } else { "ipv6" };
+        let files = [
+            ("zones", format!("fw firewall\nnet {}\n", ztype)),
+            ("interfaces", "?FORMAT 2\nnet eth0 -\n".to_string()),
+            ("policy", "$FW all ACCEPT\nnet all DROP\nall all DROP\n".to_string()),
+            ("rules", String::new()),
+            ("tcdevices", "eth0 - 100mbit\n".to_string()),
+            ("tcclasses", "eth0:10 1 50mbit full 1 default\neth0:20 2 10mbit full 2\n".to_string()),
+            ("tcfilters", format!("{}\n", filter)),
+        ];
+        for (n, t) in files {
+            std::fs::write(cfg.join(n), t).unwrap();
+        }
+        let rc = tmp.path().join("rc");
+        std::fs::write(&rc, format!("VARLIB={}\n", tmp.path().join("var").display())).unwrap();
+        let script = tmp.path().join("firewall");
+        let compile = format!(
+            "{} --family={} --rc={} --share-dir={} compile -c {} {}",
+            env!("CARGO_BIN_EXE_shorewallng"),
+            family,
+            rc.display(),
+            root.join("share").display(),
+            cfg.display(),
+            script.display()
+        );
+        let out = Command::new("unshare").args(["-rn", "sh", "-c", &compile]).output().unwrap();
+        assert!(out.status.success(), "compile failed: {}", String::from_utf8_lossy(&out.stderr));
+        let s = script.display();
+        let stub = cases::stub_logger_mounts();
+        let (addr, nodad) = if family == 4 { ("10.0.0.1/8", "") } else { ("2001:db8::1/32", " nodad") };
+        let body = format!(
+            "set -e; mount -t tmpfs tmpfs /var/log; mount -t tmpfs tmpfs /run; {stub}; ip link set lo up; \
+             ip link add eth0 type dummy; ip addr add {addr} dev eth0{nodad}; ip link set eth0 up; \
+             {s} start; \
+             sent() {{ tc -s class show dev eth0 | awk '/^class [a-z]+ 1:20 /{{f=1; next}} f && /Sent/{{print $4; exit}}'; }}; \
+             {outside} >/dev/null 2>&1 || true; echo OUTSIDE $(sent); \
+             {inside} >/dev/null 2>&1 || true; echo INSIDE $(sent); \
+             tc filter show dev eth0 | grep -c basic | sed 's/^/FILTERS /'; \
+             {s} stop"
+        );
+        let out = Command::new("unshare").args(["-rnm", "sh", "-c", &body]).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "start/stop failed:\n{}\n{}", stdout, String::from_utf8_lossy(&out.stderr));
+        let count = |tag: &str| -> Option<u64> { stdout.lines().find_map(|l| l.strip_prefix(tag)).and_then(|v| v.trim().parse().ok()) };
+        eprintln!("IPv{} basic filter '{}': {}", family, filter, stdout.lines().filter(|l| l.chars().next().is_some_and(|c| c.is_ascii_uppercase())).collect::<Vec<_>>().join(", "));
+        if count("FILTERS ").unwrap_or(0) == 0 {
+            failures.push(format!("IPv{family} '{filter}': no basic filter\n{stdout}"));
+        }
+        if count("OUTSIDE ") != Some(0) {
+            failures.push(format!("IPv{family} '{filter}': '{outside}' was classified\n{stdout}"));
+        }
+        if count("INSIDE ").unwrap_or(0) == 0 {
+            failures.push(format!("IPv{family} '{filter}': '{inside}' was not classified\n{stdout}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Starts a firewall with one tcfilters line on a dummy `eth0` (classes 1:10,
+/// the default, and 1:20) inside `unshare -rnm`, runs each probe and returns
+/// the number of filters of the filter kind (`basic` or `u32`) and the
+/// packets each probe added to class 1:20, with the start's output.
+fn tc_filter_probes(family: u8, basic: bool, filter: &str, probes: &[String]) -> (u64, Vec<u64>, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let conf_name = if family == 4 { "shorewallng.conf" } else { "shorewallng6.conf" };
+    let case = if family == 4 { "v4-tc-htb" } else { "v6-tc" };
+    let conf = std::fs::read_to_string(root.join("tests/cases").join(case).join("config").join(conf_name)).unwrap();
+    let conf = cases::drop_removed_options(&conf)
+        .replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No")
+        .replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=")
+        .replace("BASIC_FILTERS=No", if basic { "BASIC_FILTERS=Yes" } else { "BASIC_FILTERS=No" });
+    std::fs::write(cfg.join(conf_name), cases::with_backend(&conf)).unwrap();
+    let ztype = if family == 4 { "ipv4" } else { "ipv6" };
+    let files = [
+        ("zones", format!("fw firewall\nnet {}\n", ztype)),
+        ("interfaces", "?FORMAT 2\nnet eth0 -\n".to_string()),
+        ("policy", "$FW all ACCEPT\nnet all DROP\nall all DROP\n".to_string()),
+        ("rules", String::new()),
+        ("tcdevices", "eth0 - 100mbit\n".to_string()),
+        ("tcclasses", "eth0:10 1 50mbit full 1 default\neth0:20 2 10mbit full 2\n".to_string()),
+        ("tcfilters", format!("{}\n", filter)),
+    ];
+    for (n, t) in files {
+        std::fs::write(cfg.join(n), t).unwrap();
+    }
+    let rc = tmp.path().join("rc");
+    std::fs::write(&rc, format!("VARLIB={}\n", tmp.path().join("var").display())).unwrap();
+    let script = tmp.path().join("firewall");
+    let compile = format!(
+        "{} --family={} --rc={} --share-dir={} compile -c {} {}",
+        env!("CARGO_BIN_EXE_shorewallng"),
+        family,
+        rc.display(),
+        root.join("share").display(),
+        cfg.display(),
+        script.display()
+    );
+    let out = Command::new("unshare").args(["-rn", "sh", "-c", &compile]).output().unwrap();
+    assert!(out.status.success(), "compile failed: {}", String::from_utf8_lossy(&out.stderr));
+    let s = script.display();
+    let stub = cases::stub_logger_mounts();
+    let (addr, nodad) = if family == 4 { ("10.0.0.1/8", "") } else { ("2001:db8::1/32", " nodad") };
+    let kind = if basic { "basic" } else { "u32" };
+    let mut body = format!(
+        "set -e; mount -t tmpfs tmpfs /var/log; mount -t tmpfs tmpfs /run; {stub}; ip link set lo up; \
+         ip link add eth0 type dummy; ip addr add {addr} dev eth0{nodad}; ip link set eth0 up; \
+         {s} start; \
+         sent() {{ tc -s class show dev eth0 | awk '/^class [a-z]+ 1:20 /{{f=1; next}} f && /Sent/{{print $4; exit}}'; }}; \
+         echo FILTERS $(tc filter show dev eth0 | grep -c ' {kind} '); "
+    );
+    for (i, p) in probes.iter().enumerate() {
+        body.push_str(&format!("b=$(sent); {p} >/dev/null 2>&1 || true; echo PROBE{i} $(( $(sent) - b )); "));
+    }
+    body.push_str(&format!("{s} stop"));
+    let out = Command::new("unshare").args(["-rnm", "sh", "-c", &body]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "start/stop failed:\n{}\n{}", stdout, String::from_utf8_lossy(&out.stderr));
+    let count = |tag: &str| -> u64 { stdout.lines().find_map(|l| l.strip_prefix(tag)).and_then(|v| v.trim().parse().ok()).unwrap_or(0) };
+    let counts = (0..probes.len()).map(|i| count(&format!("PROBE{i} "))).collect();
+    (count("FILTERS "), counts, stdout)
+}
+
+/// tcfilters with a SOURCE PORT: with a DEST PORT (basic filters compare
+/// the source port with its value; Shorewall 5.2.9 wrote `eq 0xsport`,
+/// which tc reads as port 0), as a range, alone with an empty DEST PORT
+/// (`dport=""`, an omitted column) in basic and u32 filters, and for IPv6.
+/// Each probe must be classified exactly when the filter describes it.
+#[test]
+#[ignore]
+fn tc_filters_match_source_ports() {
+    if !netns_usable() {
+        eprintln!("unshare -rnm with iptables and dummy links is not usable here; skipping");
+        return;
+    }
+    let nc_ok = Command::new("sh").args(["-c", "nc -h 2>&1 | grep -q -- '-p source_port'"]).status().is_ok_and(|s| s.success());
+    if !nc_ok {
+        eprintln!("an nc with -p (OpenBSD netcat) is not installed; skipping");
+        return;
+    }
+    let (v4, v6) = ("10.9.9.9", "2001:db8:ab12::9");
+    let tcp = |fam: u8, sport: u16, dport: u16| {
+        let dst = if fam == 4 { v4 } else { v6 };
+        format!("nc -{fam} -z -w1 -p {sport} {dst} {dport}")
+    };
+    let udp = |sport: u16, dport: u16| format!("echo x | nc -4 -u -w1 -p {sport} {v4} {dport}");
+    // family, basic filter, tcfilters line, (probe, classified)
+    let cases = [
+        (4, true, "eth0:20 - - tcp 80 1000", vec![(tcp(4, 1000, 80), true), (tcp(4, 1001, 80), false), (tcp(4, 1002, 81), false)]),
+        (4, true, "eth0:20 - - tcp 80 1024:65535", vec![(tcp(4, 1003, 80), false), (tcp(4, 40000, 80), true)]),
+        (4, true, "eth0:20 - - udp ; dport=\"\" sport=1000", vec![(udp(1000, 53), true), (udp(1001, 53), false)]),
+        (4, false, "eth0:20 - - udp ; dport=\"\" sport=1000", vec![(udp(1000, 53), true), (udp(1001, 53), false)]),
+        (6, true, "eth0:20 - - tcp 80 1004", vec![(tcp(6, 1004, 80), true), (tcp(6, 1005, 80), false)]),
+    ];
+    let mut failures = Vec::new();
+    for (family, basic, filter, probes) in cases {
+        let cmds: Vec<String> = probes.iter().map(|(p, _)| p.clone()).collect();
+        let (filters, counts, stdout) = tc_filter_probes(family, basic, filter, &cmds);
+        eprintln!("IPv{} {} filter '{}': {} filters, probes {:?}", family, if basic { "basic" } else { "u32" }, filter, filters, counts);
+        if filters == 0 {
+            failures.push(format!("IPv{family} '{filter}': no filter\n{stdout}"));
+        }
+        for ((probe, inside), n) in probes.iter().zip(counts) {
+            if *inside && n == 0 {
+                failures.push(format!("IPv{family} '{filter}': '{probe}' was not classified"));
+            } else if !*inside && n != 0 {
+                failures.push(format!("IPv{family} '{filter}': '{probe}' was classified"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// IPv6 rtrules with an `interface:network` SOURCE (deliberate divergence from
 /// Perl 5.2.9, which emits the raw column and so a broken `ip -6 rule add`).
 /// The generated `iif <dev> from <net>` rules must be accepted by `ip -6 rule
@@ -1070,6 +1361,111 @@ fn nftables_dynamic_commands() {
     assert!(!out.contains("ERROR"), "{out}");
 }
 
+/// With OPTIMIZE=8, RENAME_COMBINED=Yes, the classic dynamic blacklist and
+/// UPnP, level 8 leaves the chains of the `level8-logdrop` case that are
+/// referred to by name as they are, with both back ends: `logdrop` and
+/// `forwardUPnP` are there by those names, next to a combined `~comb0`;
+/// the DROP policy chain `ext-all` stays a chain of its own; and the
+/// `logdrop`, `logreject` and `reject` commands add their jumps to the
+/// dynamic chain and exit 0.
+#[test]
+#[ignore]
+fn logdrop_keeps_its_name_under_level8() {
+    if !netns_usable() || !Command::new("unshare").args(["-rn", "nft", "list", "ruleset"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("unshare -rnm with iptables, nft and dummy links is not usable here; skipping");
+        return;
+    }
+    let links = "ip link set lo up; ip link add eth0 type dummy; ip link add eth1 type dummy; ip addr add 10.1.0.2/24 dev eth0; \
+                 ip addr add 192.168.1.1/24 dev eth1; ip link set eth0 up; ip link set eth1 up";
+    let stub = cases::stub_logger_mounts();
+    let value = |out: &str, tag: &str| -> String { out.lines().find_map(|l| l.strip_prefix(&format!("{} ", tag))).unwrap_or("").trim_end().to_string() };
+    for backend in ["iptables", "nftables"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (conf, cli) = nftables_config(tmp.path(), "tests/golden/extra", "level8-logdrop");
+        let t = tmp.path().display();
+        let (listing, dynamic) = if backend == "iptables" {
+            // no capabilities file: the CLI probes them inside the namespace
+            std::fs::remove_file(conf.with_file_name("capabilities")).unwrap();
+            let text = std::fs::read_to_string(&conf).unwrap().replace("BACKEND=nftables", "BACKEND=iptables");
+            std::fs::write(&conf, text).unwrap();
+            ("iptables -S", "iptables -S dynamic")
+        } else {
+            ("nft list table ip shorewallng", "nft list chain ip shorewallng .kdynamic")
+        };
+        let (logdrop, upnp, comb, to_policy, dyn_drop, dyn_reject, dyn_plain) = if backend == "iptables" {
+            ("^-N logdrop$", "^-N forwardUPnP$", "^-N ~comb0$", "-g ext-all", "203.0.113.1/32 -j logdrop", "203.0.113.2/32 -j logreject", "203.0.113.3/32 -j reject")
+        } else {
+            ("chain .klogdrop ", "chain forwardUPnP ", "chain .*comb0 ", "goto ext-all", "saddr 203.0.113.1 .*jump .klogdrop", "saddr 203.0.113.2 .*jump .klogreject", "saddr 203.0.113.3 .*jump .kreject")
+        };
+        let body = format!(
+            "set -e; mount -t tmpfs tmpfs /var/log; mount -t tmpfs tmpfs /run; {stub}; {links}; \
+             {cli} start > {t}/start.out 2>&1 || {{ cat {t}/start.out; exit 1; }}; \
+             echo \"CHAINS $({listing} | grep -c -- '{logdrop}') $({listing} | grep -c -- '{upnp}') $({listing} | grep -c -- '{comb}')\"; \
+             echo \"POLICY $({listing} | grep -c -- '{to_policy}')\"; \
+             rc=0; {cli} logdrop 203.0.113.1 > {t}/cmds.out 2>&1 || rc=$?; echo \"LOGDROP $rc\"; \
+             rc=0; {cli} logreject 203.0.113.2 >> {t}/cmds.out 2>&1 || rc=$?; echo \"LOGREJECT $rc\"; \
+             rc=0; {cli} reject 203.0.113.3 >> {t}/cmds.out 2>&1 || rc=$?; echo \"REJECT $rc\"; \
+             echo \"DYNAMIC $({dynamic} | grep -c -- '{dyn_drop}') $({dynamic} | grep -c -- '{dyn_reject}') $({dynamic} | grep -c -- '{dyn_plain}')\"; \
+             {cli} clear > {t}/clear.out 2>&1; cat {t}/cmds.out"
+        );
+        let out = Command::new("unshare").args(["-rnm", "sh", "-c", &body]).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{backend}: {}\n{}", stdout, String::from_utf8_lossy(&out.stderr));
+        assert_eq!(value(&stdout, "CHAINS"), "1 1 1", "{backend}: logdrop, forwardUPnP and ~comb0 are in the ruleset\n{stdout}");
+        assert!(value(&stdout, "POLICY").parse::<u32>().unwrap_or(0) >= 1, "{backend}: the policy jumps go to ext-all\n{stdout}");
+        assert_eq!(value(&stdout, "LOGDROP"), "0", "{backend}\n{stdout}");
+        assert_eq!(value(&stdout, "LOGREJECT"), "0", "{backend}\n{stdout}");
+        assert_eq!(value(&stdout, "REJECT"), "0", "{backend}\n{stdout}");
+        assert_eq!(value(&stdout, "DYNAMIC"), "1 1 1", "{backend}\n{stdout}");
+        assert!(!stdout.contains("ERROR"), "{backend}\n{stdout}");
+    }
+}
+
+/// An argument that closes the set element's braces and adds nft commands
+/// of its own (an accepting rule at the top of INPUT) is refused by
+/// `blacklist` and `allow` with an error (`drop`, without the dynamic
+/// chain in this configuration, fails earlier): each exits 1, and the
+/// ruleset is the same afterwards.
+#[test]
+#[ignore]
+fn nftables_dynamic_commands_refuse_command_text() {
+    if !netns_usable() || !Command::new("unshare").args(["-rn", "nft", "list", "ruleset"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("unshare -rnm with nft and dummy links is not usable here; skipping");
+        return;
+    }
+    let links = "ip link set lo up; ip link add eth0 type dummy; ip link add eth1 type dummy; ip addr add 10.1.0.2/24 dev eth0; \
+                 ip addr add 192.168.1.1/24 dev eth1; ip link set eth0 up; ip link set eth1 up; ip route add default via 10.1.0.1 dev eth0";
+    let stub = cases::stub_logger_mounts();
+    let tmp = tempfile::tempdir().unwrap();
+    let (conf, cli) = nftables_config(tmp.path(), "tests/cases", "v4-two-interfaces");
+    let text = std::fs::read_to_string(&conf).unwrap().replace("DYNAMIC_BLACKLIST=Yes", "DYNAMIC_BLACKLIST=ipset-only");
+    std::fs::write(&conf, text).unwrap();
+    let payload = "192.0.2.9 }; insert rule ip shorewallng INPUT counter accept comment \"INJECTED\"; add element ip shorewallng SW_DBL4 { 192.0.2.9";
+    std::fs::write(tmp.path().join("payload"), payload).unwrap();
+    let t = tmp.path().display();
+    let out = Command::new("unshare")
+        .args([
+            "-rnm",
+            "sh",
+            "-c",
+            &format!(
+                "set -e; mount -t tmpfs tmpfs /var/log; mount -t tmpfs tmpfs /run; {stub}; {links}; p=$(cat {t}/payload); \
+                 {cli} start > {t}/start.out 2>&1; nft -s list ruleset > {t}/before; \
+                 for c in blacklist allow drop; do st=0; {cli} $c \"$p\" > {t}/$c.out 2>&1 || st=$?; echo \"STATUS $c $st\"; cat {t}/$c.out; done; \
+                 nft -s list ruleset > {t}/after; cmp -s {t}/before {t}/after && echo UNCHANGED; grep -c INJECTED {t}/after || true"
+            ),
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{}\n{}", stdout, String::from_utf8_lossy(&out.stderr));
+    for c in ["blacklist", "allow", "drop"] {
+        assert!(stdout.contains(&format!("STATUS {} 1\n", c)), "{c}\n{stdout}");
+    }
+    assert_eq!(stdout.matches(&format!("ERROR: {} is not an IPv4 address, network or range", payload)).count(), 2, "{stdout}");
+    assert!(stdout.contains("UNCHANGED\n0\n"), "{stdout}");
+}
+
 /// The configurations of `cases` (`(dir, case)`, each `tests/cases` or
 /// `tests/golden/extra`) for the nftables back end under `tmp/etc`, the
 /// IPv4 one in `shorewallng` with `extra` added to its shorewallng.conf, the
@@ -1090,6 +1486,76 @@ fn nftables_configs(tmp: &Path, v4: (&str, &str), v6: (&str, &str), extra: &str)
     std::fs::write(&rc, format!("CONFDIR={t}/etc\nVARLIB={t}/var\n", t = tmp.display())).unwrap();
     let cli = |f: u32| format!("{} --family={} --rc={} --share-dir={}", env!("CARGO_BIN_EXE_shorewallng"), f, rc.display(), root.join("share").display());
     (cli(4), cli(6))
+}
+
+/// With IP_FORWARDING=On, `start` turns forwarding on and `stop` turns it
+/// off again, for IPv4 (`/proc/sys/net/ipv4/ip_forward`) and IPv6
+/// (`/proc/sys/net/ipv6/conf/all/forwarding`), with both back ends; `clear`
+/// turns it off too, from a started firewall as from a stopped one
+/// (Shorewall 5.2.9's stop and clear turned it on). The sysctls are those
+/// of the namespace.
+#[test]
+#[ignore]
+fn stop_turns_forwarding_off() {
+    if !netns_usable() || !Command::new("unshare").args(["-rn", "nft", "list", "ruleset"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("unshare -rnm with iptables, nft and dummy links is not usable here; skipping");
+        return;
+    }
+    let links = "ip link set lo up; ip link add eth0 type dummy; ip link add eth1 type dummy; \
+                 ip addr add 10.1.0.2/24 dev eth0; ip addr add 192.168.1.1/24 dev eth1; \
+                 ip addr add 2001:db8:1::2/64 dev eth0 nodad; ip addr add 2001:db8:2::1/64 dev eth1 nodad; \
+                 ip link set eth0 up; ip link set eth1 up; ip route add default via 10.1.0.1 dev eth0; \
+                 ip -6 route add default via 2001:db8:1::1 dev eth0";
+    let stub = cases::stub_logger_mounts();
+    let value = |out: &str, tag: &str| -> String { out.lines().find_map(|l| l.strip_prefix(&format!("{} ", tag))).unwrap_or("").trim_end().to_string() };
+    for backend in ["iptables", "nftables"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cli4, cli6) = nftables_configs(tmp.path(), ("tests/cases", "v4-two-interfaces"), ("tests/cases", "v6-two-interfaces"), "");
+        for (sub, conf) in [("shorewallng", "shorewallng.conf"), ("shorewallng6", "shorewallng6.conf")] {
+            let dir = tmp.path().join("etc").join(sub);
+            let mut text = std::fs::read_to_string(dir.join(conf)).unwrap().replace("IP_FORWARDING=Keep", "IP_FORWARDING=On");
+            if backend == "iptables" {
+                // no capabilities file: the CLI probes them inside the namespace
+                std::fs::remove_file(dir.join("capabilities")).unwrap();
+                text = text.replace("BACKEND=nftables", "BACKEND=iptables");
+            }
+            assert!(text.contains("\nIP_FORWARDING=On\n"), "{conf}");
+            std::fs::write(dir.join(conf), text).unwrap();
+        }
+        let t = tmp.path().display();
+        let (v4, v6) = ("/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/all/forwarding");
+        let body = format!(
+            "set -e; mount -t tmpfs tmpfs /var/log; mount -t tmpfs tmpfs /run; {stub}; {links}; \
+             echo 0 > {v4}; echo 0 > {v6}; \
+             {cli4} start > {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             {cli6} start >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             echo \"STARTED $(cat {v4}) $(cat {v6})\"; \
+             {cli4} stop >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             echo \"STOPPED4 $(cat {v4}) $(cat {v6})\"; \
+             {cli6} stop >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             echo \"STOPPED $(cat {v4}) $(cat {v6})\"; \
+             {cli4} clear >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             {cli6} clear >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             echo \"CLEARED $(cat {v4}) $(cat {v6})\"; \
+             {cli4} start >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             {cli6} start >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             echo \"RESTARTED $(cat {v4}) $(cat {v6})\"; \
+             {cli4} clear >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             {cli6} clear >> {t}/out 2>&1 || {{ cat {t}/out; exit 1; }}; \
+             echo \"CLEARED2 $(cat {v4}) $(cat {v6})\"; cat {t}/out"
+        );
+        let out = Command::new("unshare").args(["-rnm", "sh", "-c", &body]).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{backend}: {}\n{}", stdout, String::from_utf8_lossy(&out.stderr));
+        assert_eq!(value(&stdout, "STARTED"), "1 1", "{backend}: start turns forwarding on\n{stdout}");
+        assert_eq!(value(&stdout, "STOPPED4"), "0 1", "{backend}: the IPv4 stop turns only IPv4 forwarding off\n{stdout}");
+        assert_eq!(value(&stdout, "STOPPED"), "0 0", "{backend}: stop turns forwarding off\n{stdout}");
+        assert_eq!(value(&stdout, "CLEARED"), "0 0", "{backend}: clear of a stopped firewall leaves forwarding off\n{stdout}");
+        assert_eq!(value(&stdout, "RESTARTED"), "1 1", "{backend}: start after clear turns forwarding on\n{stdout}");
+        assert_eq!(value(&stdout, "CLEARED2"), "0 0", "{backend}: clear of a started firewall turns forwarding off\n{stdout}");
+        assert_eq!(stdout.matches("Forwarding Enabled").count(), 4, "{backend}: only the four starts turn forwarding on\n{stdout}");
+        assert!(stdout.contains("IPv4 Forwarding Disabled") && stdout.contains("IPv6 Forwarding Disabled"), "{backend}\n{stdout}");
+    }
 }
 
 /// Which tables the nftables back end deletes, and

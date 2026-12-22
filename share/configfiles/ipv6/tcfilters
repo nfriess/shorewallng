@@ -1,7 +1,7 @@
 #
-# Shorewall6 -- /etc/shorewall6/tcfilters
+# shorewallng6 -- /etc/shorewallng6/tcfilters
 #
-# For information about entries in this file, type "man shorewall6-tcfilters"
+# For information about entries in this file, type "man shorewallng-tcfilters"
 #
 # See https://shorewall.org/traffic_shaping.htm for additional information.
 #

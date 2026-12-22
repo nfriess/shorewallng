@@ -1,9 +1,9 @@
 #
-# Shorewall6 -- /etc/shorewall6/started
+# shorewallng6 -- /etc/shorewallng6/started
 #
 # Add commands below that you want to be executed after shorewall6 has
 # been completely started or restarted. The difference between this
-# extension script and /etc/shorewall6/start is that this one is invoked
+# extension script and /etc/shorewallng6/start is that this one is invoked
 # after the 'shorewall' chain has been created (thus signaling that the
 # firewall is completely up).
 #

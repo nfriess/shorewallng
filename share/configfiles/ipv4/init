@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/init
+# shorewallng -- /etc/shorewallng/init
 #
 # Add commands below that you want to be executed at the beginning of
 # a "shorewall start", "shorewall-reload" or "shorewall restart" command.

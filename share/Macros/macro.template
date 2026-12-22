@@ -4,7 +4,7 @@
 # Macro files are similar to action files with the following exceptions:
 #
 # - A macro file is not processed unless the marcro that it defines is
-#   referenced in the /etc/shorewall/rules file or in an action
+#   referenced in the /etc/shorewallng/rules file or in an action
 #   definition file.
 #
 # - Macros are translated directly into one or more rules whereas
@@ -13,15 +13,15 @@
 # - All entries in a macro undergo substitution when the macro is
 #   invoked in the rules file.
 #
-# Columns are the same as in /etc/shorewall/rules.
+# Columns are the same as in /etc/shorewallng/rules.
 # A few examples should help show how Macros work.
 #
-# /etc/shorewall/macro.FwdFTP:
+# /etc/shorewallng/macro.FwdFTP:
 #
 #	#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT 	ORIGDEST	RATE
 #	DNAT	-	-	tcp	21
 #
-# /etc/shorewall/rules:
+# /etc/shorewallng/rules:
 #
 #	#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT 	ORIGDEST	RATE
 #	FwdFTP	net	loc:192.168.1.5

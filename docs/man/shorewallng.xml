@@ -498,6 +498,23 @@
       </listitem>
     </itemizedlist>
 
+    <para>As root, the commands check the directories that root runs
+    files from. VARDIR, where the compiled script is, must be owned by root
+    and not writable by group or others, or the command fails before it
+    runs anything from it; a missing VARDIR is created with mode 0700 (see
+    <citerefentry><refentrytitle>shorewallng-vardir</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+    The commands that compile (<command>check</command>,
+    <command>compile</command>, <command>start</command>,
+    <command>restart</command>, <command>reload</command>,
+    <command>try</command> and the <command>safe-</command> commands, with
+    the default directory, <option>-c</option> or a directory argument) warn
+    when the configuration directory, or a file in it, is writable by
+    others (<command>chmod o-w</command> fixes it): root runs its
+    <filename>params</filename> file and user exits. Files that everyone
+    can read, that group can write or that another user owns get no
+    warning. Saved rulesets
+    (<command>save</command>) are created with mode 0600.</para>
+
     <para>The shared data (actions, macros, helpers) is in
     <filename>/usr/share/shorewallng</filename> for both families. The shell
     runtime library that Shorewall installs there (lib.common, lib.runtime)
@@ -739,7 +756,11 @@
           used with VPNs. The <replaceable>interface</replaceable> names an
           interface defined in <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
           A <replaceable>host-list</replaceable> is a comma-separated list
-          of host or network addresses. In IPv6, the interface and the host
+          of addresses, networks
+          (<replaceable>address</replaceable>/<replaceable>length</replaceable>)
+          or ranges (<replaceable>a</replaceable>-<replaceable>b</replaceable>);
+          anything else (a host name, for example) is an error before any
+          host is added. In IPv6, the interface and the host
           list are separated by "|" (for example
           <literal>eth0|2001:db8::/64</literal>).</para>
 
@@ -783,7 +804,8 @@
           <para>Requires the ipset form of DYNAMIC_BLACKLIST in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
           Causes packets from the given host or network
           <replaceable>address</replaceable> to be dropped, based on the
-          setting of BLACKLIST. The <replaceable>address</replaceable> and
+          setting of BLACKLIST. The <replaceable>address</replaceable> (an
+          address, a network or a range, as for <command>drop</command>) and
           any <replaceable>option</replaceable>s are passed to
           <command>ipset add</command>, with the
           <option>timeout=</option> of DYNAMIC_BLACKLIST unless an option
@@ -1004,7 +1026,11 @@
           <para>Removes all rules and chains installed by shorewallng. The
           firewall is then wide open and unprotected. Existing connections
           are untouched. Clear is often used to see if the firewall is
-          causing connection problems. The command is carried out by
+          causing connection problems. With IP_FORWARDING=On or Off in
+          <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+          it turns packet forwarding off (Shorewall 5.2.9 turned it on with
+          On), so a cleared firewall does not route; with Keep it leaves
+          forwarding alone. The command is carried out by
           <filename>$VARDIR/firewall</filename>; the exit status is 1 if it
           fails.</para>
         </listitem>
@@ -1103,8 +1129,15 @@
         <listitem>
           <para>Causes traffic from (or, after <option>to</option>, to) the
           listed <replaceable>address</replaceable>es to be silently
-          dropped. An address may be a range
-          (<replaceable>a</replaceable>-<replaceable>b</replaceable>).
+          dropped. Each <replaceable>address</replaceable> is an address, a
+          network
+          (<replaceable>address</replaceable>/<replaceable>length</replaceable>)
+          or a range (<replaceable>a</replaceable>-<replaceable>b</replaceable>)
+          of the firewall's family; anything else (a host name, a list) is
+          an error that stops the command there, before any tool sees it.
+          The same holds for <command>logdrop</command>,
+          <command>reject</command>, <command>logreject</command>,
+          <command>allow</command> and <command>blacklist</command>.
           Requires a running firewall compiled with DYNAMIC_BLACKLIST=Yes
           (or an ipset form, which also creates the dynamic chain) in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
           If a rule cannot be added, the tool's message is shown, the
@@ -1255,7 +1288,10 @@
           is seen with <command>nft monitor trace</command>. The matches are
           written by the nftables back end, as the same text in the
           configuration would be; one that needs a set, a helper or a named
-          counter of its own is an error. <command>noiptrace</command>
+          counter of its own is an error, and so is an argument with
+          <literal>;</literal>, <literal>{</literal>, <literal>}</literal>,
+          <literal>"</literal>, <literal>#</literal> or a control character
+          (nft reads the rule as command text). <command>noiptrace</command>
           finds the rule as nft writes it.</para>
         </listitem>
       </varlistentry>
@@ -1339,8 +1375,10 @@
 
           <para>The <replaceable>source</replaceable> and
           <replaceable>dest</replaceable> may each be <emphasis
-          role="bold">all</emphasis>; otherwise each must be a host or
-          network address or a DNS name. The
+          role="bold">all</emphasis>; otherwise each must be an address or
+          a network
+          (<replaceable>address</replaceable>/<replaceable>length</replaceable>)
+          of the firewall's family (a DNS name is an error). The
           <replaceable>protocol</replaceable> may be a number or a name
           from /etc/protocols; the <replaceable>port</replaceable>s may be
           numbers or names from /etc/services. For ICMP (IPv4 protocol
@@ -2502,19 +2540,19 @@
           <row>
             <entry><command>drop</command>, <command>logdrop</command>, <command>reject</command>, <command>logreject</command></entry>
 
-            <entry>0: every address was added. 1: the firewall is not running, it has no dynamic chain, a rule cannot be added. Shorewall returned 0 when a rule could not be added.</entry>
+            <entry>0: every address was added. 1: the firewall is not running, it has no dynamic chain, an argument is not an address, a rule cannot be added. Shorewall returned 0 when a rule could not be added.</entry>
           </row>
 
           <row>
             <entry><command>blacklist</command></entry>
 
-            <entry>0: the address was added to the set. 1: DYNAMIC_BLACKLIST has no ipset form, <command>ipset</command> fails. Shorewall returned 0 when <command>ipset</command> failed.</entry>
+            <entry>0: the address was added to the set. 1: DYNAMIC_BLACKLIST has no ipset form, the argument is not an address, <command>ipset</command> fails. Shorewall returned 0 when <command>ipset</command> failed.</entry>
           </row>
 
           <row>
             <entry><command>allow</command></entry>
 
-            <entry>0, also when an address was not blacklisted (a warning). 1: the firewall is not running, dynamic blacklisting is not enabled.</entry>
+            <entry>0, also when an address was not blacklisted (a warning). 1: the firewall is not running, dynamic blacklisting is not enabled, an argument is not an address.</entry>
           </row>
 
           <row>
@@ -2526,7 +2564,7 @@
           <row>
             <entry><command>add</command>, <command>delete</command></entry>
 
-            <entry>0: done (<command>delete</command>: also when a host could not be deleted, a warning). 1: the firewall is not started, the zone is not dynamic, a host cannot be added.</entry>
+            <entry>0: done (<command>delete</command>: also when a host could not be deleted, a warning). 1: the firewall is not started, the zone is not dynamic, a host is not an address, network or range, a host cannot be added.</entry>
           </row>
 
           <row>

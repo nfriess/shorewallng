@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/start
+# shorewallng -- /etc/shorewallng/start
 #
 # Add commands below that you want to be executed after shorewall has
 # been started, reloaded or restarted.

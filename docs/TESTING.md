@@ -333,7 +333,12 @@ so that a test compiles for iptables unless it asks for nftables
   `accepted` skips whole chains, `accepted_rule = 'TABLE:CHAIN REFERENCE
   RULE ==> NEW RULE'` replaces one rule of the reference, and
   `accepted_command = 'REFERENCE LINE ==> NEW LINE'` one script command
-  (`'REFERENCE LINE ==>'`: the command is gone);
+  (`'REFERENCE LINE ==>'`: the command is gone; lines joined by ` <NL> `,
+  the same number on both sides, replace a run of consecutive lines, for a
+  line that changes only where it follows another), and
+  `accepted_kept_chain = 'TABLE:CHAIN'` a chain that the optimizer keeps
+  where the reference copied its rules into the chains that jump to it
+  (the comparison puts its rules in place of those jumps);
   give the reason in a comment. An entry that matches nothing fails the
   case. A change to the shared runtime (`share/runtime/`) is accepted once,
   in `tests/support/script_cmp.rs`.
@@ -350,12 +355,18 @@ so that a test compiles for iptables unless it asks for nftables
 * **A unit test** asserting on the preview text: see the tests in
   `src/compiler.rs` and `compiler::tests_support`.
 
-## Test hooks in the shipped binary
+## Test hooks of debug builds
 
-Three environment variables change the behaviour of the shipped binary so
-that the tests can drive interactive and timed commands. They are read
-only from the environment and have no command-line or configuration
-equivalent.
+Three environment variables change the behaviour of a debug build (the
+build of `make build` and of every test target: `make test`,
+`make test-kernel`, `make test-cli`, `make test-packets` and
+`make test-nft` all run `cargo test`, which builds without
+optimisation and with debug assertions) so that the tests can drive
+interactive and timed commands. They are read only from the environment
+and have no command-line or configuration equivalent. A release build
+(`make release`, `make deb`, `make openwrt`) does not read them at all
+(`lifecycle::test_hook`, compiled with `cfg(debug_assertions)`), so a
+stray variable on a production system changes nothing.
 
 | Variable | Effect |
 |----------|--------|
@@ -363,8 +374,7 @@ equivalent.
 | `SHOREWALLNG_TEST_CLOCK=instant` | Makes waits end at once: the timeout of `try`, the confirmation of `safe-*` when no answer is set (which then counts as not confirmed), and the pauses of `logwatch`. |
 | `SHOREWALLNG_TEST_ITERATIONS=N` | Stops `logwatch` after N screens. |
 
-**Never set these on a production system**, for example in root's
-profile, `/etc/default/shorewallng` or a service's environment. With
+Do not set them where a debug build is used for real work either. With
 `SHOREWALLNG_TEST_ANSWER=y`, `safe-restart` keeps a new configuration
 without asking, even one that has cut you off, which defeats its purpose;
 with `SHOREWALLNG_TEST_CLOCK=instant`, `try` with a timeout goes back at

@@ -591,9 +591,8 @@ const WARNINGS: &[(&str, Runs, &str)] = &[
     ("v6-providers", Both, "@CFG@/providers:4: The 'optional' provider option is deprecated - use the 'optional' interface option instead"),
     ("extra/accounting-legacy-ipsec", Both, "@CFG@/accounting:5: Adding rule to unreferenced accounting chain newchain"),
     ("extra/accounting-legacy-ipsec", Both, "Accounting chain newchain has no references"),
-    ("extra/broken", Both, "DELAYBLACKLISTLOAD=Yes is not supported by Shorewallng @VERSION@"),
+    ("extra/broken", Both, "a warning before the error"),
     ("extra/comments", Both, "@CFG@/snat:26: Using an interface as the masq SOURCE requires the interface to be up and configured when Shorewallng starts/restarts/reloads"),
-    ("extra/common-audit", Both, "USE_ACTIONS=No is not supported by Shorewallng @VERSION@"),
     ("extra/icmp-v6", Both, "@CFG@/shorewallng6.conf:70: CONFIG_PATH does not list @ROOT@/target/test-share/shorewallng/ipv6/ before @ROOT@/target/test-share/shorewallng/, so the IPv4 versions of the shipped macros (such as Ping and Trcrt) will be used"),
     ("extra/icmp-v6", Both, "@ROOT@/target/test-share/shorewallng/Macros/macro.Ping:9 (macro Ping used at @CFG@/rules:37): PROTO icmp means ipv6-icmp in an IPv6 configuration, so ICMP type 8 is interpreted as an ICMPv6 type"),
     ("extra/icmp-v6", Both, "@ROOT@/target/test-share/shorewallng/Macros/macro.Ping:9 (macro Ping used at @CFG@/rules:43): PROTO icmp means ipv6-icmp in an IPv6 configuration, so ICMP type 8 is interpreted as an ICMPv6 type"),
@@ -1090,6 +1089,9 @@ fn golden_nftables_reports() {
     let (etc, var) = (d.path().join("etc/shorewallng"), d.path().join("var/shorewallng"));
     std::fs::create_dir_all(&etc).unwrap();
     std::fs::create_dir_all(&var).unwrap();
+    // the reports run as root: VARDIR must not be group-writable (the
+    // umask may make it so)
+    std::fs::set_permissions(&var, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700)).unwrap();
     std::fs::write(etc.join("shorewallng.conf"), format!("BACKEND=nftables\nCONFIG_PATH={}\nLOGFORMAT=\nVERBOSITY=1\nTC_ENABLED=No\n", etc.display())).unwrap();
     for f in ["restore-nft", "old-iptables"] {
         let f = std::fs::File::create(var.join(f)).unwrap();
@@ -1302,6 +1304,8 @@ fn level8_chains_policy_listing() {
 /// net-dmz, net_frwd, loc-dmz, loc_frwd, fw-all, dmz_frwd, all-all;
 /// vpn-dmz absorbs net-dmz and loc-dmz: the filter table's ~comb0. The
 /// _frwd chains still differ in their -o matches; nothing else combines.
+/// The four interfaces' input option rules (the tcpflags jump) go to the
+/// head of all-all once, not once per interface.
 #[test]
 fn level8_nat_rule_set() {
     let (preview, _) = level8_outputs("level8-nat");
@@ -1352,9 +1356,6 @@ COMMIT
 -A OUTPUT -o eth2 -j fw-all
 -A OUTPUT -m iface --dev-out --loopback -j ACCEPT
 -A OUTPUT -j ACCEPT
--A all-all -p tcp -j tcpflags
--A all-all -p tcp -j tcpflags
--A all-all -p tcp -j tcpflags
 -A all-all -p tcp -j tcpflags
 -A all-all -g reject
 -A dmz_frwd -o eth2 -g sfilter

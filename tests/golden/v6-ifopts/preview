@@ -67,8 +67,7 @@ COMMIT
 -A INPUT -j Broadcast
 -A INPUT -m addrtype --dst-type MULTICAST -j DROP
 -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
--A INPUT -p 6 -j REJECT --reject-with tcp-reset
--A INPUT -j DROP
+-A INPUT -g reject
 -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j settcpmss
 -A FORWARD -i eth0 -j NET_IF_fwd
 -A FORWARD -i br0 -j br0_fwd
@@ -76,8 +75,7 @@ COMMIT
 -A FORWARD -j Broadcast
 -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
 -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
--A FORWARD -p 6 -j REJECT --reject-with tcp-reset
--A FORWARD -j DROP
+-A FORWARD -g reject
 -A OUTPUT -o eth0 -j NET_IF_out
 -A OUTPUT -o br0 -j br0_out
 -A OUTPUT -j ACCEPT
@@ -123,31 +121,27 @@ COMMIT
 -A br-fw -j Broadcast
 -A br-fw -m addrtype --dst-type MULTICAST -j DROP
 -A br-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-fw REJECT "
--A br-fw -p 6 -j REJECT --reject-with tcp-reset
--A br-fw -j DROP
+-A br-fw -g reject
 -A br-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A br-loc -p 58 -j AllowICMPs
 -A br-loc -j Broadcast
 -A br-loc -m addrtype --dst-type MULTICAST -j DROP
 -A br-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-loc REJECT "
--A br-loc -p 6 -j REJECT --reject-with tcp-reset
--A br-loc -j DROP
+-A br-loc -g reject
 -A br-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A br-net -p 6 --dport 80 -j ACCEPT
 -A br-net -p 58 -j AllowICMPs
 -A br-net -j Broadcast
 -A br-net -m addrtype --dst-type MULTICAST -j DROP
 -A br-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-net REJECT "
--A br-net -p 6 -j REJECT --reject-with tcp-reset
--A br-net -j DROP
+-A br-net -g reject
 -A br-vpn -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1400: -j TCPMSS --set-mss 1400
 -A br-vpn -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A br-vpn -p 58 -j AllowICMPs
 -A br-vpn -j Broadcast
 -A br-vpn -m addrtype --dst-type MULTICAST -j DROP
 -A br-vpn -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "br-vpn REJECT "
--A br-vpn -p 6 -j REJECT --reject-with tcp-reset
--A br-vpn -j DROP
+-A br-vpn -g reject
 -A br0_fwd -s 2001:db8:1::/64 -m policy --pol none --dir in -j sfilter1
 -A br0_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -m policy --pol none --dir in -m set --match-set SW_DBL6 src -j dbl_src
 -A br0_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -m policy --pol none --dir out -m set --match-set SW_DBL6 dst -j dbl_dst
@@ -178,16 +172,14 @@ COMMIT
 -A loc-fw -j Broadcast
 -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
 -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
--A loc-fw -p 6 -j REJECT --reject-with tcp-reset
--A loc-fw -j DROP
+-A loc-fw -g reject
 -A loc-vpn -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1400: -j TCPMSS --set-mss 1400
 -A loc-vpn -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A loc-vpn -p 58 -j AllowICMPs
 -A loc-vpn -j Broadcast
 -A loc-vpn -m addrtype --dst-type MULTICAST -j DROP
 -A loc-vpn -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-vpn REJECT "
--A loc-vpn -p 6 -j REJECT --reject-with tcp-reset
--A loc-vpn -j DROP
+-A loc-vpn -g reject
 -A loc_frwd -o eth0 -m policy --dir out --pol none -j ACCEPT
 -A loc_frwd -o eth0 -m policy --dir out --pol ipsec --mode tunnel -j loc-vpn
 -A loc_frwd -o br0 -m policy --dir out --pol none -j ACCEPT
@@ -237,15 +229,13 @@ COMMIT
 -A vpn-fw -j Broadcast
 -A vpn-fw -m addrtype --dst-type MULTICAST -j DROP
 -A vpn-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "vpn-fw REJECT "
--A vpn-fw -p 6 -j REJECT --reject-with tcp-reset
--A vpn-fw -j DROP
+-A vpn-fw -g reject
 -A vpn-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A vpn-net -p 58 -j AllowICMPs
 -A vpn-net -j Broadcast
 -A vpn-net -m addrtype --dst-type MULTICAST -j DROP
 -A vpn-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "vpn-net REJECT "
--A vpn-net -p 6 -j REJECT --reject-with tcp-reset
--A vpn-net -j DROP
+-A vpn-net -g reject
 -A vpn_frwd -o eth0 -m policy --dir out --pol none -j vpn-net
 -A vpn_frwd -o br0 -m policy --dir out --pol none -j ACCEPT
 COMMIT

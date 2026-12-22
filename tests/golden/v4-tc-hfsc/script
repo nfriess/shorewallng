@@ -53,9 +53,9 @@
 #					generated this program
 #
 ################################################################################
-# @IMPORTED@ lib.runtime: 1001 lines, SHA-1 b5e66bf211ff19010c3a27790f656be24f95b581
+# @IMPORTED@ lib.runtime: 1038 lines, SHA-1 4dbd976e32f970ebd22823283a3defdfa7788284
 ################################################################################
-# @IMPORTED@ lib.common: 803 lines, SHA-1 f8791634211daadb6228af1ac5e83a1e683be744
+# @IMPORTED@ lib.common: 815 lines, SHA-1 18b1ebce76b01e107ca232e5450bdf485e9d64aa
 ################################################################################
 ################################################################################
 # Functions to execute the various user exits (extension scripts)
@@ -186,7 +186,7 @@ setup_eth0_tc() {
 	progress_message "   TC Class 1:32 defined."
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 1 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 6 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 6 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x0016 \) and\
 	   ipset\(myset src\)\
 	   flowid 1:10
@@ -194,17 +194,17 @@ setup_eth0_tc() {
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 2 basic match\
 	   \
 	   ipset\(set1 dst\) and\
-	   ipset\(set2[dst] dst\)\
+	   ipset\(set2 dst\)\
 	   flowid 1:10
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 3 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 17 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 17 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xfffc eq 0x03e8 \) and\
 	   cmp\( u32 at 12 mask 0xff000000 eq 0x0a000000 \)\
 	   flowid 1:20
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 4 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 1 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 1 \) and\
 	   \(\
 	   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x0800 \) or\
 	   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x0000 \)\
@@ -212,20 +212,20 @@ setup_eth0_tc() {
 	   flowid 1:31
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 5 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 6 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 6 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x0050 \) and\
 	   \(\
-	   cmp\( u16 at 0 layer 2 mask 0xfc00 eq 0xsport \) or\
-	   cmp\( u16 at 0 layer 2 mask 0xf800 eq 0xsport \) or\
-	   cmp\( u16 at 0 layer 2 mask 0xf000 eq 0xsport \) or\
-	   cmp\( u16 at 0 layer 2 mask 0xe000 eq 0xsport \) or\
-	   cmp\( u16 at 0 layer 2 mask 0xc000 eq 0xsport \) or\
-	   cmp\( u16 at 0 layer 2 mask 0x8000 eq 0xsport \)\
+	   cmp\( u16 at 0 layer 2 mask 0xfc00 eq 0x0400 \) or\
+	   cmp\( u16 at 0 layer 2 mask 0xf800 eq 0x0800 \) or\
+	   cmp\( u16 at 0 layer 2 mask 0xf000 eq 0x1000 \) or\
+	   cmp\( u16 at 0 layer 2 mask 0xe000 eq 0x2000 \) or\
+	   cmp\( u16 at 0 layer 2 mask 0xc000 eq 0x4000 \) or\
+	   cmp\( u16 at 0 layer 2 mask 0x8000 eq 0x8000 \)\
 	   \)\
 	   flowid 1:32
 
 	run_tc filter add dev eth0 protocol ip parent 1:0 prio 6 basic match\
-	  cmp\( u16 at 1 mask 0x10 eq 0x10 \) and\
+	  cmp\( u8 at 1 mask 0x10 eq 0x10 \) and\
 	   cmp\(u16 at 2 mask 0xff80 eq 128\)\
 	   flowid 1:20
 	progress_message "   TC Device eth0 defined."
@@ -256,7 +256,7 @@ setup_eth2_tc() {
 	progress_message "   TC Class 2:11 defined."
 
 	run_tc filter add dev eth2 protocol ip parent 2:0 prio 1 basic match\
-	   cmp\( u8 at 6 mask 0xff eq 6 \) and\
+	   cmp\( u8 at 9 mask 0xff eq 6 \) and\
 	   cmp\( u16 at 0 layer 2 mask 0xffff eq 0x0019 \) and\
 	   cmp\( u32 at 16 mask 0xffffff00 eq 0xc0a80100 \)\
 	   flowid 2:10
@@ -264,10 +264,10 @@ setup_eth2_tc() {
 	run_tc filter add dev eth2 protocol ipv6 parent 2:0 prio 2 basic match\
 	   cmp\( u8 at 6 mask 0xff eq 6 \) and\
 	   cmp\( u16 at 2 layer 2 mask 0xffff eq 0x01bb \) and\
-	   cmp\( u32 at 8 mask 0x00ffffff eq 0x20010db8 \) and\
+	   cmp\( u32 at 8 mask 0xffffffff eq 0x20010db8 \) and\
 	   cmp\( u32 at 12 mask 0xffff0000 eq 0x00000000 \) and\
-	   cmp\( u32 at 24 mask 0x00ffffff eq 0x20010db8 \) and\
-	   cmp\( u32 at 28 mask 0x00ffffff eq 0x00010000 \) and\
+	   cmp\( u32 at 24 mask 0xffffffff eq 0x20010db8 \) and\
+	   cmp\( u32 at 28 mask 0xffffffff eq 0x00010000 \) and\
 	   cmp\( u32 at 32 mask 0xffff0000 eq 0x00000000 \)\
 	   flowid 2:11
 	progress_message "   TC Device eth2 defined."
@@ -671,7 +671,7 @@ save_ipsets() {
 
     file=${1:-${VARDIR}/save.ipsets}
 
-    for set in myset set1 'set2[dst]'; do
+    for set in myset set1 set2; do
 	if ! qt $IPSET list $set -n; then
 	    error_message "WARNING: ipset $set does not exist; creating it as a hash:net set"
 	    $IPSET create $set hash:net family inet timeout 0 counters
@@ -683,7 +683,7 @@ save_ipsets() {
     rm -f ${VARDIR}/ipsets.tmp
     touch ${VARDIR}/ipsets.tmp
 
-    for set in myset set1 'set2[dst]'; do
+    for set in myset set1 set2; do
 	if qt $IPSET list $set; then
 	    $IPSET save $set >> ${VARDIR}/ipsets.tmp
 	else
@@ -730,7 +730,7 @@ load_ipsets() {
 
     if [ "$COMMAND" = start ]; then
 
-	for set in myset set1 'set2[dst]'; do
+	for set in myset set1 set2; do
 	    if ! qt $IPSET list $set -n; then
 		error_message "WARNING: ipset $set does not exist; creating it as a hash:net set"
 		$IPSET create $set hash:net family inet timeout 0 counters
@@ -738,14 +738,14 @@ load_ipsets() {
 	done
     elif [ "$COMMAND" = restore -a -z "$g_recovering" ]; then
 
-	for set in myset set1 'set2[dst]'; do
+	for set in myset set1 set2; do
 	    if ! qt $IPSET list $set -n; then
 		error_message "WARNING: ipset $set does not exist; creating it as a hash:net set"
 		$IPSET create $set hash:net family inet timeout 0 counters
 	    fi
 	done
     elif [ "$COMMAND" = reload ]; then
-	for set in myset set1 'set2[dst]'; do
+	for set in myset set1 set2; do
 	    if ! qt $IPSET list $set -n; then
 		error_message "WARNING: ipset $set does not exist; creating it as a hash:net set"
 		$IPSET create $set hash:net family inet timeout 0 counters
@@ -1066,8 +1066,8 @@ __EOF__
 	error_message "ERROR: $command Failed."
     fi
 
-    echo 1 > /proc/sys/net/ipv4/ip_forward
-    progress_message2 IPv4 Forwarding Enabled
+    echo 0 > /proc/sys/net/ipv4/ip_forward
+    progress_message2 IPv4 Forwarding Disabled!
 
     rm -f ${VARDIR}/*.address
     rm -f ${VARDIR}/*.gateway
@@ -1226,6 +1226,18 @@ usage() {
     exit $1
 }
 
+#
+# Create SUBSYSLOCK, but never through a symbolic link: touch would create
+# or change the file that it names
+#
+touch_subsyslock() {
+    if [ -h "$SUBSYSLOCK" ]; then
+	error_message "WARNING: $SUBSYSLOCK is a symbolic link; it was not created"
+    else
+	touch "$SUBSYSLOCK"
+    fi
+}
+
 start_command() {
     if product_is_started; then
 	error_message "$g_product is already Running"
@@ -1236,7 +1248,7 @@ start_command() {
 	define_firewall
 	status=$?
 	if [ $status -eq 0 ]; then
-	    [ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	    [ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	    progress_message3 "done."
 	fi
     fi
@@ -1267,7 +1279,7 @@ reload_command() {
     status=$?
 
     if [ $status -eq 0 ]; then
-	[ -n "$SUBSYSLOCK" ] && touch $SUBSYSLOCK
+	[ -n "$SUBSYSLOCK" ] && touch_subsyslock
 	progress_message3 "done."
     else
 	[ -n "$SUBSYSLOCK" ] && rm -f $SUBSYSLOCK
@@ -1519,7 +1531,7 @@ case "$COMMAND" in
 	define_firewall
 	status=$?
 	if [ -n "$SUBSYSLOCK" ]; then
- 	    [ $status -eq 0 ] && touch $SUBSYSLOCK || rm -f $SUBSYSLOCK
+ 	    [ $status -eq 0 ] && touch_subsyslock || rm -f $SUBSYSLOCK
         fi
 	[ $status -eq 0 ] && progress_message3 "done."
 	;;

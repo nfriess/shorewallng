@@ -1,0 +1,5 @@
+ACCEPT	ext	$FW	tcp	22
+ACCEPT	int	$FW	tcp	22
+MyRej	int	$FW	tcp	23
+forwardUPnP	ext	int
+forwardUPnP:info	int	ext

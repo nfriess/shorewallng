@@ -81,6 +81,12 @@ struct TcPriCols<'a> {
     format: u32,
 }
 
+/// A port-list column (DEST PORT, SOURCE PORT): an empty list (`dport=""`)
+/// is an omitted column, so it adds no port match.
+fn given_list(column: Option<&str>) -> Option<&str> {
+    column.filter(|c| !c.is_empty())
+}
+
 impl RuleBuilder<'_> {
     fn tc_err(&self, msg: impl Into<String>) -> crate::diag::Error {
         self.err(ErrorKind::InvalidValue, msg)
@@ -1167,29 +1173,32 @@ impl RuleBuilder<'_> {
         })
     }
 
-    /// Perl: IPAddrs.pm::decompose_net_u32 (mask, address) pairs.
-    fn decompose_net_u32(&self, fam: Family, net: &str) -> Result<Vec<(String, String)>> {
+    /// The (mask, value) pairs of the 32-bit words that a basic filter
+    /// compares for the network `net`: one for IPv4, one per word of the
+    /// prefix for IPv6. The kernel compares (data & mask) == value, so a full
+    /// word has the mask 0xffffffff and the value has the host bits of the
+    /// address cleared (Shorewall 5.2.9 used 0xffffff and kept the host bits;
+    /// such filters never matched).
+    // Perl: IPAddrs.pm::decompose_net_u32
+    pub(super) fn decompose_net_u32(&self, fam: Family, net: &str) -> Result<Vec<(String, String)>> {
         let ip = IpCtx::new(fam, self.cx.cfg.conf.defer_dns_resolution, &*self.cx.sys);
         let n = ip.validate_net_pair(net)?;
-        let h8 = |v: u64| format!("0x{:08x}", v);
+        let pair = |mask: u32, value: u32| (format!("0x{:08x}", mask), format!("0x{:08x}", value & mask));
         let v6 = match n.net {
-            Net::V4(v4) => return Ok(vec![(h8(u64::from(v4.mask())), h8(u64::from(u32::from(v4.addr()))))]),
+            Net::V4(v4) => return Ok(vec![pair(v4.mask(), u32::from(v4.addr()))]),
             Net::V6(v6) => v6,
         };
         let mut vlsm = u32::from(v6.prefix());
-        // the eight 16-bit groups of the address's value (an embedded IPv4
-        // part is two groups)
-        let addr: Vec<u64> = v6.addr().segments().iter().map(|&g| u64::from(g)).collect();
-        let mut i = 0;
+        // the four 32-bit words of the address
+        let words: Vec<u32> = v6.addr().octets().chunks(4).map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]])).collect();
         let mut result = Vec::new();
-        while vlsm >= 32 {
-            // Perl quirk: the mask of a full word is in_hex8( 0xffffff )
-            result.push((h8(0xffffff), h8((addr.get(i).copied().unwrap_or(0) << 16) | addr.get(i + 1).copied().unwrap_or(0))));
-            i += 2;
-            vlsm -= 32;
-        }
-        if vlsm != 0 {
-            result.push((h8((0xffff_ffffu64 << (32 - vlsm)) & 0xffff_ffff), h8((addr.get(i).copied().unwrap_or(0) << 16) | addr.get(i + 1).copied().unwrap_or(0))));
+        for &w in &words {
+            if vlsm == 0 {
+                break;
+            }
+            let bits = vlsm.min(32);
+            result.push(pair(u32::MAX << (32 - bits), w));
+            vlsm -= bits;
         }
         Ok(result)
     }
@@ -1322,6 +1331,13 @@ impl RuleBuilder<'_> {
     }
 
     // Perl: Tc.pm::handle_ematch
+    //
+    // `set[dst]` or `set[src,dst]` names the set `set` and gives the
+    // directions of the ematch, one to six flags (`set[]`: the column's
+    // direction). Perl's pattern took only pairs of flags
+    // (`((?:src|dst)(?:,(?:src|dst))){0,5}`), so a set with one, three or
+    // five flags kept them in its name (`ipset(set2[dst] dst)`, a set that
+    // does not exist), and four flags gave the last two.
     fn handle_ematch(&mut self, setname: &str, option: &str) -> Result<Ematch> {
         if let Some(c) = static_re!(r"^\+\[(.+)\]$").captures(setname) {
             let sets = crate::chains::expand::split_host_list(&c[1], true)?;
@@ -1349,7 +1365,7 @@ impl RuleBuilder<'_> {
             } {
                 options.push_str(&format!(",{}", option));
             }
-        } else if let Some(c) = static_re!(r"^(.*)\[((?:src|dst)(?:,(?:src|dst))){0,5}\]$").captures(&setname.clone()) {
+        } else if let Some(c) = static_re!(r"^(.*)\[((?:src|dst)(?:,(?:src|dst)){0,5})?\]$").captures(&setname.clone()) {
             setname = c[1].to_string();
             if let Some(m) = c.get(2).filter(|m| !m.as_str().is_empty()) {
                 options = m.as_str().to_string();
@@ -1419,15 +1435,15 @@ impl RuleBuilder<'_> {
                     for p in self.tc_split_list(portlist, "port list")? {
                         dports.extend(self.expand_port_range(protonumber, &p)?);
                     }
-                    let mut smasks = None;
+                    let mut sports = None;
                     if let Some(sportlist) = sportlist {
                         let mut list = Vec::new();
                         for s in self.tc_split_list(sportlist, "port list")? {
-                            list.extend(self.expand_port_range(protonumber, &s)?.into_iter().map(|(_, mask)| mask));
+                            list.extend(self.expand_port_range(protonumber, &s)?);
                         }
-                        smasks = Some(list);
+                        sports = Some(list);
                     }
-                    f.ports = Some(BasicPorts::Dest { dports, smasks });
+                    f.ports = Some(BasicPorts::Dest { dports, sports });
                 }
             } else {
                 if ![TCP, UDP, SCTP].contains(&protonumber) {
@@ -1476,8 +1492,8 @@ impl RuleBuilder<'_> {
                 source: source.as_deref(),
                 dest: dest.as_deref(),
                 proto: proto.as_deref(),
-                portlist: portlist.as_deref(),
-                sportlist: sportlist.as_deref(),
+                portlist: given_list(portlist.as_deref()),
+                sportlist: given_list(sportlist.as_deref()),
                 tos: tos.as_deref(),
                 length: length.as_deref(),
                 priority: priority.as_deref(),

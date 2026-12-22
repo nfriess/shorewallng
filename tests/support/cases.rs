@@ -30,12 +30,12 @@
 //! * a value is `"basic"` (no escapes), `'literal'` or unquoted
 //!   (`4`, `script`); text after the closing quote, or after `#` in an
 //!   unquoted value, must be a comment;
-//! * a key may repeat (`accepted_command`, `topology`); [`CaseToml::get`]
+//! * a key may repeat (`accepted_command`, `topology`, ...); [`CaseToml::get`]
 //!   returns the last value and [`CaseToml::get_all`] every value in order.
 //!
 //! The keys: `family`, `capabilities`, `expect`, `environment`, `accepted`,
-//! `accepted_rule`, `accepted_command`, and `topology` (the network of the
-//! packet tests, [`TopologyLink`]).
+//! `accepted_rule`, `accepted_command`, `accepted_kept_chain`, and
+//! `topology` (the network of the packet tests, [`TopologyLink`]).
 //!
 //! The compiler and the CLI read the process environment. So that no result
 //! depends on the environment of whoever runs the tests, the tests give the

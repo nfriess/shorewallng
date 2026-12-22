@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/params
+# shorewallng -- /etc/shorewallng/params
 #
 # Assign any variables that you need here.
 #
@@ -13,7 +13,7 @@
 #	NET_BCAST=130.252.100.255
 #	NET_OPTIONS=routefilter,norfc1918
 #
-# Example (/etc/shorewall/interfaces record):
+# Example (/etc/shorewallng/interfaces record):
 #
 #	net	$NET_IF		$NET_BCAST	$NET_OPTIONS
 #

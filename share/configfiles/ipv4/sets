@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewallng/sets
+# shorewallng -- /etc/shorewallng/sets
 #
 # The sets of the nftables back end (BACKEND=nftables); with
 # BACKEND=iptables this file is not read.

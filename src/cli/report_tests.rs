@@ -43,6 +43,8 @@ impl Inst {
         let var = d.path().join("var/shorewallng");
         std::fs::create_dir_all(&etc).unwrap();
         std::fs::create_dir_all(&var).unwrap();
+        // VARDIR as root needs it (the umask may leave it group-writable)
+        std::fs::set_permissions(&var, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700)).unwrap();
         // the iptables back end unless the test sets BACKEND
         let backend = if conf.contains("BACKEND=") { "" } else { "BACKEND=iptables\n" };
         std::fs::write(etc.join("shorewallng.conf"), format!("IPTABLES=/bin/true\nCONFIG_PATH={}\nLOGFORMAT=\nVERBOSITY=1\n{}{}", etc.display(), conf, backend)).unwrap();

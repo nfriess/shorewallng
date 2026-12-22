@@ -874,6 +874,14 @@ fn write_config(dir: &Path, files: &BTreeMap<String, String>, caps: &str, old: b
         std::fs::write(dir.join(name), text).unwrap();
     }
     std::fs::write(dir.join("capabilities"), caps).unwrap();
+    // as the packages install it: shorewallng warns about a configuration
+    // directory (or file) that group or others can write, which the umask
+    // may give
+    use std::os::unix::fs::PermissionsExt;
+    for e in std::fs::read_dir(dir).unwrap() {
+        std::fs::set_permissions(e.unwrap().path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// The driver script for one side: build the namespace, run every step and
@@ -1161,7 +1169,9 @@ fn side_by_side(case: &Case, seq: &str, steps: &[Step], deadline: Instant) -> Ve
         conf: new_cfg.join(format!("{}.conf", product_new)),
         try_dir: new_try.clone(),
         vardir: new_var.clone(),
-        mounts: format!("mount -t tmpfs tmpfs '{}'", new_var.display()),
+        // shorewallng refuses a VARDIR that group or others can write (a
+        // tmpfs is 1777 unless told otherwise)
+        mounts: format!("mount -t tmpfs -o mode=0700 tmpfs '{}'", new_var.display()),
     };
     std::fs::write(w.join("messages"), synthetic_log()).unwrap();
     for (side, is_old) in [(&old, true), (&new, false)] {
@@ -1222,8 +1232,13 @@ fn side_by_side(case: &Case, seq: &str, steps: &[Step], deadline: Instant) -> Ve
                 diffs.push(diff(f, &a, &b));
             }
         }
+        // the new firewall is stopped or cleared (its state file), as the
+        // old one is
+        let state = read(&db.join("vardir").join("state"));
+        let stopped = state.starts_with("Stopped") || state.starts_with("Cleared");
         for f in ["rule4", "rule6", "route4", "route6", "forward"] {
             let (a, b) = (read(&da.join(f)), read(&db.join(f)));
+            let b = if f == "forward" { accepted_forwarding(&a, b, stopped) } else { b };
             if a != b {
                 diffs.push(diff(f, &a, &b));
             }
@@ -1235,6 +1250,7 @@ fn side_by_side(case: &Case, seq: &str, steps: &[Step], deadline: Instant) -> Ve
         if step.stderr {
             let a = normalize_stderr(&read(&old.out.join(format!("{}.stderr", n))), &na);
             let b = normalize_stderr(&read(&new.out.join(format!("{}.stderr", n))), &nb);
+            let (a, b) = accepted_stderr(&step.label, case.family, a, b);
             if a != b {
                 diffs.push(diff("stderr", &a, &b));
             }
@@ -1243,6 +1259,7 @@ fn side_by_side(case: &Case, seq: &str, steps: &[Step], deadline: Instant) -> Ve
             let a = normalize_stdout(&read(&old.out.join(format!("{}.stdout", n))), &na);
             let b = normalize_stdout(&read(&new.out.join(format!("{}.stdout", n))), &nb);
             let (a, b) = accepted_stdout(&step.label, case.family, a, b);
+            let b = accepted_forwarding(&a, b, stopped);
             if a != b {
                 diffs.push(diff("stdout", &a, &b));
             }
@@ -1395,6 +1412,44 @@ fn normalize_stderr(t: &str, n: &Norm) -> String {
     re.replace_all(&n.apply(t), "<PRODUCT>").into_owned()
 }
 
+/// The accepted difference of IP_FORWARDING=On: `stop`, and `clear`, which
+/// stops the firewall first, turn forwarding off (Shorewall 5.2.9 turned it
+/// on). Lines of `b` that differ from the line of `a` at the same place
+/// only by that are made equal: the progress message of stop_firewall
+/// ("IPv4 Forwarding Disabled!" for "... Enabled") at any time, and while
+/// the new firewall is stopped or cleared (`stopped`), a forwarding sysctl
+/// that reads 0 for 1 (the `forward` file, and the sysctl lines of `dump`).
+fn accepted_forwarding(a: &str, b: String, stopped: bool) -> String {
+    let (la, lb): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+    if la.len() != lb.len() {
+        return b;
+    }
+    let sysctl = |x: &str, y: &str| {
+        stopped
+            && (x == "1" && y == "0"
+                || ["/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/all/forwarding"]
+                    .iter()
+                    .any(|f| x.trim() == format!("{} = 1", f) && y.trim() == format!("{} = 0", f) && x.len() == y.len()))
+    };
+    let lines: Vec<&str> = la
+        .iter()
+        .zip(&lb)
+        .map(|(x, y)| {
+            let progress = ["IPv4", "IPv6"].iter().any(|f| *x == format!("{} Forwarding Enabled", f) && *y == format!("{} Forwarding Disabled!", f));
+            if progress || sysctl(x, y) {
+                *x
+            } else {
+                *y
+            }
+        })
+        .collect();
+    let mut out = lines.join("\n");
+    if b.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 /// Accepted differences in the standard output of reporting steps, each
 /// narrow and justified. Returns the two outputs with the accepted part
 /// made equal.
@@ -1470,6 +1525,24 @@ fn corrected_capability_labels(t: &str) -> String {
         out.pop();
     }
     out
+}
+
+/// Accepted differences in the standard error of steps, each narrow and
+/// justified. Returns the two outputs with the accepted part made equal.
+fn accepted_stderr(label: &str, family: u32, a: String, b: String) -> (String, String) {
+    // `drop <address> <bad address> <address>`: shorewallng checks each
+    // address before it builds a command, and stops at the bad one with
+    // its own error, where 5.2.9 showed the message of iptables when it
+    // failed to add the rule (docs/DIFFERENCES.md, "Dynamic commands").
+    // The address before it is dropped on both sides.
+    let bad = if family == 4 { "999.1.1.1" } else { "2001:db8:::1" };
+    if label.starts_with("drop ") && label.contains(&format!(" {} ", bad)) {
+        let ours = format!("   ERROR: {} is not an IPv{} address, network or range\n", bad, family);
+        if b == ours && a.contains(bad) {
+            return (b.clone(), b);
+        }
+    }
+    (a, b)
 }
 
 /// Accepted differences in the exit status of reporting steps.

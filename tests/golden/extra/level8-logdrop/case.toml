@@ -1,0 +1,11 @@
+# Golden-only case: OPTIMIZE=8 with RENAME_COMBINED=Yes, the classic
+# DYNAMIC_BLACKLIST and UPnP (upnp on eth0, MINIUPNPD=Yes, forwardUPnP
+# used twice). Level 8 leaves the chains that run-time commands, miniupnpd
+# or the script refer to by name as they are: the DROP policy chain ext-all
+# (no log level) has the same rules as logdrop but stays a chain of its
+# own, and forwardUPnP and %forwardUPnP (the second use, with a log level)
+# have the same rules but are not combined, so forwardUPnP keeps its name.
+# The REJECT policy chain int-all and the action chain MyRej, which are
+# identical too, are combined and renamed ~comb0.
+family = 4
+capabilities = "full"

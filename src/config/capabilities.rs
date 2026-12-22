@@ -273,14 +273,20 @@ impl Capabilities {
 
     /// [`Self::have`] for the preprocessor, which also runs while
     /// `shorewallng.conf` is read, before the capabilities are known: a
-    /// capability used there is an error rather than absent.
+    /// capability used there is an error rather than absent. The
+    /// capabilities are read or probed after that file because they depend
+    /// on its settings: BACKEND, CONFIG_PATH and the paths of the programs
+    /// that the probe runs.
     pub fn have_known(&self, cap: Cap) -> Result<bool> {
         if self.value(cap).is_none() && self.lazy.is_none() {
-            return Err(Error::Unsupported {
-                feature: format!("the capability {} in shorewallng.conf, where the capabilities are not known yet,", cap.name()),
-                hint: "test it in the other configuration files".into(),
-                location: None,
-            });
+            return Err(Error::config(
+                ErrorKind::Rejected,
+                format!(
+                    "the capability {} cannot be tested in shorewallng.conf: the capabilities are read after that file, as they depend on its settings (BACKEND, CONFIG_PATH, the program paths); test it in another configuration file",
+                    cap.name()
+                ),
+                None,
+            ));
         }
         Ok(self.have(cap))
     }
@@ -489,10 +495,10 @@ mod tests {
         let c = Capabilities::new();
         assert!(!c.have(Cap::Comments));
         let e = c.have_known(Cap::Comments).unwrap_err();
-        assert_eq!(e.kind(), Some(ErrorKind::Unsupported));
+        assert_eq!(e.kind(), Some(ErrorKind::Rejected));
         assert_eq!(
             e.to_string(),
-            "the capability COMMENTS in shorewallng.conf, where the capabilities are not known yet, is not supported yet (test it in the other configuration files)"
+            "the capability COMMENTS cannot be tested in shorewallng.conf: the capabilities are read after that file, as they depend on its settings (BACKEND, CONFIG_PATH, the program paths); test it in another configuration file"
         );
         assert!(c.have_known(Cap::LogOptions).unwrap());
         let mut w = Vec::new();

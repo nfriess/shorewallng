@@ -471,10 +471,162 @@ pub fn validate_restorefile(name: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Is the file or directory of `m` owned by the user this process runs as
+/// and not writable by group or others? The VARDIR check below applies
+/// only when the CLI runs as root, so that user is root (the unit tests
+/// run the CLI as a fake root over files of the user who runs them, and
+/// `unshare -r` shows that user's files as root's).
+fn owned_and_private(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid never fails and has no preconditions.
+    m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0
+}
+
+/// VARDIR, when the CLI runs as root: root runs the compiled script from
+/// it, so it must be a directory owned by root that group and others
+/// cannot write; otherwise an error names it and the fix. With `create`,
+/// a missing VARDIR is made first, with mode 0700 (and so are its missing
+/// parents). Nothing is checked for another user.
+pub fn check_vardir(vardir: &Path, sys: &dyn System, create: bool) -> Result<(), CliError> {
+    use std::os::unix::fs::DirBuilderExt;
+    if sys.euid() != 0 {
+        if create {
+            std::fs::create_dir_all(vardir).map_err(|e| CliError::fatal(format!("Can't create {}: {}", vardir.display(), e)))?;
+        }
+        return Ok(());
+    }
+    if create && !vardir.exists() {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(vardir).map_err(|e| CliError::fatal(format!("Can't create {}: {}", vardir.display(), e)))?;
+    }
+    match std::fs::metadata(vardir) {
+        Ok(m) if m.is_dir() && owned_and_private(&m) => Ok(()),
+        Ok(m) if !m.is_dir() => Err(CliError::fatal(format!("VARDIR ({}) is not a directory", vardir.display()))),
+        Ok(_) => Err(CliError::fatal(format!(
+            "VARDIR ({0}) must be owned by root and not writable by group or others: root runs the compiled firewall script from it. Fix it with: chown root {0} && chmod go-w {0}",
+            vardir.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CliError::fatal(format!("Can't read {}: {}", vardir.display(), e))),
+    }
+}
+
+/// The warnings about the configuration directory `dir`, when the CLI runs
+/// as root: root runs its `params` file and its user exits, so the
+/// directory and the files in it should not be writable by others. One
+/// warning for each that is; none when the CLI runs as another user. The
+/// owner, group write and read access are not checked. A symbolic link in
+/// the directory is judged by what it points to (a dangling one is
+/// skipped).
+pub fn config_dir_warnings(dir: &Path, sys: &dyn System) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    if sys.euid() != 0 {
+        return Vec::new();
+    }
+    let mut paths = vec![dir.to_path_buf()];
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        files.sort();
+        paths.extend(files);
+    }
+    paths
+        .into_iter()
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.mode() & 0o002 != 0))
+        .map(|p| format!("{0} is writable by others; root runs the configuration's params file and user exits (chmod o-w {0})", p.display()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::system::FakeSystem;
+
+    /// As root: a missing VARDIR is made with mode 0700; one that group or
+    /// others can write, or a file, is refused; as another user nothing is
+    /// made or checked here.
+    #[test]
+    fn vardir_checks() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let mut root = FakeSystem::new();
+        root.uid = 0;
+        let var = d.path().join("var/lib/shorewallng");
+        check_vardir(&var, &root, false).unwrap();
+        assert!(!var.exists());
+        check_vardir(&var, &root, true).unwrap();
+        assert_eq!(std::fs::metadata(&var).unwrap().permissions().mode() & 0o777, 0o700);
+        let mode = |m: u32| std::fs::set_permissions(&var, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o755);
+        check_vardir(&var, &root, false).unwrap();
+        for m in [0o775, 0o757, 0o777] {
+            mode(m);
+            let e = check_vardir(&var, &root, true).unwrap_err();
+            assert_eq!(e.msg, format!("VARDIR ({0}) must be owned by root and not writable by group or others: root runs the compiled firewall script from it. Fix it with: chown root {0} && chmod go-w {0}", var.display()));
+        }
+        let mut user = FakeSystem::new();
+        user.uid = 1000;
+        check_vardir(&var, &user, false).unwrap();
+        let file = d.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(check_vardir(&file, &root, false).unwrap_err().msg, format!("VARDIR ({}) is not a directory", file.display()));
+    }
+
+    /// As root: a warning for the configuration directory and for each file
+    /// in it that others can write, and for a file that a symbolic link in
+    /// it points to; none for group write or read access, and none as
+    /// another user.
+    #[test]
+    fn config_dir_checks() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let cfg = cfg.as_path();
+        std::fs::create_dir(cfg).unwrap();
+        let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        for f in ["params", "rules"] {
+            std::fs::write(cfg.join(f), "").unwrap();
+            mode(&cfg.join(f), 0o600);
+        }
+        mode(cfg, 0o700);
+        let mut root = FakeSystem::new();
+        root.uid = 0;
+        assert!(config_dir_warnings(cfg, &root).is_empty());
+        // readable by everyone, writable by group: no warning
+        mode(cfg, 0o775);
+        mode(&cfg.join("params"), 0o664);
+        mode(&cfg.join("rules"), 0o644);
+        // another owner (a link to a file of the real root's, which the
+        // test does not run as): no warning
+        std::os::unix::fs::symlink("/etc/passwd", cfg.join("passwd")).unwrap();
+        assert!(config_dir_warnings(cfg, &root).is_empty(), "{:?}", config_dir_warnings(cfg, &root));
+        std::fs::remove_file(cfg.join("passwd")).unwrap();
+        // writable by others: one warning each
+        mode(cfg, 0o777);
+        mode(&cfg.join("params"), 0o666);
+        let w = config_dir_warnings(cfg, &root);
+        assert_eq!(w, vec![
+            format!("{0} is writable by others; root runs the configuration's params file and user exits (chmod o-w {0})", cfg.display()),
+            format!("{0} is writable by others; root runs the configuration's params file and user exits (chmod o-w {0})", cfg.join("params").display()),
+        ]);
+        mode(cfg, 0o757);
+        mode(&cfg.join("params"), 0o646);
+        assert_eq!(config_dir_warnings(cfg, &root).len(), 2);
+        // a symbolic link is judged by its target; a dangling one is skipped
+        mode(cfg, 0o755);
+        mode(&cfg.join("params"), 0o644);
+        let outside = d.path().join("outside");
+        std::fs::write(&outside, "").unwrap();
+        mode(&outside, 0o644);
+        std::os::unix::fs::symlink(&outside, cfg.join("start")).unwrap();
+        std::os::unix::fs::symlink(d.path().join("missing"), cfg.join("stop")).unwrap();
+        assert!(config_dir_warnings(cfg, &root).is_empty(), "{:?}", config_dir_warnings(cfg, &root));
+        mode(&outside, 0o666);
+        let w = config_dir_warnings(cfg, &root);
+        assert_eq!(w.len(), 1, "{:?}", w);
+        assert!(w[0].starts_with(&format!("{} is writable by others", cfg.join("start").display())), "{:?}", w);
+        let mut user = FakeSystem::new();
+        user.uid = 1000;
+        assert!(config_dir_warnings(cfg, &user).is_empty());
+    }
 
     fn vars() -> BTreeMap<String, String> {
         let mut v = BTreeMap::new();

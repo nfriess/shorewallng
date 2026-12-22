@@ -202,6 +202,13 @@ fn exit_statuses() {
     std::fs::write(&fw, "#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in run|call) shift; break ;; esac; shift; done\nfunc() { return $1; }\n\"$@\"\n").unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&fw, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // root runs the script only from a VARDIR that group and others cannot
+    // write (the umask may have made it group-writable)
+    std::fs::set_permissions(&var, std::fs::Permissions::from_mode(0o775)).unwrap();
+    let (st, err) = as_root(&["run", "true"]);
+    assert_eq!(st, 1, "{err}");
+    assert!(err.contains(&format!("VARDIR ({}) must be owned by root and not writable by group or others", var.display())), "{err}");
+    std::fs::set_permissions(&var, std::fs::Permissions::from_mode(0o700)).unwrap();
     for st in [0, 1, 2, 3, 42] {
         let s = st.to_string();
         assert_eq!(as_root(&["run", "exit", &s]).0, st);
@@ -907,4 +914,73 @@ fn nftables_back_end_warns_once_per_command() {
         assert_eq!(err.matches(&minimal_warning).count(), 1, "{command}: {err}");
         assert!(tmp.path().join("var/shorewallng/firewall").is_file(), "{command}: no script was installed");
     }
+}
+
+/// As root (in a user namespace, where the caller's files are root's):
+/// `compile` makes a missing VARDIR with mode 0700; a VARDIR that is not
+/// root's (here /tmp, which the namespace shows as nobody's) is refused
+/// before anything runs; `check` warns about a configuration directory, or
+/// a file in it, that others can write (not one that only group can write,
+/// nor one of another owner), and says nothing as another user.
+#[test]
+fn directories_that_root_runs_from_are_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    if !Command::new("unshare").args(["-rn", "true"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("unshare -rn is not usable here; skipping");
+        return;
+    }
+    let (tmp, rc) = scratch_install();
+    let as_root = |args: &[&str]| {
+        let o = cases::hermetic(&mut Command::new("unshare")).args(["-rn"]).arg(env!("CARGO_BIN_EXE_shorewallng")).arg(&rc).args(args).output().unwrap();
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let share = format!("--share-dir={}", repo().join("share").display());
+    let caps = format!("--capabilities={}", cases::Case::load(&cases::cases_dir(), "v4-two-interfaces").nftables_capabilities_file().display());
+    let cfg = tmp.path().join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let sample = repo().join("share/Samples/ipv4/two-interfaces");
+    for e in std::fs::read_dir(&sample).unwrap() {
+        let e = e.unwrap();
+        std::fs::copy(e.path(), cfg.join(e.file_name())).unwrap();
+        std::fs::set_permissions(cfg.join(e.file_name()), std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let cfg_s = cfg.display().to_string();
+    let warning = |p: &std::path::Path| format!("WARNING: {0} is writable by others; root runs the configuration's params file and user exits (chmod o-w {0})", p.display());
+
+    // compile to $VARDIR/firewall: VARDIR is made with mode 0700
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let var = tmp.path().join("var/shorewallng");
+    let (st, err) = as_root(&["compile", "-q", "--test", &share, &caps, "-c", &cfg_s]);
+    assert_eq!(st, 0, "{err}");
+    assert!(!err.contains("WARNING"), "{err}");
+    assert_eq!(std::fs::metadata(&var).unwrap().permissions().mode() & 0o777, 0o700);
+
+    // readable by everyone and writable by group, and a file of another
+    // owner (a link to /etc/passwd, nobody's in the namespace): no warning
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o775)).unwrap();
+    std::fs::set_permissions(cfg.join("params"), std::fs::Permissions::from_mode(0o664)).unwrap();
+    std::fs::set_permissions(cfg.join("rules"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", cfg.join("passwd")).unwrap();
+    let (st, err) = as_root(&["check", "-q", "--test", &share, &caps, &cfg_s]);
+    assert_eq!(st, 0, "{err}");
+    assert!(!err.contains("WARNING"), "{err}");
+    std::fs::remove_file(cfg.join("passwd")).unwrap();
+
+    // a configuration directory and a file that others can write: warnings
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o777)).unwrap();
+    std::fs::set_permissions(cfg.join("params"), std::fs::Permissions::from_mode(0o666)).unwrap();
+    let (st, err) = as_root(&["check", "-q", "--test", &share, &caps, &cfg_s]);
+    assert_eq!(st, 0, "{err}");
+    assert!(err.contains(&warning(&cfg)) && err.contains(&warning(&cfg.join("params"))) && !err.contains(&warning(&cfg.join("rules"))), "{err}");
+    assert_eq!(err.matches("WARNING").count(), 2, "{err}");
+    // not as root: nothing to say
+    let (st, _, err) = ng(&[&rc, "check", "-q", "--test", &share, &caps, &cfg_s]);
+    assert_eq!(st, 0, "{err}");
+    assert!(!err.contains("WARNING"), "{err}");
+
+    // a VARDIR that is not root's: refused before anything runs
+    std::fs::write(tmp.path().join("etc/shorewallng/vardir"), "VARDIR=/tmp\n").unwrap();
+    let (st, err) = as_root(&["run", "true"]);
+    assert_eq!(st, 1, "{err}");
+    assert!(err.contains("VARDIR (/tmp) must be owned by root and not writable by group or others"), "{err}");
 }

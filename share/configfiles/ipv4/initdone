@@ -1,5 +1,5 @@
 #
-# Shorewall -- /etc/shorewall/initdone
+# shorewallng -- /etc/shorewallng/initdone
 #
 # Add commands below that you want to be executed during
 # "shorewall start", "shorewall reload" or "shorewall restart" commands

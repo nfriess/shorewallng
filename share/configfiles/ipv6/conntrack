@@ -1,7 +1,7 @@
 #
-# Shorewall6 -- /etc/shorewall6/conntrack
+# shorewallng6 -- /etc/shorewallng6/conntrack
 #
-# For information about entries in this file, type "man shorewall6-conntrack"
+# For information about entries in this file, type "man shorewallng-conntrack"
 #
 ?FORMAT 3
 ##############################################################################################

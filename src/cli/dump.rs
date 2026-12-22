@@ -28,6 +28,8 @@ fn apply_dump_options(rep: &mut Rep, o: &CmdOpts) {
 /// The dump itself (before the dump filter).
 // Perl/shell: lib.cli do_dump_command
 pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), CliError> {
+    // the status runs `$VARDIR/firewall info`
+    super::env::check_vardir(&rep.env.vardir, rep.sys, false)?;
     let arptables = resolve_arptables(rep);
     let fam = format!("-{}", rep.fam());
     let tool = rep.tool();

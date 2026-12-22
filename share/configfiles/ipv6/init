@@ -1,5 +1,5 @@
 #
-# Shorewall6 -- /etc/shorewall6/init
+# shorewallng6 -- /etc/shorewallng6/init
 #
 # Add commands below that you want to be executed at the beginning of
 # a "shorewall6 start" or "shorewall6 restart" command.

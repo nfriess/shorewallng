@@ -7,7 +7,8 @@
 #	This file is installed in /usr/share/shorewallng/wait4ifup
 #
 #	shorewallng: copied from Shorewall 5.2.9 Shorewall-core/wait4ifup;
-#	only this header (install path and this note) was changed.
+#	only this header (install path, configuration directory and this
+#	note) was changed.
 #
 #	Shorewall documentation is available at https://shorewall.org
 #
@@ -29,7 +30,8 @@
 #	If an error occurs while starting or restarting the firewall, the
 #	firewall is automatically stopped.
 #
-#	The firewall uses configuration files in /etc/shorewall/ - skeleton
+#	The firewall uses configuration files in /etc/shorewallng/ and
+#	/etc/shorewallng6/ - skeleton
 #	files is included with the firewall.
 #
 #	wait4ifup <interface> [ <seconds to wait> ]
