@@ -60,11 +60,11 @@ COMMIT
 -A INPUT -i eth0 -j net-all
 -A INPUT -i brx0 -j brx0_in
 -A INPUT -m iface --dev-in --loopback -j ACCEPT
--A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -j LOG --log-level 6 --log-prefix "INPUT REJECT "
 -A INPUT -g reject
 -A FORWARD -i eth0 -j net_frwd
 -A FORWARD -i brx0 -j brx0_fwd
--A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
 -A FORWARD -g reject
 -A OUTPUT -o eth0 -j fw-all
 -A OUTPUT -o brx0 -j brx0_out
@@ -72,7 +72,7 @@ COMMIT
 -A OUTPUT -j ACCEPT
 -A all-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
 -A all-all -p tcp -j tcpflags
--A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -j LOG --log-level 6 --log-prefix "all-all REJECT "
 -A all-all -g reject
 -A bp-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A bp-net -p 6 --dport 80 -j ACCEPT
@@ -103,7 +103,7 @@ __EOF__
 -A logreject -j reject
 -A net-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
 -A net-all -p tcp -j tcpflags
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 -A net_frwd -o eth0 -g sfilter
 -A net_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
@@ -116,7 +116,7 @@ __EOF__
 -A reject -p 17 -j REJECT
 -A reject -p 58 -j REJECT --reject-with icmp6-addr-unreachable
 -A reject -j REJECT --reject-with icmp6-adm-prohibited
--A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
 -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
 -A tcpflags -p tcp --tcp-flags ALL NONE -j DROP

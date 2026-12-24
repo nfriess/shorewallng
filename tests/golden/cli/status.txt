@@ -85,13 +85,13 @@
     stderr:    ERROR: Invalid command: ck; use check
 [2] shorewallng -e version
     stdout:
-    stderr:    ERROR: -e/--export (compiling for Shorewall-lite) is not supported in shorewallng; compile on the target system instead
+    stderr:    ERROR: -e/--export (compiling for Shorewall-lite) is not supported in shorewallng; compile on the target system instead (see MIGRATION.md, section 11)
 [2] shorewallng --export check
     stdout:
-    stderr:    ERROR: -e/--export (compiling for Shorewall-lite) is not supported in shorewallng; compile on the target system instead
+    stderr:    ERROR: -e/--export (compiling for Shorewall-lite) is not supported in shorewallng; compile on the target system instead (see MIGRATION.md, section 11)
 [2] shorewallng --update check
     stdout:
-    stderr:    ERROR: --update is no longer supported; convert the configuration with Shorewall 5.2's 'shorewall update' first
+    stderr:    ERROR: --update is no longer supported; convert the configuration with Shorewall 5.2's 'shorewall update' first (see MIGRATION.md, section 1)
 [2] shorewallng -d /x show vardir
     stdout:
     stderr:    ERROR: invalid option '-d': use -c <directory>
@@ -118,13 +118,13 @@
     stderr:
 [2] shorewallng export
     stdout:
-    stderr:    ERROR: export (compiling for Shorewall-lite) is not supported in shorewallng; run shorewallng on the target system
+    stderr:    ERROR: export (compiling for Shorewall-lite) is not supported in shorewallng; run shorewallng on the target system (see MIGRATION.md, section 11)
 [2] shorewallng update
     stdout:
-    stderr:    ERROR: --update is no longer supported; convert the configuration with Shorewall 5.2's 'shorewall update' first
+    stderr:    ERROR: the update command is no longer supported; convert the configuration with Shorewall 5.2's 'shorewall update' first (see MIGRATION.md, section 1)
 [2] shorewallng remote-start host
     stdout:
-    stderr:    ERROR: remote-start is not supported in shorewallng; run shorewallng on the target system
+    stderr:    ERROR: remote-start is not supported in shorewallng; run shorewallng on the target system (see MIGRATION.md, section 11)
 [2] shorewallng ipcalc
     stdout:
     stderr:    ERROR: Missing argument
@@ -136,10 +136,10 @@
     stderr:
 [2] shorewallng -6 iprange 10.0.0.0-10.0.0.3
     stdout:
-    stderr:    ERROR: Shorewallng6 does not support the iprange command
+    stderr:    ERROR: shorewallng6 does not support the iprange command
 [2] shorewallng6 ipcalc 10.0.0.1/8
     stdout:
-    stderr:    ERROR: Shorewallng6 does not support the ipcalc command
+    stderr:    ERROR: shorewallng6 does not support the ipcalc command
 [2] shorewallng @RC@ run
     stdout:
     stderr:    ERROR: Missing function name

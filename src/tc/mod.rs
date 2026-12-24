@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin.
+// Modified for shorewallng since 2026.
 //! Traffic shaping: the tcdevices, tcclasses, tcfilters, tcinterfaces and
-//! tcpri files (Perl: Tc.pm).
+//! tcpri files.
 //!
 //! Reading and writing are separate:
 //!
-//! * `parse.rs` reads the files. Like Perl, `process_tc` runs right after the
+//! * `parse.rs` reads the files. `process_tc` runs right after the
 //!   common rules and `setup_tc_script` from `setup_tc`. They validate the
 //!   files, add the tcpri rules to the chain table, and leave everything the
 //!   script needs as typed data in `TcState`: the devices, classes and filters,
@@ -13,8 +15,7 @@
 //!   `setup_routing_and_traffic_shaping()` does about traffic shaping).
 //! * `emit.rs` writes that data in the script stage: the functions before the
 //!   provider functions, and the traffic-shaping part of
-//!   `setup_routing_and_traffic_shaping()` after the provider part, which is
-//!   where Perl writes them.
+//!   `setup_routing_and_traffic_shaping()` after the provider part.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -45,7 +46,7 @@ enum OptType {
     None,
 }
 
-/// `%validredoptions`, in Perl's `keys` order (PERL_HASH_SEED=0).
+/// The options of a `red` qdisc, in the order the script writes them.
 const RED_OPTIONS: &[(&str, OptType)] = &[
     ("burst", OptType::Integer),
     ("bandwidth", OptType::Integer),
@@ -57,7 +58,7 @@ const RED_OPTIONS: &[(&str, OptType)] = &[
     ("max", OptType::Integer),
 ];
 
-/// `%validcodeloptions`, in Perl's `keys` order (PERL_HASH_SEED=0).
+/// The options of an `fq_codel` qdisc, in the order the script writes them.
 const CODEL_OPTIONS: &[(&str, OptType)] = &[
     ("quantum", OptType::Integer),
     ("target", OptType::Interval),
@@ -68,7 +69,7 @@ const CODEL_OPTIONS: &[(&str, OptType)] = &[
     ("ecn", OptType::None),
 ];
 
-/// Perl: Rules.pm `%tosoptions`.
+/// The TOS names and their values.
 pub const TOS_OPTIONS: &[(&str, &str)] = &[
     ("tos-minimize-delay", "0x10/0x10"),
     ("tos-maximize-throughput", "0x08/0x08"),
@@ -96,7 +97,7 @@ fn valid_length_mask(len: u64) -> Option<&'static str> {
     })
 }
 
-/// The IN-BANDWIDTH of a device (Perl: the array from process_in_bandwidth).
+/// The IN-BANDWIDTH of a device.
 #[derive(Debug, Clone)]
 pub struct InBandwidth {
     rate: f64,
@@ -106,7 +107,7 @@ pub struct InBandwidth {
     decay: String,
 }
 
-/// One entry of `%tcdevices`.
+/// One tcdevices entry.
 #[derive(Debug, Clone, Default)]
 pub struct TcDevice {
     pub in_bandwidth: Option<InBandwidth>,
@@ -165,17 +166,17 @@ pub struct TcClass {
     pub tcp_ack: Option<u64>,
 }
 
-/// Tc.pm state, plus `%tcdevices`, `%tcclasses` and `%classids` (Rules.pm).
+/// The traffic-shaping state: the devices, classes and class ids.
 #[derive(Debug, Default, Clone)]
 pub struct TcState {
     pub devices: IndexMap<String, TcDevice>,
-    /// `@tcdevices`, in file order.
+    /// The device names, in file order.
     pub devlist: Vec<String>,
     devnums: Vec<Option<String>>,
     devnum: u32,
     ipp2p: bool,
     pub classes: HashMap<String, BTreeMap<u32, TcClass>>,
-    /// `@tcclasses`: (device, class number).
+    /// The classes in file order: (device, class number).
     classlist: Vec<(String, u32)>,
     /// Class id (`dev:class`, hex) to device name.
     pub classids: HashMap<String, String>,
@@ -183,7 +184,7 @@ pub struct TcState {
     /// table: the next one with the same match shares the table.
     lastrule: Option<U32Head>,
     lasttnum: String,
-    /// Ipsets named in the tcfilters file (Perl: Config.pm `add_ipset`);
+    /// Ipsets named in the tcfilters file;
     /// the script also saves and restores them, with those of the dynamic
     /// zones.
     pub ipsets: std::collections::BTreeSet<String>,
@@ -194,8 +195,8 @@ pub struct TcState {
 /// The traffic-shaping parts of the script, decided while the files are read.
 #[derive(Debug, Clone, Default)]
 pub struct TcScript {
-    /// Perl writes a blank line for each tcfilters entry while it reads the
-    /// file (`emit ''` in process_tc_filter1/2), so the script has one blank
+    /// A blank line is written for each tcfilters entry while the file is
+    /// read, so the script has one blank
     /// line before the device functions (or before the provider functions,
     /// with TC_ENABLED=Shared) when any filter was compiled.
     pub blank_line: bool,
@@ -214,7 +215,7 @@ pub enum TcFunction {
     Shaped(ShapedDevice),
 }
 
-/// A tcinterfaces entry (Perl: process_simple_device).
+/// A tcinterfaces entry.
 #[derive(Debug, Clone)]
 pub struct SimpleDevice {
     pub physical: String,
@@ -243,8 +244,8 @@ pub struct Tbf {
     pub minburst: Option<String>,
 }
 
-/// A tcdevices entry as the script sets it up (Perl: the loop at the end of
-/// process_traffic_shaping). The rest is in `TcState::devices` and
+/// A tcdevices entry as the script sets it up. The rest is in
+/// `TcState::devices` and
 /// `TcState::classes` under `name`.
 #[derive(Debug, Clone)]
 pub struct ShapedDevice {
@@ -275,7 +276,7 @@ pub struct ShapedClass {
 }
 
 /// The traffic-shaping part of `setup_routing_and_traffic_shaping()`
-/// (Perl: Tc.pm::setup_tc).
+/// (`setup_tc`).
 #[derive(Debug, Clone, Default)]
 pub enum TcSetup {
     #[default]
@@ -289,9 +290,9 @@ pub enum TcSetup {
 /// A tcfilters entry for one protocol and family.
 #[derive(Debug, Clone)]
 pub enum TcFilter {
-    /// BASIC_FILTERS=No (Perl: process_tc_filter1).
+    /// BASIC_FILTERS=No.
     U32(U32Filter),
-    /// BASIC_FILTERS=Yes (Perl: process_tc_filter2).
+    /// BASIC_FILTERS=Yes.
     Basic(BasicFilter),
 }
 
@@ -405,22 +406,22 @@ impl TcState {
     }
 }
 
-/// Perl truthiness of a string.
+/// The truth of a string: not empty and not `0`.
 fn truthy(s: &str) -> bool {
     !s.is_empty() && s != "0"
 }
 
-/// Perl: Config.pm::hex_value
+/// A hexadecimal number without `0x`.
 pub fn hex_value(s: &str) -> Option<u64> {
     let v = s.to_ascii_lowercase();
     if v.is_empty() || !v.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    // Perl's oct() saturates on overflow; such values never pass the callers' checks.
+    // an overflow saturates; such values never pass the callers' checks.
     Some(u64::from_str_radix(&v, 16).unwrap_or(u64::MAX))
 }
 
-/// Perl: Config.pm::normalize_hex
+/// A hexadecimal number in lower case, with at most one leading zero.
 pub fn normalize_hex(s: &str) -> String {
     let v = s.to_ascii_lowercase();
     let t = v.trim_start_matches('0');
@@ -435,7 +436,7 @@ fn in_hexp(v: u64) -> String {
     format!("{:x}", v)
 }
 
-/// Perl: Tc.pm::rate_to_kbit
+/// A rate in kbit.
 fn rate_to_kbit(rate: &str) -> std::result::Result<f64, String> {
     if rate == "-" {
         return Ok(0.0);
@@ -475,8 +476,8 @@ fn calculate_quantum(rate: &str, r2q: f64) -> std::result::Result<i64, String> {
     Ok(((rate_to_kbit(rate)? * 125.0) / r2q).trunc() as i64)
 }
 
-/// Evaluate Perl's `eval "int( $rate )"` for an expression of digits and
-/// `* / + - ( )`; `None` where Perl's eval would fail.
+/// Evaluate `int( expr )` for an expression of digits and
+/// `* / + - ( )`; `None` where the expression is invalid.
 fn eval_int(expr: &str) -> Option<f64> {
     struct P<'a> {
         s: &'a [u8],
@@ -541,7 +542,7 @@ fn eval_int(expr: &str) -> Option<f64> {
                     }
                     let lit = std::str::from_utf8(&self.s[st..self.i]).ok()?;
                     if lit.len() > 1 && lit.starts_with('0') {
-                        // a Perl literal with a leading zero is octal
+                        // a literal with a leading zero is octal
                         return u64::from_str_radix(lit, 8).ok().map(|v| v as f64);
                     }
                     lit.parse().ok()
@@ -602,7 +603,7 @@ mod tests {
             "0 !Invalid/Unknown tcp port/service (0)",
             "ssh 0016/ffff",
             "0x16 0016/ffff",
-            "%{V} 0000/ffff",
+            "%{V} !Run-time port variables are not allowed in the tcfilters file (%{V})",
             "1000:2000 03e8/fff8 03f0/fff0 0400/fe00 0600/ff00 0700/ff80 0780/ffc0 07c0/fff0 07d0/ffff",
             ":1024 0001/ffff 0002/fffe 0004/fffc 0008/fff8 0010/fff0 0020/ffe0 0040/ffc0 0080/ff80 0100/ff00 0200/fe00 0400/ffff",
             "1024: 0400/fc00 0800/f800 1000/f000 2000/e000 4000/c000 8000/8000",
@@ -648,9 +649,9 @@ mod tests {
 
     use crate::compiler::tests_support::case_error;
 
-    /// Errors (message text checked against Perl 5.2.9).
+    /// Errors and their message texts.
     #[test]
-    fn tc_errors_like_perl() {
+    fn tc_errors() {
         let dev = ("tcdevices", "1:eth0 - 10mbit\n");
         let base = |extra: Vec<(&'static str, &'static str)>| {
             let mut v = vec![dev, ("tcfilters", ""), ("mangle", "")];
@@ -777,6 +778,49 @@ mod tests {
             let mut w = crate::script::writer::Writer::new();
             emit::functions(&mut w, &rs.tc);
             assert!(!w.out.contains("and and") && !w.out.contains(") and\\\n\tflowid") && !w.out.contains("sport"), "{}", w.out);
+        }
+    }
+
+    /// A run-time port variable in a tcfilters port column is refused at
+    /// its line, in u32 and basic filters, with both back ends.
+    #[test]
+    fn runtime_ports_are_refused() {
+        use crate::compiler::tests_support::{case_error, case_error_nftables};
+        for (case, filters, var) in [
+            ("v4-tc-htb", "eth0:10 - - tcp %{SSHPORT}\n", "%{SSHPORT}"),
+            ("v4-tc-htb", "eth0:10 - - tcp 22 %{SPORT}\n", "%{SPORT}"),
+            ("v4-tc-htb", "eth0:10 - - tcp %{LOW}:2000\n", "%{LOW}"),
+            ("v4-tc-hfsc", "eth0:10 - - tcp %{SSHPORT}\n", "%{SSHPORT}"),
+            ("v4-tc-hfsc", "eth0:10 - - udp - %{SPORT}\n", "%{SPORT}"),
+        ] {
+            let files = [("tcfilters", filters)];
+            for e in [case_error(case, &files), case_error_nftables(case, &files)] {
+                assert!(e.ends_with(&format!("/tcfilters:1: Run-time port variables are not allowed in the tcfilters file ({})", var)), "{}: {}", case, e);
+            }
+        }
+    }
+
+    /// tcinterfaces OUT-BANDWIDTH has at most five fields; empty fields
+    /// (trailing ones too) take their defaults.
+    #[test]
+    fn out_bandwidth_fields() {
+        use crate::compiler::tests_support::{case_ctx_with, case_error, case_error_nftables};
+        for out in ["2.0mbit:100kb:200ms:100mbit:1516:junk:more", "2.0mbit:100kb:200ms:100mbit:1516:", "2mbit:::::"] {
+            let text = format!("eth0 External - {}\n", out);
+            let files = [("tcinterfaces", text.as_str())];
+            for e in [case_error("v4-tc-simple", &files), case_error_nftables("v4-tc-simple", &files)] {
+                assert!(e.ends_with(&format!("/tcinterfaces:1: Invalid Out-BANDWIDTH ({})", out)), "{}: {}", out, e);
+            }
+        }
+        for (out, tbf) in [
+            ("2.0mbit:100kb:::", "tbf rate 2000kbit burst 100kb latency 200ms mpu 64"),
+            ("2mbit::100ms", "tbf rate 2000kbit burst 10kb latency 100ms mpu 64"),
+            ("2mbit:100kb:200ms:100mbit:1516", "tbf rate 2000kbit burst 100kb latency 200ms mpu 64 peakrate 100mbit minburst 1516"),
+        ] {
+            let text = format!("eth0 External - {}\n", out);
+            let (mut c, _d) = case_ctx_with("v4-tc-simple", &[("tcinterfaces", &text)]);
+            let script = crate::compiler::compile_to_script(&mut c).unwrap();
+            assert!(script.contains(tbf), "{}: {}", out, script);
         }
     }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The `shorewallng` (and `shorewallng6`) program: installs the panic hook
 //! and hands the command line to [`shorewallng::cli::main`].
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The main configuration file (`shorewallng.conf` / `shorewallng6.conf`):
 //! option table, dropped-option checks, defaults and validation.
 //!
@@ -11,96 +12,21 @@
 
 use super::capabilities::{Cap, Capabilities};
 use super::columns::split_list;
+use super::migration::RemovedOption;
 pub use super::optdesc::{Kind, Opt, Values};
-use super::values::{self, perl_true, Automake, Clampmss, DynamicBlacklist, LogZone, Optimize, RouteFilter, SaveIpsets, Spelled, TableOption, TcEnabled, TrackRules, TriValue};
+use super::values::{self, text_is_true, Automake, Clampmss, DynamicBlacklist, LogZone, Optimize, RouteFilter, SaveIpsets, Spelled, TableOption, TcEnabled, TrackRules, TriValue};
 use crate::diag::{Diag, Error, ErrorKind, Location, Result};
 use crate::family::Family;
 use indexmap::IndexMap;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-/// An option that `shorewallng.conf` may no longer set: Shorewall 5 removed
-/// or renamed it, or shorewallng does not use it. A setting, even an empty
-/// one, is an error for the commands that compile and a warning for the
-/// others ([`crate::config::read_conf_file`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RemovedOption {
-    pub name: &'static str,
-    /// What to do instead. `{product}` stands for `shorewallng` or
-    /// `shorewallng6`.
-    pub instead: &'static str,
-}
-
-const DELETE: &str = "delete the line";
-
-/// Every removed option.
-// Perl: Config.pm::%eliminated, %renamed and LEGACY_RESTART
-pub const REMOVED_OPTIONS: &[RemovedOption] = &[
-    // removed by Shorewall 5
-    RemovedOption { name: "LOGRATE", instead: "use LOGLIMIT" },
-    RemovedOption { name: "LOGBURST", instead: "use LOGLIMIT" },
-    RemovedOption { name: "EXPORTPARAMS", instead: DELETE },
-    RemovedOption { name: "LEGACY_FASTSTART", instead: DELETE },
-    RemovedOption { name: "IPSECFILE", instead: "IPsec zones are defined in the zones file; delete the line" },
-    RemovedOption { name: "WIDE_TC_MARKS", instead: "use TC_BITS, MASK_BITS, PROVIDER_BITS and PROVIDER_OFFSET" },
-    RemovedOption { name: "HIGH_ROUTE_MARKS", instead: "use TC_BITS, MASK_BITS, PROVIDER_BITS and PROVIDER_OFFSET" },
-    RemovedOption { name: "BLACKLISTNEWONLY", instead: "use BLACKLIST" },
-    RemovedOption { name: "CHAIN_SCRIPTS", instead: "embedded Perl is not supported; delete the line" },
-    RemovedOption { name: "MODULE_SUFFIX", instead: DELETE },
-    RemovedOption { name: "MAPOLDACTIONS", instead: DELETE },
-    RemovedOption { name: "INLINE_MATCHES", instead: "use ;; to add matches to a rule, and delete the line" },
-    RemovedOption { name: "LOAD_HELPERS_ONLY", instead: "only the modules in the helpers file are loaded; delete the line" },
-    RemovedOption { name: "LEGACY_RESTART", instead: "use RESTART=restart or RESTART=reload" },
-    // renamed by Shorewall
-    RemovedOption { name: "AUTO_COMMENT", instead: "use AUTOCOMMENT" },
-    RemovedOption { name: "BLACKLIST_LOGLEVEL", instead: "use BLACKLIST_LOG_LEVEL" },
-    // removed by shorewallng
-    RemovedOption {
-        name: "STARTUP_ENABLED",
-        instead: "the init system decides whether the firewall starts at boot (systemctl enable {product}, update-rc.d {product} enable, or /etc/init.d/{product} enable on OpenWrt); delete the line",
-    },
-    RemovedOption { name: "PAGER", instead: "set PAGER in the environment; delete the line" },
-    RemovedOption { name: "PERL", instead: "shorewallng does not use Perl; delete the line" },
-    RemovedOption { name: "PERL_HASH_SEED", instead: "shorewallng does not use Perl; delete the line" },
-    RemovedOption { name: "SHOREWALL_COMPILER", instead: "shorewallng has one compiler; delete the line" },
-    RemovedOption { name: "RSH_COMMAND", instead: "the remote commands are not supported; delete the line" },
-    RemovedOption { name: "RCP_COMMAND", instead: "the remote commands are not supported; delete the line" },
-    RemovedOption { name: "FIREWALL", instead: "the remote commands are not supported; delete the line" },
-    RemovedOption { name: "PKTTYPE", instead: "Shorewall 5.2.9 ignored it too; delete the line" },
-    RemovedOption { name: "FAST_STOP", instead: "Shorewall 5.2.9 ignored it too; delete the line" },
-    RemovedOption {
-        name: "LOGFILE",
-        instead: "the log commands find the packet log themselves (the systemd journal, logread, or /var/log/kern.log, messages or syslog); give --log-file=PATH to show log, dump, hits or logwatch for another file; delete the line",
-    },
-    RemovedOption {
-        name: "STARTUP_LOG",
-        instead: "the init system keeps the start-up output (journalctl -u {product} under systemd), and errors of start, restart and reload go to the system log when standard error is neither a terminal nor the journal; delete the line",
-    },
-    RemovedOption { name: "LOG_VERBOSITY", instead: "the start-up log is gone with STARTUP_LOG; delete the line" },
-    RemovedOption {
-        name: "DISABLE_IPV6",
-        instead: "to disable IPv6, set the sysctl net.ipv6.conf.all.disable_ipv6=1 (or give shorewallng6 a configuration whose policies drop); delete the line",
-    },
-    RemovedOption { name: "DYNAMIC_ZONES", instead: "Shorewall 5.2.9 did not support DYNAMIC_ZONES=Yes either; use the dynamic_shared zone option and the add and delete commands, and delete the line" },
-    RemovedOption { name: "RFC1918_STRICT", instead: "Shorewall 5.2.9 did not support RFC1918_STRICT=Yes either (RFC 1918 filtering was removed); delete the line" },
-    RemovedOption { name: "DELAYBLACKLISTLOAD", instead: "Shorewall 5.2.9 did not support DELAYBLACKLISTLOAD=Yes either; delete the line" },
-    RemovedOption { name: "USE_ACTIONS", instead: "actions are always used (Shorewall 5.2.9 did not support USE_ACTIONS=No either); delete the line" },
-];
-
-impl RemovedOption {
-    /// The removed option of this name.
-    pub fn find(name: &str) -> Option<&'static RemovedOption> {
-        REMOVED_OPTIONS.iter().find(|r| r.name == name)
-    }
-
-    /// The message: the option is gone, and what to do instead.
-    pub fn message(&self, family: Family) -> String {
-        format!("the {} option has been removed: {}", self.name, self.instead.replace("{product}", family.product()))
-    }
-}
+/// LOGFORMAT when it is not set or empty: the chain name and the
+/// disposition, each followed by a blank.
+pub const DEFAULT_LOGFORMAT: &str = "%s %s ";
 
 bitflags::bitflags! {
-    /// Dynamic blacklisting (Perl: Config.pm `DBL_*`): the global
+    /// Dynamic blacklisting: the global
     /// DYNAMIC_BLACKLIST setting, and an interface's `dbl` option (`SRC`,
     /// `DST` or both). No blacklisting is `empty()`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,7 +42,7 @@ bitflags::bitflags! {
     }
 }
 
-/// Values computed from the options (`%globals` in the Perl code).
+/// Values computed from the options.
 #[derive(Debug, Clone, Default)]
 pub struct Globals {
     pub blacklist_states: String,
@@ -211,7 +137,6 @@ impl RawConf {
     /// [`ErrorKind::Undefined`], with a "did you mean" hint when an option
     /// is spelled almost the same ([`unknown_option_message`]). The caller
     /// decides whether that is an error or a warning.
-    // Perl: Config.pm::process_shorewall_conf
     pub fn check_option_name(&self, var: &str) -> Result<Opt> {
         if let Some(r) = RemovedOption::find(var) {
             return Err(conf_err(ErrorKind::Dropped, r.message(self.family)));
@@ -285,8 +210,9 @@ pub trait OptionSource {
     }
 }
 
-/// While the file is read the yes/no options are still text, tested with
-/// Perl's truth (so a `No` read earlier in the file counts as true).
+/// While the file is read the yes/no options are still text, true when
+/// not empty and not `0` (so a `No` read earlier in the file counts as
+/// true).
 /// IGNOREUNKNOWNVARIABLES does not apply to the file itself: it takes
 /// effect once the file has been read, so an undefined variable in the
 /// file is always an error, wherever the option's line is.
@@ -304,7 +230,7 @@ impl OptionSource for RawConf {
     }
 
     fn verbose_messages(&self) -> bool {
-        perl_true(RawConf::text(self, Opt::VerboseMessages))
+        text_is_true(RawConf::text(self, Opt::VerboseMessages))
     }
 }
 
@@ -425,7 +351,6 @@ impl Conf {
 
     /// A yes/no value: `default` if the option is empty, an error if it is
     /// not yes or no (any case).
-    // Perl: Config.pm::default_yes_no
     fn yes_no_value(raw: &RawConf, var: Opt, default: bool) -> Result<bool> {
         match supplied(raw, var) {
             Some(v) => values::yes_no(&v).ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid value for {} ({})", var, v.to_lowercase()))),
@@ -451,7 +376,6 @@ impl Conf {
         self.yes_no_or(raw, var, default.unwrap_or(false))
     }
 
-    // Perl: Config.pm::numeric_option
     fn numeric_option(&mut self, raw: &RawConf, option: Opt) -> Result<u32> {
         let Kind::Bits { default, min } = option.kind() else {
             unreachable!("{} is not a number of bits", option);
@@ -472,7 +396,6 @@ impl Conf {
     }
 
     /// A tri-value; the table's default if the option is empty.
-    // Perl: Config.pm::check_trivalue
     fn trivalue(&self, raw: &RawConf, var: Opt) -> Result<TriValue> {
         match supplied(raw, var) {
             Some(v) => values::trivalue(&v).ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid value ({}) for {}", v.to_lowercase(), var))),
@@ -489,7 +412,6 @@ impl Conf {
         Ok(v)
     }
 
-    // Perl: Config.pm::validate_level
     pub fn validate_level(&self, caps: &Capabilities, rawlevel: &str, option: Option<Opt>) -> Result<String> {
         let level_error = |lvl: &str| match option {
             Some(o) => conf_err(ErrorKind::InvalidValue, format!("invalid log level ({}) for option {}", lvl, o)),
@@ -611,7 +533,6 @@ impl Conf {
         Ok(format!("LOGMARK --log-level {}", sublevel))
     }
 
-    // Perl: Config.pm::default_log_level
     fn default_log_level(&mut self, raw: &RawConf, name: Opt, caps: &Capabilities) -> Result<()> {
         let default = self.table_default(name);
         let mut value = raw.text(name).to_string();
@@ -650,7 +571,6 @@ impl Conf {
 
     /// Validate the options as read, supply defaults and compute the
     /// globals.
-    // Perl: Config.pm::get_configuration (from the helpers section to the end)
     pub fn validate(raw: &RawConf, env: &mut ValidateEnv) -> Result<Conf> {
         let mut c = Conf::new(raw.family);
         c.origin = raw.origin.clone();
@@ -664,7 +584,7 @@ impl Conf {
         Ok(c)
     }
 
-    /// The options in the order Shorewall 5.2.9 checks them, one group per
+    /// The options in the order they are checked, one group per
     /// step. The order is significant: the first invalid value is the one
     /// reported, warnings come in this order, and later groups read values
     /// set by earlier ones (FASTACCEPT, MANGLE_ENABLED, MACLIST_DISPOSITION,
@@ -768,10 +688,10 @@ impl Conf {
         Ok(())
     }
 
-    /// SHOREWALL_SHELL (default `/bin/sh`).
+    /// SHOREWALLNG_SHELL (default `/bin/sh`).
     fn validate_shell(&mut self) {
-        if self.shorewall_shell.is_empty() {
-            self.values.shorewall_shell = "/bin/sh".into();
+        if self.shorewallng_shell.is_empty() {
+            self.values.shorewallng_shell = "/bin/sh".into();
         }
     }
 
@@ -793,8 +713,8 @@ impl Conf {
                 } else {
                     Clampmss::No
                 };
-                // Perl's truth: an MSS of 0 counts as not set here
-                if perl_true(&self.text(Opt::Clampmss)) {
+                // the truth of text: an MSS of 0 counts as not set here
+                if text_is_true(&self.text(Opt::Clampmss)) {
                     env.caps.require_feature(Cap::TcpmssTarget, &format!("CLAMPMSS={}", v), true, None)?;
                 }
             }
@@ -1105,7 +1025,7 @@ impl Conf {
         self.default_log_level(raw, Opt::BlacklistLogLevel, caps)?;
         self.default_log_level(raw, Opt::MaclistLogLevel, caps)?;
         self.default_log_level(raw, Opt::TcpFlagsLogLevel, caps)?;
-        if perl_true(raw.text(Opt::Rfc1918LogLevel)) {
+        if text_is_true(raw.text(Opt::Rfc1918LogLevel)) {
             return Err(conf_err(
                 ErrorKind::Dropped,
                 format!("RFC1918_LOG_LEVEL={} is no longer supported; the 'norfc1918' interface/host option was removed", raw.text(Opt::Rfc1918LogLevel)),
@@ -1320,7 +1240,7 @@ impl Conf {
 
     /// LOCKFILE: its directory must exist.
     fn validate_lockfile(&mut self) -> Result<()> {
-        if perl_true(&self.lockfile) {
+        if text_is_true(&self.lockfile) {
             let lf = PathBuf::from(&self.lockfile);
             let dir = lf.parent().map(PathBuf::from).unwrap_or_default();
             if !dir.as_os_str().is_empty() && !dir.is_dir() {
@@ -1338,8 +1258,8 @@ impl Conf {
     /// The capabilities that the options need, and WARNOLDCAPVERSION.
     fn require_option_capabilities(&mut self, env: &mut ValidateEnv) -> Result<()> {
         let version = env.version;
-        env.caps.require_feature(Cap::Multiport, &format!("Shorewallng {}", version), true, None)?;
-        if perl_true(&self.maclist_ttl) {
+        env.caps.require_feature(Cap::Multiport, &format!("shorewallng {}", version), true, None)?;
+        if text_is_true(&self.maclist_ttl) {
             env.caps.require_feature(Cap::RecentMatch, "MACLIST_TTL", true, None)?;
         }
         if self.provider_offset > 0 {
@@ -1353,10 +1273,10 @@ impl Conf {
             let cv = env.caps.number(Cap::Capversion);
             if cv != 0 {
                 if cv < 50207 {
-                    env.diag.warning(None, &format!("your capabilities file is out of date -- it does not contain all of the capabilities defined by Shorewallng version {}", version));
+                    env.diag.warning(None, &format!("your capabilities file is out of date -- it does not contain all of the capabilities defined by shorewallng version {}", version));
                 }
             } else {
-                env.diag.warning(None, &format!("your capabilities file may not contain all of the capabilities defined by Shorewallng version {}", version));
+                env.diag.warning(None, &format!("your capabilities file may not contain all of the capabilities defined by shorewallng version {}", version));
             }
         }
         Ok(())
@@ -1409,12 +1329,11 @@ impl Conf {
 
     fn unsupported_yes_no(&mut self, raw: &RawConf, option: Opt, version: &str) -> Result<()> {
         if self.yes_no(raw, option)? {
-            return Err(conf_err(ErrorKind::Rejected, format!("{}=Yes is not supported by Shorewallng {}", option, version)));
+            return Err(conf_err(ErrorKind::Rejected, format!("{}=Yes is not supported by shorewallng {}", option, version)));
         }
         Ok(())
     }
 
-    // Perl: Config.pm::require_mangle_capability
     pub fn require_mangle_capability(&self, caps: &Capabilities, cap: Cap, description: &str, singular: bool) -> Result<()> {
         if self.mangle_enabled {
             caps.require_feature(cap, description, singular, None)
@@ -1426,7 +1345,6 @@ impl Conf {
         }
     }
 
-    // Perl: Config.pm::get_configuration (HELPERS handling)
     fn select_helpers(&mut self, raw: &RawConf, caps: &mut Capabilities) -> Result<()> {
         // the names HELPERS accepts (those of the documentation)
         const ALL: [(&str, Cap); 10] = [
@@ -1492,7 +1410,6 @@ impl Conf {
         Ok(())
     }
 
-    // Perl: Config.pm::get_configuration (DYNAMIC_BLACKLIST)
     fn validate_dynamic_blacklist(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
         self.set_sw_dbl("", "0");
         match values::dynamic_blacklist(raw.text(Opt::DynamicBlacklist), self.family)? {
@@ -1536,7 +1453,6 @@ impl Conf {
         self.sw_dbl = (set.to_string(), timeout.to_string());
     }
 
-    // Perl: Config.pm::get_configuration (mark geometry)
     fn validate_mark_geometry(&mut self, raw: &RawConf, env: &mut ValidateEnv) -> Result<()> {
         let tc_bits = u64::from(self.numeric_option(raw, Opt::TcBits)?);
         let mask_bits = u64::from(self.numeric_option(raw, Opt::MaskBits)?);
@@ -1588,26 +1504,25 @@ impl Conf {
         Ok(())
     }
 
-    // Perl: Config.pm::get_configuration (LOGFORMAT)
+    /// LOGFORMAT: an empty value is [`DEFAULT_LOGFORMAT`]. The longest log
+    /// prefix it gives sets the longest zone name.
     fn validate_logformat(&mut self) -> Result<()> {
-        let val = self.logformat.clone();
-        if !val.is_empty() {
-            let has_d = val.contains("%d");
-            self.globals.log_rule_numbers = has_d;
-            let args: Vec<String> = if has_d {
-                vec!["fooxx2barxx".into(), "1".into(), "ACCEPT".into()]
-            } else {
-                vec!["fooxx2barxx".into(), "ACCEPT".into()]
-            };
-            let result = sprintf(&val, &args).ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid LOGFORMAT ({})", val)))?;
-            if result.len() > 29 {
-                return Err(conf_err(ErrorKind::InvalidValue, format!("LOGFORMAT string is longer than 29 characters ({})", val)));
-            }
-            self.globals.max_zone_name_length = (5 + (29 - result.len() as i64) / 2) as u32;
-        } else {
-            self.values.logformat = "Shorewall:%s:%s:".into();
-            self.globals.max_zone_name_length = 5;
+        if self.logformat.is_empty() {
+            self.values.logformat = DEFAULT_LOGFORMAT.into();
         }
+        let val = self.logformat.clone();
+        let has_d = val.contains("%d");
+        self.globals.log_rule_numbers = has_d;
+        let args: Vec<String> = if has_d {
+            vec!["fooxx2barxx".into(), "1".into(), "ACCEPT".into()]
+        } else {
+            vec!["fooxx2barxx".into(), "ACCEPT".into()]
+        };
+        let result = sprintf(&val, &args).ok_or_else(|| conf_err(ErrorKind::InvalidValue, format!("invalid LOGFORMAT ({})", val)))?;
+        if result.len() > 29 {
+            return Err(conf_err(ErrorKind::InvalidValue, format!("LOGFORMAT string is longer than 29 characters ({})", val)));
+        }
+        self.globals.max_zone_name_length = (5 + (29 - result.len() as i64) / 2) as u32;
         Ok(())
     }
 }
@@ -1617,7 +1532,6 @@ fn is_a_drop_reject(v: &str) -> bool {
 }
 
 /// Value of a named log level.
-// Perl: Config.pm::%validlevels (without ULOG)
 fn valid_level(name: &str) -> Option<&'static str> {
     Some(match name {
         "DEBUG" => "7",
@@ -1648,7 +1562,6 @@ fn log_option(name: &str) -> Option<&'static str> {
 }
 
 /// A mask with the low `n` bits set (`n` is at most 32).
-// Perl: Config.pm::make_mask
 pub fn make_mask(n: u64) -> u64 {
     if n == 0 {
         0
@@ -1659,7 +1572,7 @@ pub fn make_mask(n: u64) -> u64 {
     }
 }
 
-// Perl: Config.pm::get_configuration (LOGLIMIT)
+/// The match of LOGLIMIT: limit, or hashlimit per source or destination.
 fn parse_loglimit(rate: &str, caps: &Capabilities) -> Result<String> {
     let units_ok = |u: &str| ["sec", "min", "second", "minute", "hour", "day"].contains(&u);
     let parse_rate = |r: &str| -> Option<(String, Option<String>)> {
@@ -1802,7 +1715,7 @@ mod tests {
         let mut caps = caps();
         let mut diag = Diag::buffered(1);
         let ff = |_: &str| None;
-        let mut env = ValidateEnv { caps: &mut caps, diag: &mut diag, find_file: &ff, version: "5.2.9-Beta1" };
+        let mut env = ValidateEnv { caps: &mut caps, diag: &mut diag, find_file: &ff, version: "1.0.0" };
         let c = Conf::validate(&raw, &mut env)?;
         Ok((c, diag))
     }
@@ -1839,7 +1752,8 @@ mod tests {
         assert_eq!(c.text(Opt::LogZone), "both");
         assert_eq!(c.text(Opt::Zone2zone), "-");
         assert_eq!(c.text(Opt::MutexTimeout), "60");
-        assert_eq!(c.text(Opt::Logformat), "Shorewall:%s:%s:");
+        assert_eq!(c.text(Opt::Logformat), "%s %s ");
+        assert_eq!(c.globals.max_zone_name_length, 10);
         assert_eq!(c.text(Opt::TcPriomap), "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1");
         assert_eq!(c.globals.blacklist_states, "NEW,ESTABLISHED,INVALID,UNTRACKED");
         assert!(c.accounting);
@@ -1890,7 +1804,7 @@ mod tests {
     }
 
     /// The text of each option after validation (what `$NAME` and the
-    /// script see) is the value as Shorewall 5.2.9 normalizes it.
+    /// script see) is the value as normalized by the validation.
     #[test]
     fn option_text_is_todays_text() {
         // the options set, the option, its text
@@ -1962,7 +1876,7 @@ mod tests {
     }
 
     /// Every kind of numeric option reads a leading 0 as octal and `0x` as
-    /// hexadecimal, as Shorewall 5.2.9 does; `08` is an error that names the
+    /// hexadecimal; `08` is an error that names the
     /// option. MUTEX_TIMEOUT and CLAMPMSS are digits, kept as written.
     #[test]
     fn numeric_options_read_octal_and_hex() {
@@ -2012,7 +1926,7 @@ mod tests {
         assert!(validated(Family::Ipv4, &[(Opt::MutexTimeout, "08")]).is_ok());
     }
 
-    /// AUTOMAKE takes what Shorewall 5.2.9 takes; the rest are errors.
+    /// AUTOMAKE accepts its documented forms; the rest are errors.
     #[test]
     fn automake_values() {
         for (v, text) in [("", ""), ("No", ""), ("no", ""), ("Yes", "Yes"), ("YES", "Yes"), ("Recursive", "Recursive"), ("recursive", "recursive"), ("1", "1"), ("99", "99")] {
@@ -2045,40 +1959,6 @@ mod tests {
         assert_eq!(make_mask(0), 0);
         assert_eq!(make_mask(8), 0xff);
         assert_eq!(make_mask(32), 0xffff_ffff);
-    }
-
-    #[test]
-    fn removed_options_report_their_name_and_replacement() {
-        for family in [Family::Ipv4, Family::Ipv6] {
-            let c = RawConf::new(family);
-            for r in REMOVED_OPTIONS {
-                let e = c.check_option_name(r.name).unwrap_err();
-                assert_eq!(e.kind(), Some(ErrorKind::Dropped));
-                let msg = e.to_string();
-                assert!(msg.contains(&format!("the {} option has been removed: ", r.name)), "{}", msg);
-                assert!(!msg.contains("{product}"), "{}", msg);
-                // no removed option is still in the option table
-                assert_eq!(Opt::from_name(r.name), None, "{}", r.name);
-            }
-        }
-        let c = RawConf::new(Family::Ipv4);
-        let e = c.check_option_name("AUTO_COMMENT").unwrap_err();
-        assert!(e.to_string().contains("use AUTOCOMMENT"));
-        let e = c.check_option_name("BLACKLIST_LOGLEVEL").unwrap_err();
-        assert!(e.to_string().contains("use BLACKLIST_LOG_LEVEL"));
-        let e = c.check_option_name("LOGRATE").unwrap_err();
-        assert!(e.to_string().contains("use LOGLIMIT"));
-        let e = c.check_option_name("STARTUP_ENABLED").unwrap_err();
-        assert!(e.to_string().contains("systemctl enable shorewallng,"), "{}", e);
-        let e = RawConf::new(Family::Ipv6).check_option_name("STARTUP_ENABLED").unwrap_err();
-        assert!(e.to_string().contains("systemctl enable shorewallng6,"), "{}", e);
-        let e = c.check_option_name("PAGER").unwrap_err();
-        assert!(e.to_string().contains("set PAGER in the environment"), "{}", e);
-        for name in ["PERL", "PERL_HASH_SEED", "RSH_COMMAND", "RCP_COMMAND", "SHOREWALL_COMPILER", "PKTTYPE", "FAST_STOP", "FIREWALL"] {
-            let e = c.check_option_name(name).unwrap_err();
-            assert!(e.to_string().ends_with("delete the line"), "{}", e);
-        }
-        assert_eq!(c.check_option_name("LOG_LEVEL").unwrap(), Opt::LogLevel);
     }
 
     /// A name that is not an option gets the closest option name when one
@@ -2182,8 +2062,8 @@ mod tests {
         let e = select_helpers(Some("snmp"), &[]).unwrap_err();
         assert!(e.to_string().contains("The snmp helper requires SNMP Helper"), "{}", e);
         assert!(select_helpers(Some("bogus"), &[]).unwrap_err().to_string().contains("unknown Helper (bogus)"));
-        // the kernel's -0 names are not HELPERS names (Shorewall 5.2.9
-        // listed them and then failed on an unknown capability)
+        // the kernel's -0 names are not HELPERS names (no capability
+        // belongs to them)
         for (list, msg) in [("ftp,ftp-0", "unknown Helper (ftp-0); use ftp"), ("tftp-0", "unknown Helper (tftp-0); use tftp"), ("snmp-0", "unknown Helper (snmp-0)")] {
             let e = select_helpers(Some(list), &["FTP_HELPER", "FTP0_HELPER", "TFTP0_HELPER"]).unwrap_err();
             assert_eq!(e.kind(), Some(ErrorKind::InvalidValue), "{}", e);

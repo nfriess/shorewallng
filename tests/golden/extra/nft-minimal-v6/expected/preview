@@ -44,7 +44,7 @@ COMMIT
 -A OUTPUT -j DROP
 -A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A fw-net -j ACCEPT -m comment --comment "from the firewall: $HOME `id` back\\slash it's"
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 COMMIT
 __EOF__

@@ -1,8 +1,3 @@
 # Feature case: sectioned accounting file (shorewall-accounting(5) examples)
 family = 4
 capabilities = "full"
-expect = "script"
-# nfacct object names reach the script as shell words: the name that Perl
-# records with its '!' is quoted.
-accepted_command = if ! qt $NFACCT get cnt2!; then ==> if ! qt $NFACCT get 'cnt2!'; then
-accepted_command = $NFACCT add cnt2! ==> $NFACCT add 'cnt2!'

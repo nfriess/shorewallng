@@ -155,8 +155,7 @@
           <para>The name, also of a device that is not in <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>
           (such as an IFB device), may contain only letters, digits, '.', '_'
           and '-', may not be '.' or '..', and may be at most 15 bytes long;
-          any other name is an error at its line (Shorewall 5.2.9 accepted
-          it).</para>
+          any other name is an error at its line.</para>
         </listitem>
       </varlistentry>
 
@@ -178,7 +177,7 @@
           qdisc.Must be set to zero if the REDIRECTED INTERFACES column is
           non-empty.</para>
 
-          <para>The optional burst option was added in Shorewall 4.4.18. The
+          <para>The
           default <replaceable>burst</replaceable> is 10kb. A larger
           <replaceable>burst</replaceable> can help make the
           <replaceable>bandwidth</replaceable> more accurate; often for fast
@@ -186,7 +185,7 @@
           <replaceable>bandwidth</replaceable>.</para>
 
           <para>What is described above creates a rate/burst policing filter.
-          Beginning with Shorewall 4.4.25, a rate-estimated policing filter
+          A rate-estimated policing filter
           may be configured instead. Rate-estimated filters should be used
           with Ethernet adapters that have Generic Receive Offload enabled by
           default. See <ulink url="https://shorewall.org/FAQ.htm#faq97a">Shorewall FAQ
@@ -234,8 +233,7 @@
           generate tc or Netfilter rules to classify traffic based on packet
           marks. You must do all classification using CLASSIFY rules in <citerefentry><refentrytitle>shorewallng-mangle</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
-          <para><emphasis role="bold">connmark</emphasis> -- Added in
-          Shorewall 5.2.7. May only be specified if the REDIRECTED_INTERFACES
+          <para><emphasis role="bold">connmark</emphasis> -- May only be specified if the REDIRECTED_INTERFACES
           column is non-empty. It allows packet marks to be used to classify
           traffic for these interfaces.</para>
 
@@ -248,8 +246,7 @@
           Service Curves</firstterm> discipline is used instead (see tc-hfsc
           (7)).</para>
 
-          <para><emphasis role="bold">linklayer</emphasis> - Added in
-          Shorewall 4.5.6. Type of link (ethernet, atm, adsl). When specified,
+          <para><emphasis role="bold">linklayer</emphasis> - Type of link (ethernet, atm, adsl). When specified,
           causes scheduler packet size manipulation as described in tc-stab
           (8). When this option is given, the following options may also be
           given after it:</para>

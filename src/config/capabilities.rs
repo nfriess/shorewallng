@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The capabilities of the target system: parsed from a `capabilities`
 //! file or probed ([`super::probe`], [`super::nftprobe`]). They cover both
 //! back ends: the iptables capabilities with `IPTABLES_AVAILABLE`, and the
@@ -114,7 +115,7 @@ impl Default for Capabilities {
 }
 
 impl Capabilities {
-    // Perl: Config.pm::initialize (%capabilities)
+    /// No capability known yet: every value is unset until a file or a probe sets it.
     pub fn new() -> Capabilities {
         let mut values = vec![OnceCell::new(); Cap::COUNT];
         values[Cap::LogOptions.index()] = OnceCell::from("1".to_string());
@@ -140,7 +141,6 @@ impl Capabilities {
     /// Parse the text of a capabilities file. A probed capability that the
     /// file does not list is absent, unless [`Self::probe_lacking`] is
     /// used.
-    // Perl: Config.pm::read_capabilities
     pub fn parse(text: &str, file: &str, warnings: &mut Vec<String>) -> Result<Capabilities> {
         let mut c = Capabilities::new();
         for (i, raw) in text.lines().enumerate() {
@@ -176,7 +176,7 @@ impl Capabilities {
                 c.set_flag(cap, !val.is_empty() && val != "None");
                 c.nftables_listed |= cap == Cap::NftAvailable;
             } else {
-                // as in Perl: any value but the empty one is available
+                // any value but the empty one is available
                 c.set_flag(cap, !val.is_empty());
             }
         }
@@ -263,7 +263,6 @@ impl Capabilities {
     /// Is the capability available? One that a capabilities file did not
     /// list is probed now (with [`Self::probe_lacking`]); if that probe
     /// fails, or the value is not known at all, it is not available.
-    // Perl: Config.pm::have_capability
     pub fn have(&self, cap: Cap) -> bool {
         if self.value(cap).is_none() {
             self.probe_lazily(cap);
@@ -404,7 +403,6 @@ impl Capabilities {
 
     /// Require a capability. If a lazy probe failed, that failure is the
     /// error.
-    // Perl: Config.pm::require_capability
     pub fn require(&self, cap: Cap, description: &str, singular: bool, loc: Option<Location>) -> Result<()> {
         if self.have(cap) {
             return Ok(());

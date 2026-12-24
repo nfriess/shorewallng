@@ -1,7 +1,7 @@
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.BitcoinZMQ
 #
-# Shorewall --/usr/share/shorewall/macro.BitcoinZMQ
-#
-# Macro for handling Bitcoin ZMQ traffic
+# This macro handles Bitcoin ZMQ traffic.
 # See https://github.com/bitcoin/bitcoin/blob/master/doc/zmq.md
 #
 ##############################################################################################################################################################

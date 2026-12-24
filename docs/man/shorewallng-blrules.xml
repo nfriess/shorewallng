@@ -77,7 +77,7 @@
               <term><emphasis role="bold">BLACKLIST</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.3. This is actually a macro that
+                <para>This is actually a macro that
                 expands as follows:</para>
 
                 <itemizedlist>

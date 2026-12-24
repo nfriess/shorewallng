@@ -40,6 +40,7 @@ COMMIT
 -A tcpre -p 17 -i eth1 -j MARK --set-mark 13
 -A tcpre -p 6 --dport 8080 -m conntrack --ctstate NEW -i eth1 -j RETURN
 -A tcpre -i eth1 -j mymark6
+-A tcpre -p 6 -m dscp --dscp 8 -i eth1 -j MARK --set-mark 18
 COMMIT
 *filter
 :INPUT DROP [0:0]

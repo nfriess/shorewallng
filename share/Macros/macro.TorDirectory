@@ -1,7 +1,7 @@
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.TorDirectory
 #
-# Shorewall --/usr/share/shorewall/macro.TorDirectory
-#
-# Macro for handling Tor Directory traffic
+# This macro handles Tor Directory traffic.
 #
 ##############################################################################################################################################################
 #ACTION		SOURCE		DEST		PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER

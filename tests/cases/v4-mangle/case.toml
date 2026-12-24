@@ -4,4 +4,3 @@
 # chain), the ecn file and the secmarks file
 family = 4
 capabilities = "full"
-expect = "script"

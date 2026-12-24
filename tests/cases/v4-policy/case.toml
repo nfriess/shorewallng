@@ -2,4 +2,3 @@
 # CONNLIMIT, policy actions with levels)
 family = 4
 capabilities = "full"
-expect = "script"

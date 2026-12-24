@@ -48,11 +48,11 @@ add chain ip shorewallng .ktcpflags
 add rule ip shorewallng INPUT iifname "eth0" counter jump eth0_in
 add rule ip shorewallng INPUT iifname "eth1" counter jump all-all
 add rule ip shorewallng INPUT meta iiftype loopback counter accept
-add rule ip shorewallng INPUT counter log prefix "Shorewall:INPUT:REJECT:" level info
+add rule ip shorewallng INPUT counter log prefix "INPUT REJECT " level info
 add rule ip shorewallng INPUT counter goto .kreject
 add rule ip shorewallng FORWARD iifname "eth0" counter jump eth0_fwd
 add rule ip shorewallng FORWARD iifname "eth1" counter jump loc_frwd
-add rule ip shorewallng FORWARD counter log prefix "Shorewall:FORWARD:REJECT:" level info
+add rule ip shorewallng FORWARD counter log prefix "FORWARD REJECT " level info
 add rule ip shorewallng FORWARD counter goto .kreject
 add rule ip shorewallng OUTPUT oifname "eth0" counter jump eth0_out
 add rule ip shorewallng OUTPUT oifname "eth1" counter jump fw-all
@@ -63,7 +63,7 @@ add rule ip shorewallng A_DROP counter drop
 add rule ip shorewallng all-all ip saddr 192.168.1.0/24 counter goto .kreject
 add rule ip shorewallng all-all ct state new,established,invalid,untracked ip saddr @SW_DBLB counter jump dbl_src
 add rule ip shorewallng all-all meta l4proto 6 counter jump .ktcpflags
-add rule ip shorewallng all-all counter log prefix "Shorewall:all-all:REJECT:" level info
+add rule ip shorewallng all-all counter log prefix "all-all REJECT " level info
 add rule ip shorewallng all-all counter goto .kreject
 add rule ip shorewallng dbl_dst counter update @SW_DBLB { ip daddr timeout 60s }
 add rule ip shorewallng dbl_dst counter drop
@@ -103,7 +103,7 @@ add rule ip shorewallng loc_frwd oifname "eth0" ip daddr 10.0.0.1 counter jump a
 add rule ip shorewallng loc_frwd oifname "eth0" ip daddr 10.0.0.2 counter jump all-all
 add rule ip shorewallng nb_frwd oifname "eth0" counter jump all-all
 add rule ip shorewallng nb_frwd oifname "eth1" counter jump all-all
-add rule ip shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip shorewallng net-all counter log prefix "net-all DROP " level info
 add rule ip shorewallng net-all counter drop
 add rule ip shorewallng net-fw ct state established,related counter accept
 add rule ip shorewallng net-fw tcp dport 22 counter accept

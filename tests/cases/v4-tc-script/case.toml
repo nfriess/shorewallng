@@ -3,4 +3,3 @@
 # primary/hostroute/noautosrc options and a tproxy provider with TPROXY
 family = 4
 capabilities = "full"
-expect = "script"

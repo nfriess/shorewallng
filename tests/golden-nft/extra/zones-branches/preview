@@ -75,7 +75,7 @@ add rule ip shorewallng INPUT iifname "eth7" counter jump eth7_in
 add rule ip shorewallng INPUT iifname "eth9" counter jump eth9_in
 add rule ip shorewallng INPUT meta iiftype loopback counter accept
 add rule ip shorewallng INPUT iifname "eth8" counter accept
-add rule ip shorewallng INPUT counter log prefix "Shorewall:INPUT:REJECT:" level info
+add rule ip shorewallng INPUT counter log prefix "INPUT REJECT " level info
 add rule ip shorewallng INPUT counter goto .kreject
 add rule ip shorewallng FORWARD iifname "eth0" meta secpath missing counter jump net_frwd
 add rule ip shorewallng FORWARD iifname "eth1" counter jump loc_frwd
@@ -89,10 +89,10 @@ add rule ip shorewallng FORWARD iifname "tun*" counter jump ppp.a_fwd
 add rule ip shorewallng FORWARD iifname "eth9" counter jump eth9_fwd
 add rule ip shorewallng FORWARD iifname "eth10" counter jump eth10_fwd
 add rule ip shorewallng FORWARD iifname "lo" counter jump lo_fwd
-add rule ip shorewallng FORWARD counter log prefix "Shorewall:FORWARD:REJECT:" level info
+add rule ip shorewallng FORWARD counter log prefix "FORWARD REJECT " level info
 add rule ip shorewallng FORWARD counter goto .kreject
 add rule ip shorewallng OUTPUT oifname "eth0" rt ipsec missing counter jump fw-all
-add rule ip shorewallng OUTPUT oifname "eth1" rt ipsec missing counter jump fw-all
+add rule ip shorewallng OUTPUT oifname "eth1" counter jump fw-all
 add rule ip shorewallng OUTPUT oifname "eth2" rt ipsec missing counter jump fw-all
 add rule ip shorewallng OUTPUT oifname "eth3" counter jump eth3_out
 add rule ip shorewallng OUTPUT oifname "eth4" counter jump eth4_out
@@ -105,11 +105,11 @@ add rule ip shorewallng OUTPUT counter accept
 add rule ip shorewallng all-all meta l4proto 6 meta secpath missing counter jump .ktcpflags
 add rule ip shorewallng all-all ct state new,established,invalid,untracked meta secpath missing counter jump .kdynamic
 add rule ip shorewallng all-all meta l4proto 6 meta secpath missing counter jump .ktcpflags
-add rule ip shorewallng all-all counter log prefix "Shorewall:all-all:REJECT:" level info
+add rule ip shorewallng all-all counter log prefix "all-all REJECT " level info
 add rule ip shorewallng all-all counter goto .kreject
 add rule ip shorewallng dmz2_frwd counter meta mark set meta mark & 0xfffff0ff | 0x400
 add rule ip shorewallng dmz2_frwd oifname "eth0" rt ipsec missing counter jump all-all
-add rule ip shorewallng dmz2_frwd oifname "eth1" rt ipsec missing counter jump all-all
+add rule ip shorewallng dmz2_frwd oifname "eth1" counter jump all-all
 add rule ip shorewallng dmz2_frwd oifname "eth2" rt ipsec missing counter jump all-all
 add rule ip shorewallng dmz2_frwd oifname "eth3" rt ipsec missing counter accept
 add rule ip shorewallng dmz2_frwd oifname "eth4" ip daddr 10.0.4.0/24 rt ipsec missing counter accept
@@ -122,7 +122,7 @@ add rule ip shorewallng dmz_frwd oifname "eth2" meta secpath missing counter jum
 add rule ip shorewallng dmz_frwd meta l4proto 6 meta secpath missing counter jump .ktcpflags
 add rule ip shorewallng dmz_frwd counter meta mark set meta mark & 0xfffff0ff | 0x300
 add rule ip shorewallng dmz_frwd oifname "eth0" rt ipsec missing counter jump all-all
-add rule ip shorewallng dmz_frwd oifname "eth1" rt ipsec missing counter jump all-all
+add rule ip shorewallng dmz_frwd oifname "eth1" counter jump all-all
 add rule ip shorewallng dmz_frwd oifname "eth3" rt ipsec missing counter jump all-all
 add rule ip shorewallng dmz_frwd oifname "eth4" ip daddr 10.0.4.0/24 rt ipsec missing counter jump all-all
 add rule ip shorewallng dmz_frwd oifname "eth9" ip daddr 10.0.5.0/24 rt ipsec missing counter jump all-all
@@ -135,7 +135,7 @@ add rule ip shorewallng dyn-dyn2 tcp dport 80 counter accept
 add rule ip shorewallng dyn-dyn2 counter goto all-all
 add rule ip shorewallng dyn2_frwd counter meta mark set meta mark & 0xfffff0ff | 0x700
 add rule ip shorewallng dyn2_frwd oifname "eth0" rt ipsec missing counter jump all-all
-add rule ip shorewallng dyn2_frwd oifname "eth1" rt ipsec missing counter jump all-all
+add rule ip shorewallng dyn2_frwd oifname "eth1" counter jump all-all
 add rule ip shorewallng dyn2_frwd oifname "eth2" rt ipsec missing counter jump all-all
 add rule ip shorewallng dyn2_frwd oifname "eth3" rt ipsec missing counter jump all-all
 add rule ip shorewallng dyn2_frwd oifname "eth4" ip daddr 10.0.4.0/24 rt ipsec missing counter jump all-all
@@ -145,7 +145,7 @@ add rule ip shorewallng dyn2_frwd oifname "eth6" ip daddr @.kdyn rt ipsec missin
 add rule ip shorewallng dyn2_frwd oifname "eth9" rt ipsec missing counter jump all-all
 add rule ip shorewallng dyn_frwd counter meta mark set meta mark & 0xfffff0ff | 0x600
 add rule ip shorewallng dyn_frwd oifname "eth0" rt ipsec missing counter jump all-all
-add rule ip shorewallng dyn_frwd oifname "eth1" rt ipsec missing counter jump all-all
+add rule ip shorewallng dyn_frwd oifname "eth1" counter jump all-all
 add rule ip shorewallng dyn_frwd oifname "eth2" rt ipsec missing counter jump all-all
 add rule ip shorewallng dyn_frwd oifname "eth3" rt ipsec missing counter jump all-all
 add rule ip shorewallng dyn_frwd oifname "eth4" ip daddr 10.0.4.0/24 rt ipsec missing counter jump all-all
@@ -241,13 +241,13 @@ add rule ip shorewallng loc_frwd oifname "eth9" rt ipsec missing counter jump al
 add rule ip shorewallng .klogdrop counter drop
 add rule ip shorewallng .klogreject counter jump .kreject
 add rule ip shorewallng net-all meta l4proto 6 meta secpath missing counter jump .ktcpflags
-add rule ip shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip shorewallng net-all counter log prefix "net-all DROP " level info
 add rule ip shorewallng net-all counter drop
 add rule ip shorewallng net-loc ct state established,related counter accept
 add rule ip shorewallng net-loc tcp dport 22 counter accept
 add rule ip shorewallng net-loc counter goto net-all
 add rule ip shorewallng net_frwd meta l4proto 6 meta secpath missing counter jump .ktcpflags
-add rule ip shorewallng net_frwd oifname "eth1" rt ipsec missing counter jump net-loc
+add rule ip shorewallng net_frwd oifname "eth1" counter jump net-loc
 add rule ip shorewallng net_frwd oifname "eth2" rt ipsec missing counter jump net-all
 add rule ip shorewallng net_frwd oifname "eth3" rt ipsec missing counter jump net-all
 add rule ip shorewallng net_frwd oifname "eth4" ip daddr 10.0.4.0/24 rt ipsec missing counter jump net-all
@@ -266,7 +266,7 @@ add rule ip shorewallng .kreject meta l4proto 17 counter reject
 add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
 add rule ip shorewallng .kreject counter reject with icmp host-prohibited
 add rule ip shorewallng .ksfilter1 rt ipsec exists counter return
-add rule ip shorewallng .ksfilter1 counter log prefix "Shorewall:sfilter1:DROP:" level info
+add rule ip shorewallng .ksfilter1 counter log prefix "sfilter1 DROP " level info
 add rule ip shorewallng .ksfilter1 counter drop
 add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == fin|urg|psh counter drop
 add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 counter drop

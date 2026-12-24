@@ -41,10 +41,6 @@
   <refsect1>
     <title>Description</title>
 
-    <para>This file was introduced in Shorewall 4.6.0 and replaces the tcrules file. shorewallng does not read a
-    tcrules file: convert it with Shorewall 5.2 (<command>shorewall
-    update</command>) first.</para>
-
     <para>Entries in this file cause packets to be marked as a means of
     classifying them for traffic control or policy routing.</para>
 
@@ -138,7 +134,7 @@
             </varlistentry>
           </variablelist>
 
-          <para>The nat table designators were added in Shorewall 5.2.1. When
+          <para>When
           a nat table designator is given, only the CONNMARK, MARK, SAVE and
           RESTORE commands may be used.</para>
 
@@ -166,8 +162,7 @@
               role="bold"><replaceable>action</replaceable>[([<replaceable>param</replaceable>[,...])]</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.7.
-                <replaceable>action</replaceable> must be an action declared
+                <para><replaceable>action</replaceable> must be an action declared
                 with the <option>mangle</option> option in <citerefentry><refentrytitle>shorewallng-actions</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
                 If the action accepts parameters, they are specified as a
                 comma-separated list within parentheses following the
@@ -180,7 +175,7 @@
               role="bold">ADD(<replaceable>ipset</replaceable>:<replaceable>flags</replaceable>)</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.6.7. Causes addresses and/or port
+                <para>Causes addresses and/or port
                 numbers to be added to the named
                 <replaceable>ipset</replaceable>. The
                 <replaceable>flags</replaceable> specify the address or tuple
@@ -291,7 +286,7 @@
               role="bold">DEL(<replaceable>ipset</replaceable>:<replaceable>flags</replaceable>)</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.6.7. Causes an entry to be deleted
+                <para>Causes an entry to be deleted
                 from the named <replaceable>ipset</replaceable>. The
                 <replaceable>flags</replaceable> specify the address or tuple
                 to be deleted from the set and must match the type of ipset
@@ -325,7 +320,7 @@
               <term><emphasis role="bold">DIVERTHA</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.4. To setup the HAProxy
+                <para>To setup the HAProxy
                 configuration described at <ulink url="http://www.loadbalancer.org/blog/setting-up-haproxy-with-transparent-mode-on-centos-6-x">http://www.loadbalancer.org/blog/setting-up-haproxy-with-transparent-mode-on-centos-6-x</ulink>,
                 place this entry in <citerefentry><refentrytitle>shorewallng-providers</refentrytitle><manvolnum>5</manvolnum></citerefentry>:</para>
 
@@ -392,7 +387,7 @@ DIVERTHA        -               -               tcp</programlisting>
               <term><emphasis role="bold">ECN</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.6 as an alternative to entries in
+                <para>An alternative to entries in
                 <citerefentry><refentrytitle>shorewallng-ecn</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
                 If a PROTO is specified, it must be 'tcp' (6). If no PROTO is
                 supplied, TCP is assumed. This action causes all ECN bits in
@@ -418,7 +413,7 @@ DIVERTHA        -               -               tcp</programlisting>
               <listitem>
                 <para>Allows you to place your own ip[6]tables matches at the
                 end of the line following a semicolon (";") (deprecated) or
-                two semicolons (";;") (preferred since Shoreall 5.0.0). If an
+                two semicolons (";;") (preferred). If an
                 <replaceable>action</replaceable> is specified, the compiler
                 proceeds as if that <replaceable>action</replaceable> had been
                 specified in this column. If no action is specified, then you
@@ -434,8 +429,7 @@ DIVERTHA        -               -               tcp</programlisting>
                 '$(' or a back-quote, every '"' or "'" that opens a quoted part
                 must be closed (inside double quotes a backslash escapes the
                 next character), and it may not end with a backslash. Such
-                text is an error at its line (Shorewall 5.2.9 accepted it, and
-                the shell ran the command or the ruleset failed to load).
+                text is an error at its line.
                 $NAME and ${NAME} are replaced when the file is read, before
                 this check. With <option>BACKEND=nftables</option>, the
                 text is written as the nftables rule that does the same, and
@@ -674,7 +668,7 @@ INLINE                eth0              -                 ;; -p tcp -j MARK --se
               role="bold">NFLOG</emphasis>[(<emphasis>nflog-parameters</emphasis>)]</term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.9. Logs matching packets using
+                <para>Logs matching packets using
                 NFLOG. The <replaceable>nflog-parameters</replaceable> are a
                 comma-separated list of up to 3 numbers:</para>
 
@@ -735,8 +729,8 @@ SAME:P            192.168.1.0/24 0.0.0.0/0    tcp        80,443</programlisting>
                 connections to an individual remote system to all use the same
                 provider. For example:<programlisting>#ACTION           SOURCE         DEST         PROTO      DPORT
 SAME              $FW            0.0.0.0/0    tcp        80,443</programlisting>The
-                optional <replaceable>timeout</replaceable> parameter was
-                added in Shorewall 4.6.7 and specifies a number of seconds .
+                optional <replaceable>timeout</replaceable> parameter
+                specifies a number of seconds.
                 When not specified, a value of 300 seconds (5 minutes) is
                 assumed. If the firewall attempts a connection on TCP port 80
                 or 443 and it has sent a packet on either of those ports in
@@ -764,7 +758,7 @@ SAME              $FW            0.0.0.0/0    tcp        80,443</programlisting>
               role="bold">TCPMSS</emphasis>([<replaceable>mss</replaceable>[,<replaceable>ipsec</replaceable>]])</term>
 
               <listitem>
-                <para>Added in Shorewall 5.1.9. This target only applies to
+                <para>This target only applies to
                 TCP traffic and alters the MSS value in SYN packets. It may be
                 used in the FORWARD and POSTROUTING chains; the default is
                 FORWARD.</para>
@@ -899,7 +893,7 @@ Normal-Service       =&gt; 0x00</programlisting>
                 interface. May not be used in CLASSIFY rules or in rules using
                 the :T chain qualifier.</para>
 
-                <para>Beginning with Shorweall 5.2.1, the
+                <para>The
                 <replaceable>interface</replaceable> may be preceded with '!'
                 which matches all interfaces except the one specified.</para>
               </listitem>
@@ -941,7 +935,7 @@ Normal-Service       =&gt; 0x00</programlisting>
                 when both the incoming interface and source IP address
                 match.</para>
 
-                <para>Beginning with Shorweall 5.2.1, the
+                <para>The
                 <replaceable>interface</replaceable> may be preceded with '!'
                 which matches all interfaces except the one specified.</para>
               </listitem>
@@ -956,7 +950,7 @@ Normal-Service       =&gt; 0x00</programlisting>
                 address does not match any of the addresses in the
                 <replaceable>exclusion</replaceable>.</para>
 
-                <para>Beginning with Shorweall 5.2.1, the
+                <para>The
                 <replaceable>interface</replaceable> may be preceded with '!'
                 which matches all interfaces except the one specified.</para>
               </listitem>
@@ -996,7 +990,7 @@ Normal-Service       =&gt; 0x00</programlisting>
             </varlistentry>
           </variablelist>
 
-          <para>Beginning with Shorewall 5.1.0, multiple
+          <para>Multiple
           <replaceable>source_spec</replaceable>s, separated by commas, may be
           given provided that the following alternative forms are used:</para>
 
@@ -1118,7 +1112,7 @@ Normal-Service       =&gt; 0x00</programlisting>
             </varlistentry>
           </variablelist>
 
-          <para>Beginning with Shorewall 5.1.0, multiple
+          <para>Multiple
           <replaceable>dest_spec</replaceable>s, separated by commas, may be
           given provided that the following alternative forms are used:</para>
 
@@ -1149,7 +1143,7 @@ Normal-Service       =&gt; 0x00</programlisting>
           <para>See <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry> for
           details.</para>
 
-          <para>Beginning with Shorewall 4.5.12, this column can accept a
+          <para>This column can accept a
           comma-separated list of protocols.</para>
         </listitem>
       </varlistentry>
@@ -1178,12 +1172,10 @@ Normal-Service       =&gt; 0x00</programlisting>
           icmp (1), tcp (6), udp (17), sctp (132) or udplite (136). Use '-' if
           any of the following field is supplied.</para>
 
-          <para>Beginning with Shorewall 4.6.0, an
+          <para>An
           <replaceable>ipset</replaceable> name can be specified in this
           column. This is intended to be used with
           <firstterm>bitmap:port</firstterm> ipsets.</para>
-
-          <para>This column was formerly named DEST PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -1201,18 +1193,16 @@ Normal-Service       =&gt; 0x00</programlisting>
           tcp (6), udp (17), sctp (132) or udplite (136). Use '-' if any of
           the following fields is supplied.</para>
 
-          <para>Beginning with Shorewall 4.5.15, you may place '=' in this
+          <para>You may place '=' in this
           column, provided that the DPORT column is non-empty. This causes the
           rule to match when either the source port or the destination port in
           a packet matches one of the ports specified in DEST PORTS(S). Use of
           '=' requires multi-port match in your iptables and kernel.</para>
 
-          <para>Beginning with Shorewall 4.6.0, an
+          <para>An
           <replaceable>ipset</replaceable> name can be specified in this
           column. This is intended to be used with
           <firstterm>bitmap:port</firstterm> ipsets.</para>
-
-          <para>This column was formerly labelled SOURCE PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -1428,7 +1418,7 @@ Normal-Service       =&gt; 0x00</programlisting>
         [<replaceable>probability</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.0. When non-empty, requires the
+          <para>When non-empty, requires the
           <firstterm>Statistics Match</firstterm> capability in your kernel
           and ip6tables and causes the rule to match randomly but with the
           given <replaceable>probability</replaceable>. The
@@ -1443,7 +1433,7 @@ Normal-Service       =&gt; 0x00</programlisting>
         [[!]<replaceable>dscp</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.1. When non-empty, match packets whose
+          <para>When non-empty, match packets whose
           <firstterm>Differentiated Service Code Point</firstterm> field
           matches the supplied value (when '!' is given, the rule matches
           packets whose DSCP field does not match the supplied value). The
@@ -1494,8 +1484,6 @@ Normal-Service       =&gt; 0x00</programlisting>
         <emphasis>timeelement</emphasis>[&amp;<emphasis>timeelement</emphasis>...]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.6.2.</para>
-
           <para>May be used to limit the rule to a particular time period each
           day, to particular days of the week or month, or to a range defined
           by dates and times. Requires time match support in your kernel and
@@ -1524,7 +1512,7 @@ Normal-Service       =&gt; 0x00</programlisting>
               <term>contiguous</term>
 
               <listitem>
-                <para>Added in Shoreawll 5.0.12. When <emphasis
+                <para>When <emphasis
                 role="bold">timestop</emphasis> is smaller than <emphasis
                 role="bold">timestart</emphasis> value, match this as a single
                 time period instead of distinct intervals.</para>
@@ -1553,7 +1541,7 @@ Normal-Service       =&gt; 0x00</programlisting>
               <term>kerneltz</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.2. Times are expressed in Local
+                <para>Times are expressed in Local
                 Kernel Time (requires iptables 1.4.12 or later).</para>
               </listitem>
             </varlistentry>
@@ -1603,7 +1591,7 @@ Normal-Service       =&gt; 0x00</programlisting>
         [!]<replaceable>switch-name</replaceable>[={0|1}]</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 5.1.0 and allows enabling and disabling the
+          <para>Allows enabling and disabling the
           rule without requiring <command>shorewallng reload</command>.</para>
 
           <para>The rule is enabled if the value stored in
@@ -1685,8 +1673,7 @@ Normal-Service       =&gt; 0x00</programlisting>
 
         <listitem>
           <para>SNAT outgoing connections on eth0 from 192.168.1.0/24 in
-          round-robin fashion between addresses 1.1.1.1, 1.1.1.3, and 1.1.1.9
-          (Shorewall 4.5.9 and later).</para>
+          round-robin fashion between addresses 1.1.1.1, 1.1.1.3, and 1.1.1.9.</para>
 
           <programlisting>/etc/shorewallng/mangle:
 

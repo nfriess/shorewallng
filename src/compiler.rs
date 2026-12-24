@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The compiler pipeline (Perl: Compiler.pm::compiler). A compile runs
+// Modified for shorewallng since 2026.
+//! The compiler pipeline. A compile runs
 //! three stages in order, each returning an immutable result that the later
 //! ones read:
 //!
@@ -17,7 +18,7 @@
 
 use crate::config::capabilities::Cap;
 use crate::config::values::Optimize;
-use crate::config::{self, shorewallrc, Config, ConfigInput};
+use crate::config::{self, install_paths, Config, ConfigInput};
 use crate::chains::Chains;
 use crate::context::Ctx;
 use crate::diag::{Diag, Error, ErrorKind, Location, Result};
@@ -28,8 +29,7 @@ use crate::zones::{self, ZoneModel};
 use std::rc::Rc;
 
 /// The `capabilities` file in the configuration directory or on the default CONFIG_PATH.
-// Perl: Config.pm::get_configuration (open_file 'capabilities')
-fn find_capabilities_file(opts: &Options, sys: &dyn System, paths: &shorewallrc::Paths) -> Option<std::path::PathBuf> {
+fn find_capabilities_file(opts: &Options, sys: &dyn System, paths: &install_paths::Paths) -> Option<std::path::PathBuf> {
     let cp = crate::config::reader::ConfigPath::parse(&paths.default_config_path(), opts.directory.as_deref(), sys.euid() != 0);
     let f = cp.find_file("capabilities");
     f.is_file().then_some(f)
@@ -37,10 +37,9 @@ fn find_capabilities_file(opts: &Options, sys: &dyn System, paths: &shorewallrc:
 
 /// The Config stage: read the base configuration (shorewallng.conf,
 /// params, capabilities) once.
-// Perl: Compiler.pm::compiler (get_configuration)
 pub fn load_configuration(opts: &Options, sys: &Rc<dyn System>, diag: &mut Diag) -> Result<Config> {
     let family = opts.family;
-    let paths = shorewallrc::resolve_paths(family, opts.rc.as_deref(), opts.share_parent.as_deref(), opts.share_dir.as_deref())?;
+    let paths = install_paths::resolve_paths(family, opts.rc.as_deref(), opts.share_parent.as_deref(), opts.share_dir.as_deref())?;
     let cap_file = match &opts.capabilities {
         Some(f) => Some(f.clone()),
         None => find_capabilities_file(opts, &**sys, &paths),
@@ -68,7 +67,6 @@ pub fn load_configuration(opts: &Options, sys: &Rc<dyn System>, diag: &mut Diag)
 /// make the zone report. Uses the installed Config stage; the reader's
 /// variables get `$FW`. An error without a location gets the position of
 /// the line being processed.
-// Perl: Compiler.pm::compiler (determine_zones .. zone_report)
 pub fn determine_zone_model(ctx: &mut Ctx) -> Result<ZoneModel> {
     let mut zm = ZoneModel::default();
     let r = zone_files(ctx, &mut zm);
@@ -85,7 +83,6 @@ fn zone_files(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
 }
 
 /// Build the chain table for the loaded configuration.
-// Perl: Compiler.pm::compiler (initialize_chain_table)
 fn init_chains(cfg: &Config) -> Result<Chains> {
     let mut chains = Chains::new(cfg.family, cfg.caps.feature(Cap::GotoTarget));
     chains.kludgefree = cfg.caps.feature(Cap::Kludgefree);
@@ -108,13 +105,11 @@ fn init_chains(cfg: &Config) -> Result<Chains> {
 }
 
 /// Tables that exist for this configuration, `filter` last.
-// Perl: Chains.pm::valid_tables
 pub fn valid_tables(cfg: &Config) -> Result<Vec<crate::chains::Table>> {
     Ok(crate::chains::emit::valid_tables(cfg.caps.feature(Cap::RawTable), cfg.caps.feature(Cap::NatEnabled), cfg.conf.mangle_enabled && cfg.caps.feature(Cap::MangleEnabled)))
 }
 
 /// Remove unreferenced chains and run the optimizer selected by OPTIMIZE.
-// Perl: Compiler.pm::compiler (optimize_level0 .. optimize_policy_chains)
 pub fn optimize(rb: &mut RuleBuilder) -> Result<()> {
     rb.chains.optimize_level0();
     let optimize = rb.cx.cfg.conf.optimize;
@@ -141,7 +136,6 @@ pub fn optimize(rb: &mut RuleBuilder) -> Result<()> {
 /// stages; reads through `ctx`. An
 /// error without a location gets the position of the line being processed
 /// (inside a macro or action, with the frames of the lines that use it).
-// Perl: Compiler.pm::compiler (initialize_chain_table .. optimize)
 pub fn rule_set(ctx: &mut Ctx) -> Result<RuleSet> {
     let r = rule_files(ctx);
     r.map_err(|e| ctx.locate(e))
@@ -183,7 +177,6 @@ fn rule_files(ctx: &mut Ctx) -> Result<RuleSet> {
 
 /// Run the compiler pipeline as far as the optimized ruleset: the Config,
 /// ZoneModel and RuleSet stages.
-// Perl: Compiler.pm::compiler
 pub fn build_ruleset(ctx: &mut Ctx) -> Result<RuleSet> {
     let cfg = load_configuration(&ctx.cfg.opts, &ctx.sys, &mut ctx.diag)?;
     ctx.set_config(cfg);
@@ -192,7 +185,7 @@ pub fn build_ruleset(ctx: &mut Ctx) -> Result<RuleSet> {
 }
 
 fn ruleset_stages(ctx: &mut Ctx) -> Result<RuleSet> {
-    crate::rules::common::check_legacy_files(&ctx.cfg)?;
+    crate::config::migration::check_legacy_files(&ctx.cfg)?;
     let zm = determine_zone_model(ctx)?;
     ctx.set_zone_model(zm);
     rule_set(ctx)
@@ -210,20 +203,17 @@ fn probe_failure_first<T>(ctx: &Ctx, r: Result<T>) -> Result<T> {
 
 /// The `--preview` text of a rule set, written by the back end's writer
 /// (for iptables: the iptables-restore input, then the arptables part).
-// Perl: Compiler.pm::compiler (preview)
 pub fn preview(cfg: &Config, rs: &RuleSet, compiletime: &str) -> Result<String> {
     crate::backend::preview(cfg, rs, compiletime)
 }
 
 /// Compile a configuration as far as the ruleset and return the `--preview` text.
-// Perl: Compiler.pm::compiler
 pub fn compile_to_preview(ctx: &mut Ctx) -> Result<String> {
     let rs = build_ruleset(ctx)?;
     preview(&ctx.cfg, &rs, &ctx.compiletime)
 }
 
 /// Compile a configuration and return the text of the firewall script.
-// Perl: Compiler.pm::compiler
 pub fn compile_to_script(ctx: &mut Ctx) -> Result<String> {
     let rs = build_ruleset(ctx)?;
     let r = crate::backend::script(ctx, &rs).map(|s| s.text);
@@ -239,10 +229,10 @@ pub fn compile_to_checked_script(ctx: &mut Ctx) -> Result<String> {
     Ok(script.text)
 }
 
-/// The shell that checks the script: SHOREWALL_SHELL, or /bin/sh when that
+/// The shell that checks the script: SHOREWALLNG_SHELL, or /bin/sh when that
 /// is empty or not executable (the CLI runs the script the same way).
 fn syntax_shell(cfg: &Config) -> String {
-    let shell = cfg.conf.shorewall_shell.as_str();
+    let shell = cfg.conf.shorewallng_shell.as_str();
     if !shell.is_empty() && config::values::is_executable(std::path::Path::new(shell)) {
         shell.to_string()
     } else {
@@ -275,7 +265,7 @@ fn parse_shell_error(first: &str, status: i32) -> (Option<usize>, String) {
     }
 }
 
-/// Check the generated script with `$SHOREWALL_SHELL -n` (see `syntax_shell`).
+/// Check the generated script with `$SHOREWALLNG_SHELL -n` (see `syntax_shell`).
 /// A syntax error is an error that names the script line and, when the
 /// error is in (or just after) lines copied from a user exit, an INCLUDEd
 /// file or lib.private, that file and line. An error that the shell reports
@@ -319,13 +309,26 @@ pub fn check_script_syntax(ctx: &Ctx, script: &crate::script::gen::Script) -> Re
     Err(syntax(fails(line), None))
 }
 
-/// The text that marks a file written by compile. It is in the third line
-/// of every script (and also matches Shorewall's own scripts).
-const SCRIPT_HEADER: &str = "Compiled firewall script generated by Shorewall";
+/// The text that marks a file written by compile, in the third line of
+/// every script: this text, then the end of the line or a blank (and the
+/// version and the time of the compile).
+pub const SCRIPT_HEADER: &str = "Compiled firewall script generated by shorewallng";
+
+/// Whether `line` carries [`SCRIPT_HEADER`], with the name in either
+/// capitalisation: "shorewallng", or "Shorewallng" as earlier versions
+/// wrote it.
+fn is_script_header(line: &str) -> bool {
+    let name = "shorewallng";
+    let lead = &SCRIPT_HEADER[..SCRIPT_HEADER.len() - name.len()];
+    let Some(at) = line.find(lead) else { return false };
+    let rest = &line[at + lead.len()..];
+    [name, "Shorewallng"].iter().any(|n| rest.strip_prefix(n).is_some_and(|r| r.is_empty() || r.starts_with(' ')))
+}
 
 /// Whether an existing output file was written by compile: an executable
 /// regular file that starts with `#!` and has [`SCRIPT_HEADER`] in one of
-/// its first five lines. Only such a file is overwritten.
+/// its first five lines ([`is_script_header`]). Only such a file is
+/// overwritten.
 fn is_compiled_script(path: &std::path::Path, meta: &std::fs::Metadata) -> std::io::Result<bool> {
     use std::io::Read;
     use std::os::unix::fs::PermissionsExt;
@@ -335,7 +338,7 @@ fn is_compiled_script(path: &std::path::Path, meta: &std::fs::Metadata) -> std::
     let mut head = Vec::new();
     std::fs::File::open(path)?.take(4096).read_to_end(&mut head)?;
     let head = String::from_utf8_lossy(&head);
-    Ok(head.starts_with("#!") && head.lines().take(5).any(|l| l.contains(SCRIPT_HEADER)))
+    Ok(head.starts_with("#!") && head.lines().take(5).any(is_script_header))
 }
 
 /// The name of the temporary file for `base`: hidden, in the same
@@ -384,7 +387,6 @@ fn fill_temp(mut f: std::fs::File, text: &str) -> std::io::Result<()> {
 /// 0700, written and synced, then renamed over the target; the directory
 /// is synced after the rename. An existing target is replaced only if it is
 /// a compiled script ([`is_compiled_script`]).
-// Perl: Config.pm::create_temp_script, finalize_script
 pub fn write_script(ctx: &mut Ctx, path: &std::path::Path, text: &str) -> Result<()> {
     let io = |e: std::io::Error| Error::io(path.display().to_string(), e);
     if path.as_os_str() == "-" {
@@ -442,7 +444,6 @@ pub fn write_script(ctx: &mut Ctx, path: &std::path::Path, text: &str) -> Result
 }
 
 /// Compile (or check) a configuration.
-// Perl: Compiler.pm::compiler
 pub fn compile(ctx: &mut Ctx) -> Result<()> {
     if ctx.cfg.opts.preview {
         let text = compile_to_preview(ctx)?;
@@ -486,7 +487,7 @@ pub mod tests_support {
     use crate::options::{Command, Options};
     use crate::system::FakeSystem;
 
-    pub use super::cases::{copy_config, drop_removed_options, share_parent};
+    pub use super::cases::{copy_config, share_parent};
 
     /// The address family of a case.
     pub fn family_of(case: &Case) -> Family {
@@ -527,8 +528,8 @@ pub mod tests_support {
         }
     }
 
-    /// A context for `check -r` of a case (a copy of its configuration
-    /// without the removed options, [`ConfigCopy`]).
+    /// A context for `check -r` of a case (a copy of its configuration,
+    /// [`ConfigCopy`]).
     pub fn case_ctx(name: &str) -> CaseCtx {
         let case = Case::load(&cases_dir(), name);
         let config = case.config_copy();
@@ -550,9 +551,7 @@ pub mod tests_support {
     }
 
     /// `case_ctx` on a copy of a case's configuration with some files replaced
-    /// (an empty text removes the file). A replaced main configuration file
-    /// gets `BACKEND=iptables` too when it sets no BACKEND
-    /// ([`cases::with_backend`]).
+    /// (an empty text removes the file).
     pub fn case_ctx_with(name: &str, files: &[(&str, &str)]) -> (Ctx, tempfile::TempDir) {
         let case = Case::load(&cases_dir(), name);
         let d = tempfile::tempdir().unwrap();
@@ -560,8 +559,6 @@ pub mod tests_support {
         for (n, t) in files {
             if t.is_empty() {
                 let _ = std::fs::remove_file(d.path().join(n));
-            } else if matches!(*n, "shorewallng.conf" | "shorewallng6.conf") {
-                std::fs::write(d.path().join(n), super::cases::with_backend(t)).unwrap();
             } else {
                 std::fs::write(d.path().join(n), t).unwrap();
             }
@@ -582,16 +579,30 @@ pub mod tests_support {
     /// The error message of compiling a modified case to a preview with
     /// BACKEND=nftables (and the case's nftables capabilities).
     pub fn case_error_nftables(name: &str, files: &[(&str, &str)]) -> String {
+        let (mut c, _d) = case_ctx_with_nftables(name, files);
+        match crate::compiler::compile_to_preview(&mut c) {
+            Ok(_) => panic!("{}: compiled without error", name),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// The preview of a modified case with BACKEND=nftables (and the
+    /// case's nftables capabilities).
+    pub fn case_preview_nftables(name: &str, files: &[(&str, &str)]) -> String {
+        let (mut c, _d) = case_ctx_with_nftables(name, files);
+        crate::compiler::compile_to_preview(&mut c).unwrap()
+    }
+
+    /// [`case_ctx_with`] with BACKEND=nftables (and the case's nftables
+    /// capabilities).
+    fn case_ctx_with_nftables(name: &str, files: &[(&str, &str)]) -> (Ctx, tempfile::TempDir) {
         let case = Case::load(&cases_dir(), name);
         let (mut c, d) = case_ctx_with(name, files);
         let conf = d.path().join(c.cfg.opts.family.conf_name());
         let text = std::fs::read_to_string(&conf).unwrap();
         std::fs::write(&conf, format!("{}\nBACKEND=nftables\n", text)).unwrap();
         c.cfg_mut().opts.capabilities = Some(case.nftables_capabilities_file());
-        match crate::compiler::compile_to_preview(&mut c) {
-            Ok(_) => panic!("{}: compiled without error", name),
-            Err(e) => e.to_string(),
-        }
+        (c, d)
     }
 
     /// The error message of compiling a modified case to a preview.
@@ -614,7 +625,7 @@ pub mod tests_support {
     }
 
     /// The eight shipped samples and their -opt0 variants (the feature
-    /// cases are tested in tests/semantic.rs).
+    /// cases are tested in tests/golden.rs).
     pub fn case_names() -> Vec<String> {
         let samples = ["one-interface", "two-interfaces", "three-interfaces", "Universal"];
         let mut v = super::cases::case_names(&cases_dir());
@@ -827,7 +838,7 @@ mod tests {
                 let (mut c, d) = case_ctx_with(case_name, &files);
                 let conf = d.path().join(c.cfg.opts.family.conf_name());
                 let text = std::fs::read_to_string(&conf).unwrap();
-                std::fs::write(&conf, format!("{}\nBACKEND={}\n", drop_removed_options(&text), backend)).unwrap();
+                std::fs::write(&conf, format!("{}\nBACKEND={}\n", text, backend)).unwrap();
                 // all the capabilities (for the AUDIT target of A_REJECT)
                 let fixtures = share_parent().join("shorewallng/../tests/fixtures/capabilities");
                 let mut caps = std::fs::read_to_string(fixtures.join(if case_name.starts_with("v4") { "full.capabilities" } else { "full6.capabilities" })).unwrap();
@@ -864,7 +875,7 @@ mod tests {
             let (mut c, d) = case_ctx_with("v4-two-interfaces", &[("rules", "?SECTION NEW\nACCEPT\tloc\t$FW\ttcp\t22,80,443\n")]);
             let file = d.path().join("shorewallng.conf");
             let text = std::fs::read_to_string(&file).unwrap();
-            std::fs::write(&file, format!("{}{}BACKEND={}\n", drop_removed_options(&text), conf, backend)).unwrap();
+            std::fs::write(&file, format!("{}{}BACKEND={}\n", text, conf, backend)).unwrap();
             std::fs::write(d.path().join("caps"), caps).unwrap();
             c.cfg_mut().opts.capabilities = Some(d.path().join("caps"));
             match (backend, compile_to_preview(&mut c)) {
@@ -885,7 +896,7 @@ mod tests {
         let (mut c, _d) = case_ctx_with("v4-two-interfaces", &[("rules", "ACCEPT\tnosuchzone\tfw\n")]);
         let conf = c.cfg.opts.directory.clone().unwrap().join("shorewallng.conf");
         let text = std::fs::read_to_string(&conf).unwrap();
-        std::fs::write(&conf, format!("{}BACKEND=nftables\n", drop_removed_options(&text))).unwrap();
+        std::fs::write(&conf, format!("{}BACKEND=nftables\n", text)).unwrap();
         c.cfg_mut().opts.capabilities = Some(super::cases::Case::load(&super::cases::cases_dir(), "v4-two-interfaces").nftables_capabilities_file());
         let e = compile_to_preview(&mut c).unwrap_err().to_string();
         assert!(e.contains("rules:1") && e.contains("nosuchzone"), "{}", e);
@@ -900,7 +911,7 @@ mod tests {
             if let Some(v) = v {
                 let conf = c.cfg.opts.directory.clone().unwrap().join("shorewallng.conf");
                 let text = std::fs::read_to_string(&conf).unwrap();
-                std::fs::write(&conf, format!("{}BACKEND={}\n", drop_removed_options(&text), v)).unwrap();
+                std::fs::write(&conf, format!("{}BACKEND={}\n", text, v)).unwrap();
             }
             let text = compile_to_preview(&mut c).unwrap();
             assert!(text.contains("*filter"), "{:?}", v);
@@ -993,6 +1004,8 @@ mod tests {
         let dir = super::cases::cases_dir().join("v4-mangle").join("config");
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
         let rules = read("rules") + "ACCEPT:info:averyveryverylongtag\tnet\t$FW\ttcp\t2222\nACCEPT\tnet:+myset[dst]\t$FW\ttcp\t2223\n";
+        // the line numbers of the two mangle lines added here
+        let (tos, dport) = (read("mangle").lines().count() + 1, read("mangle").lines().count() + 2);
         let mangle = read("mangle") + "MARK(3)\teth1\t-\t-\t-\t-\t-\t-\t-\t0x10/0x0f\nMARK(4)\teth1\t-\ttcp\t25 ; dport=26\n";
         let (mut c, _d) = case_ctx_with("v4-mangle", &[("rules", &rules), ("mangle", &mangle)]);
         compile_to_preview(&mut c).unwrap();
@@ -1004,8 +1017,8 @@ mod tests {
         // a match builder's, at its rule
         assert_eq!((at(1).as_deref(), w[1].message.as_str()), (Some("rules:4"), "The 'dst' ipset flag is used in a src column"));
         // the mangle file is read after the rules
-        assert_eq!((at(2).as_deref(), w[2].message.as_str()), (Some("mangle:35"), "Unmatchable TOS (0x10/0x0f)"));
-        assert_eq!((at(3).as_deref(), w[3].message.as_str()), (Some("mangle:36"), "replacing \"25\" with \"26\" in the DPORT column"));
+        assert_eq!((at(2).as_deref(), w[2].message.as_str()), (Some(format!("mangle:{tos}").as_str()), "Unmatchable TOS (0x10/0x0f)"));
+        assert_eq!((at(3).as_deref(), w[3].message.as_str()), (Some(format!("mangle:{dport}").as_str()), "replacing \"25\" with \"26\" in the DPORT column"));
         // each printed when it was raised, between the progress messages
         let out = c.diag.captured();
         assert_eq!(out.matches("WARNING").count(), 4);
@@ -1125,8 +1138,7 @@ mod tests {
     }
 
     /// `?SECTION` belongs to the rules and accounting files and the files
-    /// they INCLUDE, not to the macros and actions they use (Perl clears the
-    /// section function in push_open). It used to be skipped in a macro.
+    /// they INCLUDE, not to the macros and actions they use.
     #[test]
     fn section_in_a_macro_or_action_is_refused() {
         let case = "v4-two-interfaces";
@@ -1147,7 +1159,7 @@ mod tests {
     fn ipv6_icmp_numbers_warn() {
         let case = "v6-two-interfaces";
         let conf = std::fs::read_to_string(cases_dir().join(case).join("config/shorewallng6.conf")).unwrap();
-        let conf = drop_removed_options(&conf).replace("${SHAREDIR}/shorewallng/ipv6:", "");
+        let conf = conf.replace("${SHAREDIR}/shorewallng/ipv6:", "");
         let rules = "Ping(ACCEPT)\tloc\t$FW\nACCEPT\tall\t$FW\ticmp\t8\nACCEPT\tloc\t$FW\ticmp\techo-request\nACCEPT\tloc\t$FW\ticmp\t1/3\nACCEPT\tloc\t$FW\tipv6-icmp\t128\n";
         let (mut c, _d) = case_ctx_with(case, &[("shorewallng6.conf", &conf), ("rules", rules)]);
         let text = compile_to_preview(&mut c).unwrap();
@@ -1158,7 +1170,7 @@ mod tests {
         assert_eq!(
             warnings,
             [
-                short(&format!("   WARNING: /c/shorewallng6.conf:79: CONFIG_PATH does not list {0}/ipv6/ before {0}/, so the IPv4 versions of the shipped macros (such as Ping and Trcrt) will be used", share.display())),
+                short(&format!("   WARNING: /c/shorewallng6.conf:73: CONFIG_PATH does not list {0}/ipv6/ before {0}/, so the IPv4 versions of the shipped macros (such as Ping and Trcrt) will be used", share.display())),
                 format!("   WARNING: macro.Ping:9 (macro Ping used at rules:1): {} type 8 is interpreted as an ICMPv6 type", p),
                 format!("   WARNING: rules:2: {} type 8 is interpreted as an ICMPv6 type", p),
                 format!("   WARNING: rules:4: {} type 1/3 is interpreted as an ICMPv6 type", p),
@@ -1269,7 +1281,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let out = d.path().join("fw");
-        std::fs::write(&out, "#!/bin/sh\n#\n# Compiled firewall script generated by Shorewallng 5.2.9 - x\n").unwrap();
+        std::fs::write(&out, "#!/bin/sh\n#\n# Compiled firewall script generated by shorewallng 1.0.0 - x\n").unwrap();
         std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut ctx = case_ctx("v4-one-interface");
         write_script(&mut ctx, &out, "#!/bin/sh\nnew\n").unwrap();
@@ -1285,18 +1297,22 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let out = d.path().join("fw");
         let mut ctx = case_ctx("v4-one-interface");
-        let ours = "#!/bin/sh\n#\n# Compiled firewall script generated by Shorewallng 5.2.9 - today\n#\n";
-        let perl = "#!/bin/sh\n#\n# Compiled firewall script generated by Shorewall 5.2.9 - Mon Dec 14 2026\n";
-        let fifth = "#!/bin/bash\n#\n#\n#\n# Compiled firewall script generated by Shorewall\n";
+        let ours = "#!/bin/sh\n#\n# Compiled firewall script generated by shorewallng 1.0.0 - today\n#\n";
+        let earlier = "#!/bin/sh\n#\n# Compiled firewall script generated by Shorewallng 0.1.0 - today\n#\n";
+        let fifth = "#!/bin/bash\n#\n#\n#\n# Compiled firewall script generated by shorewallng\n";
+        let other = crate::config::migration::COMPILED_BY_SHOREWALL;
         for (text, mode, ok) in [
             (ours, 0o700, true),
-            (perl, 0o755, true),
+            (earlier, 0o755, true),
             (fifth, 0o500, true),
             (ours, 0o600, false),
+            (other, 0o755, false),
+            ("#!/bin/sh\n# Compiled firewall script generated by shorewallngx\n", 0o755, false),
+            ("#!/bin/sh\n# Compiled firewall script generated by SHOREWALLNG\n", 0o755, false),
             ("#!/bin/sh\necho hello\n", 0o755, false),
             ("\x7fELF\x02\x01\x01\0\0\0", 0o755, false),
-            ("# Compiled firewall script generated by Shorewallng\n", 0o755, false),
-            ("#!/bin/sh\n#\n#\n#\n#\n# Compiled firewall script generated by Shorewall\n", 0o755, false),
+            ("# Compiled firewall script generated by shorewallng\n", 0o755, false),
+            ("#!/bin/sh\n#\n#\n#\n#\n# Compiled firewall script generated by shorewallng\n", 0o755, false),
             ("", 0o755, false),
         ] {
             std::fs::write(&out, text).unwrap();
@@ -1373,13 +1389,13 @@ mod tests {
         assert!(differ.is_empty(), "{:#?}", differ);
     }
 
-    /// The `compile` and `initdone` user exits were Perl run by the compiler:
+    /// The `compile` and `initdone` user exits are not supported:
     /// a file with entries is an error, one with only comments is not.
     #[test]
-    fn perl_user_exits_are_dropped() {
+    fn compiler_user_exits_are_refused() {
         for f in ["compile", "initdone"] {
             let e = case_error("v4-one-interface", &[(f, "# comment\nprint \"hi\\n\";\n")]);
-            assert!(e.contains(&format!("the {} user exit", f)) && e.contains("embedded Perl is no longer supported"), "{}", e);
+            assert!(e.contains(&format!("the {} user exit", f)) && e.contains("MIGRATION.md"), "{}", e);
             let (mut c, _d) = case_ctx_with("v4-one-interface", &[(f, "#\n# only comments\n\n")]);
             compile_to_preview(&mut c).unwrap();
         }

@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Match builders used by the rule columns (Perl: Chains.pm
-//! `do_ratelimit`, `do_user`, `do_test`, `do_connlimit`, `do_time`, `do_tos`,
-//! `do_connbytes`, `do_helper`, `do_length`, `do_headers`, `do_probability`,
-//! `do_condition`, `do_dscp`, `do_nfacct`, `get_set_flags`, `match_source_net`,
-//! `match_dest_net`, `match_source_dev`, `match_dest_dev`, `do_ipsec_options`).
+// Modified for shorewallng since 2026.
+//! Match builders used by the rule columns: rate limits, USER, MARK,
+//! CONNLIMIT, TIME, TOS, CONNBYTES, HELPER, LENGTH, HEADERS, PROBABILITY,
+//! SWITCH, DSCP, nfacct objects, ipsets, the source and destination networks
+//! and interfaces, and the IPsec options.
 //!
-//! Each builder returns the typed matches of its column, in the order Perl
-//! writes them; the matches of a rule are merged with
-//! [`RuleBuilder::merge_matches`], which merges repeated options the way
-//! Perl's `transform_rule` does.
+//! Each builder returns the typed matches of its column, in the order they
+//! are written; the matches of a rule are merged with
+//! [`RuleBuilder::merge_matches`], which merges repeated options (see
+//! `chains::matches`).
 //!
 //! The PROTO and port columns (`do_proto`) are in `proto.rs`.
 
 use crate::config::capabilities::Cap;
 use crate::chains::{Header, Match, MatchSeq, Restriction};
-use crate::config::columns::{split_list, split_list3};
+use crate::config::columns::{split_list, split_paren_args};
 use crate::config::values::parse_numeric;
 use crate::ruleset::RuleBuilder;
 use crate::diag::{Error, ErrorKind, Result};
@@ -24,7 +24,7 @@ use crate::ipaddrs::IpCtx;
 use indexmap::{IndexMap, IndexSet};
 use regex_lite::Regex;
 
-/// State kept by the match builders (Perl: Chains.pm package variables).
+/// State kept by the match builders.
 #[derive(Debug, Default, Clone)]
 pub struct MatchState {
     pub hashlimitset: u32,
@@ -36,7 +36,7 @@ pub struct MatchState {
     /// `%address_variables`: name -> `&` or `%`.
     pub address_variables: IndexMap<String, char>,
     pub port_variables: IndexSet<String>,
-    /// Ipsets named in the configuration (for ipset checks; Perl: %ipset_exists).
+    /// Ipsets named in the configuration (for ipset checks).
     pub ipsets: IndexSet<String>,
     /// The sets of shorewallng's nftables table (BACKEND=nftables): the
     /// sets file's and the compile's own.
@@ -47,7 +47,7 @@ pub fn in_hex(v: u64) -> String {
     format!("0x{:x}", v)
 }
 
-/// Perl: Config.pm::numeric_value
+/// A numeric value as the configuration writes it (see `parse_numeric`).
 pub fn numeric_value(s: &str) -> Option<u64> {
     parse_numeric(s)
 }
@@ -111,13 +111,12 @@ impl RuleBuilder<'_> {
 
     /// The back end's feature of `cap` is required (the capability itself
     /// with the iptables back end; see `Capabilities::feature`).
-    // Perl: Config.pm::require_capability
     pub fn require_capability(&self, cap: Cap, desc: &str, singular: bool) -> Result<()> {
         self.cx.cfg.caps.require_feature(cap, desc, singular, self.cx.location.clone())
     }
 
     /// Merge the matches built for a rule (typed matches and iptables text
-    /// from the configuration) the way Perl's `transform_rule` merges them.
+    /// from the configuration), merging repeated options.
     pub fn merge_matches(&self, seq: &MatchSeq) -> Result<Vec<Match>> {
         let p = seq.merge(self.chains.kludgefree)?;
         if p.jump.is_some() {
@@ -131,7 +130,7 @@ impl RuleBuilder<'_> {
         self.merge_matches(&MatchSeq::text(text))
     }
 
-    /// Perl: Chains.pm::do_mac
+    /// `-m mac` match for a MAC address.
     pub fn do_mac(&self, mac: &str) -> Result<Vec<Match>> {
         let (invert, m) = if let Some(r) = mac.strip_prefix("!~") {
             ("! ", r)
@@ -145,7 +144,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("mac", &format!("{}--mac-source {}", invert, m))])
     }
 
-    /// Perl: Chains.pm::verify_mark
+    /// Check a mark or mask value against the mark layout.
     pub fn verify_mark(&self, mark: &str) -> Result<()> {
         let g = &self.cx.cfg.conf.globals;
         let tc_expert = self.cx.cfg.conf.tc_expert;
@@ -161,7 +160,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Chains.pm::validate_mark
+    /// Parse a mark value; `-` or empty is an error.
     pub fn validate_mark(&self, mark: &str) -> Result<u64> {
         if mark.is_empty() || mark == "-" {
             return Err(self.err(ErrorKind::Missing, "Missing MARK"));
@@ -181,7 +180,7 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Chains.pm::verify_small_mark
+    /// Parse a mark that must be at most the small-mark maximum.
     pub fn verify_small_mark(&self, mark: &str) -> Result<u64> {
         let v = self.validate_mark(mark)?;
         if numeric_value(mark).unwrap_or(0) > self.cx.cfg.conf.globals.small_max {
@@ -191,7 +190,6 @@ impl RuleBuilder<'_> {
     }
 
     /// `-m mark` / `-m connmark` match for a MARK column.
-    // Perl: Chains.pm::do_test
     pub fn do_test(&self, testval: Option<&str>, mask: u64) -> Result<Vec<Match>> {
         let Some(testval) = testval.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -231,7 +229,6 @@ impl RuleBuilder<'_> {
     }
 
     /// `-m limit` / `-m hashlimit` matches for a RATE column.
-    // Perl: Chains.pm::do_ratelimit
     pub fn do_ratelimit(&mut self, rates: Option<&str>, action: &str) -> Result<Vec<Match>> {
         let Some(rates) = rates.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -239,7 +236,7 @@ impl RuleBuilder<'_> {
         if action == "DROP" || action == "REJECT" {
             return Err(self.inv(format!("Rate Limiting not available with {}", action)));
         }
-        let mut rates = split_list3(rates, "rate")?;
+        let mut rates = split_paren_args(rates, "rate")?;
         if rates.len() == 2 {
             if !static_re!(r"^s(?:/\d+)?:").is_match(&rates[0]) {
                 rates[0] = format!("s:{}", rates[0]);
@@ -282,7 +279,7 @@ impl RuleBuilder<'_> {
                 } else {
                     let n = self.ms.hashlimitset;
                     self.ms.hashlimitset += 1;
-                    limit.push_str(&format!("shorewall{}", n));
+                    limit.push_str(&format!("shorewallng{}", n));
                 }
             }
             if !g(2).is_empty() {
@@ -327,7 +324,7 @@ impl RuleBuilder<'_> {
         Ok(matches)
     }
 
-    /// Perl: Chains.pm::do_connlimit
+    /// `-m connlimit` match for a CONNLIMIT column.
     pub fn do_connlimit(&self, limit: Option<&str>) -> Result<Vec<Match>> {
         let Some(limit) = limit.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -350,7 +347,7 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Chains.pm::do_time
+    /// `-m time` match for a TIME column.
     pub fn do_time(&self, time: Option<&str>) -> Result<Vec<Match>> {
         let Some(time) = time.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -393,7 +390,6 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("time", &result)])
     }
 
-    // Perl: Chains.pm::resolve_id
     fn resolve_id(&self, id: &str, kind: &str) -> Result<String> {
         let file = if kind == "user" { "/etc/passwd" } else { "/etc/group" };
         match lookup_id(file, id) {
@@ -403,7 +399,6 @@ impl RuleBuilder<'_> {
     }
 
     /// `-m owner` match for a USER column.
-    // Perl: Chains.pm::do_user
     pub fn do_user(&self, user: Option<&str>) -> Result<Vec<Match>> {
         let Some(user) = user.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -447,7 +442,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("owner", &rule)])
     }
 
-    /// Perl: Chains.pm::decode_tos
+    /// The value of a TOS column.
     /// `tos` is `None` when not given (`-`); an empty value is invalid.
     pub fn decode_tos(&mut self, tos: Option<&str>, set: u32) -> Result<String> {
         let Some(tos) = tos else {
@@ -498,7 +493,7 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Chains.pm::do_tos
+    /// `-m tos` match for a TOS column.
     pub fn do_tos(&mut self, tos: Option<&str>) -> Result<Vec<Match>> {
         if tos.is_none() {
             return Ok(Vec::new());
@@ -507,7 +502,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("tos", &format!("--tos {}", v))])
     }
 
-    /// Perl: Chains.pm::do_connbytes
+    /// `-m connbytes` match for a CONNBYTES column.
     pub fn do_connbytes(&self, connbytes: Option<&str>) -> Result<Vec<Match>> {
         let Some(connbytes) = connbytes.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -536,7 +531,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("connbytes", &format!("{}--connbytes {}:{} --connbytes-dir {} --connbytes-mode {}", invert, min, max, dir, mode))])
     }
 
-    /// Perl: Chains.pm::do_helper
+    /// `-m helper` match for a HELPER column.
     pub fn do_helper(&self, helper: Option<&str>) -> Result<Vec<Match>> {
         let Some(helper) = helper.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -546,7 +541,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("helper", &format!("--helper {}", h))])
     }
 
-    /// Perl: Chains.pm::do_length
+    /// `-m length` match for a LENGTH column.
     pub fn do_length(&self, length: Option<&str>) -> Result<Vec<Match>> {
         let Some(length) = length.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -573,7 +568,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("length", &format!("--length {}", length))])
     }
 
-    /// Perl: Chains.pm::do_headers
+    /// `-m ipv6header` match for a HEADERS column.
     pub fn do_headers(&self, headers: Option<&str>) -> Result<Vec<Match>> {
         let Some(headers) = headers.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -595,7 +590,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("ipv6header", &format!("{}--header {} {}", invert, h, soft))])
     }
 
-    /// Perl: Chains.pm::do_probability
+    /// `-m statistic` match for a PROBABILITY column.
     pub fn do_probability(&self, p: Option<&str>) -> Result<Vec<Match>> {
         let Some(p) = p.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -609,7 +604,6 @@ impl RuleBuilder<'_> {
     }
 
     /// `-m condition` match for a SWITCH column.
-    // Perl: Chains.pm::do_condition
     pub fn do_condition(&mut self, condition: Option<&str>, chain: &str) -> Result<Vec<Match>> {
         let Some(condition) = condition.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -645,7 +639,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("condition", &format!("{}--condition {}", invert, c))])
     }
 
-    /// Perl: Chains.pm::do_dscp
+    /// `-m dscp` match for a DSCP column.
     pub fn do_dscp(&self, dscp: Option<&str>) -> Result<Vec<Match>> {
         let Some(dscp) = dscp.filter(|v| !v.is_empty()) else {
             return Ok(Vec::new());
@@ -662,13 +656,13 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Chains.pm::validate_nfobject
+    /// Check an nfacct object name and record it.
     pub fn validate_nfobject(&mut self, name: &str, allowbang: bool) -> Result<()> {
         let c = static_re!(r"^[-\w%&@~]+(!)?$").captures(name);
         match c {
             Some(c) if allowbang || c.get(1).is_none() => {
-                // Perl records the name as given (with any `!`) here, and the bare name
-                // again when the nfacct match is added to a rule (set_rule_option).
+                // the name is recorded as given (with any `!`) here, and the bare name
+                // again when the nfacct match is added to a rule (set_rule_option)
                 self.ms.nfobjects.insert(name.to_string());
                 self.ms.nfobjects.insert(name.trim_end_matches('!').to_string());
                 Ok(())
@@ -677,13 +671,12 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Chains.pm::do_nfacct
+    /// `-m nfacct` match for an nfacct object.
     pub fn do_nfacct(&self, name: &str) -> Match {
         Match::of("nfacct", &format!("--nfacct-name {}", name))
     }
 
     /// The matches of a source interface (bridge ports use physdev).
-    // Perl: Chains.pm::match_source_dev
     pub fn match_source_dev(&self, interface: &str, nodev: bool) -> Result<Vec<Match>> {
         let (invert, name) = match interface.strip_prefix('!') {
             Some(n) => ("! ", n),
@@ -710,7 +703,6 @@ impl RuleBuilder<'_> {
     }
 
     /// The matches of a destination interface (bridge ports use physdev).
-    // Perl: Chains.pm::match_dest_dev
     pub fn match_dest_dev(&self, interface: &str, nodev: bool) -> Result<Vec<Match>> {
         let (invert, name) = match interface.strip_prefix('!') {
             Some(n) => ("! ", n),
@@ -737,7 +729,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::o(format!("{}{}", invert, physical))])
     }
 
-    /// Perl: Chains.pm::iprange_match
+    /// `-m iprange` match for an address range.
     fn iprange_match(&self, args: &str) -> Result<Match> {
         self.require_capability(Cap::IprangeMatch, "Address Ranges", false)?;
         Ok(Match::of("iprange", args))
@@ -745,9 +737,8 @@ impl RuleBuilder<'_> {
 
     /// `--match-set name flags`, the arguments of the set match of an ipset
     /// reference.
-    // Perl: Chains.pm::get_set_flags
     pub fn get_set_flags(&mut self, setname: &str, option: &str) -> Result<String> {
-        self.require_capability(Cap::IpsetMatch, "ipset names in Shorewall configuration files", false)?;
+        self.require_capability(Cap::IpsetMatch, "ipset names in configuration files", false)?;
         self.ms.ipset_rules += 1;
         let mut setname = setname.strip_prefix('!').unwrap_or(setname).to_string();
         let mut options = option.to_string();
@@ -830,7 +821,6 @@ impl RuleBuilder<'_> {
         Ok(format!("--match-set {} {} {}", setname, options, extensions))
     }
 
-    // Perl: Chains.pm::load_isocodes
     fn load_isocodes(&mut self) -> Result<()> {
         if !self.ms.isocodes.is_empty() {
             return Ok(());
@@ -863,7 +853,6 @@ impl RuleBuilder<'_> {
     }
 
     /// The matches of a source or destination address.
-    // Perl: Chains.pm::match_source_net, match_dest_net
     pub fn match_net(&mut self, net: &str, restriction: Restriction, source: bool, mac: Option<&mut bool>) -> Result<Vec<Match>> {
         let ip = IpCtx::new(self.cx.family, self.cx.cfg.conf.defer_dns_resolution, &*self.cx.sys);
         let (sd, dir, cc) = if source { (Header::Source, "src", "--src-cc") } else { (Header::Dest, "dst", "--dst-cc") };
@@ -875,7 +864,8 @@ impl RuleBuilder<'_> {
             return Ok(vec![self.iprange_match(&format!("{}--{}-range {}", invert, dir, n))?]);
         }
         if source && (net.starts_with('~') || net.starts_with("!~")) {
-            // Perl: `$restriction >= OUTPUT_RESTRICT`, true exactly when one of these is set
+            // any of the OUTPUT, POSTROUTE and DESTIFACE_DISALLOW restrictions rules
+            // out a MAC source
             if restriction.intersects(Restriction::OUTPUT | Restriction::POSTROUTE | Restriction::DESTIFACE_DISALLOW) {
                 return Err(self.inv(format!("A MAC address({}) cannot be used in this context", net)));
             }
@@ -933,11 +923,10 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Chains.pm::do_ipsec_options
+    /// `-m policy` match with the given IPsec options.
     pub fn do_ipsec_options(&self, dir: &str, policy: &str, list: &str) -> Result<Vec<Match>> {
         let mut options = format!("--pol {} --dir {} ", policy, dir);
-        // An empty list has no options (Perl's split gives an empty list;
-        // split_list gives one empty item).
+        // An empty list has no options (split_list would give one empty item).
         let list = if list.is_empty() { Vec::new() } else { split_list(list, "IPSEC option")? };
         for e0 in list {
             let (mut e, mut val, mut invert) = (e0.clone(), None::<String>, "");
@@ -976,7 +965,7 @@ impl RuleBuilder<'_> {
         Ok(vec![Match::of("policy", &options)])
     }
 
-    /// Perl: Chains.pm::do_ipsec
+    /// `-m policy` match for an IPSEC column.
     /// `ipsec` is `None` when not given (`-`); an empty value is invalid.
     pub fn do_ipsec(&self, dir: &str, ipsec: Option<&str>) -> Result<Vec<Match>> {
         let Some(ipsec) = ipsec else {
@@ -999,8 +988,8 @@ impl RuleBuilder<'_> {
     }
 }
 
-/// The value an IPsec option takes (Perl: the `%validoptions` formats of
-/// Chains.pm::do_ipsec_options and Zones.pm's `%validzoneoptions`).
+/// The value an IPsec option takes (in the IPSEC column and in the zones
+/// file's IPsec options).
 #[derive(Clone, Copy)]
 pub(crate) enum OptionValue {
     /// No value.

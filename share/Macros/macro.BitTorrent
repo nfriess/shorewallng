@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.BitTorrent
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.BitTorrent
 #
 # This macro handles BitTorrent traffic for BitTorrent 3.1 and earlier.
 #

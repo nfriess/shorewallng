@@ -118,7 +118,7 @@ add rule ip6 shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
 add rule ip6 shorewallng loc_frwd oifname "eth0" counter jump loc-net
 add rule ip6 shorewallng loc_frwd oifname "eth2" ip6 daddr @.x36_dyn_eth2 counter jump .tcomb1
 add rule ip6 shorewallng .klogdrop counter drop
-add rule ip6 shorewallng .klogflags update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:logflags:DROP:" level info flags ip options
+add rule ip6 shorewallng .klogflags update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
 add rule ip6 shorewallng .klogflags counter drop
 add rule ip6 shorewallng .klogreject counter jump .kreject
 add rule ip6 shorewallng net-fw ct state new,invalid,untracked ip6 saddr @SW_DBL6 counter jump dbl_src
@@ -147,7 +147,7 @@ add rule ip6 shorewallng .kreject meta l4proto 6 counter reject with tcp reset
 add rule ip6 shorewallng .kreject meta l4proto 17 counter reject
 add rule ip6 shorewallng .kreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
 add rule ip6 shorewallng .kreject counter reject with icmpv6 admin-prohibited
-add rule ip6 shorewallng .ksfilter update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip6 shorewallng .ksfilter update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "sfilter DROP " level info
 add rule ip6 shorewallng .ksfilter counter drop
 add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == { fin|urg|psh, 0x0 } counter goto .klogflags
 add rule ip6 shorewallng .ktcpflags tcp flags & (syn|rst) == syn|rst counter goto .klogflags

@@ -34,7 +34,10 @@ PKG_VERSION:=$(shell sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Nathan Friess <nathan.friess@gmail.com>
-PKG_LICENSE:=GPL-2.0-or-later
+# GPL-2.0-or-later as a whole; 25 of the action files installed in
+# /usr/share/shorewallng/Actions allow only version 2 (see their headers
+# and AUTHORS). The LGPL sample configurations are not installed here.
+PKG_LICENSE:=GPL-2.0-or-later GPL-2.0-only
 PKG_LICENSE_FILES:=COPYING
 
 PKG_BUILD_DEPENDS:=rust/host
@@ -61,17 +64,16 @@ endef
 # dependencies either.
 define Package/shorewallng
   $(call Package/shorewallng/Default)
-  TITLE:=Shorewall NG firewall configuration tool (IPv4)
+  TITLE:=shorewallng zone-based firewall compiler (IPv4)
   DEPENDS:=$(RUST_ARCH_DEPENDS) +ip +nftables-json +kmod-nft-core +kmod-nft-nat \
 	+kmod-nft-fib +kmod-nf-log
 endef
 
 define Package/shorewallng/description
-  Shorewall NG is a Rust port of the Shoreline Firewall (Shorewall 5.2.9),
-  a high-level tool for configuring Netfilter (nftables, or iptables). It
-  compiles the configuration in /etc/shorewallng into a shell script that
-  runs on the router; no Perl is needed. This package is the IPv4 product
-  and the shared files.
+  shorewallng is a zone-based firewall compiler for nftables and iptables.
+  It compiles the configuration in /etc/shorewallng into a shell script
+  that runs on the router. This package is the IPv4 product and the shared
+  files.
   .
   Disable firewall4 (/etc/init.d/firewall disable and stop): its
   table inet fw4 would filter the traffic as well.
@@ -90,12 +92,12 @@ endef
 
 define Package/shorewallng6
   $(call Package/shorewallng/Default)
-  TITLE:=Shorewall NG firewall configuration tool (IPv6)
+  TITLE:=shorewallng zone-based firewall compiler (IPv6)
   DEPENDS:=+shorewallng @IPV6 +kmod-nf-log6
 endef
 
 define Package/shorewallng6/description
-  Shorewall NG is a Rust port of the Shoreline Firewall (Shorewall 5.2.9).
+  shorewallng is a zone-based firewall compiler for nftables and iptables.
   This package is the IPv6 product: the shorewallng6 command, its
   configuration in /etc/shorewallng6 and its service.
 endef

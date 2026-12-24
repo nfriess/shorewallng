@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.A_DropUPnP
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.A_DropUPnP
 #
 # This macro audits and drops UPnP probes on UDP port 1900.
 #

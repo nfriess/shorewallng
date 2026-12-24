@@ -30,19 +30,19 @@
 #########################################################################################
 
 #
-# Determine if Shorewall[6] is "running": the empty chain .kshorewall is in
+# Determine if the firewall is "running": the empty chain .kshorewallng is in
 # shorewallng's table
 #
 product_is_started() {
-    qt $NFT list chain $g_nftable .kshorewall
+    qt $NFT list chain $g_nftable .kshorewallng
 }
 
 ?if __IPV4
-shorewall_is_started() {
+shorewallng_is_started() {
     product_is_started
 }
 ?else
-shorewall6_is_started() {
+shorewallng6_is_started() {
     product_is_started
 }
 ?endif
@@ -51,14 +51,14 @@ shorewall6_is_started() {
 # Add the chain that says the firewall is started
 #
 add_started_chain() {
-    $NFT add chain $g_nftable .kshorewall
+    $NFT add chain $g_nftable .kshorewallng
 }
 
 #
 # Delete the chain that says the firewall is started, if it is there
 #
 delete_started_chain() {
-    qt $NFT delete chain $g_nftable .kshorewall
+    qt $NFT delete chain $g_nftable .kshorewallng
 }
 
 #
@@ -148,7 +148,7 @@ delete_family_tables() {
 }
 
 #
-# Remove all Shorewall-added rules: after the stop, one transaction deletes
+# Remove all rules added by the firewall: after the stop, one transaction deletes
 # shorewallng's table and the others that a load replaces
 #
 clear_firewall() {

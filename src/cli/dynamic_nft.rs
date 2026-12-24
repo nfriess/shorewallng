@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The dynamic commands with BACKEND=nftables: what they do in
 //! shorewallng's nftables table where the iptables back end runs iptables
 //! and ipset.
@@ -358,7 +360,6 @@ fn blocking_rules(rules: &[RuleItem], matches: &[Json]) -> Vec<(u64, &'static st
 }
 
 /// drop, logdrop, reject, logreject.
-// Perl/shell: lib.cli drop_command, logdrop_command, reject_command, block
 fn block_command(n: &Nft, command: &str, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let d = n.d;
     if !d.started() {
@@ -450,7 +451,6 @@ fn several_addresses(a: &str) -> bool {
 /// `blacklist[!] <address> [timeout <seconds>]`: add the address (a
 /// network, a range) to the dynamic blacklist set; with `blacklist!`, for
 /// ever.
-// Perl/shell: lib.cli blacklist_command
 fn blacklist(n: &Nft, permanent: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let d = n.d;
     let _m = d.lock()?;
@@ -491,7 +491,6 @@ fn blacklist(n: &Nft, permanent: bool, args: &[&str], out: &mut Output) -> Resul
 
 /// `allow <address> ...`: remove the address from the dynamic blacklist
 /// set and one rule for it from the dynamic chain.
-// Perl/shell: lib.cli allow_command
 fn allow(n: &Nft, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let d = n.d;
     let dynamic = dynamic_chain();
@@ -556,7 +555,6 @@ fn accepts(r: &RuleItem) -> bool {
 
 /// `open <source> <dest> [proto [port]]`, `close` with the same arguments
 /// or `close <handle>`.
-// Perl/shell: lib.cli open_close_command
 fn open_close(n: &Nft, command: &str, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let d = n.d;
     let dynamic = dynamic_chain();
@@ -608,7 +606,6 @@ fn open_close(n: &Nft, command: &str, args: &[&str], out: &mut Output) -> Result
 
 /// `add`/`delete <iface>[:<hosts>] ... <zone>` or `<set> <hosts> ...`:
 /// change the elements of a dynamic zone's set.
-// Perl/shell: lib.cli add_command, delete_command
 fn add_delete(n: &Nft, add: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let d = n.d;
     if !d.started() {
@@ -620,7 +617,7 @@ fn add_delete(n: &Nft, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
         Ok(n.exec(&mut Output::default(), &cmd, false))
     };
     let exists = |set: &str| !set.is_empty() && n.set(&set_name(set)).is_some();
-    let hosts = zone_hosts(d, args);
+    let hosts = zone_hosts(d, args)?;
     hosts.check(d.rep.family())?;
     match hosts {
         ZoneHosts::Zone { zone, entries } => {
@@ -662,7 +659,6 @@ fn add_delete(n: &Nft, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
 
 /// `iptrace`/`noiptrace <iptables match>`: a rule that sets `meta nftrace`
 /// in the raw PREROUTING and OUTPUT chains.
-// Perl/shell: lib.cli iptrace_command, noiptrace_command
 fn iptrace(n: &Nft, on: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let d = n.d;
     if !d.started() {

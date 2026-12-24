@@ -32,3 +32,4 @@ MARK(14)	$FW		eth0		tcp	-	-	root
 MARK(15)	-		$FW		tcp	631
 MARK(16)	eth1	-	-	-	-	-	-	0:500	-	-	-	0.25
 MARK(17)	eth1		-		tcp	-	-	-	-	-	16	10000:	ftp
+MARK(18):P	eth1		-		tcp	; dscp=CS1

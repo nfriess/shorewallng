@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Run-time interface variables (Perl: Chains.pm `interface_address`,
-//! `get_interface_address`, `get_interface_nets`, ..., `record_runtime_address`,
-//! `conditional_rule`, `set_global_variables`).
+// Modified for shorewallng since 2026.
+//! Run-time interface variables.
 //!
 //! The ruleset sometimes needs facts that are only known when the script runs
 //! (the first address of an interface, the networks routed out of it). The rule
@@ -10,8 +9,7 @@
 //! sets the variable is recorded here, keyed by physical interface name, for
 //! `detect_configuration()`.
 //!
-//! The match builders record the variables as they build a rule, as Perl
-//! does from its match functions.
+//! The match builders record the variables as they build a rule.
 
 use crate::config::capabilities::Cap;
 use crate::chains::ChainId;
@@ -24,8 +22,8 @@ use crate::config::capabilities::Capabilities;
 use std::collections::{BTreeMap, BTreeSet};
 
 bitflags::bitflags! {
-    /// When the script must set the run-time variables (Perl: Chains.pm
-    /// `$global_variables`, `ALL_COMMANDS`, `NOT_RESTORE`).
+    /// When the script must set the run-time variables (`ALL_COMMANDS`,
+    /// `NOT_RESTORE`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct GlobalVars: u32 {
         /// Needed by every command.
@@ -36,7 +34,7 @@ bitflags::bitflags! {
 }
 
 /// Recorded run-time variables. Maps are keyed by physical interface name and
-/// iterate in sorted order (Perl sorts them under `--test`).
+/// iterate in sorted order.
 #[derive(Debug, Default, Clone)]
 pub struct RuntimeVars {
     pub addr: BTreeMap<String, String>,
@@ -53,8 +51,7 @@ pub struct RuntimeVars {
 }
 
 impl RuntimeVars {
-    /// `$global_variables`, with NOT_RESTORE added when ADDRTYPE is missing.
-    // Perl: Chains.pm::have_global_variables
+    /// When the script must set the variables, with NOT_RESTORE added when ADDRTYPE is missing.
     pub fn have_global_variables(&self, caps: &Capabilities) -> GlobalVars {
         if caps.feature(Cap::Addrtype) {
             self.global
@@ -63,26 +60,25 @@ impl RuntimeVars {
         }
     }
 
-    // Perl: Chains.pm::have_address_variables
     pub fn have_address_variables(&self) -> bool {
         !self.addr.is_empty() || !self.macs.is_empty() || !self.gateways.is_empty()
     }
 
     /// Whether the address variable of an interface has been used
-    /// (Perl: get_interface_option($interface, 'used_address_variable')).
+    /// (the interface's `used_address_variable` option).
     pub fn used_address_variable(&self, zm: &ZoneModel, interface: &str) -> bool {
         let name = zm.lookup(interface).map(|i| i.name.clone()).unwrap_or_else(|| interface.to_string());
         self.used_address.contains(&name)
     }
 
     /// Whether the gateway variable of an interface has been used
-    /// (Perl: get_interface_option($interface, 'used_gateway_variable')).
+    /// (the interface's `used_gateway_variable` option).
     pub fn used_gateway_variable(&self, zm: &ZoneModel, interface: &str) -> bool {
         self.used_gateway.contains(&physical_name(zm, interface))
     }
 }
 
-/// Base name used in variable names for a physical interface (Perl: var_base).
+/// Base name used in variable names for a physical interface.
 pub fn rt_base(zm: &ZoneModel, physical: &str) -> String {
     if let Some(i) = zm.lookup(physical) {
         if i.physical == physical {
@@ -108,7 +104,6 @@ fn physical_name(zm: &ZoneModel, logical: &str) -> String {
 }
 
 /// Name of the variable holding the first address of an interface.
-// Perl: Chains.pm::interface_address
 pub fn interface_address(zm: &ZoneModel, physical: &str) -> String {
     rt_var(zm, physical, "address")
 }
@@ -160,7 +155,7 @@ pub fn nilip(family: Family) -> &'static str {
 }
 
 impl RuleBuilder<'_> {
-    /// Base name used in variable names for a physical interface (Perl: var_base).
+    /// Base name used in variable names for a physical interface.
     pub(crate) fn rt_base(&self, physical: &str) -> String {
         rt_base(&self.cx.zones, physical)
     }
@@ -178,18 +173,16 @@ impl RuleBuilder<'_> {
     }
 
     /// Name of the variable holding the first address of an interface.
-    // Perl: Chains.pm::interface_address
     pub fn interface_address(&self, physical: &str) -> String {
         interface_address(&self.cx.zones, physical)
     }
 
     /// Record that the ruleset needs the first address of an interface; returns `$VAR`.
-    // Perl: Chains.pm::get_interface_address
     pub fn get_interface_address(&mut self, logical: &str) -> String {
         self.get_interface_address_p(logical, false)
     }
 
-    /// `get_interface_address` with Perl's `$provider` argument: providers do not
+    /// `get_interface_address` for a provider or not: providers do not
     /// set the interface's `used_address_variable` option.
     pub fn get_interface_address_p(&mut self, logical: &str, provider: bool) -> String {
         let interface = self.physical_name(logical);
@@ -210,7 +203,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Record that the ruleset needs the networks routed out of an interface; returns `$VAR`.
-    // Perl: Chains.pm::get_interface_nets
     pub fn get_interface_nets(&mut self, logical: &str) -> String {
         let interface = self.physical_name(logical);
         let variable = self.rt_var(&interface, "networks");
@@ -227,12 +219,11 @@ impl RuleBuilder<'_> {
     /// Record that the ruleset needs the default gateway through an interface;
     /// returns `$VAR` (or `${VAR:-0.0.0.0}` when `protect`), or the gateway
     /// given in the providers file.
-    // Perl: Chains.pm::get_interface_gateway
     pub fn get_interface_gateway(&mut self, logical: &str, protect: bool) -> Result<String> {
         self.get_interface_gateway_p(logical, protect, "")
     }
 
-    /// `get_interface_gateway` with Perl's `$provider` argument (the provider number).
+    /// `get_interface_gateway` with the provider number (empty for none).
     pub fn get_interface_gateway_p(&mut self, logical: &str, protect: bool, provider: &str) -> Result<String> {
         let interface = self.physical_name(logical);
         let variable = self.rt_var(&interface, "gateway");
@@ -253,7 +244,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Record that the ruleset needs the MAC address of a provider's gateway; returns `$VAR`.
-    // Perl: Chains.pm::get_interface_mac
     pub fn get_interface_mac(&mut self, ipaddr: &str, logical: &str, table: &str, mac: &str) -> String {
         let interface = self.physical_name(logical);
         let variable = format!("sw_{}_{}_mac", self.rt_base(&interface), self.rt_base(table)).to_ascii_uppercase();
@@ -269,7 +259,7 @@ impl RuleBuilder<'_> {
         format!("${}", variable)
     }
 
-    /// `&interface` / `&{name}` in an rtrules SOURCE (Perl: record_runtime_address with `$provider`).
+    /// `&interface` / `&{name}` in an rtrules SOURCE.
     pub fn record_runtime_address_provider(&mut self, interface: &str) -> Result<String> {
         if let Some(name) = address_variable_name(interface) {
             self.record_address_variable('&', name)?;
@@ -298,12 +288,11 @@ impl RuleBuilder<'_> {
     }
 
     /// `&interface`, `%interface`, `&{name}` or `%{name}` in an address column; returns `$VAR`.
-    // Perl: Chains.pm::record_runtime_address
     pub fn record_runtime_address(&mut self, addrtype: char, interface: &str) -> Result<String> {
         self.record_runtime_address_p(addrtype, interface, false)
     }
 
-    // Perl: Chains.pm::record_runtime_address with $protect
+    // with `protect`, a gateway reference has a default value
     pub fn record_runtime_address_p(&mut self, addrtype: char, interface: &str, protect: bool) -> Result<String> {
         if let Some(name) = address_variable_name(interface) {
             self.record_address_variable(addrtype, name)?;
@@ -325,7 +314,6 @@ impl RuleBuilder<'_> {
 
     /// If `address` is a run-time address of an optional interface (or a `%{name}`
     /// variable), open a shell conditional in the chain. Returns true when one was opened.
-    // Perl: Chains.pm::conditional_rule
     pub fn conditional_rule(&mut self, chain: ChainId, address: &str) -> Result<bool> {
         let a = address.strip_prefix('!').unwrap_or(address);
         let Some(t) = a.chars().next().filter(|c| *c == '&' || *c == '%') else { return Ok(false) };
@@ -356,7 +344,6 @@ impl RuleBuilder<'_> {
         Ok(false)
     }
 
-    // Perl: Chains.pm::conditional_rule_end
     pub fn conditional_rule_end(&mut self, chain: ChainId) {
         self.chains.decr_cmd_level(chain);
         self.chains.add_commands(chain, &["fi\n"]);

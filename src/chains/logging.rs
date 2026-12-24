@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Log rules (Perl: Chains.pm::log_irule_limit, logchain).
+// Modified for shorewallng since 2026.
+//! Log rules and logging chains.
 
 use super::{ChainId, Chains, Jump, Match, To};
 use crate::diag::{Here, Result};
@@ -24,7 +25,7 @@ pub fn parse_limit(s: &str) -> Vec<Match> {
     vec![Match::module(name, args.trim_end())]
 }
 
-/// A LOG rule's parameters (Perl: the arguments of log_irule_limit): the
+/// A LOG rule's parameters: the
 /// log level and tag, the chain name and disposition for the log prefix,
 /// the rate limit (empty: LOGLIMIT), and whether the rule goes at the head
 /// of the chain.
@@ -45,7 +46,7 @@ impl<'a> LogRule<'a> {
     }
 }
 
-/// The key of a logging chain (Perl: the arguments of logchain): the log
+/// The key of a logging chain: the log
 /// level and tag, the disposition, and the rule that jumps on to `target`
 /// after logging.
 #[derive(Debug, Clone, Copy)]
@@ -61,7 +62,6 @@ impl Chains {
     /// Add (or insert at the head) a LOG rule for `r.level`. A level of `""` or `"none"` adds nothing.
     /// A shortened prefix is a warning, shown at once at the position in
     /// `at` (the entry that logs).
-    // Perl: Chains.pm::log_irule_limit
     pub fn log_irule_limit(&mut self, at: &mut Here<'_>, chain: ChainId, r: &LogRule, matches: Vec<Match>) -> Result<()> {
         let LogRule { level, chain_name: chn, disposition: dispo, tag, limit, insert } = *r;
         if level.is_empty() {
@@ -112,9 +112,9 @@ impl Chains {
             let mut p = if self.log.log_rule_numbers {
                 let n = self.get(chain).log;
                 self.get_mut(chain).log += 1;
-                sprintf3(&self.log.logformat, &cname, Some(n), &disposition)
+                logformat_sprintf(&self.log.logformat, &cname, Some(n), &disposition)
             } else {
-                sprintf3(&self.log.logformat, &cname, None, &disposition)
+                logformat_sprintf(&self.log.logformat, &cname, None, &disposition)
             };
             p.push_str(&tag);
             if p.len() > 29 {
@@ -146,7 +146,6 @@ impl Chains {
     }
 
     /// Find or create the logging chain for the given parameters.
-    // Perl: Chains.pm::logchain
     pub fn logchain(&mut self, at: &mut Here<'_>, chain: ChainId, j: &LogJump) -> Result<ChainId> {
         let LogJump { level: loglevel, tag: logtag, exceptionrule, disposition, target } = *j;
         let key = format!("{}:{}:{}:{}:{}", loglevel, logtag, exceptionrule.iter().map(|m| format!("{}={}", m.key(), m.value_text())).collect::<Vec<_>>().join(","), disposition, target);
@@ -164,7 +163,6 @@ impl Chains {
     }
 
     /// `log_irule` with the default limit and chain log name.
-    // Perl: Chains.pm::log_irule
     pub fn log_irule(&mut self, at: &mut Here<'_>, level: &str, chain: ChainId, disposition: &str, matches: Vec<Match>) -> Result<()> {
         let logname = self.get(chain).logname.clone();
         self.log_irule_limit(at, chain, &LogRule::new(level, &logname, disposition, ""), matches)
@@ -179,7 +177,7 @@ fn split_paren(level: &str) -> Option<(String, String)> {
 }
 
 /// The subset of sprintf that LOGFORMAT permits (`%s`, `%d`, `%%`).
-fn sprintf3(fmt: &str, chain: &str, number: Option<u32>, disposition: &str) -> String {
+fn logformat_sprintf(fmt: &str, chain: &str, number: Option<u32>, disposition: &str) -> String {
     let mut out = String::new();
     let mut args: Vec<String> = vec![chain.to_string()];
     if let Some(n) = number {
@@ -268,9 +266,9 @@ mod tests {
 
     #[test]
     fn sprintf_subset() {
-        assert_eq!(sprintf3("%s %s ", "a", None, "DROP"), "a DROP ");
-        assert_eq!(sprintf3("Shorewall:%s:%s:", "a", None, "DROP"), "Shorewall:a:DROP:");
-        assert_eq!(sprintf3("%s %d %s ", "a", Some(3), "DROP"), "a 3 DROP ");
+        assert_eq!(logformat_sprintf("%s %s ", "a", None, "DROP"), "a DROP ");
+        assert_eq!(logformat_sprintf("fw:%s:%s:", "a", None, "DROP"), "fw:a:DROP:");
+        assert_eq!(logformat_sprintf("%s %d %s ", "a", Some(3), "DROP"), "a 3 DROP ");
     }
 
     /// ULOG never reaches the log rules: the level is rejected first, both

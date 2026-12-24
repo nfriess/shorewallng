@@ -54,10 +54,11 @@
 
         <listitem>
           <para>The name of the action. ACTION names should begin with an
-          upper-case letter to distinguish them from Shorewall-generated chain
-          names and be composed of letters, digits or numbers. If you intend
-          to log from the action then the name must be no longer than 11
-          characters in length if you use the standard LOGFORMAT.</para>
+          upper-case letter to distinguish them from the chain names that
+          shorewallng generates and be composed of letters, digits or
+          numbers. If you intend to log from the action then the name must
+          be no longer than 21 characters in length if you use the default
+          LOGFORMAT.</para>
         </listitem>
       </varlistentry>
 
@@ -65,14 +66,14 @@
         <term>OPTIONS</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.10. Available options are:</para>
+          <para>Available options are:</para>
 
           <variablelist>
             <varlistentry>
               <term><option>audit</option></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.7. When this option is specified,
+                <para>When this option is specified,
                 the action is expected to have at least two parameters; the
                 first is a target and the second is either 'audit' or omitted.
                 If the second is 'audit', then the first must be an auditable
@@ -84,12 +85,12 @@
               <term><option>builtin</option></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.16. Defines the action as a rule
+                <para>Defines the action as a rule
                 target that is supported by your iptables but is not directly
                 supported by shorewallng. The action may be used as the rule
                 target in an INLINE rule in <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
-                <para>Beginning with Shorewall 4.6.0, the Netfilter table(s)
+                <para>The Netfilter table(s)
                 in which the <emphasis role="bold">builtin</emphasis> can be
                 used may be specified: <emphasis
                 role="bold">filter</emphasis>, <emphasis
@@ -103,7 +104,7 @@
                 target that can be used in the filter and mangle
                 tables.</para>
 
-                <para>Beginning with Shorewall 4.6.4, you may specify the
+                <para>You may specify the
                 <emphasis role="bold">terminating</emphasis> option with
                 <emphasis role="bold">builtin</emphasis> to indicate to the
                 shorewallng optimizer that the action is terminating (the
@@ -122,6 +123,12 @@
                 list shorewallng Standard Actions in this file to specify the
                 <option>inline</option> option.</para>
 
+                <para>In <citerefentry><refentrytitle>shorewallng-mangle</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+                the SOURCE, DEST and PROTO columns of the invocation apply to
+                the body lines that leave them empty; the other columns of
+                the invocation, USER included, replace those of every body
+                line when they are not empty.</para>
+
                 <caution>
                   <para>Some of the shorewallng standard actions cannot be used
                   in-line and will generate a warning and the compiler will
@@ -133,12 +140,6 @@
 
                     <member>IfEvent</member>
 
-                    <member>Invalid (Prior to Shorewall 4.5.13)</member>
-
-                    <member>NotSyn (Prior to Shorewall 4.5.13)</member>
-
-                    <member>RST (Prior to Shorewall 4.5.13)</member>
-
                     <member>TCPFlags</member>
                   </simplelist>
                 </caution>
@@ -149,7 +150,7 @@
               <term><option>logjump</option></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.8. Performs the same function as
+                <para>Performs the same function as
                 <option>nolog</option> (below), with the addition that the
                 jump to the actions chain is logged if a log level is
                 specified on the action invocation. For inline actions, this
@@ -161,7 +162,7 @@
               <term><option>mangle</option></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.7. Specifies that this action is
+                <para>Specifies that this action is
                 to be used in <citerefentry><refentrytitle>shorewallng-mangle</refentrytitle><manvolnum>5</manvolnum></citerefentry> rather
                 than <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
               </listitem>
@@ -171,7 +172,7 @@
               <term><option>nat</option></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.13. Specifies that this action is
+                <para>Specifies that this action is
                 to be used in <citerefentry><refentrytitle>shorewallng-snat</refentrytitle><manvolnum>5</manvolnum></citerefentry> rather
                 than <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>. The
                 <option>mangle</option> and <option>nat</option> options are
@@ -192,7 +193,7 @@
               <term><option>nolog</option></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.11. When this option is
+                <para>When this option is
                 specified, the compiler does not automatically apply the log
                 level and/or tag from the invocation of the action to all
                 rules inside of the action. Rather, it simply sets the
@@ -206,7 +207,7 @@
               <term><option>proto</option>=<replaceable>protocol</replaceable></term>
 
               <listitem>
-                <para>Added in Shorewall 5.1.10. Specifies that the action is
+                <para>Specifies that the action is
                 only usable with the specified
                 <replaceable>protocol</replaceable> (name or number). When the
                 action is invoked with no protocol specified in the PROTO
@@ -227,7 +228,7 @@
               <term><option>dport</option>=<replaceable>portorservice</replaceable></term>
 
               <listitem>
-                <para>Added in Shorewall 5.2.6. Requires that the <emphasis
+                <para>Requires that the <emphasis
                 role="bold">proto</emphasis> option be previously given and
                 indicates that this action may only be applied to flows with
                 the specified <replaceable>protocol</replaceable> and
@@ -245,7 +246,7 @@
               <term><option>section</option></term>
 
               <listitem>
-                <para>Added in Shorewall 5.1.1. When specified, this option
+                <para>When specified, this option
                 causes the rules file section name and a comma to be prepended
                 to the parameters passed to the action (if any). Note that
                 this means that the first parameter passed to the action by
@@ -264,7 +265,7 @@
               <term><option>state</option>={<option>UNTRACKED</option>|<option>NEW</option>|<option>ESTABLISHED</option>|<option>RELATED</option>|<option>INVALID</option>}</term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.7. Reserved for use by shorewallng
+                <para>Reserved for use by shorewallng
                 in <filename>actions.std</filename>.</para>
               </listitem>
             </varlistentry>
@@ -273,7 +274,7 @@
               <term><option>terminating</option></term>
 
               <listitem>
-                <para>Added in Shorewall 4.6.4. When used with
+                <para>When used with
                 <option>builtin</option>, indicates that the built-in action
                 is termiating (i.e., if the action is jumped to, the next rule
                 in the chain is not evaluated).</para>

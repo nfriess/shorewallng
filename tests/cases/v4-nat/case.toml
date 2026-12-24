@@ -2,7 +2,6 @@
 # (shorewall-nat(5), shorewall-netmap(5), shorewall-proxyarp(5) examples)
 family = 4
 capabilities = "full"
-expect = "script"
 # make test-packets: the firewall's interfaces, its address on each, and the
 # hosts behind it (tests/support/cases.rs, TopologyLink). The loc hosts'
 # probes to the net host show the one-to-one NAT and the netmap source

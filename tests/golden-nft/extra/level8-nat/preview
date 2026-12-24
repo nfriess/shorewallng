@@ -80,7 +80,7 @@ add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
 add rule ip shorewallng .kreject meta l4proto 17 counter reject
 add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
 add rule ip shorewallng .kreject counter reject with icmp host-prohibited
-add rule ip shorewallng .ksfilter counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip shorewallng .ksfilter counter log prefix "sfilter DROP " level info
 add rule ip shorewallng .ksfilter counter drop
 add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == fin|urg|psh counter drop
 add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 counter drop

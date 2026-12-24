@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The mangle file, mangle-table actions and the secmarks file
-//! (Perl: Rules.pm `process_mangle_rule`, `process_mangle_rule1`,
-//! `process_mangle_inline`; Tc.pm `process_secmark_rule`).
+// Modified for shorewallng since 2026.
+//! The mangle file, mangle-table actions and the secmarks file.
 //!
 //! Commands that refer to other files use what those files left in the rule
 //! builder: CLASSIFY with TC_ENABLED=Internal or Shared looks up the class's
@@ -16,7 +15,7 @@ use super::targets::TargetType;
 use super::{defaults_list, merge_column, split_action, MarkType};
 use crate::chains::expand::ExpandArgs;
 use crate::chains::{ChainId, ChainKind, Jump, MangleChains as MC, Match, MatchSeq, Restriction, Table};
-use crate::config::columns::{given, split_column_list, split_line, split_list, split_list1, SplitOpts};
+use crate::config::columns::{given, split_column_list, split_line, split_list, split_paren_list, SplitOpts};
 use crate::config::reader::Item;
 use crate::ruleset::RuleBuilder;
 use crate::diag::{Error, ErrorKind, FrameKind, Result};
@@ -47,8 +46,8 @@ pub struct MangleCols {
     pub condition: Option<String>,
 }
 
-/// Column names of the mangle file. Perl spells the IPv4 DSCP column `scp`.
-const MANGLE_COLUMNS_V4: [&str; 17] = ["mark|action", "source", "dest", "proto", "dport", "sport", "user", "test", "length", "tos", "connbytes", "helper", "probability", "scp", "state", "time", "switch"];
+/// Column names of the mangle file (IPv6 adds HEADERS).
+const MANGLE_COLUMNS_V4: [&str; 17] = ["mark|action", "source", "dest", "proto", "dport", "sport", "user", "test", "length", "tos", "connbytes", "helper", "probability", "dscp", "state", "time", "switch"];
 const MANGLE_COLUMNS_V6: [&str; 18] = ["mark|action", "source", "dest", "proto", "dport", "sport", "user", "test", "length", "tos", "connbytes", "helper", "headers", "probability", "dscp", "state", "time", "switch"];
 
 fn chain_name(n: MC) -> &'static str {
@@ -119,7 +118,7 @@ fn command(cmd: &str) -> Option<CmdSpec> {
     })
 }
 
-/// Variables of one `process_mangle_rule1` invocation.
+/// Variables of one `process_mangle_rule_for_proto` invocation.
 struct M {
     chain: MC,
     designator: MC,
@@ -154,7 +153,7 @@ impl RuleBuilder<'_> {
     fn split_mangle_line(&mut self, text: &str, what: &str) -> Result<(Option<String>, MangleCols)> {
         let v4 = self.cx.family == Family::Ipv4;
         let cols: &[&str] = if v4 { &MANGLE_COLUMNS_V4 } else { &MANGLE_COLUMNS_V6 };
-        let sp = split_line(text, what, cols, &SplitOpts { inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
+        let sp = split_line(text, what, cols, &SplitOpts { inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), renamed: crate::config::migration::MANGLE_RENAMED_COLUMNS, ..Default::default() })?;
         for w in &sp.warnings {
             self.warn(w);
         }
@@ -173,7 +172,6 @@ impl RuleBuilder<'_> {
     }
 
     /// One line of the mangle file (or of a mangle action when `chain` is given).
-    // Perl: Rules.pm::process_mangle_rule
     pub fn process_mangle_rule(&mut self, chain: Option<ChainId>, text: &str) -> Result<()> {
         let (action, c) = self.split_mangle_line(text, "mangle file")?;
         // (the mangle file's ACTION is checked as written: `-` is an invalid command)
@@ -183,7 +181,7 @@ impl RuleBuilder<'_> {
         for p in protos {
             let mut c1 = c.clone();
             c1.proto = p;
-            self.process_mangle_rule1(chain, &action, c1)?;
+            self.process_mangle_rule_for_proto(chain, &action, c1)?;
             self.rules.inline_matches = save.clone();
         }
         Ok(())
@@ -290,7 +288,7 @@ impl RuleBuilder<'_> {
                 tc_mask
             };
             if u64::from(self.cx.cfg.conf.provider_offset) != 0 && !self.cx.cfg.caps.have(Cap::FwmarkRtMask) {
-                // Perl tests `$chain && ( PREROUTING | OUTPUT )`, which is true for any chain
+                // the test is true for any chain, not only PREROUTING and OUTPUT
                 if val != 0 && !m.chain.is_empty() && val <= tc_mask {
                     return Err(self.mangle_err(format!("Marks <= {} may not be set in the PREROUTING or OUTPUT chains when HIGH_ROUTE_MARKS=Yes", tc_mask)));
                 }
@@ -312,8 +310,7 @@ impl RuleBuilder<'_> {
     /// Process one mangle rule (one protocol): the chain designator, the
     /// command, `$FW` in SOURCE and DEST, the parameters and STATE, then
     /// the command's own processing and the rule.
-    // Perl: Rules.pm::process_mangle_rule1
-    pub fn process_mangle_rule1(&mut self, chainref_in: Option<ChainId>, action: &str, mut c: MangleCols) -> Result<()> {
+    pub fn process_mangle_rule_for_proto(&mut self, chainref_in: Option<ChainId>, action: &str, mut c: MangleCols) -> Result<()> {
         let chainref = chainref_in;
         let mut m = M {
             chain: MC::empty(),
@@ -341,9 +338,9 @@ impl RuleBuilder<'_> {
         }
         let cmd0 = self.mangle_designator(&mut m, action, &inaction)?;
         let (MangleCmd { cmd, kind, spec: mut cmdspec, actiontype }, mut raw_matches) = self.decode_mangle_command(&mut m, action, &cmd0)?;
-        // early matches; Perl's pattern is `^s*\+` (a typo for `^\s*\+`)
+        // early matches: a `+` (after any blanks) at the start of the inline matches
         let mut prerule = Vec::new();
-        if let Some(cp) = static_re!(r"^s*\+").find(&raw_matches) {
+        if let Some(cp) = static_re!(r"^\s*\+").find(&raw_matches) {
             let rest = raw_matches[cp.end()..].to_string();
             prerule = self.parse_matches(&rest)?;
             raw_matches.clear();
@@ -414,7 +411,7 @@ impl RuleBuilder<'_> {
     /// For INLINE, `m` gets the command and parameters of the inline
     /// rule, while the returned command stays `INLINE`.
     fn decode_mangle_command(&mut self, m: &mut M, action: &str, cmd0: &str) -> Result<(MangleCmd, String)> {
-        // Perl: get_target_param1
+        // the command's parameters: `CMD(params)`
         let (cmd, params) = match static_re!(r"^(.*?)[(](.*)[)]$").captures(cmd0) {
             Some(cp) => (cp[1].to_string(), cp[2].to_string()),
             None => (cmd0.to_string(), String::new()),
@@ -488,7 +485,7 @@ impl RuleBuilder<'_> {
 
     /// The number of parameters, and the STATE column.
     fn check_mangle_columns(&self, m: &M, cmd: &str, cmdspec: CmdSpec, c: &MangleCols) -> Result<()> {
-        let params_list = if m.params.is_empty() { Vec::new() } else { split_list1(&m.params, "parameter", false)? };
+        let params_list = if m.params.is_empty() { Vec::new() } else { split_paren_list(&m.params, "parameter", false)? };
         let (_, _, minp, maxp) = cmdspec;
         if params_list.len() > maxp {
             return Err(self.mangle_err(if maxp == 1 { format!("The {} ACTION only accepts one parmeter", cmd) } else { format!("The {} ACTION only accepts {} parmeters", cmd, maxp) }));
@@ -634,7 +631,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: process_mangle_rule1's $resolve_chain
+    // The chain of the rule: its own, the designator's, then the defaults.
     fn resolve_mangle_chain(&mut self, m: &mut M, defaultchain: MC) -> Result<ChainId> {
         if m.chain.is_empty() {
             m.chain = m.designator;
@@ -648,7 +645,7 @@ impl RuleBuilder<'_> {
         self.chains.ensure_chain(Table::Mangle, chain_name(m.chain))
     }
 
-    /// The processing functions of the builtin mangle commands (Perl: `%commands`).
+    /// The processing functions of the builtin mangle commands.
     fn mangle_command(&mut self, m: &mut M, cmd: &str, c: &mut MangleCols, raw_matches: &str, prerule: &[Match]) -> Result<()> {
         let params = m.params.clone();
         match cmd {
@@ -961,7 +958,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Expand an inline action in the mangle file.
-    // Perl: Rules.pm::process_mangle_inline
     fn process_mangle_inline(&mut self, inline: &str, chainref: ChainId, params: &str, c: MangleCols) -> Result<()> {
         let caller = self.chains.get(chainref).name.clone();
         let saved = self.push_action_params(inline, chainref, params, "none", "", &caller)?;
@@ -996,8 +992,7 @@ impl RuleBuilder<'_> {
                     proto: p,
                     ports: merge_column(&mc.ports, &c.ports),
                     sports: merge_column(&mc.sports, &c.sports),
-                    // Perl merges the body's USER with itself, ignoring the invocation's
-                    user: mc.user.clone(),
+                    user: merge_column(&mc.user, &c.user),
                     testval: merge_column(&mc.testval, &c.testval),
                     length: merge_column(&mc.length, &c.length),
                     tos: merge_column(&mc.tos, &c.tos),
@@ -1010,7 +1005,7 @@ impl RuleBuilder<'_> {
                     time: merge_column(&mc.time, &c.time),
                     condition: merge_column(&mc.condition, &c.condition),
                 };
-                self.process_mangle_rule1(Some(chainref), &maction, cols)?;
+                self.process_mangle_rule_for_proto(Some(chainref), &maction, cols)?;
             }
             self.rules.inline_matches = matches.clone();
         }
@@ -1022,7 +1017,6 @@ impl RuleBuilder<'_> {
     }
 
     /// The body line of a mangle-table action.
-    // Perl: Rules.pm::process_action (MANGLE_TABLE branch)
     pub fn process_mangle_action_line(&mut self, action: &str, chain: ChainId, text: &str) -> Result<()> {
         let (orig, c) = self.split_mangle_line(text, if self.cx.family == Family::Ipv4 { "mangle file" } else { "action file" })?;
         let Some(orig) = orig else {
@@ -1036,14 +1030,13 @@ impl RuleBuilder<'_> {
         for p in split_column_list(c.proto.as_deref(), "Protocol")? {
             let mut c1 = c.clone();
             c1.proto = p;
-            self.process_mangle_rule1(Some(chain), &orig, c1)?;
+            self.process_mangle_rule_for_proto(Some(chain), &orig, c1)?;
             self.rules.inline_matches = save.clone();
         }
         Ok(())
     }
 
     /// The mangle and secmarks files.
-    // Perl: Tc.pm::setup_tc (the parts after traffic shaping)
     pub fn process_mangle_files(&mut self) -> Result<()> {
         if self.open_file("mangle", 1, true, false, 1)? {
             self.cx.diag.progress2("Processing mangle...");
@@ -1062,7 +1055,6 @@ impl RuleBuilder<'_> {
     }
 
     /// One line of the secmarks file.
-    // Perl: Tc.pm::process_secmark_rule, process_secmark_rule1
     fn process_secmark_rule(&mut self, text: &str) -> Result<()> {
         let sp = split_line(text, "Secmarks file", &["secmark", "chain", "source", "dest", "proto", "dport", "sport", "user", "mark"], &SplitOpts::default())?;
         for w in &sp.warnings {
@@ -1128,7 +1120,6 @@ impl RuleBuilder<'_> {
 
 impl RuleBuilder<'_> {
     /// The ecn file.
-    // Perl: Misc.pm::setup_ecn
     pub fn setup_ecn(&mut self) -> Result<()> {
         if !(self.cx.family == Family::Ipv4 && self.cx.cfg.caps.feature(Cap::MangleEnabled) && self.cx.cfg.conf.mangle_enabled) {
             return Ok(());
@@ -1215,7 +1206,7 @@ mod tests {
     use crate::compiler::tests_support::case_ctx;
 
     #[test]
-    fn command_table_matches_perl() {
+    fn command_table() {
         assert_eq!(command("TTL"), Some((MC::FORWARD, MC::PREROUTING | MC::FORWARD, 1, 1)));
         assert_eq!(command("DIVERT").map(|c| c.0), Some(MC::REALPREROUTING));
         assert!(command("FOO").is_none());
@@ -1233,8 +1224,74 @@ mod tests {
         assert!(text.contains("-j ECN --ecn-tcp-remove"));
     }
 
+    /// The DSCP column's name in the column=value form is `dscp` in both
+    /// families; the pair gives the rule of the positional column, with
+    /// both back ends.
     #[test]
-    fn same_without_providers_fails_like_perl() {
+    fn dscp_column_pair() {
+        let ip = [("v4-mangle", 9, "ip"), ("v6-mangle", 10, "ip6")];
+        for (case, dashes, ip) in ip {
+            let pair = "MARK(18):P\teth1\t-\ttcp\t; dscp=CS1\n".to_string();
+            let positional = format!("MARK(18):P\teth1\t-\ttcp\t{}\tCS1\n", vec!["-"; dashes].join("\t"));
+            let iptables = |mangle: &str| {
+                let (mut c, _d) = crate::compiler::tests_support::case_ctx_with(case, &[("mangle", mangle)]);
+                let text = crate::compiler::compile_to_preview(&mut c).unwrap();
+                text.lines().filter(|l| l.contains("--set-mark 18")).map(str::to_string).collect::<Vec<_>>()
+            };
+            assert_eq!(iptables(&pair), ["-A PREROUTING -p 6 -m dscp --dscp 8 -i eth1 -j MARK --set-mark 18"], "{case}");
+            assert_eq!(iptables(&pair), iptables(&positional), "{case}");
+            let nftables = |mangle: &str| {
+                let text = crate::compiler::tests_support::case_preview_nftables(case, &[("mangle", mangle), ("secmarks", ""), ("ecn", "")]);
+                text.lines().filter(|l| l.contains(" dscp ")).map(str::to_string).collect::<Vec<_>>()
+            };
+            assert_eq!(nftables(&pair), [format!("add rule {ip} shorewallng mangle/PREROUTING meta l4proto 6 {ip} dscp 8 iifname \"eth1\" counter meta mark set 18")], "{case}");
+            assert_eq!(nftables(&pair), nftables(&positional), "{case}");
+        }
+    }
+
+    /// The USER column of an inline action's invocation is merged with the
+    /// body's, as the other columns are: the invocation's value wins, and
+    /// the body's applies when the invocation leaves it empty; with both
+    /// back ends and in both families.
+    #[test]
+    fn inline_action_user_column() {
+        use crate::compiler::tests_support::{case_ctx_with, case_preview_nftables};
+        let actions = ("actions", "myinline\tmangle,inline\n");
+        let cases = [
+            ("MARK(7)\n", "myinline:O\t-\t-\ttcp\t22\t-\troot\n"),
+            ("MARK(7)\t-\t-\t-\t-\t-\troot\n", "myinline:O\t-\t-\ttcp\t22\n"),
+            ("MARK(7)\t-\t-\t-\t-\t-\tnobody\n", "myinline:O\t-\t-\ttcp\t22\t-\troot\n"),
+        ];
+        for (case, ip) in [("v4-mangle", "ip"), ("v6-mangle", "ip6")] {
+            for (body, mangle) in cases {
+                let files = [actions, ("action.myinline", body), ("mangle", mangle)];
+                let (mut c, _d) = case_ctx_with(case, &files);
+                let text = crate::compiler::compile_to_preview(&mut c).unwrap();
+                let rules: Vec<&str> = text.lines().filter(|l| l.contains("--set-mark 7")).collect();
+                assert_eq!(rules, ["-A OUTPUT -p 6 --dport 22 -m owner --uid-owner 0 -j MARK --set-mark 7"], "{case}: {body:?} {mangle:?}");
+                let files = [actions, ("action.myinline", body), ("mangle", mangle), ("secmarks", ""), ("ecn", "")];
+                let text = case_preview_nftables(case, &files);
+                let rules: Vec<&str> = text.lines().filter(|l| l.contains("meta mark set 7")).collect();
+                assert_eq!(rules, [format!("add rule {ip} shorewallng mangle/OUTPUT tcp dport 22 meta skuid 0 counter meta mark set 7")], "{case}: {body:?} {mangle:?}");
+            }
+        }
+    }
+
+    /// `scp=` is an error that names `dscp=`, in both families and with
+    /// both back ends.
+    #[test]
+    fn scp_column_pair_names_dscp() {
+        use crate::compiler::tests_support::{case_error, case_error_nftables};
+        let mangle = [("mangle", "MARK(1):P\t-\t-\t; scp=CS1\n")];
+        for case in ["v4-mangle", "v6-mangle"] {
+            for e in [case_error(case, &mangle), case_error_nftables(case, &mangle)] {
+                assert!(e.ends_with("/mangle:1: unknown column (scp); the column is named dscp: write dscp=CS1 (see MIGRATION.md, section 7)"), "{case}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn same_without_providers_fails() {
         let mut cx = case_ctx("v4-mangle");
         crate::compiler::tests_support::load(&mut cx).unwrap();
         let mut c = crate::ruleset::RuleBuilder::new(&mut cx);

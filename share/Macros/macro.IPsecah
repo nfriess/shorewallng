@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.IPsecah
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.IPsecah
 #
 # This macro (bidirectional) handles IPsec authentication (AH) traffic.
 # This is insecure. You should use ESP with encryption for security.

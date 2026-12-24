@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The rules file (Perl: Rules.pm::process_rules, process_rule and helpers).
+// Modified for shorewallng since 2026.
+//! The rules and blrules files: sections, zone lists and the rules of each line.
 
 use crate::config::capabilities::Cap;
 use super::*;
 use crate::chains::logging::LogRule;
 use crate::chains::{ChainId, ChainKind, Jump, Match, Table, To};
-use crate::config::columns::{given_owned, split_line, split_list, split_list1, split_list3, SplitOpts};
+use crate::config::columns::{given_owned, split_line, split_list, split_paren_list, split_paren_args, SplitOpts};
 use crate::config::reader::{Item, BUILTIN_ONLY_IN_ACTIONS};
 use crate::ruleset::RuleBuilder;
 use crate::diag::ErrorKind;
 use super::actions::RULE_COLUMNS;
 
 impl RuleBuilder<'_> {
-    // Perl: Rules.pm::determine_action_protocol
     /// The PROTO of a rule that invokes `action` (`None`: not given): the
     /// action's own protocol, if it has one, unless PROTO names it.
     pub(crate) fn determine_action_protocol(&self, action: &str, proto: Option<&str>) -> Result<Option<String>> {
@@ -34,7 +34,6 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Rules.pm::determine_action_dport
     /// The DEST PORT(S) of a rule that invokes `action` (`None`: not
     /// given): the action's own port, if it has one.
     pub(crate) fn determine_action_dport(&self, action: &str, dport: Option<&str>) -> Result<Option<String>> {
@@ -50,7 +49,6 @@ impl RuleBuilder<'_> {
         Ok(Some(dport.to_string()))
     }
 
-    // Perl: Rules.pm::process_section
     fn process_section(&mut self, sect: &str) -> Result<()> {
         let Some(section) = Section::from_name(sect) else {
             return Err(self.err(ErrorKind::InvalidValue, format!("Invalid SECTION ({})", sect)));
@@ -72,7 +70,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::next_section
     fn next_section(&mut self) -> Result<()> {
         match self.rules.next_section {
             Some(Section::Related) => self.finish_section("ESTABLISHED")?,
@@ -85,7 +82,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::build_zone_list
     /// The zones of a SOURCE or DEST column (`None`: not given, which is
     /// one element that is not given).
     fn build_zone_list(&mut self, fw: &str, input: Option<&str>, which: &str, intrazone: &mut bool, wild: &mut bool) -> Result<Vec<Option<String>>> {
@@ -156,7 +152,6 @@ impl RuleBuilder<'_> {
         Ok(result.into_iter().map(given_owned).collect())
     }
 
-    // Perl: Rules.pm::process_raw_rule
     fn process_raw_rule(&mut self, text: &str) -> Result<()> {
         let mut sp = split_line(text, "rules file", &RULE_COLUMNS, &SplitOpts { inline: true, nft: self.cx.cfg.conf.backend == crate::config::values::Backend::Nftables, comments_allowed: true, have_comments: self.cx.cfg.caps.feature(Cap::Comments), ..Default::default() })?;
         self.rules.inline_matches = sp.inline_matches.clone();
@@ -168,7 +163,7 @@ impl RuleBuilder<'_> {
             self.next_section()?;
         }
         // `zone:(list)`: one rule per element; an empty element is `-`
-        // (split_list3), which is none
+        // (split_paren_args), which is none
         let paren = static_re!(r":\(.+\)");
         let unparen = |v: String| match static_re!(r"^(.+?):\((.+)\)$").captures(&v) {
             Some(m) => format!("{}:{}", &m[1], &m[2]),
@@ -176,7 +171,7 @@ impl RuleBuilder<'_> {
         };
         let list = |v: &Option<String>, kind: &str| -> Result<Vec<Option<String>>> {
             match v.as_deref() {
-                Some(t) if paren.is_match(t) => Ok(split_list3(t, kind)?.into_iter().map(|e| given_owned(unparen(e))).collect()),
+                Some(t) if paren.is_match(t) => Ok(split_paren_args(t, kind)?.into_iter().map(|e| given_owned(unparen(e))).collect()),
                 _ => Ok(vec![v.clone().map(unparen)]),
             }
         };
@@ -185,14 +180,13 @@ impl RuleBuilder<'_> {
         for s in &sources {
             for d in &dests {
                 let cols = Cols { source: s.clone(), dest: d.clone(), ..c.clone() };
-                self.process_raw_rule1(&target, cols, text)?;
+                self.process_raw_source_dest(&target, cols, text)?;
             }
         }
         Ok(())
     }
 
     /// Set up the blacklist logging chains when the blrules file has entries.
-    // Perl: Rules.pm::process_rules (first_entry of blrules)
     fn blrules_first_entry(&mut self) -> Result<()> {
         let level = self.cx.cfg.conf.blacklist_log_level.clone();
         let disposition = self.cx.cfg.conf.blacklist_disposition.clone();
@@ -215,7 +209,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::ensure_blacklog_chain
     pub fn ensure_blacklog_chain(&mut self, target: &str, disposition: &str, level: &str, tag: &str, audit: bool) -> Result<String> {
         if self.chains.find(Table::Filter, "blacklog").is_none() {
             let c = self.new_manual_chain("blacklog")?;
@@ -233,7 +226,6 @@ impl RuleBuilder<'_> {
         Ok("blacklog".into())
     }
 
-    // Perl: Rules.pm::ensure_audit_blacklog_chain
     pub fn ensure_audit_blacklog_chain(&mut self, target: &str, disposition: &str, level: &str) -> Result<String> {
         if self.chains.find(Table::Filter, "A_blacklog").is_none() {
             let c = self.new_manual_chain("A_blacklog")?;
@@ -246,7 +238,7 @@ impl RuleBuilder<'_> {
         Ok("A_blacklog".into())
     }
 
-    /// Perl: Chains.pm::new_manual_chain
+    /// A new filter-table chain that rules may name as a target.
     pub fn new_manual_chain(&mut self, chain: &str) -> Result<ChainId> {
         if chain.len() > 29 {
             return Err(self.err(ErrorKind::InvalidValue, format!("Chain name ({}) too long", chain)));
@@ -262,8 +254,7 @@ impl RuleBuilder<'_> {
         self.chains.new_chain_of_kind(Table::Filter, chain, ChainKind::Manual)
     }
 
-    // Perl: Rules.pm::process_raw_rule1
-    fn process_raw_rule1(&mut self, target: &str, c: Cols, thisline: &str) -> Result<()> {
+    fn process_raw_source_dest(&mut self, target: &str, c: Cols, thisline: &str) -> Result<()> {
         let is_none = |v: &Option<String>| v.as_deref().is_some_and(|v| v.to_ascii_lowercase().starts_with("none") && (v.len() == 4 || v.as_bytes()[4] == b':'));
         if is_none(&c.source) || is_none(&c.dest) {
             self.cx.diag.progress(&format!("Rule \"{}\" ignored.", thisline));
@@ -278,7 +269,7 @@ impl RuleBuilder<'_> {
         // the PROTO and USER lists; a `-` element is not given
         let list1 = |v: &Option<String>, kind: &str| -> Result<Vec<Option<String>>> {
             match v.as_deref() {
-                Some(t) => Ok(split_list1(t, kind, false)?.into_iter().map(given_owned).collect()),
+                Some(t) => Ok(split_paren_list(t, kind, false)?.into_iter().map(given_owned).collect()),
                 None => Ok(vec![None]),
             }
         };
@@ -319,7 +310,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Rules.pm::process_rules
+    /// The blrules and rules files.
     pub fn process_rules(&mut self) -> Result<()> {
         let mut st = IndexMap::new();
         let g = &self.cx.cfg.conf.globals;
@@ -387,8 +378,7 @@ use crate::chains::names;
 
 impl RuleBuilder<'_> {
     /// Insert a TCPMSS rule at the top of a rules chain unless its policy is NONE.
-    // Perl: Chains.pm::set_mss1
-    fn set_mss1(&mut self, chain: &str, mss: &str) -> crate::diag::Result<()> {
+    fn set_mss_chain(&mut self, chain: &str, mss: &str) -> crate::diag::Result<()> {
         let c = self.chains.ensure_chain(Table::Filter, chain)?;
         if self.chains.get(c).policy() != Some("NONE") {
             let mut m = vec![Match::p("tcp --tcp-flags SYN,RST SYN")];
@@ -400,17 +390,16 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Chains.pm::set_mss
     fn set_mss(&mut self, zone: &str, mss: &str, direction: &str) -> crate::diag::Result<()> {
         for z in self.cx.zones.all_zones() {
             let into = self.chains.rules_chain(&z, zone);
             let from = self.chains.rules_chain(zone, &z);
             match direction {
-                "_in" => self.set_mss1(&from, mss)?,
-                "_out" => self.set_mss1(&into, mss)?,
+                "_in" => self.set_mss_chain(&from, mss)?,
+                "_out" => self.set_mss_chain(&into, mss)?,
                 _ => {
-                    self.set_mss1(&into, mss)?;
-                    self.set_mss1(&from, mss)?;
+                    self.set_mss_chain(&into, mss)?;
+                    self.set_mss_chain(&from, mss)?;
                 }
             }
         }
@@ -418,7 +407,6 @@ impl RuleBuilder<'_> {
     }
 
     /// TCPMSS rules for the `mss=` zone options and host options.
-    // Perl: Chains.pm::setup_zone_mss
     pub fn setup_zone_mss(&mut self) -> crate::diag::Result<()> {
         let have_ipsec = self.cx.zones.have_ipsec;
         for zone in self.cx.zones.all_zones() {

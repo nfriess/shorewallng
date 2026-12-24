@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.IPFS-API
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.IPFS-API
 #
 # This macro handles IPFS API port (commands for the IPFS daemon).
 #

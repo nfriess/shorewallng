@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! External effects behind a trait: processes, uname, user, DNS,
 //! `which`, the clock and the file system. Production uses [`RealSystem`];
 //! tests use [`FakeSystem`].
@@ -36,7 +37,7 @@ impl LocalTime {
     const MONTHS: [&'static str; 12] =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-    /// `Tue Dec  8 18:04:16 2026` (the format of Perl's `localtime` in scalar context).
+    /// `Tue Dec  8 18:04:16 2026` (the format of `ctime(3)`).
     pub fn ctime(&self) -> String {
         format!(
             "{} {} {:2} {:02}:{:02}:{:02} {}",

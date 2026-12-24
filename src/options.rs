@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The options of a compile (`compile`, `check`, and the lifecycle
 //! commands' in-process compile). The command line is parsed in
 //! [`crate::cli::args`].

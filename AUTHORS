@@ -1,0 +1,76 @@
+shorewallng authors and credits
+===============================
+
+shorewallng is derived from Shorewall 5.2.9 (https://shorewall.org),
+(c) Tom Eastep and contributors, and has been modified for shorewallng
+since 2026. It is licensed under the GNU General Public License, version 2
+or (at your option) any later version (COPYING), with the exceptions listed
+under "Licences" below.
+
+
+shorewallng
+-----------
+
+  2026 Nathan Friess <nathan.friess@gmail.com>
+       The Rust compiler and command-line tool, the nftables back end and
+       its run-time library, the packaging, and the changes to everything
+       derived from Shorewall.
+
+
+Shorewall 5.2.9, from which shorewallng is derived
+--------------------------------------------------
+
+  1999-2019 Tom Eastep <teastep@shorewall.net>
+       Shorewall: the compiler and the command-line tool (translated to
+       Rust in src/), the run-time shell library (share/runtime/lib.common,
+       lib.runtime, prog.footer), the actions and macros (share/Actions,
+       share/Macros, share/actions.std, share/helpers), the configuration
+       templates (share/configfiles), wait4ifup, the SysV init script
+       (pkg/init.sh), the systemd units (with Jonathan Underwood) and the
+       manual pages (docs/man).
+
+  2005 Arne Bernin <arne@ucbering.de>
+       Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin,
+       as modified by Tom Eastep for Shorewall (src/tc/).
+
+  2006-2017 the Shorewall Team
+  2006-2015 Thomas M. Eastep, Paul D. Gear, Cristian Rodriguez,
+            Francesca Smith
+       The sample configurations (share/Samples), under the GNU Lesser
+       General Public License, version 2.1 or later.
+
+  2011 Jonathan Underwood <jonathan.underwood@gmail.com>
+       The systemd units (pkg/shorewallng.service, pkg/shorewallng6.service).
+
+
+OpenWrt
+-------
+
+  2008-2012 OpenWrt.org
+  2017 Willem van den Akker <wvdakker@wilsoft.nl>
+       The OpenWrt packages feed's shorewall and shorewall6 packages, whose
+       init and hotplug scripts pkg/openwrt/files adapts (GNU General
+       Public License v2).
+
+
+Licences
+--------
+
+  * Everything not listed below: GPL-2.0-or-later (COPYING).
+  * share/Samples: LGPL-2.1-or-later (share/Samples/LICENSE).
+  * 25 action files in share/Actions allow only version 2 of the GPL
+    (GPL-2.0-only), as their headers say: action.A_REJECT, action.A_REJECT!,
+    action.allowBcast, action.allowInvalid, action.allowinUPnP,
+    action.allowMcast, action.Broadcast, action.DNSAmp, action.dropBcast,
+    action.dropBcasts, action.dropInvalid, action.dropMcast,
+    action.dropNotSyn, action.Established, action.FIN, action.forwardUPnP,
+    action.Invalid, action.Limit, action.Multicast, action.New,
+    action.NotSyn, action.rejNotSyn, action.Related, action.RST,
+    action.Untracked.
+  * pkg/openwrt/files: adapted from the OpenWrt packages feed (whose
+    metadata names GPL v2); distributed under GPL-2.0-or-later.
+  * The Rust crates linked into the binary keep their own licences
+    (Apache-2.0 or MIT, MIT, BSD-3-Clause); pkg/deb/copyright lists them.
+
+The notices that every file must keep are listed in tests/notices.txt;
+`make test` checks them.

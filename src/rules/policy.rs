@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The policy file (Perl: Rules.pm::process_policies and friends).
+// Modified for shorewallng since 2026.
+//! The policy file: the policy chains, their policies and default actions.
 
 use crate::config::conf::Opt;
 use crate::config::capabilities::Cap;
@@ -9,7 +10,7 @@ use super::*;
 use super::actions::Invocation;
 use crate::chains::logging::LogRule;
 use crate::chains::{ChainId, ChainKind, Jump, Match, PolicyChain, RulesChain, Synflood, Table};
-use crate::config::columns::{split_line, split_list, split_list3, SplitOpts};
+use crate::config::columns::{split_line, split_list, split_paren_args, SplitOpts};
 use crate::ruleset::RuleBuilder;
 use crate::diag::ErrorKind;
 use crate::zones::ZoneType;
@@ -36,8 +37,8 @@ impl PolicyLine {
     }
 }
 
-/// The columns of a policy after SOURCE and DEST (Perl: the arguments of
-/// Rules.pm::process_a_policy1). LOGLEVEL, RATE and CONNLIMIT are `None`
+/// The columns of a policy after SOURCE and DEST. LOGLEVEL, RATE and
+/// CONNLIMIT are `None`
 /// when not given or empty.
 #[derive(Clone, Copy)]
 struct PolicyCols<'a> {
@@ -48,7 +49,6 @@ struct PolicyCols<'a> {
 }
 
 impl RuleBuilder<'_> {
-    // Perl: Rules.pm::new_rules_chain
     pub fn new_rules_chain(&mut self, source: &str, dest: &str) -> Result<ChainId> {
         let name = self.chains.rules_chain(source, dest);
         let log = self.chains.rules_log(source, dest);
@@ -64,9 +64,8 @@ impl RuleBuilder<'_> {
         Ok(c)
     }
 
-    // Perl: Rules.pm::convert_to_policy_chain
-    // (only called for a chain that is not yet a policy chain, so the
-    // policy data starts empty, as Perl's unset keys)
+    // Only called for a chain that is not yet a policy chain, so the policy
+    // data starts empty.
     fn convert_to_policy_chain(&mut self, c: ChainId, source: &str, dest: &str, policy: &str, provisional: bool, audit: bool) -> Result<()> {
         let r = self.chains.rules_mut(c)?;
         r.policy = policy.to_string();
@@ -84,14 +83,12 @@ impl RuleBuilder<'_> {
         Ok(self.chains.rules_mut(c)?.policy_chain.as_mut().expect("policy chain"))
     }
 
-    // Perl: Rules.pm::new_policy_chain
     fn new_policy_chain(&mut self, source: &str, dest: &str, policy: &str, provisional: bool, audit: bool) -> Result<ChainId> {
         let c = self.new_rules_chain(source, dest)?;
         self.convert_to_policy_chain(c, source, dest, policy, provisional, audit)?;
         Ok(c)
     }
 
-    // Perl: Rules.pm::set_policy_chain
     fn set_policy_chain(&mut self, source: &str, dest: &str, pol: ChainId, policy: &str, intrazone: bool) -> Result<()> {
         let chain = self.chains.rules_chain(source, dest);
         let c = match self.chains.find(Table::Filter, &chain) {
@@ -134,7 +131,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::add_or_modify_policy_chain
     fn add_or_modify_policy_chain(&mut self, zone: &str, zone1: &str) -> Result<()> {
         let chain = self.chains.rules_chain(zone, zone1);
         match self.chains.find(Table::Filter, &chain) {
@@ -152,7 +148,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::process_policy_action
     fn process_policy_action(&mut self, policy: &str, paction: &str, level: Option<&str>) -> Result<String> {
         let (act, param) = get_target_param(paction);
         let level = match level {
@@ -183,7 +178,6 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Rules.pm::process_policy_actions
     fn process_policy_actions(&mut self, policy: &str, pactions: Option<&str>) -> Result<Vec<String>> {
         let Some(pa) = pactions.filter(|p| !p.is_empty()) else {
             return Ok(self.rules.policy_actions.get(policy).cloned().unwrap_or_default());
@@ -195,7 +189,7 @@ impl RuleBuilder<'_> {
                 out = self.rules.policy_actions.get(policy).cloned().unwrap_or_default();
                 pa = r.to_string();
             }
-            for one in split_list3(&pa, "Policy Action")? {
+            for one in split_paren_args(&pa, "Policy Action")? {
                 let parts: Vec<&str> = one.splitn(3, ':').collect();
                 if parts.len() > 2 {
                     return Err(self.err(ErrorKind::InvalidValue, format!("Invalid policy action ({})", one)));
@@ -207,7 +201,7 @@ impl RuleBuilder<'_> {
         Ok(out)
     }
 
-    /// Perl: Rules.pm::process_policies
+    /// The policy file.
     pub fn process_policies(&mut self) -> Result<()> {
         let c = &self.cx.cfg.conf;
         let map = [
@@ -281,7 +275,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::process_a_policy
     fn process_a_policy(&mut self, line: PolicyLine) -> Result<()> {
         let Some(mut clients) = line.source else {
             return Err(self.err(ErrorKind::Missing, "SOURCE must be specified"));
@@ -319,13 +312,13 @@ impl RuleBuilder<'_> {
             for client in split_list(&clients, "zone")? {
                 for server in split_list(&servers, "zone")? {
                     if intrazone || client != server {
-                        self.process_a_policy1(&client, &server, &cols, intrazone)?;
+                        self.process_policy_pair(&client, &server, &cols, intrazone)?;
                     }
                 }
             }
             Ok(())
         } else {
-            self.process_a_policy1(&clients, &servers, &cols, intrazone)
+            self.process_policy_pair(&clients, &servers, &cols, intrazone)
         }
     }
 
@@ -355,8 +348,7 @@ impl RuleBuilder<'_> {
         Ok((false, false, Vec::new()))
     }
 
-    // Perl: Rules.pm::process_a_policy1
-    fn process_a_policy1(&mut self, client: &str, server: &str, p: &PolicyCols, intrazone: bool) -> Result<()> {
+    fn process_policy_pair(&mut self, client: &str, server: &str, p: &PolicyCols, intrazone: bool) -> Result<()> {
         let PolicyCols { policy: originalpolicy, loglevel, synparams, connlimit } = *p;
         let (clientwild, ci, cex) = self.policy_wild(client)?;
         let (serverwild, si, sex) = self.policy_wild(server)?;
@@ -439,7 +431,7 @@ impl RuleBuilder<'_> {
                 value.extend(self.do_connlimit(Some(connlimit))?);
             }
             let log = format!("@{}", self.chains.get(chainref).logname);
-            // an empty value is no protection, as Perl's empty {synparams}
+            // an empty value is no protection
             self.policy_mut(chainref)?.synflood = (!value.is_empty()).then(|| Synflood { params: value, chain: chain.clone(), log });
         }
         self.policy_mut(chainref)?.pactions = pactionref;
@@ -505,7 +497,6 @@ impl RuleBuilder<'_> {
         Ok(chainref)
     }
 
-    // Perl: Rules.pm::ensure_rules_chain
     pub fn ensure_rules_chain(&mut self, source: &str, dest: &str) -> Result<ChainId> {
         let name = self.chains.rules_chain(source, dest);
         let c = match self.chains.find(Table::Filter, &name) {
@@ -518,7 +509,6 @@ impl RuleBuilder<'_> {
         Ok(c)
     }
 
-    // Perl: Rules.pm::finish_chain_sections
     pub fn finish_chain_sections(&mut self, c: ChainId) -> Result<()> {
         match self.rules.section {
             Some(Section::New | Section::PolicyAction) => self.finish_chain_section(c, c, "ESTABLISHED,RELATED,INVALID,UNTRACKED")?,
@@ -531,11 +521,8 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::finish_chain_section
     pub fn finish_chain_section(&mut self, chainref: ChainId, chain1ref: ChainId, state: &str) -> Result<()> {
         let save_comment = std::mem::take(&mut self.chains.comment);
-        // Shorewall 5.2.9 also tests $config{EXPAND_RULES}, which is not an
-        // option and so is never set
         let wild = self.chains.get(chainref).as_policy().is_some_and(|p| p.wild);
         let mut st: IndexSet<String> = IndexSet::new();
         for s in state.split(',') {
@@ -643,7 +630,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Rules.pm::finish_section
+    /// Finish the given sections (comma-separated) in every rules chain.
     pub fn finish_section(&mut self, sections: &str) -> Result<()> {
         self.rules.sections.extend(sections.split(',').filter_map(Section::from_name));
         let all = self.cx.zones.all_zones();
@@ -675,7 +662,6 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Rules.pm::add_policy_rules
     pub fn add_policy_rules(&mut self, chainref: ChainId, target: &str, loglevel: &str, pactions: &[String], dropmulticast: bool) -> Result<()> {
         if target == "NONE" {
             return Ok(());
@@ -725,7 +711,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::complete_policy_chain
     fn complete_policy_chain(&mut self, chainref: ChainId) -> Result<()> {
         let policyref = self.chains.get(chainref).policychain().ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: policy chain"))?;
         // `policyref` is a rules chain; when it is not a policy chain (the
@@ -752,7 +737,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Rules.pm::complete_policy_chains
     pub fn complete_policy_chains(&mut self) -> Result<()> {
         self.cx.diag.progress2("Applying Policies...");
         let optimize = self.cx.cfg.conf.optimize;
@@ -795,7 +779,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Delete redundant ACCEPT rules from policy chains with an ACCEPT policy.
-    // Perl: Rules.pm::optimize_policy_chains
     pub fn optimize_policy_chains(&mut self) {
         for c in self.rules.policy_chains.clone() {
             if self.chains.get(c).policy() == Some("ACCEPT") {
@@ -810,7 +793,6 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Rules.pm::complete_standard_chain
     pub fn complete_standard_chain(&mut self, std: ChainId, zone: &str, zone2: &str, default: &str) -> Result<()> {
         let n = self.chains.rules_chain(zone, zone2);
         let rc = self.chains.find(Table::Filter, &n).or_else(|| {

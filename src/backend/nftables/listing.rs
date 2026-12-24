@@ -431,7 +431,7 @@ mod tests {
             ("INPUT", Table::Filter),
             ("net-fw", Table::Filter),
             (".kreject", Table::Filter),
-            (".kshorewall", Table::Filter),
+            (".kshorewallng", Table::Filter),
             ("nat/PREROUTING", Table::Nat),
             ("mangle/tcpre", Table::Mangle),
             ("raw/PREROUTING", Table::Raw),

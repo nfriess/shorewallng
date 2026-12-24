@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Variable expansion: `$VAR`, `${VAR}`, `$1` and `@1`, `@{name}` in actions.
 
 use super::capabilities::{Cap, Capabilities};
@@ -71,7 +72,7 @@ impl Variables {
     }
 }
 
-/// Parameters of the action currently being compiled (`%actparams`).
+/// Parameters of the action currently being compiled.
 #[derive(Debug, Clone, Default)]
 pub struct ActParams {
     /// True inside the body of an action (`$actparams{0}`).
@@ -179,7 +180,6 @@ fn err(kind: ErrorKind, msg: String, loc: &Location) -> Error {
 }
 
 /// Expand `$var` and (in actions) `@var` in a configuration line.
-// Perl: Config.pm::expand_variables
 pub fn expand_variables(line: &str, env: &mut ExpandEnv, loc: &Location) -> Result<String> {
     let mut line = line.to_string();
     let mut count = 0;
@@ -245,7 +245,6 @@ pub fn expand_variables(line: &str, env: &mut ExpandEnv, loc: &Location) -> Resu
 
 /// Quote a substituted value for the expression parser unless it is numeric or
 /// already inside quotes.
-// Perl: Config.pm::join_parts
 fn join_parts(first: &str, val: &str, rest: &str, just_expand: bool) -> String {
     let numeric = {
         let v = val.strip_prefix('-').unwrap_or(val);
@@ -258,7 +257,6 @@ fn join_parts(first: &str, val: &str, rest: &str, just_expand: bool) -> String {
 
 /// Evaluate an expression from `?IF`, `?ELSIF`, `?SET`, `?ERROR` etc.
 /// With `just_expand` only variables are substituted (used for messages).
-// Perl: Config.pm::evaluate_expression
 pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location, just_expand: bool) -> Result<expr::Val> {
     let mut expression = expression.to_string();
     let mut count = 0;
@@ -277,7 +275,7 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
         } else if let Some(v) = env.vars.get(&var) {
             v.to_string()
         } else if let Some(opt) = env.conf.lookup(&var) {
-            // Perl adds %config to %variables after reading the configuration
+            // the options are variables too, once the configuration has been read
             env.conf.text(opt).into_owned()
         } else if let Some(cap) = Cap::from_name(&var) {
             env.caps.preprocessor_value(cap).map_err(|e| e.locate(Some(loc)))?.unwrap_or_default()
@@ -346,7 +344,7 @@ pub fn evaluate_expression(expression: &str, env: &mut ExpandEnv, loc: &Location
     expr::eval(&expression).map_err(|m| {
         err(
             ErrorKind::Preprocessor,
-            format!("couldn't evaluate expression ({}): {} (embedded Perl evaluation is no longer supported)", expression, m),
+            format!("couldn't evaluate expression ({}): {} ({})", expression, m, super::migration::expression_hint()),
             loc,
         )
     })

@@ -2,4 +2,11 @@
 # (shorewall-maclist(5) examples)
 family = 4
 capabilities = "full"
-expect = "script"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+# the hosts' MAC addresses are not in the maclist file; 192.168.1.9 is
+# dropped by address; the dmz zone is 192.168.2.0/24 on the interface named
+# DMZ_IF without 192.168.2.1 and 192.168.2.2
+topology = "eth0 203.0.113.1/24 203.0.113.2 198.51.100.7 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2 192.168.1.9"
+topology = "DMZ_IF 192.168.2.254/24 192.168.2.1 192.168.2.2 192.168.2.3"

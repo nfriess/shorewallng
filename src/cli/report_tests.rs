@@ -85,13 +85,13 @@ fn show_tables_and_chains() {
     let h = host();
     let (st, out) = i.run("show", &[]);
     assert_eq!(st, 0);
-    assert_eq!(out, format!("Shorewallng {} filter Table at {} - DATE\n\nCounters reset RESTARTED\n\n{}", crate::VERSION, h, FILTER));
+    assert_eq!(out, format!("shorewallng {} filter Table at {} - DATE\n\nCounters reset RESTARTED\n\n{}", crate::VERSION, h, FILTER));
     // -b drops the rules that have not been used, and the empty chains
     let (_, out) = i.run("show", &["-b", "filter"]);
     assert!(out.contains("   12   720 net-fw") && !out.contains("ACCEPT") && !out.contains("Chain FORWARD") && out.contains("Chain dynamic"), "{}", out);
     let (st, out) = i.run("show", &["INPUT"]);
     assert_eq!(st, 0);
-    assert!(out.starts_with(&format!("Shorewallng {} Chain INPUT at ", crate::VERSION)) && out.contains("\n\nCounters reset RESTARTED\n\nChain INPUT (policy DROP") && !out.contains("FORWARD"), "{}", out);
+    assert!(out.starts_with(&format!("shorewallng {} Chain INPUT at ", crate::VERSION)) && out.contains("\n\nCounters reset RESTARTED\n\nChain INPUT (policy DROP") && !out.contains("FORWARD"), "{}", out);
     // `show chain` without -t lists the filter table's chain
     assert_eq!(i.run("show", &["chain", "INPUT"]).1, out);
     // an unknown chain: exit status 1
@@ -274,7 +274,7 @@ fn dump_sections() {
     for cmd in [format!("/bin/true -N fooX{}", pid), format!("/bin/true -A fooX{} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", pid)] {
         i.sys.commands.insert(cmd, ok(""));
     }
-    i.sys.commands.insert("/bin/true -L shorewall -n".into(), ok(""));
+    i.sys.commands.insert("/bin/true -L shorewallng -n".into(), ok(""));
     i.sys.commands.insert("/bin/true -t nat -L -n".into(), ok(""));
     i.sys.commands.insert("/bin/true -t nat -L -nv".into(), ok("Chain PREROUTING (policy ACCEPT 0 packets, 0 bytes)\n"));
     i.sys.commands.insert("/usr/sbin/ip -4 addr list".into(), ok("1: lo: <LOOPBACK>\n"));
@@ -289,15 +289,15 @@ fn dump_sections() {
     let (st, out) = i.run("dump", &[]);
     assert_eq!(st, 0, "{}", out);
     let want = [
-        &format!("Shorewallng {} Dump at ", crate::VERSION)[..],
-        "Shorewallng is running\nState:Started DATE\n\nCounters reset RESTARTED\n\nChain INPUT",
+        &format!("shorewallng {} Dump at ", crate::VERSION)[..],
+        "shorewallng is running\nState:Started DATE\n\nCounters reset RESTARTED\n\nChain INPUT",
         "\nLog (/var/log/messages)\n\nDec  1 09:00:00 ",
         "\nNAT Table\n\nChain PREROUTING",
         "\nConntrack Table (3 out of 100)\n\n",
         "\nIP Configuration\n\n1: lo: <LOOPBACK>\n\nIP Stats\n\n1: lo: stats\n",
         "\nRouting Table\n\n\nPer-IP Counters\n\n   iptaccount is not installed\n",
         "\n/proc\n\n   /proc/version = Linux version 6\n   /proc/sys/net/ipv4/ip_forward = 1\n\nARP\n",
-        "\nShorewallng has detected the following iptables/netfilter capabilities:\n",
+        "\nshorewallng has detected the following iptables/netfilter capabilities:\n",
     ];
     let mut at = 0;
     for w in want {

@@ -51,11 +51,11 @@ COMMIT
 -A INPUT -i eth0 -j net-fw
 -A INPUT -i eth1 -j all-all
 -A INPUT -m iface --dev-in --loopback -j ACCEPT
--A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -j LOG --log-level 6 --log-prefix "INPUT REJECT "
 -A INPUT -g reject
 -A FORWARD -i eth0 -j net_frwd
 -A FORWARD -i eth1 -j loc_frwd
--A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
 -A FORWARD -g reject
 -A OUTPUT -o eth0 -j fw-all
 -A OUTPUT -o eth1 -j fw-all
@@ -64,7 +64,7 @@ COMMIT
 -A all-all -s 192.168.1.0/24 -j DROP
 -A all-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLC src -j dbl_log
 -A all-all -p tcp -j tcpflags
--A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -j LOG --log-level 6 --log-prefix "all-all REJECT "
 -A all-all -g reject
 -A dbl_log -j SET --add-set SW_DBLC src --exist --timeout 30
 -A dbl_log -j DROP
@@ -75,7 +75,7 @@ COMMIT
 -A loc_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLC src -j dbl_log
 -A loc_frwd -p tcp -j tcpflags
 -A loc_frwd -o eth0 -j loc-net
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 -A net-fw -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLC src -j dbl_log
 -A net-fw -p tcp -j tcpflags

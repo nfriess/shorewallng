@@ -31,10 +31,10 @@ Configuring
    /usr/share/doc/shorewallng6/examples/ipv6). See shorewallng(8),
    shorewallng.conf(5) and the shorewallng-*(5) pages.
 
-   Existing Shorewall configurations in /etc/shorewall are not read; to
-   move one, follow MIGRATION.md.gz in this directory. Do not run Shorewall
-   and shorewallng at the same time; they would overwrite each other's
-   rules.
+   Configurations in /etc/shorewall are not read; to move one, follow
+   MIGRATION.md.gz in this directory. Do not run the firewall that uses
+   /etc/shorewall and shorewallng at the same time; they would overwrite
+   each other's rules.
 
 2. Check the configuration:
 
@@ -68,8 +68,9 @@ Service options
 options, for example --verbosity=0), STARTOPTIONS, RESTARTOPTIONS and
 RELOADOPTIONS.
 
-Some command-line forms of Shorewall are usage errors in shorewallng, and a
-service whose options use one fails to start. Check these files (and a
+Some command-line forms that older default files and init scripts used are
+usage errors in shorewallng, and a service whose options use one fails to
+start. Check these files (and a
 modified /etc/init.d/shorewallng or /etc/init.d/shorewallng6) for: -v0, -v1,
 -v2 or -v-1 (use --verbosity=0 and so on), nolock (use --nolock), -V inside a
 group of letters (use -v), and a lone - (use --). The error message names the
@@ -90,8 +91,9 @@ When a start fails
 shorewallng fails open: if the configuration does not compile at boot,
 nothing is loaded and the host stays unfiltered. Run 'shorewallng check'
 after every change and every upgrade of these packages; see "When a start
-fails" in the README. After an upgrade, once the check passes, load a
-running firewall with the new version:
+fails" in the README. CHANGELOG.md.gz in this directory lists the changes
+of each version. After an upgrade, once the check passes, load a running
+firewall with the new version:
 
   shorewallng restart
 

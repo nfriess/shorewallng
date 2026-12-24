@@ -46,10 +46,9 @@
     significant in determining zone composition. Where a zone has
     several interfaces, shorewallng generates their rules in the order of
     this file, so the same configuration always compiles to the same
-    script (Shorewall 5.2.9 used an order that could change from one run to
-    the next).</para>
+    script.</para>
 
-    <para>Beginning with Shorewall 4.5.3, the interfaces file supports two
+    <para>The interfaces file supports two
     different formats:</para>
 
     <variablelist>
@@ -124,10 +123,10 @@ loc     eth2            -</programlisting>
           no <option>physical</option> option) may contain only letters,
           digits, '.', '_' and '-', with '+' only as its last character (a
           wildcard), may not be '.' or '..', and may be at most 15 bytes
-          long (the kernel's limit, counting the '+'). Any other name is an error at its line of this
-          file; Shorewall 5.2.9 accepted it. A logical name used with
-          <option>physical</option> keeps the wider set of characters that
-          Shorewall allows.</para>
+          long (the kernel's limit, counting the '+'). Any other name is an
+          error at its line of this file. A logical name used with
+          <option>physical</option> may also contain other
+          characters.</para>
 
           <para>The same rule applies to interface names in the other
           configuration files (for example the INTERFACE column of
@@ -145,11 +144,6 @@ loc     eth2            -</programlisting>
           the plus sign ("+"). For example, if you want to make an entry that
           applies to all PPP interfaces, use 'ppp+'; that would match ppp0,
           ppp1, ppp2, …</para>
-
-          <para>When using shorewallng versions before 4.1.4, care must be
-          exercised when using wildcards where there is another zone that uses
-          a matching specific interface. See <citerefentry><refentrytitle>shorewallng-nesting</refentrytitle><manvolnum>5</manvolnum></citerefentry> for a
-          discussion of this problem.</para>
 
           <para>shorewallng allows '+' as an interface name, but that usage is
           deprecated. A better approach is to specify
@@ -197,7 +191,7 @@ loc     eth2            -</programlisting>
             <member>wait</member>
           </simplelist>
 
-          <para>Beginning with Shorewall 4.5.17, if you specify a zone for the
+          <para>If you specify a zone for the
           'lo' interface, then that zone must be defined as type
           <option>local</option> in <citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
         </listitem>
@@ -237,7 +231,10 @@ loc     eth2            -</programlisting>
         <listitem>
           <para>A comma-separated list of options from the following list. The
           order in which you list the options is not significant but the list
-          should have no embedded white-space.</para>
+          should have no embedded white-space. An option that takes a value
+          is written <replaceable>option</replaceable>=<replaceable>value</replaceable>;
+          a value that contains another '=' (for example
+          <literal>mss=1400=9999</literal>) is an error.</para>
 
           <variablelist>
             <varlistentry>
@@ -245,7 +242,7 @@ loc     eth2            -</programlisting>
               role="bold">accept_ra</emphasis>[={0|1|2}]</term>
 
               <listitem>
-                <para>IPv6 only; added in Shorewall 4.5.16. Values are:</para>
+                <para>IPv6 only. Values are:</para>
 
                 <variablelist>
                   <varlistentry>
@@ -281,7 +278,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -307,7 +304,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -341,7 +338,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -389,8 +386,7 @@ loc     eth2            -</programlisting>
               <term><emphasis role="bold">bridge</emphasis></term>
 
               <listitem>
-                <para>Designates the interface as a bridge. Beginning with
-                Shorewall 4.4.7, setting this option also sets
+                <para>Designates the interface as a bridge. Setting this option also sets
                 <option>routeback</option>.</para>
 
                 <note>
@@ -406,7 +402,7 @@ loc     eth2            -</programlisting>
               role="bold">dbl={none|src|dst|src-dst}</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.10. This option defined whether
+                <para>This option defined whether
                 or not dynamic blacklisting is applied to packets entering the
                 firewall through this interface and whether the source address
                 and/or destination address is to be compared against the
@@ -470,7 +466,7 @@ loc     eth2            -</programlisting>
               <term><emphasis role="bold">destonly</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.17. Causes the compiler to omit
+                <para>Causes the compiler to omit
                 rules to handle traffic from this interface.</para>
               </listitem>
             </varlistentry>
@@ -528,7 +524,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -540,15 +536,14 @@ loc     eth2            -</programlisting>
 
               <listitem>
                 <para>When specified, causes the generated script to ignore
-                up/down events for this device (from a hotplug script such as
-                Shorewall-init; shorewallng does not include
-                Shorewall-init).
+                up/down events for this device (from a hotplug script, for
+                example).
                 Additionally, the option exempts the interface from hairpin
                 filtering. When '=1' is omitted, the ZONE column must contain
                 '-' and <option>ignore</option> must be the only
                 OPTION.</para>
 
-                <para>Beginning with Shorewall 4.5.5, may be specified as
+                <para>May be specified as
                 '<option>ignore=1</option>' which only causes the generated
                 script to ignore up/down events; hairpin
                 filtering is still applied. In this case, the above
@@ -561,7 +556,7 @@ loc     eth2            -</programlisting>
               <term><emphasis role="bold">loopback</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.6.6. Designates the interface as
+                <para>Designates the interface as
                 the loopback interface. This option is assumed if the
                 interface's physical name is 'lo'. Only one interface man have
                 the <option>loopback</option> option specified.</para>
@@ -605,7 +600,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -633,7 +628,7 @@ loc     eth2            -</programlisting>
               role="bold">mss</emphasis>=</emphasis><emphasis>number</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.0.3. Causes forwarded TCP SYN
+                <para>Causes forwarded TCP SYN
                 packets entering or leaving on this interface to have their
                 MSS field set to the specified
                 <replaceable>number</replaceable>.</para>
@@ -649,7 +644,7 @@ loc     eth2            -</programlisting>
                 listed networks. The parentheses may be omitted if only a
                 single <replaceable>net</replaceable> is given (e.g.,
                 nets=192.168.1.0/24). Limited broadcast to the zone is
-                supported. Beginning with Shorewall 4.4.1, multicast traffic
+                supported. Multicast traffic
                 to the zone is also supported.</para>
               </listitem>
             </varlistentry>
@@ -669,9 +664,8 @@ loc     eth2            -</programlisting>
               <term><emphasis role="bold">nodbl</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.8. When specified, dynamic
-                blacklisting is disabled on the interface. Beginning with
-                Shorewall 5.0.10, <emphasis role="bold">nodbl</emphasis> is
+                <para>When specified, dynamic
+                blacklisting is disabled on the interface. <emphasis role="bold">nodbl</emphasis> is
                 equivalent to <emphasis
                 role="bold">dbl=none</emphasis>.</para>
               </listitem>
@@ -694,10 +688,10 @@ loc     eth2            -</programlisting>
               <term>omitanycast</term>
 
               <listitem>
-                <para>IPv6 only. Added in Shorewall 5.2.8.</para>
+                <para>IPv6 only.</para>
 
-                <para>shorewallng6 has traditionally generated rules for IPv6
-                <emphasis>anycast</emphasis> addresses. These rules
+                <para>Without this option, shorewallng6 generates rules for
+                IPv6 <emphasis>anycast</emphasis> addresses. These rules
                 include:</para>
 
                 <orderedlist numeration="loweralpha">
@@ -786,7 +780,7 @@ loc     eth2            -</programlisting>
               role="bold"><emphasis>name</emphasis></emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.4. When specified, the interface
+                <para>When specified, the interface
                 or port name in the INTERFACE column is a logical name that
                 refers to the name given in this option. It is useful when you
                 want to specify the same wildcard port name on two or more
@@ -826,7 +820,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -848,7 +842,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -864,7 +858,7 @@ loc     eth2            -</programlisting>
               <term><emphasis role="bold">required</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.10. If this option is set, the
+                <para>If this option is set, the
                 firewall will fail to start if the interface is not usable.
                 May not be specified together with <emphasis
                 role="bold">optional</emphasis>.</para>
@@ -882,13 +876,13 @@ loc     eth2            -</programlisting>
                 if you want to allow traffic between the interfaces that match
                 the wildcard.</para>
 
-                <para>Beginning with Shorewall 4.4.20, if you specify this
+                <para>If you specify this
                 option, then you should also specify either
                 <option>sfilter</option> (see below) or
                 <option>routefilter</option> on all interfaces (see
                 below).</para>
 
-                <para>Beginning with Shorewall 4.5.18, you may specify this
+                <para>You may specify this
                 option to explicitly reset (e.g., <emphasis
                 role="bold">routeback=0</emphasis>). This can be used to
                 override shorewallng's default setting for bridge devices which
@@ -909,15 +903,15 @@ loc     eth2            -</programlisting>
                 changes; the value assigned to the setting will be the value
                 specified (if any) or 1 if no value is given.</para>
 
-                <para>The value 2 is only available with Shorewall 4.4.5.1 and
-                later when the kernel version is 2.6.31 or later. It specifies
+                <para>The value 2 is only available when the kernel version
+                is 2.6.31 or later. It specifies
                 a <firstterm>loose</firstterm> form of reverse path
                 filtering.</para>
 
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -967,7 +961,7 @@ loc     eth2            -</programlisting>
                   </itemizedlist>
                 </note>
 
-                <para>Beginning with Shorewall 5.1.1, when
+                <para>When
                 <option>routefilter</option> is set to a non-zero value, the
                 <option>logmartians</option> option is also implicitly set. If
                 you actually want route filtering without logging, then you
@@ -980,7 +974,7 @@ loc     eth2            -</programlisting>
               <term><emphasis role="bold">rpfilter</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.7. This is an anti-spoofing
+                <para>This is an anti-spoofing
                 measure that requires the 'RPFilter Match' capability in your
                 iptables and kernel. It provides a more efficient alternative
                 to the <option>sfilter</option> option below. It performs a
@@ -995,7 +989,7 @@ loc     eth2            -</programlisting>
               role="bold">sfilter=(<emphasis>net</emphasis>[,...])</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.20. This option provides an
+                <para>This option provides an
                 anti-spoofing alternative to <option>routefilter</option> on
                 interfaces where that option cannot be used, but where the
                 <option>routeback</option> option is required (on a bridge,
@@ -1025,7 +1019,7 @@ loc     eth2            -</programlisting>
                 <note>
                   <para>This option does not work with a wild-card <emphasis
                   role="bold">physical</emphasis> name (e.g., eth0.+).
-                  Beginning with Shorewall 5.1.10, If this option is
+                  If this option is
                   specified, a warning is issued and the option is
                   ignored.</para>
                 </note>
@@ -1042,7 +1036,7 @@ loc     eth2            -</programlisting>
                 setting of TCP_FLAGS_DISPOSITION after having been logged
                 according to the setting of TCP_FLAGS_LOG_LEVEL.</para>
 
-                <para>Beginning with Shorewall 4.6.0, tcpflags=1 is the
+                <para>Tcpflags=1 is the
                 default. To disable this option, specify tcpflags=0.</para>
               </listitem>
             </varlistentry>
@@ -1051,13 +1045,15 @@ loc     eth2            -</programlisting>
               <term><emphasis role="bold">unmanaged</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.18. Causes all traffic between
+                <para>Causes all traffic between
                 the firewall and hosts on the interface to be accepted. When
                 this option is given:</para>
 
                 <itemizedlist>
                   <listitem>
-                    <para>The ZONE column must contain '-'.</para>
+                    <para>The ZONE column must contain '-', and no entry of
+                    the hosts file (see <citerefentry><refentrytitle>shorewallng-hosts</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+                    may name the interface.</para>
                   </listitem>
 
                   <listitem>
@@ -1105,8 +1101,7 @@ loc     eth2            -</programlisting>
               <listitem>
                 <para>Incoming requests from this interface may be remapped
                 via UPNP (upnpd). See <ulink url="https://shorewall.org/UPnP.html">https://shorewall.org/UPnP.html</ulink>.
-                Supported in IPv4 and in IPv6 in Shorewall 5.1.4 and
-                later.</para>
+                Supported in IPv4 and in IPv6.</para>
               </listitem>
             </varlistentry>
 
@@ -1120,8 +1115,8 @@ loc     eth2            -</programlisting>
                 causes shorewallng to detect the default gateway through the
                 interface and to accept UDP packets from that gateway. Note
                 that, like all aspects of UPnP, this is a security hole so use
-                this option at your own risk. Supported in IPv4 and in IPv6 in
-                Shorewall 5.1.4 and later.</para>
+                this option at your own risk. Supported in IPv4 and in
+                IPv6.</para>
               </listitem>
             </varlistentry>
 
@@ -1130,7 +1125,7 @@ loc     eth2            -</programlisting>
               role="bold">wait</emphasis>=<emphasis>seconds</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.10. Causes the generated script
+                <para>Causes the generated script
                 to wait up to <emphasis>seconds</emphasis> seconds for the
                 interface to become usable before applying the <emphasis
                 role="bold">required</emphasis> or <emphasis
@@ -1198,7 +1193,7 @@ net     ppp0      -</programlisting>
       </varlistentry>
 
       <varlistentry>
-        <term>Example 4 (Shorewall 4.4.9 and later):</term>
+        <term>Example 4:</term>
 
         <listitem>
           <para>You have a bridge with no IP address and you want to allow

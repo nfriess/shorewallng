@@ -1,5 +1,6 @@
 ###############################################################################
 # Code imported from prog.footer
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 #
 #   (c) 1999-2018 - Tom Eastep (teastep@shorewall.net)
 #
@@ -48,7 +49,7 @@ usage() {
     echo
     echo "Options are:"
     echo
-    echo "   -v and -q        Standard Shorewallng verbosity controls"
+    echo "   -v and -q        Standard shorewallng verbosity controls"
     echo "   -n               Don't update routing configuration"
     echo "   -p               Purge Conntrack Table"
     echo "   -t               Timestamp progress Messages"
@@ -124,7 +125,7 @@ reload_command() {
 # E X E C U T I O N    B E G I N S   H E R E				       #
 ################################################################################
 #
-# Map VERBOSE to VERBOSITY for compatibility with old Shorewall[6]-lite installations
+# Map VERBOSE, an older name of VERBOSITY, to VERBOSITY
 #
 [ -z "$VERBOSITY" ] && [ -n "$VERBOSE" ] && VERBOSITY=$VERBOSE
 #
@@ -382,7 +383,7 @@ case "$COMMAND" in
 	;;
     status)
 	[ $# -ne 1 ] && usage 2
-	[ $VERBOSITY -ge 1 ] && echo "$g_product-$SHOREWALL_VERSION Status at $(hostname) - $(date)" &&	echo
+	[ $VERBOSITY -ge 1 ] && echo "$g_product-$SHOREWALLNG_VERSION Status at $(hostname) - $(date)" &&	echo
 	if product_is_started; then
 	    [ $VERBOSITY -ge 1 ] && echo "$g_product is running"
 	    status=0
@@ -497,7 +498,7 @@ case "$COMMAND" in
 	;;
     version)
 	[ $# -ne 1 ] && usage 2
-	echo $SHOREWALL_VERSION
+	echo $SHOREWALLNG_VERSION
 	status=0
 	;;
     info)

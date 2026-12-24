@@ -73,7 +73,7 @@ fatal_error() {{ echo "   ERROR: $@" >&2; exit 2; }}
 . {lib}
 mylogger() {{ echo "LOGGED $*"; }}
 COMMAND=enable
-g_product=Shorewallng
+g_product=shorewallng
 now() {{ echo $(( $(date +%s%N) / 1000000 )); }}
 helper() {{ SWNG_LOCK_HELPER=$1 {exe} --exact lock_helper --ignored --nocapture --test-threads=1 2>/dev/null | grep -o 'RUST .*'; }}
 wait_for_file() {{ i=0; while [ ! -s "$1" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; }}
@@ -255,7 +255,7 @@ fn lock_interoperates_with_mutex_on() {
 fn shell_failed(out: &str) {
     assert!(!out.contains("SHELL HELD"), "mutex_on took a held lock:\n{}", out);
     assert!(out.contains("   ERROR: Can't lock /var/lib/shorewallng/lock\n"), "{}", out);
-    assert!(out.contains("LOGGED daemon.err ERROR:Shorewallng enable failed:Can't lock /var/lib/shorewallng/lock\n"), "{}", out);
+    assert!(out.contains("LOGGED daemon.err ERROR:shorewallng enable failed:Can't lock /var/lib/shorewallng/lock\n"), "{}", out);
     let line = out.lines().find_map(|l| l.strip_prefix("SHELL STATUS ")).unwrap_or_else(|| panic!("{}", out));
     let v: Vec<u64> = line.split_whitespace().map(|x| x.parse().unwrap()).collect();
     assert_eq!(v[0], 2, "{}", out);

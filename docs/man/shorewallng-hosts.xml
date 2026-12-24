@@ -82,6 +82,7 @@
 
         <listitem>
           <para>The name of an interface defined in the <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry> file
+          (not an <option>unmanaged</option> one)
           followed by a colon (":") and a comma-separated list whose elements
           are either:</para>
 
@@ -202,7 +203,7 @@
               role="bold">mss</emphasis>=<replaceable>mss</replaceable></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.2. When present, causes the TCP
+                <para>When present, causes the TCP
                 mss for new connections to/from the hosts given in the HOST(S)
                 column to be clamped at the specified
                 <replaceable>mss</replaceable>.</para>
@@ -254,15 +255,19 @@
               <term>nodbl</term>
 
               <listitem>
-                <para>This option was added in Shorewall 5.2.9. It causes
+                <para>This option causes
                 addresses in the HOSTS column to be exempted from ipset-based
                 dynamic blacklisting
-                (DYNAMIC_BLACKLIST={<option>ipset</option>|<option>ipsec-only</option>)...
+                (DYNAMIC_BLACKLIST={<option>ipset</option>|<option>ipset-only</option>}...
                 in shorewallng.conf (<citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>)). It may
                 only be specified if the <replaceable>zone-name</replaceable>
                 listed in the ZONE column is defined as an <option>ip</option>
                 (<option>ip</option>, <option>ip4</option>, or
-                <option>ip6</option>) zone in <citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+                <option>ip6</option>) zone in <citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
+                The exemption applies to the interface in the HOSTS column
+                only: the other interfaces with the <option>dbl</option>
+                option keep their blacklisting rules, whatever their order
+                in the interfaces file.</para>
               </listitem>
             </varlistentry>
           </variablelist>

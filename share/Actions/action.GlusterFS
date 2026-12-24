@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/action.GlusterFS
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Actions/action.GlusterFS
 #
 # GlusterFS Handler for GlusterFS 3.4 and Later
 #

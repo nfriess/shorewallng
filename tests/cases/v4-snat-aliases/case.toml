@@ -1,4 +1,8 @@
 # Feature case: ADD_SNAT_ALIASES (addresses, ranges, aliases)
 family = 4
 capabilities = "full"
-expect = "script"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+# the loc hosts' networks are SNAT sources
+topology = "eth0 203.0.113.1/24 203.0.113.2 198.51.100.7 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2 192.168.2.2 192.168.5.2 192.168.6.2"

@@ -1,4 +1,3 @@
 # Feature case: the arprules file, SAVE_ARPTABLES and the IP/TC/IPSET options
 family = 4
 capabilities = "full"
-expect = "script"

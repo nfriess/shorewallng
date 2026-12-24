@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Target types and the initial target tables (Perl: Chains.pm `%targets`,
-//! `%builtin_target`).
+// Modified for shorewallng since 2026.
+//! Target types and the initial target tables.
 
 use crate::family::Family;
 use indexmap::IndexMap;
 
 bitflags::bitflags! {
     /// What a target or action is, and the tables a builtin target or a
-    /// user builtin may be used in (Perl: Chains.pm `%targets` values).
+    /// user builtin may be used in.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct TargetType: u32 {
         const STANDARD = 0x1;
@@ -41,7 +41,6 @@ bitflags::bitflags! {
 }
 
 /// The initial `%targets` table for the address family.
-// Perl: Chains.pm::initialize_chain_table
 pub fn initial_targets(family: Family) -> IndexMap<String, TargetType> {
     use TargetType as T;
     let mut v: Vec<(&str, T)> = vec![

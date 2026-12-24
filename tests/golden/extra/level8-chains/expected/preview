@@ -47,12 +47,12 @@ COMMIT
 -A INPUT -i eth1 -j ~comb1
 -A INPUT -i eth2 -j ~comb1
 -A INPUT -m iface --dev-in --loopback -j ACCEPT
--A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:DROP:"
+-A INPUT -j LOG --log-level 6 --log-prefix "INPUT DROP "
 -A INPUT -j DROP
 -A FORWARD -i eth0 -j net_frwd
 -A FORWARD -i eth1 -j loc_frwd
 -A FORWARD -i eth2 -j dmz_frwd
--A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
 -A FORWARD -g reject
 -A OUTPUT -o eth0 -j fw-all
 -A OUTPUT -o eth1 -j fw-all
@@ -79,7 +79,7 @@ COMMIT
 -A reject -p 17 -j REJECT
 -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
 -A reject -j REJECT --reject-with icmp-host-prohibited
--A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
 -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
 -A tcpflags -p tcp --tcp-flags ALL NONE -j DROP

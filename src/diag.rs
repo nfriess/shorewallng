@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Errors, warnings and progress messages.
 
 use std::fmt;
@@ -18,11 +19,10 @@ pub enum ErrorKind {
     Duplicate,
     /// Reference to something that is not defined.
     Undefined,
-    /// Feature of Shorewall 5.2.9 that shorewallng no longer has (embedded
-    /// Perl).
+    /// A feature that shorewallng does not have (embedded code in another
+    /// language, for example).
     Dropped,
-    /// Input that is refused on purpose: Shorewall 5.2.9 refuses it too, or
-    /// shorewallng does by design. Nothing is missing.
+    /// Input that is refused on purpose, by design. Nothing is missing.
     Rejected,
     /// Something shorewallng does not implement (yet) although the input is
     /// valid: the message names it ([`Error::Unsupported`]).
@@ -275,7 +275,6 @@ impl Diag {
     }
 
     /// Show a warning now.
-    // Perl: Config.pm::warning_message
     pub fn warning(&mut self, loc: Option<&Location>, msg: &str) {
         self.show(Warning { location: loc.cloned(), message: msg.to_string() });
     }
@@ -303,7 +302,6 @@ impl Diag {
         }
     }
 
-    // Perl: Config.pm::info_message
     pub fn info(&mut self, loc: Option<&Location>, msg: &str) {
         let line = match loc {
             Some(l) => format!("   INFO: {}: {}", l, msg),
@@ -314,21 +312,18 @@ impl Diag {
         }
     }
 
-    // Perl: Config.pm::progress_message
     pub fn progress(&mut self, msg: &str) {
         if self.verbosity > 1 {
             self.write_line(msg);
         }
     }
 
-    // Perl: Config.pm::progress_message3
     pub fn progress3(&mut self, msg: &str) {
         if self.verbosity >= 0 {
             self.write_line(msg);
         }
     }
 
-    // Perl: Config.pm::progress_message2
     pub fn progress2(&mut self, msg: &str) {
         if self.verbosity > 0 {
             self.write_line(msg);

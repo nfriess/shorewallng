@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The chain table: an arena of chains holding typed rules (Perl: Chains.pm).
+// Modified for shorewallng since 2026.
+//! The chain table: an arena of chains holding typed rules.
 //!
 //! Chains live in `Chains::arena` and are addressed by [`ChainId`]; each table has an
 //! `IndexMap` from chain name to id. Rules are typed (`Rule`/`Match`) and rendered to
@@ -60,7 +61,7 @@ impl std::ops::IndexMut<ChainId> for Arena {
     }
 }
 
-/// Netfilter tables, in the order Shorewall processes them.
+/// Netfilter tables, in the order the compiler processes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Table {
     Raw,
@@ -90,7 +91,7 @@ impl Table {
 }
 
 bitflags::bitflags! {
-    /// Chain optimization flags (Perl: Chains.pm `optflags`).
+    /// Chain optimization flags.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct OptFlags: u32 {
         const DONT_OPTIMIZE = 1;
@@ -103,8 +104,8 @@ bitflags::bitflags! {
 
 bitflags::bitflags! {
     /// `expand_rule()` restrictions: the builtin chains a rule may reach,
-    /// and whether it may name an output interface (Perl: Chains.pm
-    /// `*_RESTRICT`, `DESTIFACE_DISALLOW`). No restriction is `empty()`.
+    /// and whether it may name an output interface (`DESTIFACE_DISALLOW`).
+    /// No restriction is `empty()`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct Restriction: u32 {
         const PREROUTE = 1;
@@ -117,7 +118,7 @@ bitflags::bitflags! {
 }
 
 bitflags::bitflags! {
-    /// The mangle chains (Perl: Chains.pm `PREROUTING` ... `ACTIONCHAIN`).
+    /// The mangle chains.
     /// A mangle chain's number is one of them; the chains a mangle command
     /// or an action may be used in (`allowedchains`) are a set of them.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -204,7 +205,7 @@ impl Rule {
 #[derive(Debug, Clone)]
 pub struct Chain {
     pub name: String,
-    /// The name used in log prefixes (Perl: `{logname}`).
+    /// The name used in log prefixes.
     pub logname: String,
     pub table: Table,
     pub rules: Vec<Rule>,
@@ -212,8 +213,7 @@ pub struct Chain {
     pub complete: bool,
     pub optflags: OptFlags,
     /// Referring chain -> number of jumps from it to this chain, in the
-    /// order the referring chains first jumped here (Perl: `{references}`,
-    /// keyed by chain name there).
+    /// order the referring chains first jumped here.
     pub references: IndexMap<ChainId, u32>,
     /// Rule counter used by `LOG_RULE_NUMBERS`.
     pub log: u32,
@@ -235,27 +235,26 @@ pub struct Chain {
 }
 
 /// The kind of a chain and the data that only chains of that kind carry.
-/// Perl keeps all of it as optional keys of one hash; here a chain cannot
-/// carry the data of a kind it is not. The accessors on [`Chain`] return
+/// A chain cannot carry the data of a kind it is not. The accessors on
+/// [`Chain`] return
 /// `None` for a chain of another kind.
 #[derive(Debug, Clone)]
 pub enum ChainKind {
     /// No data of its own: interface, exclusion, logging, SYN-flood,
     /// section and other chains created by name.
     Plain,
-    /// A netfilter builtin chain (Perl: `new_builtin_chain`).
+    /// A netfilter builtin chain.
     Builtin(BuiltinChain),
-    /// A zone-to-zone rules chain, possibly also a policy chain (Perl:
-    /// `new_rules_chain`, `convert_to_policy_chain`).
+    /// A zone-to-zone rules chain, possibly also a policy chain
+    /// (`new_rules_chain`, `convert_to_policy_chain`).
     Rules(Box<RulesChain>),
-    /// An action chain (Perl: `new_action_chain`).
+    /// An action chain.
     Action(ActionChain),
-    /// An accounting chain (Perl: `ensure_accounting_chain`, `{accounting}`).
+    /// An accounting chain.
     Accounting(AccountingChain),
-    /// A mangle chain with a number (`tcpre`, `tcout`, ...; Perl:
-    /// `ensure_mangle_chain` with a number).
+    /// A mangle chain with a number (`tcpre`, `tcout`, ...).
     Mangle(MangleChains),
-    /// Created by `new_manual_chain` (Perl: `{manual}`).
+    /// Created by `new_manual_chain`.
     Manual,
 }
 
@@ -264,32 +263,30 @@ pub enum ChainKind {
 pub struct BuiltinChain {
     /// The netfilter policy (`ACCEPT`, `DROP`).
     pub policy: String,
-    /// Position at which the next raw-table rule is inserted (Perl:
-    /// `{insert}`).
+    /// Position at which the next raw-table rule is inserted.
     pub insert: usize,
-    /// The mangle chain this is, or empty (Perl: `{chainnumber}`).
+    /// The mangle chain this is, or empty.
     pub chainnumber: MangleChains,
 }
 
 /// Data of a zone-to-zone rules chain.
 #[derive(Debug, Clone, Default)]
 pub struct RulesChain {
-    /// The zones of the rules that were added to the chain (Perl:
-    /// `{sourcezone}`, `{destzone}`).
+    /// The zones of the rules that were added to the chain.
     pub sourcezone: String,
     pub destzone: String,
     /// The sections already finished in the chain.
     pub sections: IndexSet<String>,
-    /// Perl's `{new}`: where add_tunnel_rule inserts its next rule.
+    /// Where add_tunnel_rule inserts its next rule.
     pub newpos: usize,
     /// The policy that applies to the zone pair (copied from the policy
     /// chain), or empty when none has been set.
     pub policy: String,
-    /// The policy chain whose policy applies to this chain (Perl:
-    /// `{policychain}`, a chain name there); `None` when no policy has
+    /// The policy chain whose policy applies to this chain; `None` when no
+    /// policy has
     /// been set. Always a filter-table chain.
     pub policychain: Option<ChainId>,
-    /// Set when the chain is a policy chain (Perl: `{is_policy}`).
+    /// Set when the chain is a policy chain.
     pub policy_chain: Option<PolicyChain>,
 }
 
@@ -303,14 +300,14 @@ pub struct PolicyChain {
     /// Audited policy (`:audit`).
     pub audit: bool,
     pub loglevel: String,
-    /// The default actions of the policy (Perl: `{pactions}`).
+    /// The default actions of the policy.
     pub pactions: Vec<String>,
     /// The policy's LIMIT and CONNLIMIT, when given.
     pub synflood: Option<Synflood>,
 }
 
-/// SYN-flood protection of a policy chain (Perl: `{synparams}`,
-/// `{synchain}`, `{synlog}`). The `@` chain itself is a plain chain.
+/// SYN-flood protection of a policy chain. The `@` chain itself is a plain
+/// chain.
 #[derive(Debug, Clone)]
 pub struct Synflood {
     /// The rate and connection limit matches (not empty, not yet merged).
@@ -326,19 +323,19 @@ pub struct Synflood {
 pub struct ActionChain {
     /// The normalized action invocation.
     pub action: String,
-    /// Mangle chains the action may be used from (Perl: `allowedchains`).
+    /// Mangle chains the action may be used from.
     pub allowedchains: MangleChains,
 }
 
 /// Data of an accounting chain.
 #[derive(Debug, Clone)]
 pub struct AccountingChain {
-    /// IPSEC direction (`in`, `out`) or empty (Perl: `{ipsec}`).
+    /// IPSEC direction (`in`, `out`) or empty.
     pub ipsec: String,
     /// The mangle chain number, or empty. Set only when ACCOUNTING_TABLE is
     /// mangle and the chain has the name of a numbered mangle chain
-    /// (`tcpre`, ...): Perl's `ensure_mangle_chain` numbers whatever chain
-    /// has the name.
+    /// (`tcpre`, ...): `ensure_mangle_chain` numbers whatever chain has the
+    /// name.
     pub chainnumber: MangleChains,
 }
 
@@ -433,8 +430,8 @@ impl Chain {
         }
     }
 
-    /// The rules-chain data, making a plain chain a rules chain. Perl sets
-    /// these keys on whatever chain has the zone pair's name; that is
+    /// The rules-chain data, making a plain chain a rules chain. The data is
+    /// set on whatever chain has the zone pair's name; that is
     /// always a rules chain or a chain just created by name. `None` for a
     /// chain of another kind.
     pub fn rules_mut(&mut self) -> Option<&mut RulesChain> {
@@ -539,8 +536,8 @@ pub struct Chains {
     pub user_builtins: IndexSet<String>,
     /// GOTO_TARGET capability.
     pub goto_ok: bool,
-    /// The nat chain that takes the POSTROUTING jumps (`SHOREWALL` with DOCKER=Yes;
-    /// Perl: `$globals{POSTROUTING}`).
+    /// The nat chain that takes the POSTROUTING jumps (`SHOREWALLNG` with
+    /// DOCKER=Yes).
     pub postrouting: String,
     /// KLUDGEFREE capability (repeated matches in one rule); governs optimizer merging.
     pub kludgefree: bool,
@@ -602,7 +599,7 @@ impl Chains {
         &self.tables[t.index()]
     }
 
-    /// Perl: Chains.pm::find_chain
+    /// The chain of the given name, if it exists.
     pub fn find(&self, t: Table, name: &str) -> Option<ChainId> {
         self.tables[t.index()].get(name).copied()
     }
@@ -612,7 +609,7 @@ impl Chains {
         self.find(t, name).ok_or_else(|| Error::config(ErrorKind::Undefined, format!("internal error: chain {}:{} does not exist", t.name(), name), None))
     }
 
-    /// Perl: Chains.pm::new_chain
+    /// A new plain chain.
     pub fn new_chain(&mut self, t: Table, name: &str) -> Result<ChainId> {
         self.new_chain_of_kind(t, name, ChainKind::Plain)
     }
@@ -637,7 +634,7 @@ impl Chains {
     }
 
     /// The next raw-table insert position of a builtin chain, advanced by
-    /// one (Perl: `$chainref->{insert}++`).
+    /// one.
     pub fn next_insert(&mut self, id: ChainId) -> usize {
         match &mut self.arena[id].kind {
             ChainKind::Builtin(b) => {
@@ -658,7 +655,7 @@ impl Chains {
         }
     }
 
-    /// Perl: Chains.pm::ensure_chain
+    /// The chain of the given name, created as a plain chain if needed.
     pub fn ensure_chain(&mut self, t: Table, name: &str) -> Result<ChainId> {
         match self.find(t, name) {
             Some(id) => Ok(id),
@@ -666,7 +663,7 @@ impl Chains {
         }
     }
 
-    /// Perl: Chains.pm::new_builtin_chain
+    /// A new builtin chain with its netfilter policy.
     pub fn new_builtin_chain(&mut self, t: Table, name: &str, policy: &str) -> Result<ChainId> {
         let id = self.new_chain_of_kind(t, name, ChainKind::Builtin(BuiltinChain { policy: policy.to_string(), insert: 0, chainnumber: MangleChains::empty() }))?;
         let c = &mut self.arena[id];
@@ -675,28 +672,28 @@ impl Chains {
         Ok(id)
     }
 
-    /// Perl: Chains.pm::new_standard_chain
+    /// A new filter-table chain.
     pub fn new_standard_chain(&mut self, name: &str) -> Result<ChainId> {
         let id = self.new_chain(Table::Filter, name)?;
         self.arena[id].referenced = true;
         Ok(id)
     }
 
-    /// Perl: Chains.pm::new_nat_chain
+    /// A new nat-table chain.
     pub fn new_nat_chain(&mut self, name: &str) -> Result<ChainId> {
         let id = self.new_chain(Table::Nat, name)?;
         self.arena[id].referenced = true;
         Ok(id)
     }
 
-    /// Perl: Chains.pm::ensure_mangle_chain
+    /// The mangle chain of the given name, created if needed.
     pub fn ensure_mangle_chain(&mut self, name: &str) -> Result<ChainId> {
         let id = self.ensure_chain(Table::Mangle, name)?;
         self.arena[id].referenced = true;
         Ok(id)
     }
 
-    /// Perl: Chains.pm::ensure_mangle_chain with a chain number and a restriction
+    /// The mangle chain of the given name with a chain number and a restriction.
     pub fn ensure_mangle_chain_n(&mut self, name: &str, number: MangleChains, restriction: Restriction) -> Result<ChainId> {
         let id = self.ensure_mangle_chain(name)?;
         if !number.is_empty() {
@@ -723,14 +720,14 @@ impl Chains {
         Ok(())
     }
 
-    /// The DOCKER part of Chains.pm::initialize_chain_table (after the builtin chains).
+    /// The DOCKER chains of the chain table (after the builtin chains).
     /// Its commands are the ones [`is_docker_command`] knows.
     pub fn init_docker_chains(&mut self, full: bool) -> Result<()> {
         let flags = OptFlags::DONT_OPTIMIZE | OptFlags::DONT_DELETE | OptFlags::DONT_MOVE;
         if full {
-            let c = self.new_nat_chain("SHOREWALL")?;
+            let c = self.new_nat_chain("SHOREWALLNG")?;
             self.set_optflags(c, flags);
-            self.postrouting = "SHOREWALL".into();
+            self.postrouting = "SHOREWALLNG".into();
         }
         let out = self.id(Table::Nat, "OUTPUT")?;
         self.add_commands(out, &["[ -f ${VARDIR}/.nat_OUTPUT ] && cat ${VARDIR}/.nat_OUTPUT >&3"]);
@@ -745,7 +742,7 @@ impl Chains {
         Ok(())
     }
 
-    /// Perl: Misc.pm::create_docker_rules (`established` is the ESTABLISHED,RELATED state match).
+    /// The rules for Docker (`established` is the ESTABLISHED,RELATED state match).
     /// Its commands that write rules are the ones [`is_docker_command`] knows.
     pub fn create_docker_rules(&mut self, bridge: &str, bridge_known: bool, bridge_routeback: bool, established: Vec<Match>) -> Result<()> {
         let pre = self.id(Table::Nat, "PREROUTING")?;
@@ -780,13 +777,12 @@ impl Chains {
         Ok(())
     }
 
-    /// Perl: Chains.pm::initialize_chain_table (builtin chains and the early `reject` chain)
+    /// The builtin chains and the early `reject` chain.
     pub fn initialize_chain_table(&mut self, full: bool, nat_input: bool, mangle_forward: bool) -> Result<()> {
-        // Perl also sets the raw chains' insert positions to 0, which new
-        // builtin chains have.
+        // New builtin chains start with the raw-table insert position 0.
         self.new_builtin_chain(Table::Raw, "OUTPUT", "ACCEPT")?;
         self.new_builtin_chain(Table::Raw, "PREROUTING", "ACCEPT")?;
-        // Perl creates OUTPUT then PREROUTING but the emitter orders builtins itself.
+        // The emitter orders the builtin chains itself.
         for c in ["INPUT", "OUTPUT", "FORWARD"] {
             self.new_builtin_chain(Table::Filter, c, "DROP")?;
         }
@@ -817,7 +813,6 @@ impl Chains {
 
     // ---- reference counting ---------------------------------------------
 
-    // Perl: Chains.pm::add_reference
     pub fn add_reference(&mut self, from: ChainId, to: ChainId) {
         // invariant: a jump never leaves its table (iptables cannot express one)
         debug_assert_eq!(self.arena[from].table, self.arena[to].table, "jump between tables");
@@ -827,7 +822,6 @@ impl Chains {
         *t.references.entry(from).or_insert(0) += 1;
     }
 
-    // Perl: Chains.pm::delete_reference
     pub fn delete_reference(&mut self, from: ChainId, to: ChainId) {
         let t = &mut self.arena[to];
         if let Some(n) = t.references.get_mut(&from) {
@@ -845,7 +839,7 @@ impl Chains {
         }
     }
 
-    // Perl: Chains.pm::terminating
+    /// A complete chain that never returns.
     pub fn terminating_chain(&self, id: ChainId) -> bool {
         let c = &self.arena[id];
         c.complete && !c.optflags.contains(OptFlags::RETURNS)
@@ -877,7 +871,7 @@ impl Chains {
             r.target = Target::read(t, targetopts);
         }
         self.arena[from].referenced = true;
-        // Perl: Chains.pm::push_matches -- negated header matches make the chain unoptimizable
+        // negated header matches make the chain unoptimizable
         if r.matches.iter().any(|m| matches!(m, Match::Header { opt: Header::Proto | Header::In | Header::Out | Header::Source | Header::Dest, .. }) && m.value_text().starts_with('!')) {
             self.arena[from].optflags |= OptFlags::DONT_OPTIMIZE;
         }
@@ -886,7 +880,6 @@ impl Chains {
 
     /// Add a jump (or goto) to the end of a chain. Returns the index of the new rule, or
     /// `None` when the chain is already complete (the rule is silently dropped).
-    // Perl: Chains.pm::add_ijump_internal
     pub fn add_ijump<'a>(&mut self, from: ChainId, jump: Jump, to: impl Into<To<'a>>, matches: Vec<Match>) -> Result<Option<usize>> {
         if self.arena[from].complete {
             return Ok(None);
@@ -929,7 +922,6 @@ impl Chains {
     }
 
     /// Insert a jump at a zero-relative index.
-    // Perl: Chains.pm::insert_ijump
     pub fn insert_ijump<'a>(&mut self, from: ChainId, jump: Jump, to: impl Into<To<'a>>, index: usize, matches: Vec<Match>) -> Result<usize> {
         let table = self.arena[from].table;
         let mut jump = jump;
@@ -963,7 +955,6 @@ impl Chains {
     }
 
     /// Append shell commands to a chain.
-    // Perl: Chains.pm::add_commands
     pub fn add_commands(&mut self, chain: ChainId, cmds: &[&str]) {
         let c = &mut self.arena[chain];
         for cmd in cmds {
@@ -973,14 +964,14 @@ impl Chains {
         c.optflags |= OptFlags::DONT_OPTIMIZE | OptFlags::DONT_MOVE;
     }
 
-    // Perl: Chains.pm::incr_cmd_level
+    /// Open a level of nested commands.
     pub fn incr_cmd_level(&mut self, chain: ChainId) {
         let c = &mut self.arena[chain];
         c.cmdlevel += 1;
         c.optflags |= OptFlags::DONT_OPTIMIZE | OptFlags::DONT_MOVE;
     }
 
-    // Perl: Chains.pm::decr_cmd_level
+    /// Close a level of nested commands.
     pub fn decr_cmd_level(&mut self, chain: ChainId) {
         let c = &mut self.arena[chain];
         c.cmdlevel = c.cmdlevel.saturating_sub(1);
@@ -993,7 +984,6 @@ impl Chains {
     // ---- deletion and moving -------------------------------------------------
 
     /// Clear a chain but leave it in the table.
-    // Perl: Chains.pm::delete_chain
     pub fn delete_chain(&mut self, id: ChainId) {
         let c = &mut self.arena[id];
         c.referenced = false;
@@ -1002,7 +992,6 @@ impl Chains {
     }
 
     /// Delete a chain after removing every rule that refers to it.
-    // Perl: Chains.pm::delete_chain_and_references
     pub fn delete_chain_and_references(&mut self, id: ChainId) {
         let table = self.arena[id].table;
         let name = self.arena[id].name.clone();
@@ -1019,7 +1008,6 @@ impl Chains {
         self.delete_chain(id);
     }
 
-    // Perl: Chains.pm::decrement_reference_count
     pub fn decrement_reference_count(&mut self, to: ChainId, from: ChainId) {
         if !self.arena[to].referenced {
             return;
@@ -1067,8 +1055,7 @@ impl Chains {
     /// rules in the same order, they are not moved again: a packet would only
     /// pass them twice in a row. This happens when several interfaces of a
     /// zone have the same option rules (tcpflags, ...) and their zone pairs
-    /// share one chain; Shorewall 5.2.9 repeated them once per interface.
-    // Perl: Chains.pm::move_rules
+    /// share one chain.
     pub fn move_rules(&mut self, chain1: ChainId, chain2: ChainId) -> usize {
         if !self.arena[chain1].referenced {
             return 0;
@@ -1115,7 +1102,7 @@ impl Chains {
         while rules.len() > 1 && rules[0].dhcp && rules[1].dhcp {
             rules.remove(0);
         }
-        // Perl: chain2's own filter rules, then chain1's, then the moved rules
+        // chain2's own filter rules, then chain1's, then the moved rules
         let mut all: Vec<Rule> = filtered2_rules;
         all.extend(filtered1_rules);
         all.append(rules);
@@ -1126,7 +1113,6 @@ impl Chains {
     }
 
     /// Next generated chain name `base%d` for exclusion/log chains.
-    // Perl: Chains.pm::newexclusionchain / newlogchain
     pub fn next_seq(&mut self, key: &str) -> u32 {
         let n = self.chainseq.entry(key.to_string()).or_insert(0);
         *n += 1;
@@ -1150,7 +1136,6 @@ impl Chains {
     }
 
     /// Remove chains nobody refers to.
-    // Perl: Chains.pm::optimize_level0
     pub fn optimize_level0(&mut self) {
         for t in [Table::Raw, Table::Mangle, Table::Nat, Table::Filter] {
             loop {
@@ -1204,7 +1189,7 @@ mod tests {
         }
         assert_eq!(writers, 15);
         assert!(!is_docker_command(crate::rules::common::DYNAMIC_RULES));
-        assert!(is_docker_chain("DOCKER-ISOLATION-STAGE-2") && is_docker_chain("DOCKER") && !is_docker_chain("DOCKERS") && !is_docker_chain("SHOREWALL"));
+        assert!(is_docker_chain("DOCKER-ISOLATION-STAGE-2") && is_docker_chain("DOCKER") && !is_docker_chain("DOCKERS") && !is_docker_chain("SHOREWALLNG"));
     }
 
     #[test]

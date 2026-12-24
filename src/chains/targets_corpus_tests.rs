@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Every target of the golden previews read into a [`Target`]: each is
 //! written back as it was, and every target the compiler writes is typed.
 

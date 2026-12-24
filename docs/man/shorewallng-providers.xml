@@ -148,8 +148,8 @@
         role="bold">detect|none</emphasis>}</term>
 
         <listitem>
-          <para>The IP address of the provider's gateway router. Beginning
-          with Shorewall 4.6.2, you may also specify the MAC address of the
+          <para>The IP address of the provider's gateway router. You may
+          also specify the MAC address of the
           gateway when there are multiple providers serviced through the same
           interface. When the MAC is not specified, shorewallng will detect the
           MAC during firewall start or restart.</para>
@@ -157,7 +157,7 @@
           <para>You can enter <emphasis role="bold">detect</emphasis> here and
           shorewallng will attempt to detect the gateway automatically.</para>
 
-          <para>Beginning with Shorewall 5.0.6, you may also enter <emphasis
+          <para>You may also enter <emphasis
           role="bold">none</emphasis>. This causes creation of a routing table
           with no default route in it.</para>
 
@@ -180,7 +180,7 @@
               <term>autosrc</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.17. Causes a host route to the
+                <para>Causes a host route to the
                 provider's gateway router to be added to the provider's
                 routing table. This is the default behavior unless overridden
                 by a following <emphasis role="bold">noautosrc</emphasis>
@@ -200,7 +200,7 @@
                 hosts will be connecting to local servers through this
                 provider.</para>
 
-                <para>Beginning with Shorewall 4.4.3, <option>track</option>
+                <para><option>track</option>
                 defaults to the setting of the TRACK_PROVIDERS option in
                 <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
                 If you set TRACK_PROVIDERS=Yes and want to override that
@@ -223,15 +223,10 @@
                 where <replaceable>weight</replaceable> is the weight of the
                 route out of this interface.</para>
 
-                <para>Prior to Shorewall 5.1.1, when USE_DEFAULT_RT=Yes,
-                <option>balance=1</option> is assumed unless the
-                <option>fallback</option>, <option>loose</option>,
-                <option>load</option> or <option>tproxy</option> option is
-                specified. Beginning with Shorewall 5.1.1, when
-                BALANCE_PROVIDERS=Yes, <option>balance=1</option> is assumed
-                unless the <option>fallback</option>, <option>loose</option>,
-                <option>load</option> or <option>tproxy</option> option is
-                specified.I</para>
+                <para>When BALANCE_PROVIDERS=Yes, <option>balance=1</option>
+                is assumed unless the <option>fallback</option>,
+                <option>loose</option>, <option>load</option> or
+                <option>tproxy</option> option is specified.</para>
 
                 <caution>
                   <para>In IPV6, the <option>balance</option> option does not
@@ -259,18 +254,17 @@
               role="bold">load=<replaceable>probability</replaceable></emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.6.0. This option provides an
+                <para>This option provides an
                 alternative method of load balancing based on probabilities.
                 Providers to be balanced are given a
                 <replaceable>probability</replaceable> (a number 0 &gt; n
                 &gt;= 1) with up to 8 digits to the right of the decimal
-                point. Beginning with Shorewall 4.6.10, a warning is issued if
+                point. A warning is issued if
                 the sum of the probabilities is not 1.00000000.</para>
 
                 <para><option>load=</option> may be used when no provider
                 has <option>track</option> (for example with
-                TRACK_PROVIDERS=No and <option>notrack</option>); Shorewall
-                5.2.9 failed to compile such a configuration.</para>
+                TRACK_PROVIDERS=No and <option>notrack</option>).</para>
               </listitem>
             </varlistentry>
 
@@ -278,7 +272,7 @@
               <term><emphasis role="bold">noautosrc</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.17. Prevents the addition of a
+                <para>Prevents the addition of a
                 host route to the provider's gateway router from being added
                 to the provider's routing table. This option must be used with
                 caution as it can cause start and restart failures.</para>
@@ -289,7 +283,7 @@
               <term><emphasis role="bold">notrack</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.3. When specified, turns off
+                <para>When specified, turns off
                 <option>track</option>.</para>
               </listitem>
             </varlistentry>
@@ -313,7 +307,7 @@
               <term><emphasis role="bold">primary</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.6.6, <emphasis
+                <para><emphasis
                 role="bold">primary</emphasis> is equivalent to <emphasis
                 role="bold">balance=1</emphasis> and is preferred when the
                 remaining providers specify <emphasis
@@ -362,10 +356,6 @@
                 default route is added through the provider's gateway; the
                 route has a metric equal to the provider's NUMBER.</para>
 
-                <para>Prior to Shorewall 4.4.24, the option is ignored with a
-                warning message if USE_DEFAULT_RT=Yes in
-                <filename>shorewallng.conf</filename>.</para>
-
                 <caution>
                   <para>In IPV6, specifying the <option>fallback</option>
                   option on multiple providers does not cause balanced
@@ -380,7 +370,7 @@
               <term><emphasis role="bold">tproxy</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.4. Used for supporting the TPROXY
+                <para>Used for supporting the TPROXY
                 action in shorewallng-mangle(5). See <ulink url="https://shorewall.org/Shorewall_Squid_Usage.html">https://shorewall.org/Shorewall_Squid_Usage.html</ulink>.
                 When specified, the MARK, DUPLICATE and GATEWAY columns should
                 be empty, INTERFACE should be set to 'lo' and
@@ -393,7 +383,7 @@
               <term><emphasis role="bold">hostroute</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.21. This is the default behavior
+                <para>This is the default behavior
                 that results in a host route to the defined <emphasis
                 role="bold">GATEWAY</emphasis> being inserted into the main
                 routing table and into the provider's routing table. <emphasis
@@ -411,7 +401,7 @@
               <term><emphasis role="bold">nohostroute</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.21. nohostroute inhibits addition
+                <para>Nohostroute inhibits addition
                 of a host route to the defined <emphasis
                 role="bold">GATEWAY</emphasis> being inserted into the main
                 routing table and into the provider's routing table. <emphasis
@@ -428,7 +418,7 @@
               <term><emphasis role="bold">persistent</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.2 and alters the behavior of the
+                <para>Alters the behavior of the
                 <command>disable</command> command:</para>
 
                 <itemizedlist>
@@ -486,8 +476,8 @@
           here. If you only wish to copy routes through INTERFACE, enter
           <option>none</option> in this column.</para>
 
-          <para>Beginning with Shorewall 4.5.17, blackhole, unreachable and
-          prohibit routes are no longer copied by default but may be copied by
+          <para>Blackhole, unreachable and
+          prohibit routes are not copied by default but may be copied by
           including <emphasis role="bold">blackhole</emphasis>,<emphasis
           role="bold">unreachable</emphasis> and <emphasis
           role="bold">prohibit</emphasis> respectively in the COPY

@@ -1,4 +1,8 @@
 # Feature case: DOCKER=Yes with the docker0 bridge as an interface
 family = 4
 capabilities = "full"
-expect = "script"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+topology = "eth0 203.0.113.1/24 203.0.113.2 198.51.100.7 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2"
+topology = "docker0 172.17.0.1/16 172.17.0.2"

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Reading the traffic-shaping files into `TcState` (Perl: Tc.pm). Nothing
+// Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin.
+// Modified for shorewallng since 2026.
+//! Reading the traffic-shaping files into `TcState`. Nothing
 //! here writes script text; `emit.rs` does that from the data left here.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,14 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::*;
 use crate::chains::{ChainId, Jump, Match, Table, To};
 use crate::config::capabilities::Cap;
-use crate::config::columns::{given_owned, split_line, split_list, split_list1, SplitOpts};
+use crate::config::columns::{given_owned, split_line, split_list, split_paren_list, SplitOpts};
 use crate::config::values::TcEnabled;
 use crate::ruleset::RuleBuilder;
 use crate::diag::{ErrorKind, Result};
 use crate::domatch::{in_hex, numeric_value};
 use crate::ipaddrs::{IpCtx, Net};
 use crate::proto::PortSpec;
-use crate::providers::perl_num;
+use crate::providers::format_number;
 
 /// One tcclasses entry while `validate_tc_class` works through it: the
 /// columns, and what each step works out for the next.
@@ -127,7 +129,6 @@ impl RuleBuilder<'_> {
 
     /// Read the tc files into `self.tc`; returns the devices with traffic
     /// shaping.
-    // Perl: Tc.pm::process_tc
     pub fn process_tc(&mut self) -> Result<BTreeSet<String>> {
         let tc = self.cx.cfg.conf.tc_enabled.value;
         if matches!(tc, TcEnabled::Internal | TcEnabled::Shared) {
@@ -141,7 +142,6 @@ impl RuleBuilder<'_> {
         Ok(self.tc.devices.keys().cloned().collect())
     }
 
-    // Perl: Tc.pm::process_in_bandwidth
     fn process_in_bandwidth(&self, in_rate: Option<&str>) -> Result<Option<InBandwidth>> {
         let Some(in_rate) = in_rate.filter(|r| *r != "0") else {
             return Ok(None);
@@ -193,7 +193,6 @@ impl RuleBuilder<'_> {
         Ok(Some(r))
     }
 
-    // Perl: Tc.pm::process_flow
     fn process_flow(&self, flow: &str) -> Result<String> {
         for k in flow.split(',') {
             if !FLOW_KEYS.contains(&k) {
@@ -203,7 +202,6 @@ impl RuleBuilder<'_> {
         Ok(flow.to_string())
     }
 
-    // Perl: Tc.pm::process_tcinterfaces
     fn process_tcinterfaces(&mut self) -> Result<()> {
         if self.open_file("tcinterfaces", 1, false, false, 1)? {
             let mut first = true;
@@ -219,7 +217,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Tc.pm::process_simple_device
     fn process_simple_device(&mut self, text: &str) -> Result<()> {
         let [device, type_, in_rate, out_part] = self.tc_split(text, "tcinterfaces", &["interface", "type", "in_bandwidth", "out_bandwidth"])?;
         let Some(device) = device else {
@@ -254,17 +251,12 @@ impl RuleBuilder<'_> {
         let priomap = self.cx.cfg.conf.tc_priomap.clone();
         let mut tbf = None;
         if let Some(out_part) = out_part {
+            // rate[:burst[:latency[:peak[:minburst]]]]; an empty field takes
+            // its default, and a sixth field (even an empty one) is an error.
             let parts: Vec<&str> = out_part.split(':').collect();
-            // Perl: split ':' drops trailing empty fields
-            let mut n = parts.len();
-            while n > 0 && parts[n - 1].is_empty() {
-                n -= 1;
-            }
-            let parts = &parts[..n];
             let get = |i: usize| parts.get(i).copied();
             let (out_bandwidth, burst, latency, peak, minburst) = (get(0).unwrap_or(""), get(1), get(2), get(3), get(4));
-            // Perl: fields after the fifth are ignored, so a ':' never reaches MINBURST
-            if out_bandwidth.is_empty() {
+            if out_bandwidth.is_empty() || parts.len() > 5 {
                 return Err(self.tc_err(format!("Invalid Out-BANDWIDTH ({})", out_part)));
             }
             let rate = self.rate_kbit(out_bandwidth)?;
@@ -296,7 +288,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Tc.pm::validate_tc_device
     fn validate_tc_device(&mut self, text: &str) -> Result<()> {
         let [device, inband, outband, options, redirected] = self.tc_split(text, "tcdevices", &["interface", "in_bandwidth", "out_bandwidth", "options", "redirect"])?;
         let Some(mut device) = device else {
@@ -348,7 +339,7 @@ impl RuleBuilder<'_> {
         self.check_interface_name(&device)?;
         let mut d = TcDevice { qdisc: "htb".into(), ..Default::default() };
         if let Some(options) = options {
-            for option in split_list1(&options, "option", false)? {
+            for option in split_paren_list(&options, "option", false)? {
                 let num_opt = |name: &str, v: &str| -> Result<u64> { numeric_value(v).ok_or_else(|| self.tc_err(format!("Invalid {} ({})", name, v))) };
                 if option == "classify" {
                     d.classify = true;
@@ -425,7 +416,7 @@ impl RuleBuilder<'_> {
             return Err(self.tc_err("Option connmark can only be used when setting up a IFB device"));
         }
         d.in_bandwidth = self.process_in_bandwidth(inband.as_deref())?;
-        d.out_bandwidth = format!("{}kbit", perl_num(self.rate_kbit(&outband)?));
+        d.out_bandwidth = format!("{}kbit", format_number(self.rate_kbit(&outband)?));
         d.number = devnumber;
         d.tablenumber = 1;
         d.redirected = redirected;
@@ -439,10 +430,9 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Tc.pm::convert_rate
     fn convert_rate(&self, full: f64, rate: &str, column: &str, max: &str) -> Result<f64> {
         let r = if static_re!(r"\bfull\b").is_match(rate) {
-            let expr = static_re!(r"\bfull\b").replace_all(rate, perl_num(full).as_str()).to_string();
+            let expr = static_re!(r"\bfull\b").replace_all(rate, format_number(full).as_str()).to_string();
             if !static_re!(r"^[0-9*/+()-]*$").is_match(&expr) {
                 return Err(self.tc_err(format!("Invalid {} ({})", column, rate)));
             }
@@ -454,12 +444,11 @@ impl RuleBuilder<'_> {
             return Err(self.tc_err(format!("{} may not be zero", column)));
         }
         if r > full {
-            return Err(self.tc_err(format!("{} ({}) exceeds {} ({}kbit)", column, rate, max, perl_num(full))));
+            return Err(self.tc_err(format!("{} ({}) exceeds {} ({}kbit)", column, rate, max, format_number(full))));
         }
         Ok(r)
     }
 
-    // Perl: Tc.pm::dev_by_number
     fn dev_by_number(&self, dev: &str) -> Result<String> {
         if !dev.is_empty() && dev.bytes().all(|c| c.is_ascii_digit()) {
             let n: usize = dev.parse().unwrap_or(usize::MAX);
@@ -474,12 +463,10 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Tc.pm::validate_filter_priority
     fn validate_filter_priority(&self, priority: &str, kind: &str) -> Result<u64> {
         numeric_value(priority).filter(|p| *p > 0 && *p <= 65535).ok_or_else(|| self.tc_err(format!("Invalid {} priority ({})", kind, priority)))
     }
 
-    // Perl: Tc.pm::validate_tc_class
     fn validate_tc_class(&mut self, text: &str) -> Result<()> {
         let [devclass, mark, rate, ceil, prio, options] = self.tc_split(text, "tcclasses file", &["interface", "mark", "rate", "ceil", "prio", "options"])?;
         let Some(devclass) = devclass else {
@@ -691,7 +678,7 @@ impl RuleBuilder<'_> {
                     return Err(self.tc_err(format!("Invalid RATE ({})", rate)));
                 }
                 rate_v = self.convert_rate(w.ratemax, parts[0], "RATE", w.ratename)?;
-                // Perl: convert_delay / convert_size
+                // delay and size
                 let d = parts.get(1).copied().unwrap_or("");
                 dmax = if !truthy(d) {
                     "0".into()
@@ -729,14 +716,14 @@ impl RuleBuilder<'_> {
             // invariant: parent_guarantee is set only once the parent class was found
             self.tc.classes_mut(&w.device).get_mut(&(w.parentclass as u32)).expect("parent class found before").guarantee = g;
             if g > prate {
-                self.warn(&format!("Total RATE of sub classes ({}kbits) exceeds RATE of parent class ({}kbits)", perl_num(g), perl_num(prate)));
+                self.warn(&format!("Total RATE of sub classes ({}kbits) exceeds RATE of parent class ({}kbits)", format_number(g), format_number(prate)));
             }
         } else {
             let d = self.tc.device_mut(&w.device);
             d.guarantee += rate_v;
             let g = d.guarantee;
             if g > w.full {
-                self.warn(&format!("Total RATE of classes ({}kbits) exceeds OUT-BANDWIDTH ({}kbits)", perl_num(g), perl_num(w.full)));
+                self.warn(&format!("Total RATE of classes ({}kbits) exceeds OUT-BANDWIDTH ({}kbits)", format_number(g), format_number(w.full)));
             }
         }
         // (`-` after the LS rate in `lsceil:-` is no CEIL)
@@ -758,7 +745,7 @@ impl RuleBuilder<'_> {
             ..Default::default()
         };
         if rate_v != 0.0 && ceiling != 0.0 && rate_v > ceiling {
-            return Err(self.tc_err(format!("RATE ({}) exceeds CEIL ({})", perl_num(rate_v), perl_num(ceiling))));
+            return Err(self.tc_err(format!("RATE ({}) exceeds CEIL ({})", format_number(rate_v), format_number(ceiling))));
         }
         Ok(tcref)
     }
@@ -769,7 +756,7 @@ impl RuleBuilder<'_> {
         redopts.insert("avpkt".into(), "1000".into());
         let mut codelopts: BTreeMap<String, String> = BTreeMap::new();
         if let Some(options) = w.options.clone() {
-            for option in split_list1(&options.to_lowercase(), "option", false)? {
+            for option in split_paren_list(&options.to_lowercase(), "option", false)? {
                 self.tc_class_option(w, tcref, option, &mut redopts, &mut codelopts)?;
             }
         }
@@ -1063,7 +1050,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Common start of process_tc_filter1/2: (device, devnum, prio).
+    /// Common start of add_u32_tc_filter/2: (device, devnum, prio).
     fn tc_filter_target(&mut self, devclass: &str, priority: Option<&str>) -> Result<Option<(String, String, u64)>> {
         let parts: Vec<&str> = devclass.splitn(3, ':').collect();
         let (dev, class) = (parts[0], parts.get(1).copied().unwrap_or(""));
@@ -1113,18 +1100,20 @@ impl RuleBuilder<'_> {
     }
 
     /// The (port, mask) pairs that cover a tcfilters port or range `lo:hi`.
-    // Perl: Chains.pm::expand_port_range
     pub(super) fn expand_port_range(&mut self, proto: u32, range: &str) -> Result<Vec<(Port, u16)>> {
         let pname = crate::ipaddrs::protocol_by_number(proto).unwrap_or_else(|| proto.to_string());
-        // a run-time variable counts as port 0, as in Perl
+        // a filter cannot take a run-time port variable
         let mut port = |p: &str| -> Result<u16> {
-            Ok(match self.validate_port(&pname, p)? {
-                PortSpec::Single(Port(n)) => n,
-                _ => 0,
-            })
+            if p.starts_with('%') {
+                return Err(self.tc_err(format!("Run-time port variables are not allowed in the tcfilters file ({})", p)));
+            }
+            match self.validate_port(&pname, p)? {
+                PortSpec::Single(Port(n)) => Ok(n),
+                _ => Err(self.tc_err(format!("Invalid port ({})", p))),
+            }
         };
         if let Some((first, last)) = range.split_once(':').filter(|_| static_re!(r"^(.*):(.*)$").is_match(range)) {
-            // Perl's greedy `(.*):(.*)` splits at the last colon
+            // a greedy `(.*):(.*)` splits at the last colon
             let (first, last) = match range.rfind(':') {
                 Some(i) if first.contains(':') || last.contains(':') => (&range[..i], &range[i + 1..]),
                 _ => (first, last),
@@ -1177,9 +1166,7 @@ impl RuleBuilder<'_> {
     /// compares for the network `net`: one for IPv4, one per word of the
     /// prefix for IPv6. The kernel compares (data & mask) == value, so a full
     /// word has the mask 0xffffffff and the value has the host bits of the
-    /// address cleared (Shorewall 5.2.9 used 0xffffff and kept the host bits;
-    /// such filters never matched).
-    // Perl: IPAddrs.pm::decompose_net_u32
+    /// address cleared.
     pub(super) fn decompose_net_u32(&self, fam: Family, net: &str) -> Result<Vec<(String, String)>> {
         let ip = IpCtx::new(fam, self.cx.cfg.conf.defer_dns_resolution, &*self.cx.sys);
         let n = ip.validate_net_pair(net)?;
@@ -1221,8 +1208,7 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Tc.pm::process_tc_filter1 (u32 filters)
-    fn process_tc_filter1(&mut self, fam: Family, cols: &TcFilterCols) -> Result<()> {
+    fn add_u32_tc_filter(&mut self, fam: Family, cols: &TcFilterCols) -> Result<()> {
         let TcFilterCols { devclass, source, dest, proto, portlist, sportlist, tos, length, priority, text } = *cols;
         let Some((device, devnum, prio)) = self.tc_filter_target(devclass, priority)? else { return Ok(()) };
         let class = devclass.split(':').nth(1).unwrap_or("").to_string();
@@ -1295,7 +1281,7 @@ impl RuleBuilder<'_> {
                         let v = crate::ipaddrs::validate_icmp(&pr)?;
                         rules.push(U32PortRule::Icmp(v));
                     } else if protonumber == IPV6_ICMP {
-                        // unreachable in Perl too (rejected above)
+                        // unreachable (rejected above)
                         return Err(self.tc_err("IPv6 ICMP not allowed with IPv4"));
                     } else {
                         for dport in self.expand_port_range(protonumber, &pr)? {
@@ -1330,14 +1316,9 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Tc.pm::handle_ematch
-    //
     // `set[dst]` or `set[src,dst]` names the set `set` and gives the
     // directions of the ematch, one to six flags (`set[]`: the column's
-    // direction). Perl's pattern took only pairs of flags
-    // (`((?:src|dst)(?:,(?:src|dst))){0,5}`), so a set with one, three or
-    // five flags kept them in its name (`ipset(set2[dst] dst)`, a set that
-    // does not exist), and four flags gave the last two.
+    // direction).
     fn handle_ematch(&mut self, setname: &str, option: &str) -> Result<Ematch> {
         if let Some(c) = static_re!(r"^\+\[(.+)\]$").captures(setname) {
             let sets = crate::chains::expand::split_host_list(&c[1], true)?;
@@ -1383,8 +1364,7 @@ impl RuleBuilder<'_> {
         Ok(Ematch::Set { name: setname, options })
     }
 
-    // Perl: Tc.pm::process_tc_filter2 (basic filters)
-    fn process_tc_filter2(&mut self, fam: Family, cols: &TcFilterCols) -> Result<()> {
+    fn add_basic_tc_filter(&mut self, fam: Family, cols: &TcFilterCols) -> Result<()> {
         let TcFilterCols { devclass, source, dest, proto, portlist, sportlist, tos, length, priority, text } = *cols;
         let Some((device, devnum, prio)) = self.tc_filter_target(devclass, priority)? else { return Ok(()) };
         let class = devclass.split(':').nth(1).unwrap_or("").to_string();
@@ -1478,7 +1458,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Tc.pm::process_tc_filter
     fn process_tc_filter(&mut self, fam: Family, text: &str) -> Result<()> {
         let [devclass, source, dest, protos, portlist, sportlist, tos, length, priority] =
             self.tc_split(text, "tcfilters file", &["class", "source", "dest", "proto", "dport", "sport", "tos", "length", "priority"])?;
@@ -1500,15 +1479,14 @@ impl RuleBuilder<'_> {
                 text,
             };
             if basic {
-                self.process_tc_filter2(fam, &cols)?;
+                self.add_basic_tc_filter(fam, &cols)?;
             } else {
-                self.process_tc_filter1(fam, &cols)?;
+                self.add_u32_tc_filter(fam, &cols)?;
             }
         }
         Ok(())
     }
 
-    // Perl: Tc.pm::process_tcfilters
     fn process_tcfilters(&mut self) -> Result<()> {
         if !self.open_file("tcfilters", 1, false, false, 1)? {
             return Ok(());
@@ -1539,7 +1517,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Tc.pm::process_traffic_shaping
     fn process_traffic_shaping(&mut self) -> Result<()> {
         self.tc.lastrule = None;
         self.read_tc_file("tcdevices", Self::validate_tc_device)?;
@@ -1567,7 +1544,6 @@ impl RuleBuilder<'_> {
 
     /// The class setup of each device with traffic shaping (the class
     /// ids only, with TC_ENABLED=Shared).
-    // Perl: Tc.pm::process_traffic_shaping
     fn shaped_devices(&mut self) -> Result<()> {
         let shared = self.cx.cfg.conf.tc_enabled.value == TcEnabled::Shared;
         let mut sfq: usize = 0;
@@ -1604,7 +1580,7 @@ impl RuleBuilder<'_> {
             for decimal in classes {
                 let tcref = &self.tc.classes[&devname][&decimal];
                 let (leaf, queued) = (tcref.leaf, tcref.red || tcref.fq_codel || !tcref.pfifo);
-                let rate = format!("{}kbit", perl_num(tcref.rate));
+                let rate = format!("{}kbit", format_number(tcref.rate));
                 self.tc.classids.insert(format!("{}:{}", devnum, in_hexp(decimal as u64)), devname.clone());
                 let quantum = if devref.qdisc == "htb" {
                     Some(calculate_quantum(&rate, calculate_r2q(&devref.out_bandwidth).map_err(|m| self.tc_err(m))?).map_err(|m| self.tc_err(m))?)
@@ -1631,15 +1607,14 @@ impl RuleBuilder<'_> {
     }
 
     /// Add a rule of the tcpri file: `matches`, then those of HELPER
-    /// (Perl: add_rule with $expandports).
+    /// (with the ports expanded).
     fn add_tcpri_rule(&mut self, chain: ChainId, mut matches: Vec<Match>, helper: &[Match], target: &str) -> Result<()> {
         matches.extend(helper.iter().cloned());
         let matches = self.merge_matches(&matches.into())?;
         self.add_rule_expandports(chain, target, matches)
     }
 
-    // Perl: Tc.pm::process_tc_priority1
-    fn process_tc_priority1(&mut self, cols: &TcPriCols) -> Result<()> {
+    fn process_tc_priority_for_proto(&mut self, cols: &TcPriCols) -> Result<()> {
         let TcPriCols { band, proto, dports, sports, address, interface, helper, format } = *cols;
         if !numeric_value(band).is_some_and(|v| v != 0 && v <= 3) {
             return Err(self.tc_err(format!("Invalid PRIORITY ({})", band)));
@@ -1686,7 +1661,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Tc.pm::process_tc_priority
     fn process_tc_priority(&mut self, text: &str) -> Result<()> {
         let format = self.cx.reader.file_format;
         let [band, protos, dports, sports, address, interface, helper] = if format == 1 {
@@ -1715,12 +1689,11 @@ impl RuleBuilder<'_> {
                 helper: helper.as_deref(),
                 format,
             };
-            self.process_tc_priority1(&cols)?;
+            self.process_tc_priority_for_proto(&cols)?;
         }
         Ok(())
     }
 
-    // Perl: Tc.pm::process_tcpri
     fn process_tcpri(&mut self) -> Result<()> {
         let f = self.cx.cfg.config_path.find_file("tcinterfaces");
         if !self.open_file("tcpri", 2, true, false, 1)? {
@@ -1754,10 +1727,9 @@ impl RuleBuilder<'_> {
     /// The traffic-shaping part of setup_tc: tcpri, and what
     /// `setup_routing_and_traffic_shaping()` does (`TcScript::setup`): copy
     /// the tcstart file or call the `setup_<dev>_tc` functions.
-    // Perl: Tc.pm::setup_tc, setup_traffic_shaping
     pub fn setup_tc_script(&mut self) -> Result<()> {
         if let Some(f) = self.cx.cfg.conf.globals.tc_script.clone() {
-            // Perl copies the file at this point, so an error in it (a bad
+            // the file is copied at this point, so an error in it (a bad
             // INCLUDE or `?if`) stops the compile here, also for a preview:
             // copy it once to find out, and again in the script stage.
             crate::script::gen::append_file(self.cx, &mut crate::script::writer::Writer::new(), &f.display().to_string(), false)?;
@@ -1781,7 +1753,6 @@ impl RuleBuilder<'_> {
 
     /// CLASSIFY with TC_ENABLED=Internal/Shared: the device of a class id.
     /// Returns (device, leaf).
-    // Perl: Rules.pm::process_mangle_rule1 (CLASSIFY)
     pub fn tc_class_device(&self, classid: &str, class: &str, params: &str) -> Result<(String, bool)> {
         let Some(device) = self.tc.classids.get(classid).cloned() else {
             return Err(self.err(ErrorKind::Undefined, format!("Unknown Class ({})", params)));

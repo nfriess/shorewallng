@@ -3,10 +3,16 @@ Upstream-Name: shorewallng
 Upstream-Contact: Nathan Friess <nathan.friess@gmail.com>
 Source: https://github.com/nfriess/shorewallng
 Comment: Derived from Shorewall 5.2.9, © Tom Eastep and contributors.
- shorewallng is a Rust port of the Shorewall compiler and command-line tool.
+ shorewallng, a zone-based firewall compiler for nftables and iptables, is
+ derived from the Shorewall compiler and command-line tool.
  The configuration templates, samples, actions, macros, the run-time shell
  library, the manual pages and the init and service files are adapted from
  Shorewall 5.2.9 (https://shorewall.org).
+ .
+ shorewallng as a whole is licensed under the GPL, version 2 or later.
+ The sample configurations are under the LGPL, version 2.1 or later, and
+ 25 action files allow only version 2 of the GPL (both listed below). The
+ authors and credits are listed in the AUTHORS file of the source.
  .
  The binary statically links the Rust crates listed under vendor/ below
  (crates vendored from crates.io at build time; build-only and test-only
@@ -18,6 +24,70 @@ Copyright: 1999-2019 Tom Eastep and contributors
            2011 Jonathan Underwood <jonathan.underwood@gmail.com>
            2026 Nathan Friess <nathan.friess@gmail.com>
 License: GPL-2.0+
+
+Files: src/tc/*
+Copyright: 2007-2017 Tom Eastep
+           2005 Arne Bernin <arne@ucbering.de>
+           2026 Nathan Friess <nathan.friess@gmail.com>
+License: GPL-2.0+
+Comment: Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin,
+ as modified by Tom Eastep for Shorewall.
+
+Files: share/Samples/*
+Copyright: 2006-2017 the Shorewall Team
+           2006-2015 Thomas M. Eastep, Paul D. Gear, Cristian Rodriguez,
+                     Francesca Smith
+           2026 Nathan Friess <nathan.friess@gmail.com>
+License: LGPL-2.1+
+Comment: The sample configurations, installed as examples. The full text
+ of the license is in share/Samples/LICENSE of the source. The test-case
+ configurations under tests/ that are copies of the samples keep the
+ samples' license headers.
+
+Files: share/Actions/action.A_REJECT
+       share/Actions/action.A_REJECT!
+       share/Actions/action.Broadcast
+       share/Actions/action.DNSAmp
+       share/Actions/action.Established
+       share/Actions/action.FIN
+       share/Actions/action.Invalid
+       share/Actions/action.Limit
+       share/Actions/action.Multicast
+       share/Actions/action.New
+       share/Actions/action.NotSyn
+       share/Actions/action.RST
+       share/Actions/action.Related
+       share/Actions/action.Untracked
+       share/Actions/action.allowBcast
+       share/Actions/action.allowInvalid
+       share/Actions/action.allowMcast
+       share/Actions/action.allowinUPnP
+       share/Actions/action.dropBcast
+       share/Actions/action.dropBcasts
+       share/Actions/action.dropInvalid
+       share/Actions/action.dropMcast
+       share/Actions/action.dropNotSyn
+       share/Actions/action.forwardUPnP
+       share/Actions/action.rejNotSyn
+Copyright: 2011-2017 Tom Eastep <teastep@shorewall.net>
+License: GPL-2
+Comment: These action files allow only version 2 of the GNU General Public
+ License, as their headers say. They are separate data files read by the
+ compiler, not part of the binary.
+
+Files: pkg/openwrt/files/shorewallng.init
+       pkg/openwrt/files/shorewallng6.init
+       pkg/openwrt/files/hotplug_iface
+       pkg/openwrt/files/hotplug_iface6
+Copyright: 2008-2012 OpenWrt.org
+           2017 Willem van den Akker <wvdakker@wilsoft.nl>
+           2026 Nathan Friess <nathan.friess@gmail.com>
+License: GPL-2.0+
+Comment: Adapted from the init and hotplug scripts of the OpenWrt packages
+ feed (net/shorewall, net/shorewall6), whose package metadata names the GNU
+ General Public License v2; distributed here under version 2 or (at your
+ option) any later version, like the rest of the project. Used only by the
+ OpenWrt package.
 
 Files: debian/*
 Copyright: 2026 Nathan Friess <nathan.friess@gmail.com>
@@ -54,6 +124,33 @@ License: GPL-2.0+
  .
  On Debian systems, the complete text of the GNU General Public License
  version 2 can be found in "/usr/share/common-licenses/GPL-2".
+
+License: GPL-2
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of Version 2 of the GNU General Public License
+ as published by the Free Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in "/usr/share/common-licenses/GPL-2".
+
+License: LGPL-2.1+
+ This library is free software; you can redistribute it and/or
+ modify it under the terms of the GNU Lesser General Public
+ License as published by the Free Software Foundation; either
+ version 2.1 of the License, or (at your option) any later version.
+ .
+ This library is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ Lesser General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU Lesser General Public
+ License version 2.1 can be found in "/usr/share/common-licenses/LGPL-2.1".
 
 License: Apache-2.0
  Licensed under the Apache License, Version 2.0 (the "License");

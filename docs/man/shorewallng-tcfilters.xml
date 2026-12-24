@@ -44,7 +44,7 @@
     <para>Entries in this file cause packets to be classified for traffic
     shaping.</para>
 
-    <para>Beginning with Shorewall 4.4.15, the file may contain entries for
+    <para>The file may contain entries for
     both IPv4 and IPv6. By default, all rules apply to IPv4 but that can be
     changed by inserting a line as follows:</para>
 
@@ -100,7 +100,7 @@
         <listitem>
           <para>Source of the packet. May be a host or network
           <replaceable>address</replaceable>. DNS names are not allowed.
-          Beginning with Shorewall 4.6.0, an ipset name (prefixed with '+')
+          An ipset name (prefixed with '+')
           may be used if your kernel and ip6tables have the <firstterm>Basic
           Ematch</firstterm> capability and you set BASIC_FILTERS=Yes in
           <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>. The ipset name may optionally be followed by a number
@@ -117,7 +117,7 @@
         <listitem>
           <para>Destination of the packet. May be a host or network
           <replaceable>address</replaceable>. DNS names are not allowed.
-          Beginning with Shorewall 4.6.0, an ipset name (prefixed with '+')
+          An ipset name (prefixed with '+')
           may be used if your kernel and ip6tables have the <firstterm>Basic
           Ematch</firstterm> capability and you set BASIC_FILTERS=Yes in
           <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>. The ipset name may optionally be followed by a number
@@ -138,7 +138,7 @@
         <listitem>
           <para>Protocol.</para>
 
-          <para>Beginning with Shorewall 4.5.12, this column can accept a
+          <para>This column can accept a
           comma-separated list of protocols.</para>
         </listitem>
       </varlistentry>
@@ -151,9 +151,10 @@
           <para>Optional destination Ports. A Port name (from services(5)) or
           a <emphasis>port number</emphasis>; if the protocol is <emphasis
           role="bold">icmp</emphasis>, this column is interpreted as the
-          destination icmp-type(s).</para>
-
-          <para>This column was previously labelled DEST PORT(S).</para>
+          destination icmp-type(s). A run-time variable
+          (<literal>%{<replaceable>name</replaceable>}</literal>) is an
+          error, in this column and in SPORT: a filter cannot read a
+          shell variable.</para>
         </listitem>
       </varlistentry>
 
@@ -163,8 +164,6 @@
 
         <listitem>
           <para>Optional source port.</para>
-
-          <para>This column was previously labelled SOURCE PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -228,7 +227,7 @@
         role="bold">-</emphasis>|<emphasis>priority</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.8. Specifies the rule
+          <para>Specifies the rule
           <replaceable>priority</replaceable>. The
           <replaceable>priority</replaceable> value must be &gt; 0 and &lt;=
           65535.</para>
@@ -238,12 +237,7 @@
 
           <itemizedlist>
             <listitem>
-              <para>For shorewallng versions prior to 4.5.8 - all filters have
-              priority 10.</para>
-            </listitem>
-
-            <listitem>
-              <para>For Shorewall 4.5.8 and later - for each device, the
+              <para>For each device, the
               compiler maintains a <firstterm>high-water priority</firstterm>
               with an initial value of 0. When a filter has no
               <replaceable>priority</replaceable>, the high-water priority is
@@ -256,8 +250,8 @@
             </listitem>
           </itemizedlist>
 
-          <para>The default priority values used by other Shorewall-generated
-          filters are as follows:</para>
+          <para>The default priority values used by the other
+          filters that shorewallng generates are as follows:</para>
 
           <itemizedlist>
             <listitem>
@@ -322,8 +316,7 @@
         <term>IPv4 Example 2:</term>
 
         <listitem>
-          <para>Add two filters with priority 10 (Shorewall 4.5.8 or
-          later).</para>
+          <para>Add two filters with priority 10.</para>
 
           <programlisting>       #CLASS    SOURCE    DEST         PROTO   DPORT           PRIORITY
 
@@ -338,8 +331,7 @@
         <term>IPv6 Example 1:</term>
 
         <listitem>
-          <para>Add two filters with priority 10 (Shorewall 4.5.8 or
-          later).</para>
+          <para>Add two filters with priority 10.</para>
 
           <programlisting>       #CLASS    SOURCE    DEST         PROTO   DPORT           PRIORITY
 

@@ -41,7 +41,7 @@
   <refsect1>
     <title>Description</title>
 
-    <para>This file was added in Shorewall 4.4.16 and is used to define Proxy
+    <para>This file is used to define Proxy
     NDP. There is one entry in this file for each IPv6 address to be
     proxied.</para>
 

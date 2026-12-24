@@ -1,4 +1,9 @@
 # Feature case: IPv6 netmap and proxyndp files (shorewall6-netmap(5), shorewall6-proxyndp(5))
 family = 6
 capabilities = "full6"
-expect = "script"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+# 2001:db8:2::10 and 2001:db8:2::11 are the proxyndp addresses; the loc
+# host 2001:db8:1::2 is in the network that netmap maps to 2001:db8:99::/64
+topology = "eth0 2001:db8:f0::1/64 2001:db8:f0::2 2001:db8:f::7 default"
+topology = "eth1 2001:db8:2::1/64 2001:db8:2::2 2001:db8:2::10 2001:db8:2::11 2001:db8:1::2"

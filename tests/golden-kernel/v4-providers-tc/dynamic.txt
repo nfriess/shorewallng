@@ -1,0 +1,1785 @@
+== 00 drop 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng is not started
+-- iptables
+-- ip6tables
+-- rule4
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+-- rule6
+0:	from all lookup local
+32766:	from all lookup main
+-- route4
+10.1.0.0/24 dev eth0 proto kernel scope link src 10.1.0.2 
+10.2.0.0/24 dev eth1 proto kernel scope link src 10.2.0.2 
+192.168.1.0/24 dev eth2 proto kernel scope link src 192.168.1.1 
+local 10.1.0.2 dev eth0 table local proto kernel scope host src 10.1.0.2 
+broadcast 10.1.0.255 dev eth0 table local proto kernel scope link src 10.1.0.2 
+local 10.2.0.2 dev eth1 table local proto kernel scope host src 10.2.0.2 
+broadcast 10.2.0.255 dev eth1 table local proto kernel scope link src 10.2.0.2 
+local 127.0.0.0/8 dev lo table local proto kernel scope host src 127.0.0.1 
+local 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1 
+broadcast 127.255.255.255 dev lo table local proto kernel scope link src 127.0.0.1 
+local 192.168.1.1 dev eth2 table local proto kernel scope host src 192.168.1.1 
+broadcast 192.168.1.255 dev eth2 table local proto kernel scope link src 192.168.1.1 
+-- route6
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+fe80::/64 dev eth1 proto kernel metric 256 pref medium
+fe80::/64 dev eth2 proto kernel metric 256 pref medium
+local ::1 dev lo table local proto kernel metric 0 pref medium
+local fe80::ff:fe00:0 dev eth0 table local proto kernel metric 0 pref medium
+local fe80::ff:fe00:1 dev eth1 table local proto kernel metric 0 pref medium
+local fe80::ff:fe00:2 dev eth2 table local proto kernel metric 0 pref medium
+multicast ff00::/8 dev eth0 table local proto kernel metric 256 pref medium
+multicast ff00::/8 dev eth1 table local proto kernel metric 256 pref medium
+multicast ff00::/8 dev eth2 table local proto kernel metric 256 pref medium
+-- forward
+0
+0
+-- tc
+qdisc noqueue 0: dev lo root refcnt 2
+qdisc noqueue 0: dev eth0 root refcnt 2
+qdisc noqueue 0: dev eth1 root refcnt 2
+qdisc noqueue 0: dev eth2 root refcnt 2
+== lo
+== eth0
+== eth1
+== eth2
+-- vardir
+
+== 01 reject 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng is not started
+== 02 allow 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng is not started
+== 03 open all all
+status 1
+-- stdout
+-- stderr
+   ERROR: The open command requires the firewall to be running
+== 04 close 1
+status 1
+-- stdout
+-- stderr
+   ERROR: The close command requires the firewall to be running
+== 05 iptrace -s 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng is not started
+== 06 start
+status 0
+-- iptables changed
++ *filter
++ :FORWARD DROP
++ :INPUT DROP
++ :OUTPUT ACCEPT
++ :dynamic -
++ :eth0_fwd -
++ :eth1_fwd -
++ :loc-fw -
++ :loc_frwd -
++ :logdrop -
++ :logreject -
++ :net-fw -
++ :net-loc -
++ :reject -
++ :sfilter -
++ :sha-lh- -
++ :sha-rh- -
++ :shorewallng -
++ :tcpflags -
++ :~comb0 -
++ -A FORWARD -i eth0 -j eth0_fwd
++ -A FORWARD -i eth1 -j eth1_fwd
++ -A FORWARD -i eth2 -j loc_frwd
++ -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
++ -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
++ -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A FORWARD -g reject
++ -A INPUT -i eth0 -j ~comb0
++ -A INPUT -i eth1 -j ~comb0
++ -A INPUT -i eth2 -j loc-fw
++ -A INPUT -i lo -j ACCEPT
++ -A INPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A INPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A INPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A INPUT -g reject
++ -A eth0_fwd -o eth0 -g sfilter
++ -A eth0_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A eth0_fwd -p tcp -j tcpflags
++ -A eth0_fwd -o eth0 -j ACCEPT
++ -A eth0_fwd -o eth1 -j ACCEPT
++ -A eth0_fwd -o eth2 -j net-loc
++ -A eth1_fwd -o eth1 -g sfilter
++ -A eth1_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A eth1_fwd -p tcp -j tcpflags
++ -A eth1_fwd -o eth0 -j ACCEPT
++ -A eth1_fwd -o eth1 -j ACCEPT
++ -A eth1_fwd -o eth2 -j net-loc
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -p tcp -j tcpflags
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -j ACCEPT
++ -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc-fw -g reject
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -p tcp -j tcpflags
++ -A loc_frwd -o eth0 -j ACCEPT
++ -A loc_frwd -o eth1 -j ACCEPT
++ -A loc_frwd -o eth2 -j ACCEPT
++ -A logdrop -j DROP
++ -A logreject -j reject
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m tcp --dport 22 -j ACCEPT
++ -A net-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A net-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A net-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-fw -j DROP
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A net-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A net-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net-loc -j DROP
++ -A reject -m addrtype --src-type BROADCAST -j DROP
++ -A reject -s 224.0.0.0/4 -j DROP
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A reject -j REJECT --reject-with icmp-host-prohibited
++ -A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "sfilter DROP " --log-level 6
++ -A sfilter -j DROP
++ -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -j DROP
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -j DROP
++ -A ~comb0 -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A ~comb0 -p tcp -j tcpflags
++ -A ~comb0 -j net-fw
++ *mangle
++ :FORWARD ACCEPT
++ :INPUT ACCEPT
++ :OUTPUT ACCEPT
++ :POSTROUTING ACCEPT
++ :PREROUTING ACCEPT
++ :routemark -
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
++ -A OUTPUT -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
++ -A PREROUTING -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
++ -A PREROUTING -i eth0 -m mark --mark 0x0/0xff -j routemark
++ -A PREROUTING -i eth1 -m mark --mark 0x0/0xff -j routemark
++ -A routemark -i eth0 -j MARK --set-xmark 0x1/0xff
++ -A routemark -i eth1 -j MARK --set-xmark 0x2/0xff
++ -A routemark -m mark ! --mark 0x0/0xff -j CONNMARK --save-mark --nfmask 0xff --ctmask 0xff
++ *nat
++ :INPUT ACCEPT
++ :OUTPUT ACCEPT
++ :POSTROUTING ACCEPT
++ :PREROUTING ACCEPT
++ -A POSTROUTING -s 192.168.1.0/24 -o eth0 -j MASQUERADE
++ -A POSTROUTING -s 192.168.1.0/24 -o eth1 -j MASQUERADE
++ *raw
++ :OUTPUT ACCEPT
++ :PREROUTING ACCEPT
+-- rule4 changed
++ 1000:	from 192.168.1.0/24 lookup ISP1
++ 10000:	from all fwmark 0x1/0xff lookup ISP1
++ 10001:	from all fwmark 0x2/0xff lookup ISP2
++ 20000:	from 10.1.0.2 lookup ISP1
++ 20000:	from 10.2.0.2 lookup ISP2
+-- route4 changed
++ default via 10.1.0.1 dev eth0 table ISP1 src 10.1.0.2 
++ 10.1.0.1 dev eth0 table ISP1 scope link src 10.1.0.2 
++ default via 10.2.0.1 dev eth1 table ISP2 src 10.2.0.2 
++ 10.2.0.1 dev eth1 table ISP2 scope link src 10.2.0.2 
++ 10.20.0.0/16 via 10.2.0.254 dev eth1 table ISP2 
++ default 
++ 	nexthop via 10.1.0.1 dev eth0 weight 1 
++ 	nexthop via 10.2.0.1 dev eth1 weight 2 
++ 10.1.0.1 dev eth0 scope link src 10.1.0.2 
++ 10.2.0.1 dev eth1 scope link src 10.2.0.2 
+-- forward changed
++ 1
+- 0
+-- tc changed
++ qdisc htb 1: dev eth2 root refcnt 2 r2q 500 default 0x10 direct_packets_stat N direct_qlen 1000
++ qdisc sfq 2: dev eth2 parent 1:10 limit 127p quantum 12500b depth 127 divisor 1024 perturb 10sec
++ qdisc sfq 3: dev eth2 parent 1:20 limit 127p quantum 2500b depth 127 divisor 1024 perturb 10sec
+- qdisc noqueue 0: dev eth2 root refcnt 2
++ class htb 1:10 parent 1:1 leaf 2: prio 1 rate 50Mbit ceil 100Mbit burst 1600b cburst 1600b
++ class htb 1:1 root rate 100Mbit ceil 100Mbit burst 1600b cburst 1600b
++ class htb 1:20 parent 1:1 leaf 3: prio 2 rate 10Mbit ceil 20Mbit burst 1600b cburst 1600b
++ filter parent 1: protocol ip pref 1 u32 chain 0
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 1: ht divisor 1
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 1::800 order 2048 key ht 1 bkt 0 *flowid 1:20 not_in_hw
++   match 00000016/0000ffff at nexthdr+0
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 801: ht divisor 1
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 link 1: not_in_hw
++   match 00060000/00ff0000 at 8
++     offset 0f00>>6 at 0  eat
++ filter parent 1: protocol all pref 276 fw chain 0
++ filter parent 1: protocol all pref 276 fw chain 0 handle 0x1 classid 1:10
++ filter parent 1: protocol ip pref 522 u32 chain 0
++ filter parent 1: protocol ip pref 522 u32 chain 0 fh 800: ht divisor 1
++ filter parent 1: protocol ip pref 522 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 *flowid 1:20 not_in_hw
++   match 00060000/00ff0000 at 8
++   match 05000000/0f00ffc0 at 0
++   match 00100000/00ff0000 at 32
++ filter parent 1: protocol all pref 532 fw chain 0
++ filter parent 1: protocol all pref 532 fw chain 0 handle 0x2 classid 1:20
+-- vardir changed
++ .iptables-restore-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+- 
+-- vardir/.iptables-restore-input
+*filter
+:FORWARD DROP
+:INPUT DROP
+:OUTPUT ACCEPT
+:dynamic -
+:eth0_fwd -
+:eth1_fwd -
+:loc-fw -
+:loc_frwd -
+:logdrop -
+:logreject -
+:net-fw -
+:net-loc -
+:reject -
+:sfilter -
+:sha-lh- -
+:sha-rh- -
+:tcpflags -
+:~comb0 -
+-A FORWARD -i eth0 -j eth0_fwd
+-A FORWARD -i eth1 -j eth1_fwd
+-A FORWARD -i eth2 -j loc_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+-A FORWARD -g reject
+-A INPUT -i eth0 -j ~comb0
+-A INPUT -i eth1 -j ~comb0
+-A INPUT -i eth2 -j loc-fw
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+-A INPUT -g reject
+-A eth0_fwd -o eth0 -g sfilter
+-A eth0_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A eth0_fwd -p tcp -j tcpflags
+-A eth0_fwd -o eth0 -j ACCEPT
+-A eth0_fwd -o eth1 -j ACCEPT
+-A eth0_fwd -o eth2 -j net-loc
+-A eth1_fwd -o eth1 -g sfilter
+-A eth1_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A eth1_fwd -p tcp -j tcpflags
+-A eth1_fwd -o eth0 -j ACCEPT
+-A eth1_fwd -o eth1 -j ACCEPT
+-A eth1_fwd -o eth2 -j net-loc
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 6 --dport 22 -j ACCEPT
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+-A loc-fw -g reject
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j ACCEPT
+-A loc_frwd -o eth1 -j ACCEPT
+-A loc_frwd -o eth2 -j ACCEPT
+-A logdrop -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -p 6 --dport 22 -j ACCEPT
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP "
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
+-A net-loc -j DROP
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sfilter DROP "
+-A sfilter -j DROP
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
+-A tcpflags -p tcp --tcp-flags ALL NONE -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -j DROP
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -j DROP
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -j DROP
+-A tcpflags -p tcp --syn --sport 0 -j DROP
+-A ~comb0 -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A ~comb0 -p tcp -j tcpflags
+-A ~comb0 -j net-fw
+*mangle
+:FORWARD ACCEPT
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+:routemark -
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-mark 0/0xff
+-A OUTPUT -j CONNMARK --restore-mark --mask 0xff
+-A PREROUTING -j CONNMARK --restore-mark --mask 0xff
+-A PREROUTING -i eth0 -m mark --mark 0/0xff -j routemark
+-A PREROUTING -i eth1 -m mark --mark 0/0xff -j routemark
+-A routemark -i eth0 -j MARK --set-mark 0x1/0xff
+-A routemark -i eth1 -j MARK --set-mark 0x2/0xff
+-A routemark -m mark ! --mark 0/0xff -j CONNMARK --save-mark --mask 0xff
+*nat
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A POSTROUTING -o eth0 -s 192.168.1.0/24 -j MASQUERADE
+-A POSTROUTING -o eth1 -s 192.168.1.0/24 -j MASQUERADE
+*raw
+:OUTPUT ACCEPT
+:PREROUTING ACCEPT
+-- vardir/.modules
+loadmodule nf_conntrack_ftp
+loadmodule nf_conntrack_h323
+loadmodule nf_conntrack_irc
+loadmodule nf_conntrack_netbios_ns
+loadmodule nf_conntrack_netlink
+loadmodule nf_conntrack_pptp
+loadmodule nf_conntrack_proto_gre
+loadmodule nf_conntrack_proto_sctp
+loadmodule nf_conntrack_proto_udplite
+loadmodule nf_conntrack_sip         sip_direct_media=0
+loadmodule nf_conntrack_tftp
+loadmodule nf_conntrack_sane
+loadmodule nf_nat_amanda
+loadmodule nf_nat_ftp
+loadmodule nf_nat_h323
+loadmodule nf_nat_irc
+loadmodule nf_nat
+loadmodule nf_nat_pptp
+loadmodule nf_nat_proto_gre
+loadmodule nf_nat_sip
+loadmodule nf_nat_snmp_basic
+loadmodule nf_nat_tftp
+loadmodule ipt_LOG
+loadmodule nf_log_ipv4
+loadmodule xt_LOG
+loadmodule xt_NFLOG
+loadmodule nfnetlink_log
+-- vardir/default_route
+-- vardir/eth0.status
+0
+-- vardir/eth1.status
+0
+-- vardir/eth1_weight
+2
+-- vardir/marks
+Traffic Shaping:0-255 (0x0-0xff) mask 0xff
+User: Not Enabled
+Provider:1-255 (0x1-0xff) mask 0xff
+Zone: Not Enabled
+Exclusion:256 mask 0x100
+TProxy:512 mask 0x200
+-- vardir/nat
+-- vardir/policies
+fw 	=>	net	ACCEPT
+fw 	=>	loc	ACCEPT
+net 	=>	fw	DROP using chain net-fw
+net 	=>	loc	DROP using chain net-loc
+loc 	=>	fw	REJECT using chain loc-fw
+loc 	=>	net	ACCEPT
+-- vardir/proxyarp
+-- vardir/state
+Started <date> from <CFG>/
+-- vardir/undo_ISP1_routing
+ip -4 route flush table 1 > /dev/null 2>&1
+case $COMMAND in
+    enable|disable)
+        ;;
+    *)
+        rm -f <VARDIR>/eth0.status
+        ;;
+esac
+ip -4 rule del fwmark 0x1/0xff > /dev/null 2>&1
+ip -4 rule del from 10.1.0.2 pref 20000 > /dev/null 2>&1
+ip -4 rule del from 192.168.1.0/24 to 0.0.0.0/0 pref 1000 > /dev/null 2>&1
+-- vardir/undo_ISP2_routing
+ip -4 route flush table 2 > /dev/null 2>&1
+case $COMMAND in
+    enable|disable)
+        ;;
+    *)
+        rm -f <VARDIR>/eth1.status
+        ;;
+esac
+ip -4 rule del fwmark 0x2/0xff > /dev/null 2>&1
+ip -4 rule del from 10.2.0.2 pref 20000 > /dev/null 2>&1
+-- vardir/undo_default_routing
+-- vardir/undo_main_routing
+-- vardir/zones
+fw firewall
+net ipv4 eth0:0.0.0.0/0 eth1:0.0.0.0/0
+loc ipv4 eth2:0.0.0.0/0
+== 07 drop 203.0.113.1 203.0.113.2
+status 0
+-- stdout
+203.0.113.1 Dropped
+203.0.113.2 Dropped
+-- stderr
+-- iptables changed
++ -A dynamic -s 203.0.113.1/32 -j DROP
++ -A dynamic -s 203.0.113.2/32 -j DROP
+== 08 logdrop 203.0.113.3
+status 0
+-- stdout
+203.0.113.3 Dropped
+-- stderr
+-- iptables changed
++ -A dynamic -s 203.0.113.3/32 -j logdrop
+== 09 reject 203.0.113.4
+status 0
+-- stdout
+203.0.113.4 Rejected
+-- stderr
+-- iptables changed
++ -A dynamic -s 203.0.113.4/32 -j reject
+== 10 logreject 203.0.113.5
+status 0
+-- stdout
+203.0.113.5 Rejected
+-- stderr
+-- iptables changed
++ -A dynamic -s 203.0.113.5/32 -j logreject
+== 11 drop to 198.51.100.1
+status 0
+-- stdout
+198.51.100.1 Dropped
+-- stderr
+-- iptables changed
++ -A dynamic -d 198.51.100.1/32 -j DROP
+== 12 drop from 203.0.113.10-203.0.113.20
+status 0
+-- stdout
+203.0.113.10-203.0.113.20 Dropped
+-- stderr
+-- iptables changed
++ -A dynamic -m iprange --src-range 203.0.113.10-203.0.113.20 -j DROP
+== 13 reject to 198.51.100.10-198.51.100.12
+status 0
+-- stdout
+198.51.100.10-198.51.100.12 Rejected
+-- stderr
+-- iptables changed
++ -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
+== 14 logdrop 203.0.113.4
+status 0
+-- stdout
+203.0.113.4 Dropped
+-- stderr
+-- iptables changed
+- -A dynamic -s 203.0.113.4/32 -j reject
++ -A dynamic -s 203.0.113.4/32 -j logdrop
+== 15 drop 203.0.113.2 999.1.1.1 203.0.113.6
+status 1
+-- stdout
+203.0.113.2 Dropped
+-- stderr
+   ERROR: 999.1.1.1 is not an IPv4 address, network or range
+-- iptables changed
+- -A dynamic -s 203.0.113.2/32 -j DROP
++ -A dynamic -s 203.0.113.2/32 -j DROP
+== 16 drop
+status 2
+-- stdout
+-- stderr
+   ERROR: Missing argument
+== 17 logreject
+status 2
+-- stdout
+-- stderr
+   ERROR: Missing argument
+== 18 drop from
+status 0
+-- stdout
+-- stderr
+== 19 show bl
+status 0
+-- stdout
+shorewallng <VERSION> blacklist chains at <HOST> - <date>
+
+Chain dynamic (5 references)
+ pkts bytes target     prot opt in     out     source               destination         
+ <N> <N> DROP       0    --  *      *       203.0.113.1          0.0.0.0/0           
+ <N> <N> logdrop    0    --  *      *       203.0.113.3          0.0.0.0/0           
+ <N> <N> logreject  0    --  *      *       203.0.113.5          0.0.0.0/0           
+ <N> <N> DROP       0    --  *      *       0.0.0.0/0            198.51.100.1        
+ <N> <N> DROP       0    --  *      *       0.0.0.0/0            0.0.0.0/0            source IP range 203.0.113.10-203.0.113.20
+ <N> <N> reject     0    --  *      *       0.0.0.0/0            0.0.0.0/0            destination IP range 198.51.100.10-198.51.100.12
+ <N> <N> logdrop    0    --  *      *       203.0.113.4          0.0.0.0/0           
+ <N> <N> DROP       0    --  *      *       203.0.113.2          0.0.0.0/0           
+
+-- stderr
+== 20 show dynamic
+status 0
+-- stdout
+shorewallng <VERSION> Chain dynamic at <HOST> - <date>
+
+Counters reset <date>
+
+Chain dynamic (5 references)
+ pkts bytes target     prot opt in     out     source               destination         
+ <N> <N> DROP       0    --  *      *       203.0.113.1          0.0.0.0/0           
+ <N> <N> logdrop    0    --  *      *       203.0.113.3          0.0.0.0/0           
+ <N> <N> logreject  0    --  *      *       203.0.113.5          0.0.0.0/0           
+ <N> <N> DROP       0    --  *      *       0.0.0.0/0            198.51.100.1        
+ <N> <N> DROP       0    --  *      *       0.0.0.0/0            0.0.0.0/0            source IP range 203.0.113.10-203.0.113.20
+ <N> <N> reject     0    --  *      *       0.0.0.0/0            0.0.0.0/0            destination IP range 198.51.100.10-198.51.100.12
+ <N> <N> logdrop    0    --  *      *       203.0.113.4          0.0.0.0/0           
+ <N> <N> DROP       0    --  *      *       203.0.113.2          0.0.0.0/0           
+
+-- stderr
+== 21 allow 203.0.113.1 203.0.113.1
+status 0
+-- stdout
+203.0.113.1 Allowed
+-- stderr
+   WARNING: 203.0.113.1 already allowed (not dynamically blacklisted)
+-- iptables changed
+- -A dynamic -s 203.0.113.1/32 -j DROP
+== 22 allow to 198.51.100.1 from 203.0.113.10-203.0.113.20
+status 0
+-- stdout
+198.51.100.1 Allowed
+203.0.113.10-203.0.113.20 Allowed
+-- stderr
+-- iptables changed
+- -A dynamic -d 198.51.100.1/32 -j DROP
+- -A dynamic -m iprange --src-range 203.0.113.10-203.0.113.20 -j DROP
+== 23 allow 203.0.113.6
+status 0
+-- stdout
+-- stderr
+   WARNING: 203.0.113.6 already allowed (not dynamically blacklisted)
+== 24 allow
+status 2
+-- stdout
+-- stderr
+   ERROR: Missing argument
+== 25 -q allow 203.0.113.2
+status 0
+-- stdout
+-- stderr
+-- iptables changed
+- -A dynamic -s 203.0.113.2/32 -j DROP
+== 26 drop 203.0.113.2
+status 0
+-- stdout
+203.0.113.2 Dropped
+-- stderr
+-- iptables changed
++ -A dynamic -s 203.0.113.2/32 -j DROP
+== 27 blacklist 203.0.113.6
+status 1
+-- stdout
+-- stderr
+   ERROR: The blacklist command is not supported in the current shorewallng configuration
+== 28 blacklist
+status 2
+-- stdout
+-- stderr
+   ERROR: Missing address
+== 29 blacklist! 203.0.113.6
+status 1
+-- stdout
+-- stderr
+   ERROR: The blacklist command is not supported in the current shorewallng configuration
+== 30 open all all
+status 0
+-- stdout
+Firewall dynamically opened for connections from all to all
+-- stderr
+-- iptables changed
++ -A dynamic -j ACCEPT
+== 31 open 192.168.1.0/24 all tcp 22
+status 0
+-- stdout
+Firewall dynamically opened for connections from 192.168.1.0/24 to all tcp port 22
+-- stderr
+-- iptables changed
++ -A dynamic -s 192.168.1.0/24 -p tcp -m tcp --dport 22 -j ACCEPT
+== 32 open all 10.1.0.2 udp 53,123
+status 0
+-- stdout
+Firewall dynamically opened for connections from all to 10.1.0.2 udp port 53,123
+-- stderr
+-- iptables changed
++ -A dynamic -d 10.1.0.2/32 -p udp -m multiport --dports 53,123 -j ACCEPT
+== 33 open all all icmp 8
+status 0
+-- stdout
+Firewall dynamically opened for connections from all to all icmp type 8
+-- stderr
+-- iptables changed
++ -A dynamic -p icmp -m icmp --icmp-type 8 -j ACCEPT
+== 34 open all all icmp 8,0
+status 2
+-- stdout
+-- stderr
+   ERROR: Only a single ICMP type may be specified
+== 35 open all all tcp ssh
+status 0
+-- stdout
+Firewall dynamically opened for connections from all to all tcp ssh
+-- stderr
+-- iptables changed
++ -A dynamic -p tcp -m tcp --dport 22 -j ACCEPT
+== 36 open 192.168.1.0/24 10.1.0.2 17 domain
+status 0
+-- stdout
+Firewall dynamically opened for connections from 192.168.1.0/24 to 10.1.0.2 protocol 17 domain
+-- stderr
+-- iptables changed
++ -A dynamic -s 192.168.1.0/24 -d 10.1.0.2/32 -p udp -m udp --dport 53 -j ACCEPT
+== 37 open all all tcp 22,
+status 1
+-- stdout
+-- stderr
+iptables v<VERSION> (nf_tables): invalid port/service `' specified
+Try `iptables -h' or 'iptables --help' for more information.
+== 38 open all all tcp 99999
+status 1
+-- stdout
+-- stderr
+iptables v<VERSION> (nf_tables): invalid port/service `99999' specified
+Try `iptables -h' or 'iptables --help' for more information.
+== 39 show opens
+status 0
+-- stdout
+shorewallng <VERSION> Temporarily opened connections at <HOST> - <date>
+Chain dynamic (5 references)
+num   pkts bytes target     prot opt in     out     source               destination         
+1 <N> <N> ACCEPT     17   --  *      *       192.168.1.0/24       10.1.0.2             udp dpt:53
+2 <N> <N> ACCEPT     6    --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22
+3 <N> <N> ACCEPT     1    --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
+4 <N> <N> ACCEPT     17   --  *      *       0.0.0.0/0            10.1.0.2             multiport dports 53,123
+5 <N> <N> ACCEPT     6    --  *      *       192.168.1.0/24       0.0.0.0/0            tcp dpt:22
+6 <N> <N> ACCEPT     0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+-- stderr
+== 40 show -b opens
+status 0
+-- stdout
+shorewallng <VERSION> Temporarily opened connections at <HOST> - <date>
+Chain dynamic (5 references)
+num   pkts bytes target     prot opt in     out     source               destination         
+
+
+1 <N> <N> ACCEPT     17   --  *      *       192.168.1.0/24       10.1.0.2             udp dpt:53
+2 <N> <N> ACCEPT     6    --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22
+3 <N> <N> ACCEPT     1    --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
+4 <N> <N> ACCEPT     17   --  *      *       0.0.0.0/0            10.1.0.2             multiport dports 53,123
+5 <N> <N> ACCEPT     6    --  *      *       192.168.1.0/24       0.0.0.0/0            tcp dpt:22
+6 <N> <N> ACCEPT     0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+-- stderr
+== 41 close 192.168.1.0/24 all tcp 22
+status 0
+-- stdout
+Firewall dynamically closed for connections from 192.168.1.0/24 to all tcp port 22 (may still be permitted by rules/policies)
+-- stderr
+-- iptables changed
+- -A dynamic -s 192.168.1.0/24 -p tcp -m tcp --dport 22 -j ACCEPT
+== 42 close 192.168.1.0/24 all tcp 22
+status 1
+-- stdout
+-- stderr
+   ERROR: Connections from 192.168.1.0/24 to all tcp port 22 are not currently opened
+== 43 close 1
+status 0
+-- stdout
+Temporary open #1 closed
+-- stderr
+-- iptables changed
+- -A dynamic -s 192.168.1.0/24 -d 10.1.0.2/32 -p udp -m udp --dport 53 -j ACCEPT
+== 44 close 99
+status 1
+-- stdout
+-- stderr
+   ERROR: 99 is not a valid temporary open number
+== 45 close 0
+status 2
+-- stdout
+-- stderr
+   ERROR: 0 is not a valid temporary open number
+== 46 close x
+status 2
+-- stdout
+-- stderr
+   ERROR: x is not a valid temporary open number
+== 47 open all
+status 2
+-- stdout
+-- stderr
+   ERROR: Too few parameters
+== 48 close
+status 2
+-- stdout
+-- stderr
+   ERROR: Too few parameters
+== 49 open a b c d e
+status 2
+-- stdout
+-- stderr
+   ERROR: Too many parameters
+== 50 show opens
+status 0
+-- stdout
+shorewallng <VERSION> Temporarily opened connections at <HOST> - <date>
+Chain dynamic (5 references)
+num   pkts bytes target     prot opt in     out     source               destination         
+1 <N> <N> ACCEPT     6    --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22
+2 <N> <N> ACCEPT     1    --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
+3 <N> <N> ACCEPT     17   --  *      *       0.0.0.0/0            10.1.0.2             multiport dports 53,123
+4 <N> <N> ACCEPT     0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+-- stderr
+== 51 iptrace -s 203.0.113.1
+status 0
+-- stdout
+-- stderr
+-- iptables changed
++ -A OUTPUT -s 203.0.113.1/32 -j TRACE
++ -A PREROUTING -s 203.0.113.1/32 -j TRACE
+== 52 iptrace -p tcp --dport 22
+status 0
+-- stdout
+-- stderr
+-- iptables changed
++ -A OUTPUT -p tcp -m tcp --dport 22 -j TRACE
++ -A PREROUTING -p tcp -m tcp --dport 22 -j TRACE
+== 53 noiptrace -s 203.0.113.1
+status 0
+-- stdout
+-- stderr
+-- iptables changed
+- -A OUTPUT -s 203.0.113.1/32 -j TRACE
+- -A PREROUTING -s 203.0.113.1/32 -j TRACE
+== 54 noiptrace -s 203.0.113.1
+status 1
+-- stdout
+-- stderr
+iptables: Bad rule (does a matching rule exist in that chain?).
+iptables: Bad rule (does a matching rule exist in that chain?).
+== 55 noiptrace -p tcp --dport 22
+status 0
+-- stdout
+-- stderr
+-- iptables changed
+- -A OUTPUT -p tcp -m tcp --dport 22 -j TRACE
+- -A PREROUTING -p tcp -m tcp --dport 22 -j TRACE
+== 56 iptrace --bogus
+status 2
+-- stdout
+-- stderr
+iptables v<VERSION> (nf_tables): unknown option "--bogus"
+Try `iptables -h' or 'iptables --help' for more information.
+iptables v<VERSION> (nf_tables): unknown option "--bogus"
+Try `iptables -h' or 'iptables --help' for more information.
+== 57 restart
+status 0
+-- iptables changed
+- -A dynamic -p tcp -m tcp --dport 22 -j ACCEPT
+- -A dynamic -p icmp -m icmp --icmp-type 8 -j ACCEPT
+- -A dynamic -d 10.1.0.2/32 -p udp -m multiport --dports 53,123 -j ACCEPT
+- -A dynamic -j ACCEPT
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+- .iptables-restore-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+-- vardir/.dynamic
+-A dynamic -s 203.0.113.3/32 -j logdrop
+-A dynamic -s 203.0.113.5/32 -j logreject
+-A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
+-A dynamic -s 203.0.113.4/32 -j logdrop
+-A dynamic -s 203.0.113.2/32 -j DROP
+-- vardir/.iptables-restore-input changed
++ -A dynamic -s 203.0.113.3/32 -j logdrop
++ -A dynamic -s 203.0.113.5/32 -j logreject
++ -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
++ -A dynamic -s 203.0.113.4/32 -j logdrop
++ -A dynamic -s 203.0.113.2/32 -j DROP
+-- vardir/.iptables-restore-stop-input
+*filter
+:FORWARD DROP
+:INPUT DROP
+:OUTPUT ACCEPT
+-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+*mangle
+:FORWARD ACCEPT
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+*nat
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+*raw
+:OUTPUT ACCEPT
+:PREROUTING ACCEPT
+== 58 show bl
+status 0
+-- stdout
+shorewallng <VERSION> blacklist chains at <HOST> - <date>
+
+Chain dynamic (5 references)
+ pkts bytes target     prot opt in     out     source               destination         
+ <N> <N> logdrop    0    --  *      *       203.0.113.3          0.0.0.0/0           
+ <N> <N> logreject  0    --  *      *       203.0.113.5          0.0.0.0/0           
+ <N> <N> reject     0    --  *      *       0.0.0.0/0            0.0.0.0/0            destination IP range 198.51.100.10-198.51.100.12
+ <N> <N> logdrop    0    --  *      *       203.0.113.4          0.0.0.0/0           
+ <N> <N> DROP       0    --  *      *       203.0.113.2          0.0.0.0/0           
+
+-- stderr
+== 59 show opens
+status 0
+-- stdout
+shorewallng <VERSION> Temporarily opened connections at <HOST> - <date>
+Chain dynamic (5 references)
+num   pkts bytes target     prot opt in     out     source               destination         
+-- stderr
+== 60 save
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted restore* restore-iptables state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+-- vardir/restore-iptables
+*filter
+:FORWARD DROP
+:INPUT DROP
+:OUTPUT ACCEPT
+:dynamic -
+:eth0_fwd -
+:eth1_fwd -
+:loc-fw -
+:loc_frwd -
+:logdrop -
+:logreject -
+:net-fw -
+:net-loc -
+:reject -
+:sfilter -
+:sha-lh- -
+:sha-rh- -
+:shorewallng -
+:tcpflags -
+:~comb0 -
+-A FORWARD -i eth0 -j eth0_fwd
+-A FORWARD -i eth1 -j eth1_fwd
+-A FORWARD -i eth2 -j loc_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+-A FORWARD -g reject
+-A INPUT -i eth0 -j ~comb0
+-A INPUT -i eth1 -j ~comb0
+-A INPUT -i eth2 -j loc-fw
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+-A INPUT -g reject
+-A dynamic -s 203.0.113.3/32 -j logdrop
+-A dynamic -s 203.0.113.5/32 -j logreject
+-A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
+-A dynamic -s 203.0.113.4/32 -j logdrop
+-A dynamic -s 203.0.113.2/32 -j DROP
+-A eth0_fwd -o eth0 -g sfilter
+-A eth0_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A eth0_fwd -p tcp -j tcpflags
+-A eth0_fwd -o eth0 -j ACCEPT
+-A eth0_fwd -o eth1 -j ACCEPT
+-A eth0_fwd -o eth2 -j net-loc
+-A eth1_fwd -o eth1 -g sfilter
+-A eth1_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A eth1_fwd -p tcp -j tcpflags
+-A eth1_fwd -o eth0 -j ACCEPT
+-A eth1_fwd -o eth1 -j ACCEPT
+-A eth1_fwd -o eth2 -j net-loc
+-A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A loc-fw -p tcp -m tcp --dport 22 -j ACCEPT
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+-A loc-fw -g reject
+-A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j ACCEPT
+-A loc_frwd -o eth1 -j ACCEPT
+-A loc_frwd -o eth2 -j ACCEPT
+-A logdrop -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A net-fw -p tcp -m tcp --dport 22 -j ACCEPT
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+-A net-loc -j DROP
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p igmp -j DROP
+-A reject -p tcp -j REJECT --reject-with tcp-reset
+-A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+-A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "sfilter DROP " --log-level 6
+-A sfilter -j DROP
+-A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -j DROP
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -j DROP
+-A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -j DROP
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -j DROP
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -j DROP
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -j DROP
+-A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -j DROP
+-A ~comb0 -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A ~comb0 -p tcp -j tcpflags
+-A ~comb0 -j net-fw
+*mangle
+:FORWARD ACCEPT
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+:routemark -
+-A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-xmark 0x0/0xff
+-A OUTPUT -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+-A PREROUTING -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+-A PREROUTING -i eth0 -m mark --mark 0x0/0xff -j routemark
+-A PREROUTING -i eth1 -m mark --mark 0x0/0xff -j routemark
+-A routemark -i eth0 -j MARK --set-xmark 0x1/0xff
+-A routemark -i eth1 -j MARK --set-xmark 0x2/0xff
+-A routemark -m mark ! --mark 0x0/0xff -j CONNMARK --save-mark --nfmask 0xff --ctmask 0xff
+*nat
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A POSTROUTING -s 192.168.1.0/24 -o eth0 -j MASQUERADE
+-A POSTROUTING -s 192.168.1.0/24 -o eth1 -j MASQUERADE
+*raw
+:OUTPUT ACCEPT
+:PREROUTING ACCEPT
+== 61 stop
+status 0
+-- iptables changed
++ -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- :dynamic -
+- :eth0_fwd -
+- :eth1_fwd -
+- :loc-fw -
+- :loc_frwd -
+- :logdrop -
+- :logreject -
+- :net-fw -
+- :net-loc -
+- :reject -
+- :sfilter -
+- :sha-lh- -
+- :sha-rh- -
+- :shorewallng -
+- :tcpflags -
+- :~comb0 -
+- -A FORWARD -i eth0 -j eth0_fwd
+- -A FORWARD -i eth1 -j eth1_fwd
+- -A FORWARD -i eth2 -j loc_frwd
+- -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+- -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+- -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -g reject
+- -A INPUT -i eth0 -j ~comb0
+- -A INPUT -i eth1 -j ~comb0
+- -A INPUT -i eth2 -j loc-fw
+- -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A INPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -g reject
+- -A dynamic -s 203.0.113.3/32 -j logdrop
+- -A dynamic -s 203.0.113.5/32 -j logreject
+- -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
+- -A dynamic -s 203.0.113.4/32 -j logdrop
+- -A dynamic -s 203.0.113.2/32 -j DROP
+- -A eth0_fwd -o eth0 -g sfilter
+- -A eth0_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A eth0_fwd -p tcp -j tcpflags
+- -A eth0_fwd -o eth0 -j ACCEPT
+- -A eth0_fwd -o eth1 -j ACCEPT
+- -A eth0_fwd -o eth2 -j net-loc
+- -A eth1_fwd -o eth1 -g sfilter
+- -A eth1_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A eth1_fwd -p tcp -j tcpflags
+- -A eth1_fwd -o eth0 -j ACCEPT
+- -A eth1_fwd -o eth1 -j ACCEPT
+- -A eth1_fwd -o eth2 -j net-loc
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -p tcp -j tcpflags
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -j ACCEPT
+- -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -g reject
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -p tcp -j tcpflags
+- -A loc_frwd -o eth0 -j ACCEPT
+- -A loc_frwd -o eth1 -j ACCEPT
+- -A loc_frwd -o eth2 -j ACCEPT
+- -A logdrop -j DROP
+- -A logreject -j reject
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m tcp --dport 22 -j ACCEPT
+- -A net-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A net-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A net-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A net-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A net-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -j DROP
+- -A reject -m addrtype --src-type BROADCAST -j DROP
+- -A reject -s 224.0.0.0/4 -j DROP
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -j REJECT --reject-with icmp-host-prohibited
+- -A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "sfilter DROP " --log-level 6
+- -A sfilter -j DROP
+- -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -j DROP
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -j DROP
+- -A ~comb0 -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A ~comb0 -p tcp -j tcpflags
+- -A ~comb0 -j net-fw
+- :routemark -
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+- -A OUTPUT -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+- -A PREROUTING -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+- -A PREROUTING -i eth0 -m mark --mark 0x0/0xff -j routemark
+- -A PREROUTING -i eth1 -m mark --mark 0x0/0xff -j routemark
+- -A routemark -i eth0 -j MARK --set-xmark 0x1/0xff
+- -A routemark -i eth1 -j MARK --set-xmark 0x2/0xff
+- -A routemark -m mark ! --mark 0x0/0xff -j CONNMARK --save-mark --nfmask 0xff --ctmask 0xff
+- -A POSTROUTING -s 192.168.1.0/24 -o eth0 -j MASQUERADE
+- -A POSTROUTING -s 192.168.1.0/24 -o eth1 -j MASQUERADE
+-- rule4 changed
+- 1000:	from 192.168.1.0/24 lookup ISP1
+- 10000:	from all fwmark 0x1/0xff lookup ISP1
+- 10001:	from all fwmark 0x2/0xff lookup ISP2
+- 20000:	from 10.1.0.2 lookup ISP1
+- 20000:	from 10.2.0.2 lookup ISP2
+-- route4 changed
+- default via 10.1.0.1 dev eth0 table ISP1 src 10.1.0.2 
+- 10.1.0.1 dev eth0 table ISP1 scope link src 10.1.0.2 
+- default via 10.2.0.1 dev eth1 table ISP2 src 10.2.0.2 
+- 10.2.0.1 dev eth1 table ISP2 scope link src 10.2.0.2 
+- 10.20.0.0/16 via 10.2.0.254 dev eth1 table ISP2 
+- default 
+- 	nexthop via 10.1.0.1 dev eth0 weight 1 
+- 	nexthop via 10.2.0.1 dev eth1 weight 2 
+-- forward changed
++ 0
+- 1
+-- tc changed
++ qdisc noqueue 0: dev eth2 root refcnt 2
+- qdisc htb 1: dev eth2 root refcnt 2 r2q 500 default 0x10 direct_packets_stat N direct_qlen 1000
+- qdisc sfq 2: dev eth2 parent 1:10 limit 127p quantum 12500b depth 127 divisor 1024 perturb 10sec
+- qdisc sfq 3: dev eth2 parent 1:20 limit 127p quantum 2500b depth 127 divisor 1024 perturb 10sec
+- class htb 1:10 parent 1:1 leaf 2: prio 1 rate 50Mbit ceil 100Mbit burst 1600b cburst 1600b
+- class htb 1:1 root rate 100Mbit ceil 100Mbit burst 1600b cburst 1600b
+- class htb 1:20 parent 1:1 leaf 3: prio 2 rate 10Mbit ceil 20Mbit burst 1600b cburst 1600b
+- filter parent 1: protocol ip pref 1 u32 chain 0
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 1: ht divisor 1
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 1::800 order 2048 key ht 1 bkt 0 *flowid 1:20 not_in_hw
+-   match 00000016/0000ffff at nexthdr+0
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 801: ht divisor 1
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 link 1: not_in_hw
+-   match 00060000/00ff0000 at 8
+-     offset 0f00>>6 at 0  eat
+- filter parent 1: protocol all pref 276 fw chain 0
+- filter parent 1: protocol all pref 276 fw chain 0 handle 0x1 classid 1:10
+- filter parent 1: protocol ip pref 522 u32 chain 0
+- filter parent 1: protocol ip pref 522 u32 chain 0 fh 800: ht divisor 1
+- filter parent 1: protocol ip pref 522 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 *flowid 1:20 not_in_hw
+-   match 00060000/00ff0000 at 8
+-   match 05000000/0f00ffc0 at 0
+-   match 00100000/00ff0000 at 32
+- filter parent 1: protocol all pref 532 fw chain 0
+- filter parent 1: protocol all pref 532 fw chain 0 handle 0x2 classid 1:20
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* eth1_weight firewall* marks policies restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted restore* restore-iptables state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+-- vardir/state changed
++ Stopped <date>
+- Started <date> from <CFG>/
+== 62 restore
+status 0
+-- iptables changed
++ :dynamic -
++ :eth0_fwd -
++ :eth1_fwd -
++ :loc-fw -
++ :loc_frwd -
++ :logdrop -
++ :logreject -
++ :net-fw -
++ :net-loc -
++ :reject -
++ :sfilter -
++ :sha-lh- -
++ :sha-rh- -
++ :shorewallng -
++ :tcpflags -
++ :~comb0 -
++ -A FORWARD -i eth0 -j eth0_fwd
++ -A FORWARD -i eth1 -j eth1_fwd
++ -A FORWARD -i eth2 -j loc_frwd
++ -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
++ -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
++ -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A FORWARD -g reject
++ -A INPUT -i eth0 -j ~comb0
++ -A INPUT -i eth1 -j ~comb0
++ -A INPUT -i eth2 -j loc-fw
+- -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A INPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A INPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A INPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A INPUT -g reject
++ -A dynamic -s 203.0.113.3/32 -j logdrop
++ -A dynamic -s 203.0.113.5/32 -j logreject
++ -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
++ -A dynamic -s 203.0.113.4/32 -j logdrop
++ -A dynamic -s 203.0.113.2/32 -j DROP
++ -A eth0_fwd -o eth0 -g sfilter
++ -A eth0_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A eth0_fwd -p tcp -j tcpflags
++ -A eth0_fwd -o eth0 -j ACCEPT
++ -A eth0_fwd -o eth1 -j ACCEPT
++ -A eth0_fwd -o eth2 -j net-loc
++ -A eth1_fwd -o eth1 -g sfilter
++ -A eth1_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A eth1_fwd -p tcp -j tcpflags
++ -A eth1_fwd -o eth0 -j ACCEPT
++ -A eth1_fwd -o eth1 -j ACCEPT
++ -A eth1_fwd -o eth2 -j net-loc
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -p tcp -j tcpflags
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -j ACCEPT
++ -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc-fw -g reject
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -p tcp -j tcpflags
++ -A loc_frwd -o eth0 -j ACCEPT
++ -A loc_frwd -o eth1 -j ACCEPT
++ -A loc_frwd -o eth2 -j ACCEPT
++ -A logdrop -j DROP
++ -A logreject -j reject
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m tcp --dport 22 -j ACCEPT
++ -A net-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A net-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A net-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-fw -j DROP
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A net-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A net-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net-loc -j DROP
++ -A reject -m addrtype --src-type BROADCAST -j DROP
++ -A reject -s 224.0.0.0/4 -j DROP
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A reject -j REJECT --reject-with icmp-host-prohibited
++ -A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "sfilter DROP " --log-level 6
++ -A sfilter -j DROP
++ -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -j DROP
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -j DROP
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -j DROP
++ -A ~comb0 -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A ~comb0 -p tcp -j tcpflags
++ -A ~comb0 -j net-fw
++ :routemark -
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
++ -A OUTPUT -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
++ -A PREROUTING -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
++ -A PREROUTING -i eth0 -m mark --mark 0x0/0xff -j routemark
++ -A PREROUTING -i eth1 -m mark --mark 0x0/0xff -j routemark
++ -A routemark -i eth0 -j MARK --set-xmark 0x1/0xff
++ -A routemark -i eth1 -j MARK --set-xmark 0x2/0xff
++ -A routemark -m mark ! --mark 0x0/0xff -j CONNMARK --save-mark --nfmask 0xff --ctmask 0xff
++ -A POSTROUTING -s 192.168.1.0/24 -o eth0 -j MASQUERADE
++ -A POSTROUTING -s 192.168.1.0/24 -o eth1 -j MASQUERADE
+-- rule4 changed
++ 1000:	from 192.168.1.0/24 lookup ISP1
++ 10000:	from all fwmark 0x1/0xff lookup ISP1
++ 10001:	from all fwmark 0x2/0xff lookup ISP2
++ 20000:	from 10.1.0.2 lookup ISP1
++ 20000:	from 10.2.0.2 lookup ISP2
+-- route4 changed
++ default via 10.1.0.1 dev eth0 table ISP1 src 10.1.0.2 
++ 10.1.0.1 dev eth0 table ISP1 scope link src 10.1.0.2 
++ default via 10.2.0.1 dev eth1 table ISP2 src 10.2.0.2 
++ 10.2.0.1 dev eth1 table ISP2 scope link src 10.2.0.2 
++ 10.20.0.0/16 via 10.2.0.254 dev eth1 table ISP2 
++ default 
++ 	nexthop via 10.1.0.1 dev eth0 weight 1 
++ 	nexthop via 10.2.0.1 dev eth1 weight 2 
+-- forward changed
++ 1
+- 0
+-- tc changed
++ qdisc htb 1: dev eth2 root refcnt 2 r2q 500 default 0x10 direct_packets_stat N direct_qlen 1000
++ qdisc sfq 2: dev eth2 parent 1:10 limit 127p quantum 12500b depth 127 divisor 1024 perturb 10sec
++ qdisc sfq 3: dev eth2 parent 1:20 limit 127p quantum 2500b depth 127 divisor 1024 perturb 10sec
+- qdisc noqueue 0: dev eth2 root refcnt 2
++ class htb 1:10 parent 1:1 leaf 2: prio 1 rate 50Mbit ceil 100Mbit burst 1600b cburst 1600b
++ class htb 1:1 root rate 100Mbit ceil 100Mbit burst 1600b cburst 1600b
++ class htb 1:20 parent 1:1 leaf 3: prio 2 rate 10Mbit ceil 20Mbit burst 1600b cburst 1600b
++ filter parent 1: protocol ip pref 1 u32 chain 0
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 1: ht divisor 1
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 1::800 order 2048 key ht 1 bkt 0 *flowid 1:20 not_in_hw
++   match 00000016/0000ffff at nexthdr+0
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 801: ht divisor 1
++ filter parent 1: protocol ip pref 1 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 link 1: not_in_hw
++   match 00060000/00ff0000 at 8
++     offset 0f00>>6 at 0  eat
++ filter parent 1: protocol all pref 276 fw chain 0
++ filter parent 1: protocol all pref 276 fw chain 0 handle 0x1 classid 1:10
++ filter parent 1: protocol ip pref 522 u32 chain 0
++ filter parent 1: protocol ip pref 522 u32 chain 0 fh 800: ht divisor 1
++ filter parent 1: protocol ip pref 522 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 *flowid 1:20 not_in_hw
++   match 00060000/00ff0000 at 8
++   match 05000000/0f00ffc0 at 0
++   match 00100000/00ff0000 at 32
++ filter parent 1: protocol all pref 532 fw chain 0
++ filter parent 1: protocol all pref 532 fw chain 0 handle 0x2 classid 1:20
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted restore* restore-iptables state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* eth1_weight firewall* marks policies restarted restore* restore-iptables state zones
+-- vardir/state changed
++ Started <date> from <CFG>/
+- Stopped <date>
+== 63 show bl
+status 0
+-- stdout
+shorewallng <VERSION> blacklist chains at <HOST> - <date>
+
+Chain dynamic (5 references)
+ pkts bytes target     prot opt in     out     source               destination         
+ <N> <N> logdrop    0    --  *      *       203.0.113.3          0.0.0.0/0           
+ <N> <N> logreject  0    --  *      *       203.0.113.5          0.0.0.0/0           
+ <N> <N> reject     0    --  *      *       0.0.0.0/0            0.0.0.0/0            destination IP range 198.51.100.10-198.51.100.12
+ <N> <N> logdrop    0    --  *      *       203.0.113.4          0.0.0.0/0           
+ <N> <N> DROP       0    --  *      *       203.0.113.2          0.0.0.0/0           
+
+-- stderr
+== 64 show opens
+status 0
+-- stdout
+shorewallng <VERSION> Temporarily opened connections at <HOST> - <date>
+Chain dynamic (5 references)
+num   pkts bytes target     prot opt in     out     source               destination         
+-- stderr
+== 65 reload
+status 0
+== 66 show bl
+status 0
+-- stdout
+shorewallng <VERSION> blacklist chains at <HOST> - <date>
+
+Chain dynamic (5 references)
+ pkts bytes target     prot opt in     out     source               destination         
+ <N> <N> logdrop    0    --  *      *       203.0.113.3          0.0.0.0/0           
+ <N> <N> logreject  0    --  *      *       203.0.113.5          0.0.0.0/0           
+ <N> <N> reject     0    --  *      *       0.0.0.0/0            0.0.0.0/0            destination IP range 198.51.100.10-198.51.100.12
+ <N> <N> logdrop    0    --  *      *       203.0.113.4          0.0.0.0/0           
+ <N> <N> DROP       0    --  *      *       203.0.113.2          0.0.0.0/0           
+
+-- stderr
+== 67 close 1
+status 1
+-- stdout
+-- stderr
+   ERROR: 1 is not a valid temporary open number
+== 68 -N drop 203.0.113.3
+status 0
+-- stdout
+203.0.113.3 Dropped
+-- stderr
+-- iptables changed
+- -A dynamic -s 203.0.113.3/32 -j logdrop
++ -A dynamic -s 203.0.113.3/32 -j DROP
+== 69 -t allow 203.0.113.3
+status 0
+-- stdout
+<TIME> 203.0.113.3 Allowed
+-- stderr
+-- iptables changed
+- -A dynamic -s 203.0.113.3/32 -j DROP
+== 70 [DYNAMIC_BLACKLIST=bogus] drop 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: Invalid value (bogus) for DYNAMIC_BLACKLIST
+== 71 [DYNAMIC_BLACKLIST=bogus] logreject 203.0.113.1
+status 0
+-- stdout
+203.0.113.1 Rejected
+-- stderr
+-- iptables changed
++ -A dynamic -s 203.0.113.1/32 -j logreject
+== 72 [DYNAMIC_BLACKLIST=ipset:1blk] allow 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: Invalid value (ipset:1blk) for DYNAMIC_BLACKLIST
+== 73 [DYNAMIC_BLACKLIST=ipset-only,timeout=60] blacklist
+status 2
+-- stdout
+-- stderr
+   ERROR: Missing address
+== 74 [DYNAMIC_BLACKLIST=ipset-only,timeout=60] blacklist 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: The ipset utility cannot be located
+== 75 [DYNAMIC_BLACKLIST=ipset,timeout=60] allow 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: The ipset utility cannot be located
+== 76 [DYNAMIC_BLACKLIST=ipset] blacklist! 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: The ipset utility cannot be located
+== 77 add eth1:192.168.1.5 loc
+status 1
+-- stdout
+-- stderr
+   ERROR: The ipset utility cannot be located
+== 78 delete eth1:192.168.1.5,192.168.1.6 loc
+status 1
+-- stdout
+-- stderr
+   ERROR: The ipset utility cannot be located
+== 79 add dynset 192.168.1.5
+status 1
+-- stdout
+-- stderr
+   ERROR: The ipset utility cannot be located
+== 80 [DYNAMIC_BLACKLIST=ipset,disconnect,timeout=60] blacklist 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: The 'disconnect' option requires that the conntrack utility be installed
+== 81 DYNAMIC_BLACKLIST=No, restart
+status 0
+-- iptables changed
+- :dynamic -
+- :logdrop -
+- :logreject -
+- -A dynamic -s 203.0.113.5/32 -j logreject
+- -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
+- -A dynamic -s 203.0.113.4/32 -j logdrop
+- -A dynamic -s 203.0.113.2/32 -j DROP
+- -A dynamic -s 203.0.113.1/32 -j logreject
+- -A eth0_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A eth1_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A logdrop -j DROP
+- -A logreject -j reject
+- -A ~comb0 -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted restore* restore-iptables state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted restore* restore-iptables state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+-- vardir/.dynamic changed
+- -A dynamic -s 203.0.113.3/32 -j logdrop
++ -A dynamic -s 203.0.113.1/32 -j logreject
+-- vardir/.iptables-restore-input changed
+- :dynamic -
+- :logdrop -
+- :logreject -
+- -A dynamic -s 203.0.113.3/32 -j logdrop
+- -A dynamic -s 203.0.113.5/32 -j logreject
+- -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
+- -A dynamic -s 203.0.113.4/32 -j logdrop
+- -A dynamic -s 203.0.113.2/32 -j DROP
+- -A eth0_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A eth1_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A logdrop -j DROP
+- -A logreject -j reject
+- -A ~comb0 -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+== 82 drop 203.0.113.1
+status 1
+-- stdout
+Dynamic blacklisting is not supported in the current shorewallng configuration
+-- stderr
+== 83 logdrop 203.0.113.1
+status 1
+-- stdout
+Dynamic blacklisting is not supported in the current shorewallng configuration
+-- stderr
+== 84 reject 203.0.113.1
+status 1
+-- stdout
+-- stderr
+Dynamic blacklisting is not enabled in the current shorewallng configuration
+== 85 logreject 203.0.113.1
+status 1
+-- stdout
+-- stderr
+Dynamic blacklisting is not enabled in the current shorewallng configuration
+== 86 allow 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: Dynamic blacklisting is not enabled in the current shorewallng configuration
+== 87 open all all
+status 1
+-- stdout
+-- stderr
+   ERROR: The open command requires DYNAMIC_BLACKLIST=Yes in the running configuration
+== 88 close 1
+status 1
+-- stdout
+-- stderr
+   ERROR: The close command requires DYNAMIC_BLACKLIST=Yes in the running configuration
+== 89 close all all
+status 1
+-- stdout
+-- stderr
+   ERROR: The close command requires DYNAMIC_BLACKLIST=Yes in the running configuration
+== 90 blacklist 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: The blacklist command is not supported in the current shorewallng configuration
+== 91 show bl
+status 0
+-- stdout
+shorewallng <VERSION> blacklist chains at <HOST> - <date>
+
+-- stderr
+== 92 DYNAMIC_BLACKLIST=Yes, restart
+status 0
+-- iptables changed
++ :dynamic -
++ :logdrop -
++ :logreject -
++ -A dynamic -s 203.0.113.5/32 -j logreject
++ -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
++ -A dynamic -s 203.0.113.4/32 -j logdrop
++ -A dynamic -s 203.0.113.2/32 -j DROP
++ -A dynamic -s 203.0.113.1/32 -j logreject
++ -A eth0_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A eth1_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A logdrop -j DROP
++ -A logreject -j reject
++ -A ~comb0 -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-- vardir/.iptables-restore-input changed
++ :dynamic -
++ :logdrop -
++ :logreject -
++ -A dynamic -s 203.0.113.5/32 -j logreject
++ -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
++ -A dynamic -s 203.0.113.4/32 -j logdrop
++ -A dynamic -s 203.0.113.2/32 -j DROP
++ -A dynamic -s 203.0.113.1/32 -j logreject
++ -A eth0_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A eth1_fwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A logdrop -j DROP
++ -A logreject -j reject
++ -A ~comb0 -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+== 93 stop
+status 0
+-- iptables changed
++ -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- :dynamic -
+- :eth0_fwd -
+- :eth1_fwd -
+- :loc-fw -
+- :loc_frwd -
+- :logdrop -
+- :logreject -
+- :net-fw -
+- :net-loc -
+- :reject -
+- :sfilter -
+- :sha-lh- -
+- :sha-rh- -
+- :shorewallng -
+- :tcpflags -
+- :~comb0 -
+- -A FORWARD -i eth0 -j eth0_fwd
+- -A FORWARD -i eth1 -j eth1_fwd
+- -A FORWARD -i eth2 -j loc_frwd
+- -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+- -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+- -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -g reject
+- -A INPUT -i eth0 -j ~comb0
+- -A INPUT -i eth1 -j ~comb0
+- -A INPUT -i eth2 -j loc-fw
+- -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A INPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -g reject
+- -A dynamic -s 203.0.113.5/32 -j logreject
+- -A dynamic -m iprange --dst-range 198.51.100.10-198.51.100.12 -j reject
+- -A dynamic -s 203.0.113.4/32 -j logdrop
+- -A dynamic -s 203.0.113.2/32 -j DROP
+- -A dynamic -s 203.0.113.1/32 -j logreject
+- -A eth0_fwd -o eth0 -g sfilter
+- -A eth0_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A eth0_fwd -p tcp -j tcpflags
+- -A eth0_fwd -o eth0 -j ACCEPT
+- -A eth0_fwd -o eth1 -j ACCEPT
+- -A eth0_fwd -o eth2 -j net-loc
+- -A eth1_fwd -o eth1 -g sfilter
+- -A eth1_fwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A eth1_fwd -p tcp -j tcpflags
+- -A eth1_fwd -o eth0 -j ACCEPT
+- -A eth1_fwd -o eth1 -j ACCEPT
+- -A eth1_fwd -o eth2 -j net-loc
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -p tcp -j tcpflags
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -j ACCEPT
+- -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -g reject
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -p tcp -j tcpflags
+- -A loc_frwd -o eth0 -j ACCEPT
+- -A loc_frwd -o eth1 -j ACCEPT
+- -A loc_frwd -o eth2 -j ACCEPT
+- -A logdrop -j DROP
+- -A logreject -j reject
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m tcp --dport 22 -j ACCEPT
+- -A net-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A net-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A net-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A net-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A net-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -j DROP
+- -A reject -m addrtype --src-type BROADCAST -j DROP
+- -A reject -s 224.0.0.0/4 -j DROP
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -j REJECT --reject-with icmp-host-prohibited
+- -A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "sfilter DROP " --log-level 6
+- -A sfilter -j DROP
+- -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -j DROP
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -j DROP
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -j DROP
+- -A ~comb0 -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A ~comb0 -p tcp -j tcpflags
+- -A ~comb0 -j net-fw
+- :routemark -
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+- -A OUTPUT -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+- -A PREROUTING -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+- -A PREROUTING -i eth0 -m mark --mark 0x0/0xff -j routemark
+- -A PREROUTING -i eth1 -m mark --mark 0x0/0xff -j routemark
+- -A routemark -i eth0 -j MARK --set-xmark 0x1/0xff
+- -A routemark -i eth1 -j MARK --set-xmark 0x2/0xff
+- -A routemark -m mark ! --mark 0x0/0xff -j CONNMARK --save-mark --nfmask 0xff --ctmask 0xff
+- -A POSTROUTING -s 192.168.1.0/24 -o eth0 -j MASQUERADE
+- -A POSTROUTING -s 192.168.1.0/24 -o eth1 -j MASQUERADE
+-- rule4 changed
+- 1000:	from 192.168.1.0/24 lookup ISP1
+- 10000:	from all fwmark 0x1/0xff lookup ISP1
+- 10001:	from all fwmark 0x2/0xff lookup ISP2
+- 20000:	from 10.1.0.2 lookup ISP1
+- 20000:	from 10.2.0.2 lookup ISP2
+-- route4 changed
+- default via 10.1.0.1 dev eth0 table ISP1 src 10.1.0.2 
+- 10.1.0.1 dev eth0 table ISP1 scope link src 10.1.0.2 
+- default via 10.2.0.1 dev eth1 table ISP2 src 10.2.0.2 
+- 10.2.0.1 dev eth1 table ISP2 scope link src 10.2.0.2 
+- 10.20.0.0/16 via 10.2.0.254 dev eth1 table ISP2 
+- default 
+- 	nexthop via 10.1.0.1 dev eth0 weight 1 
+- 	nexthop via 10.2.0.1 dev eth1 weight 2 
+-- forward changed
++ 0
+- 1
+-- tc changed
++ qdisc noqueue 0: dev eth2 root refcnt 2
+- qdisc htb 1: dev eth2 root refcnt 2 r2q 500 default 0x10 direct_packets_stat N direct_qlen 1000
+- qdisc sfq 2: dev eth2 parent 1:10 limit 127p quantum 12500b depth 127 divisor 1024 perturb 10sec
+- qdisc sfq 3: dev eth2 parent 1:20 limit 127p quantum 2500b depth 127 divisor 1024 perturb 10sec
+- class htb 1:10 parent 1:1 leaf 2: prio 1 rate 50Mbit ceil 100Mbit burst 1600b cburst 1600b
+- class htb 1:1 root rate 100Mbit ceil 100Mbit burst 1600b cburst 1600b
+- class htb 1:20 parent 1:1 leaf 3: prio 2 rate 10Mbit ceil 20Mbit burst 1600b cburst 1600b
+- filter parent 1: protocol ip pref 1 u32 chain 0
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 1: ht divisor 1
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 1::800 order 2048 key ht 1 bkt 0 *flowid 1:20 not_in_hw
+-   match 00000016/0000ffff at nexthdr+0
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 801: ht divisor 1
+- filter parent 1: protocol ip pref 1 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 link 1: not_in_hw
+-   match 00060000/00ff0000 at 8
+-     offset 0f00>>6 at 0  eat
+- filter parent 1: protocol all pref 276 fw chain 0
+- filter parent 1: protocol all pref 276 fw chain 0 handle 0x1 classid 1:10
+- filter parent 1: protocol ip pref 522 u32 chain 0
+- filter parent 1: protocol ip pref 522 u32 chain 0 fh 800: ht divisor 1
+- filter parent 1: protocol ip pref 522 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 *flowid 1:20 not_in_hw
+-   match 00060000/00ff0000 at 8
+-   match 05000000/0f00ffc0 at 0
+-   match 00100000/00ff0000 at 32
+- filter parent 1: protocol all pref 532 fw chain 0
+- filter parent 1: protocol all pref 532 fw chain 0 handle 0x2 classid 1:20
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* eth1_weight firewall* marks policies restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* default_route eth0.status eth1.status eth1_weight firewall* marks nat policies proxyarp restarted restore* restore-iptables state undo_ISP1_routing undo_ISP2_routing undo_default_routing undo_main_routing zones
+-- vardir/state changed
++ Stopped <date>
+- Started <date> from <CFG>/
+== 94 drop 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng is not started
+== 95 allow 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng is not started
+== 96 open all all
+status 1
+-- stdout
+-- stderr
+   ERROR: The open command requires the firewall to be running
+== 97 noiptrace -s 203.0.113.1
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng is not started
+== 98 add eth1:10.0.0.1 loc
+status 1
+-- stdout
+-- stderr
+   ERROR: shorewallng Not Started
+== 99 show bl
+status 0
+-- stdout
+shorewallng <VERSION> blacklist chains at <HOST> - <date>
+
+-- stderr

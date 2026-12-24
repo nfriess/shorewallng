@@ -1,6 +1,6 @@
 # Golden-only case: a loopback zone assigned to the loopback interface in
-# the interfaces file (Shorewall 5.2.9 refuses it because of the routeback
-# option set by default), with a nested loopback zone from the hosts file,
+# the interfaces file (accepted although the routeback option is set on it
+# by default), with a nested loopback zone from the hosts file,
 # policies and rules between the loopback zones and the firewall, a
 # firewall-to-firewall rule (ignored when there is a loopback zone), an
 # `all` rule (which skips the pairs with a NONE policy), and REDIRECT and

@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.Amanda
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.Amanda
 #
 # This macro handles connections required by the AMANDA backup system
 # to back up remote nodes.  It does not provide the ability to restore

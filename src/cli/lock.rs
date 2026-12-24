@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The firewall lock, compatible with `mutex_on` / `mutex_off` in lib.common,
-//! so the CLI and a generated script (or the Shorewall shell CLI) exclude
+//! so the CLI and a generated script exclude
 //! each other.
 //!
 //! The lock file is LOCKFILE (default `$VARDIR/lock`); MUTEX_TIMEOUT (default
@@ -259,7 +260,6 @@ pub fn release_on_signals() {
 }
 
 impl Drop for Mutex {
-    // Perl/shell: lib.common mutex_off
     fn drop(&mut self) {
         match self.mode {
             // closing the descriptor releases the flock; the file stays
@@ -313,7 +313,6 @@ fn cant_lock_because(lockf: &Path, e: std::io::Error) -> CliError {
 /// Take the lock (`mutex_on`). Returns `None` when locking is disabled
 /// (MUTEX_TIMEOUT <= 0); fails with "Can't lock" when MUTEX_TIMEOUT runs out.
 /// `warn` receives the stale-lock warnings.
-// Perl/shell: lib.common mutex_on
 pub fn mutex_on(cfg: &LockConfig, warn: &mut dyn FnMut(&str)) -> Result<Option<Mutex>, CliError> {
     if cfg.timeout <= 0 {
         return Ok(None);

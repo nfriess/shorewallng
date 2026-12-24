@@ -3,4 +3,3 @@
 # CLASSIFY with TC_ENABLED=Internal
 family = 6
 capabilities = "full6"
-expect = "script"

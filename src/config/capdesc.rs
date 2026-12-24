@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The capabilities: one table of names and descriptions (Config.pm
-//! %capdesc), which generates [`Cap`].
+// Modified for shorewallng since 2026.
+//! The capabilities: one table of names and descriptions, which
+//! generates [`Cap`].
 
 /// Generates `enum Cap` and its name/description lookups from the table.
 /// `Cap::ALL` keeps the table's order.
@@ -46,7 +47,7 @@ macro_rules! capabilities {
     };
 }
 
-// Perl: Config.pm::%capdesc
+// The capability table: name and description of each.
 capabilities! {
     NatEnabled = "NAT_ENABLED", "NAT";
     MangleEnabled = "MANGLE_ENABLED", "Packet Mangling";
@@ -304,7 +305,7 @@ mod tests {
     #[test]
     fn groups() {
         let count = |g: CapGroup| Cap::ALL.iter().filter(|c| c.group() == g).count();
-        // the 105 capabilities of Shorewall 5.2.9 and IPTABLES_AVAILABLE
+        // the 105 iptables, kernel, tool and compiler capabilities, and IPTABLES_AVAILABLE
         assert_eq!(count(CapGroup::Iptables) + count(CapGroup::Kernel) + count(CapGroup::Tool) + count(CapGroup::Compiler), 106);
         assert_eq!(count(CapGroup::Kernel), 15);
         assert_eq!(count(CapGroup::Tool), 5);

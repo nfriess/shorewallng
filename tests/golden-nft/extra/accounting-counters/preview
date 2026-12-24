@@ -82,7 +82,7 @@ add rule ip shorewallng loc_frwd ct state new,invalid,untracked counter jump .ks
 add rule ip shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
 add rule ip shorewallng loc_frwd oifname "eth0" counter accept
 add rule ip shorewallng .klogdrop counter drop
-add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:logflags:DROP:" level info flags ip options
+add rule ip shorewallng .klogflags update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
 add rule ip shorewallng .klogflags counter drop
 add rule ip shorewallng .klogreject counter jump .kreject
 add rule ip shorewallng net-fw ct state new,invalid,untracked counter jump .kdynamic
@@ -105,9 +105,9 @@ add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
 add rule ip shorewallng .kreject meta l4proto 17 counter reject
 add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
 add rule ip shorewallng .kreject counter reject with icmp host-prohibited
-add rule ip shorewallng .ksfilter update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip shorewallng .ksfilter update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "sfilter DROP " level info
 add rule ip shorewallng .ksfilter counter drop
-add rule ip shorewallng .ksmurflog update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:smurfs:DROP:" level info
+add rule ip shorewallng .ksmurflog update @hashlimit.lograte { ip saddr limit rate 1/second burst 10 packets } counter log prefix "smurfs DROP " level info
 add rule ip shorewallng .ksmurflog counter drop
 add rule ip shorewallng .ksmurfs ip saddr 0.0.0.0 counter return
 add rule ip shorewallng .ksmurfs fib saddr type broadcast counter goto .ksmurflog

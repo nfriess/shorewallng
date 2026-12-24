@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! `Ctx`: the reading context shared by the compiler's stages. It holds
 //! what every stage reads through (the Config and ZoneModel stages, the
 //! file reader and its variables, the position of the line being read,
@@ -43,7 +44,7 @@ pub struct Ctx {
     /// names that the rule builder and the script stage give.
     pub var_bases: VarBases,
     /// The local time of this compile in `ctime` form, for the time stamps
-    /// in the script and the previews (Perl: Config.pm::compiletime).
+    /// in the script and the previews.
     pub compiletime: String,
 }
 
@@ -89,7 +90,6 @@ impl Ctx {
 
     /// Open a configuration file through the CONFIG_PATH. Returns false if it
     /// does not exist or is empty.
-    // Perl: Config.pm::open_file
     pub fn open_file(&mut self, name: &str, max_format: u32, comments_allowed: bool, nocomment: bool, default_format: u32) -> Result<bool> {
         let r = self.reader.open_file(&self.cfg.config_path, name, max_format, comments_allowed, nocomment, default_format);
         self.location = self.reader.location();
@@ -98,7 +98,6 @@ impl Ctx {
 
     /// Read the next logical line (or section marker) of the open file. The
     /// position becomes that line's, or none at the end of the file.
-    // Perl: Config.pm::read_a_line
     pub fn read(&mut self, options: ReadOpts) -> Result<Option<Item>> {
         let r = {
             let mut env = ReadEnv {
@@ -130,7 +129,6 @@ impl Ctx {
     /// being processed. Lines read from it are located inside it, with a
     /// frame for the using line. Returns the position to restore with
     /// [`Ctx::pop_open`].
-    // Perl: Config.pm::push_open
     pub fn push_open(&mut self, kind: FrameKind, fname: &str, nocomment: bool) -> Result<Option<Location>> {
         let saved = self.location.clone();
         self.reader.push_open(kind, &self.cfg.config_path, fname, nocomment)?;
@@ -140,7 +138,6 @@ impl Ctx {
 
     /// Go back to the file that [`Ctx::push_open`] interrupted, and to the
     /// position of the line that used the macro or action.
-    // Perl: Config.pm::pop_open
     pub fn pop_open(&mut self, saved: Option<Location>) -> Result<()> {
         self.reader.pop_open()?;
         self.location = saved;
@@ -161,7 +158,6 @@ impl Ctx {
     }
 
     /// Build an error with the current location attached.
-    // Perl: Config.pm::fatal_error
     pub fn err(&self, kind: ErrorKind, msg: impl Into<String>) -> Error {
         Error::config(kind, msg, self.location.clone())
     }
@@ -177,7 +173,6 @@ impl Ctx {
     }
 
     /// Emit a warning at the current location.
-    // Perl: Config.pm::warning_message
     pub fn warn(&mut self, msg: &str) {
         let loc = self.location.clone();
         self.diag.warning(loc.as_ref(), msg);

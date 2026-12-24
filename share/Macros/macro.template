@@ -1,5 +1,5 @@
-#
-# Shorewall --/usr/share/shorewall/macro.template
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.template
 #
 # Macro files are similar to action files with the following exceptions:
 #
@@ -40,7 +40,7 @@
 #
 #			For example, if macro FOO is invoked as
 #			FOO/ACCEPT then when expanding macro.FOO,
-#			Shorewall will substitute ACCEPT in each
+#			shorewallng will substitute ACCEPT in each
 #			entry in macro.FOO whose ACTION column
 #			contains PARAM. PARAM may be optionally
 #			followed by a colon and a log level.

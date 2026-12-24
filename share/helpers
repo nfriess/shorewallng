@@ -1,5 +1,5 @@
-#
-# Shorewallng - Helpers File (merged IPv4 / IPv6)
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng - Helpers File (merged IPv4 / IPv6)
 #
 # /usr/share/shorewallng/helpers
 #

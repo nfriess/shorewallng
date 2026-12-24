@@ -1,7 +1,7 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng6 -- /etc/shorewallng6/clear
 #
-# Add commands below that you want to be executed after Shorewall6 has
+# Add commands below that you want to be executed after shorewallng6 has
 # processed the 'clear' command.
 #
 # See https://shorewall.org/shorewall_extension_scripts.htm for additional

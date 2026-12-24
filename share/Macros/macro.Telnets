@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.Telnets
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.Telnets
 #
 # This macro handles Telnet over SSL (TLS) traffic.
 # For traffic over the internet, SSH might be more practical.

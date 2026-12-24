@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.NFS
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.NFS
 #
 # This macro handles NFS v4.1+ traffic with default ports.
 # You should only allow NFS traffic between hosts you fully trust.

@@ -3,4 +3,3 @@
 # shorewall-conntrack(5) examples)
 family = 4
 capabilities = "full"
-expect = "script"

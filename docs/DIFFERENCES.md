@@ -2,7 +2,8 @@
 
 shorewallng compiles Shorewall 5.2 configurations and runs the Shorewall 5.2
 shell runtime. This file lists where it behaves differently from Shorewall
-5.2.9, and where it changed from earlier shorewallng versions:
+5.2.9. [CHANGELOG.md](../CHANGELOG.md) lists the changes between
+shorewallng versions.
 
 * [Preprocessor expressions](#preprocessor-expressions)
 * [Other changes](#other-changes)
@@ -23,13 +24,6 @@ parser (no Perl). It supports literals, `$var`, `__CAPABILITY`, `__IPV4`,
 `__IPV6`, `@n`, `!`, `&&`, `||`, `and`, `or`, `not`, numeric and string
 comparisons, `=~` and `!~` (regex-lite syntax) and parentheses, with Perl-style
 truthiness. Anything else is an error that names the expression.
-An available capability (`$NAT_ENABLED`, `__NAT_ENABLED`) has the value 1, as
-in Shorewall 5.2.9, whether it was probed or read from a capabilities file
-(earlier shorewallng versions gave a probed one the value `Yes`). A
-backslash before a non-ASCII character in a string or regular expression
-escapes the whole character: in a string it is kept, as before an ASCII
-character, and in a regular expression `\é` matches `é` (earlier shorewallng
-versions read a backslash and a different character, or failed).
 
 ## Other changes
 
@@ -52,9 +46,38 @@ versions read a backslash and a different character, or failed).
   `BACKEND` (`nftables`, the default, or `iptables`) and `NFT` (the path of
   `nft`). The nftables back end is described in its own section, [The
   nftables back end](#the-nftables-back-end).
+* Names that a running firewall, its log or a user exit can see are
+  shorewallng's own (see MIGRATION.md, section 7, for what to change):
+  * The empty chain that says the firewall is started is `shorewallng` in
+    the iptables filter table (Shorewall: `shorewall`), and `.kshorewallng`
+    in shorewallng's nftables table. A firewall that Shorewall started is
+    not seen as started (`status`, `start`, the back-end switch check).
+  * With DOCKER=Yes, the nat chain that takes the POSTROUTING rules is
+    `SHOREWALLNG` (Shorewall: `SHOREWALL`); the optimizer keeps it as it
+    is, as it keeps Docker's chains.
+  * The default LOGFORMAT is `"%s %s "` (the chain and the disposition, each
+    followed by a blank; Shorewall: `Shorewall:%s:%s:`). It applies when
+    LOGFORMAT is not set or empty; the templates and samples set it
+    already. With it, zone names may have up to 10 characters (Shorewall's
+    default allowed 5).
+  * The option that names the shell of the compiled script is
+    SHOREWALLNG_SHELL. SHOREWALL_SHELL is a removed option: an error when
+    compiling, with a hint, and a warning for the other commands.
+  * In the compiled script: `SHOREWALLNG_VERSION` (Shorewall:
+    `SHOREWALL_VERSION`), `shorewallng_is_started` and
+    `shorewallng6_is_started` (`shorewall_is_started`,
+    `shorewall6_is_started`), and `g_shorewallngdir` (`g_shorewalldir`,
+    the directory given to the command), and `run_it` runs scripts with
+    `$SHOREWALLNG_SHELL`. User exits that use the old names must change.
+    The params file may not set a variable whose name starts with
+    `SHOREWALLNG_` (nor, as before, `SHOREWALL_`).
+  * The hashlimit tables that the compiler names for per-address rate
+    limits without a table name are `shorewallng0`, `shorewallng1`, ...
+    (`/proc/net/ipt_hashlimit/`, `ip6t_hashlimit/`; the nftables back end's
+    sets `hashlimit.shorewallng0`, ...; Shorewall: `shorewall0`, ...).
 * The shipped data lives in one merged tree (`share/`): per-family differences
   use `?if __IPV4` / `?if __IPV6`, and IPv6-only macros are in `share/ipv6/Macros`.
-* The templates and samples no longer set STARTUP_ENABLED, PAGER, PERL,
+* The templates and samples do not set STARTUP_ENABLED, PAGER, PERL,
   PERL_HASH_SEED, RSH_COMMAND, RCP_COMMAND, FIREWALL, LOGFILE, STARTUP_LOG,
   LOG_VERBOSITY or DISABLE_IPV6, which shorewallng has removed (see "Dropped features"
   in the README). The templates set SUBSYSLOCK empty (Shorewall's set
@@ -78,8 +101,8 @@ versions read a backslash and a different character, or failed).
   firewall. The IPv4 sample keeps `IP_FORWARDING=On`, the IPv6 sample
   `IP_FORWARDING=Keep`.
 * The runtime library's default MODULESDIR also searches `/lib/modules/$(uname -r)`
-  itself (as OpenWrt's Shorewall package patches it), on every platform
-  (share/runtime/CHANGES). Apart from this, generated scripts differ from
+  itself (as OpenWrt's Shorewall package patches it), on every platform.
+  Apart from this, generated scripts differ from
   Shorewall 5.2.9's only in the quoting of values and state files described
   under "Intentional differences from Shorewall 5.2.9" below, and in the
   fixes listed there.
@@ -92,7 +115,7 @@ versions read a backslash and a different character, or failed).
   routing undo files, which the script runs later. dhcpcd's
   `dhcpcd-<interface>.info` is read with `sed` instead of being run with
   `eval`, and the first of its GATEWAYS is used (5.2.9 dropped only the
-  last one). share/runtime/CHANGES lists the change.
+  last one).
 * As root, VARDIR must be a directory owned by root that group and others
   cannot write: the commands that use it (the lifecycle commands, `dump`,
   `version -a`, `compile` to `$VARDIR/firewall`) fail with an error naming
@@ -122,10 +145,14 @@ versions read a backslash and a different character, or failed).
 * CLI messages are new, and so are the exit statuses: see "Exit statuses"
   below.
 * The compiler has no `-t`/`--timestamp`, `-l`/`--log=FILE` or
-  `--log-verbosity=N` options (earlier shorewallng versions accepted them and
-  did nothing with them); they are usage errors (exit status 2), and so is
+  `--log-verbosity=N` options; they are usage errors (exit status 2), and so is
   the global `-t` with `compile` or `check`. The global `-t` still timestamps
   the messages of the other commands and of the generated script.
+* The Perl compiler's options are gone: `check` and `compile` have no `-d`
+  (debugger), `-p` (profiler), `-T` (stack traces), `-i` or `-D` options,
+  and `-e`/`--export` is a usage error. `start`, `restart` and `reload`
+  accept `-d`, `-T` and `-D` (`reload` and `restart` also `-i`) and ignore
+  them.
 * There is no start-up log (STARTUP_LOG and LOG_VERBOSITY are removed, and
   so is the logrotate file). `start`, `restart` and `reload` write to
   standard output and standard error only, which the init system keeps:
@@ -145,8 +172,8 @@ versions read a backslash and a different character, or failed).
   DISABLE_IPV6=Yes made every `start`, `restart` and `reload` of the IPv4
   firewall set the ip6tables policies to DROP (accepting only the loopback
   interfaces), and `clear` set them back to ACCEPT; the IPv4 script no
-  longer touches IPv6 at all (the runtime's `disable_ipv6` is gone, see
-  share/runtime/CHANGES). To disable IPv6, set the sysctl
+  longer touches IPv6 at all (the runtime's `disable_ipv6` is gone). To
+  disable IPv6, set the sysctl
   `net.ipv6.conf.all.disable_ipv6=1`, or start shorewallng6 with a
   configuration whose policies drop.
 * DELAYBLACKLISTLOAD, DYNAMIC_ZONES, RFC1918_STRICT and USE_ACTIONS are
@@ -169,7 +196,8 @@ versions read a backslash and a different character, or failed).
   `$VARDIR/firewall` without compiling" (restart/reload). The fast restore
   from RESTOREFILE belonged to Shorewall-lite and is not provided. `ipcalc` and `ipdecimal`
   read octets and VLSMs as decimal (the shell's arithmetic reads `08` as bad
-  octal), and `ipdecimal` rejects arguments that are not numbers.
+  octal), and `ipdecimal` rejects arguments that are not numbers; see also
+  "`ipcalc`, `iprange` and `ipdecimal` refuse malformed input" below.
 
 ## The nftables back end
 
@@ -184,14 +212,13 @@ back ends. shorewallng.conf(5) (BACKEND) describes the back end in full.
   options. Only the lower-case words are accepted; any other value is an
   error for every command. There is no command-line option for the back
   end.
-* **nftables is the default (a change from earlier shorewallng
-  versions,** where it was iptables). A configuration that sets no BACKEND,
+* **nftables is the default.** A configuration that sets no BACKEND,
   or sets it empty, compiles for nftables; a Shorewall configuration too.
-  If the firewall was started with iptables by an earlier version,
-  `restart`, `reload` and `start` refuse to run until `clear` (see
-  "Loading, stopping and switching" below): set `BACKEND=iptables` to
-  keep iptables, or change to nftables as MIGRATION.md (section 15)
-  describes. The packages depend on nftables, and iptables is optional
+  If the running firewall was started with iptables, `restart`, `reload`
+  and `start` refuse to run until `clear` (see "Loading, stopping and
+  switching" below): set `BACKEND=iptables` to keep iptables, or change to
+  nftables as MIGRATION.md (section 15) describes. The packages depend on
+  nftables, and iptables is optional
   (Debian: `Depends: nftables`, `Recommends: iptables`, ipset no longer
   recommended; OpenWrt: the core nftables packages, no iptables
   packages). The systemd units start after nftables.service.
@@ -477,7 +504,10 @@ or where its behaviour depends on chance.
 * **Reporting commands.** `show chain <chain>` without `-t` lists the filter
   table's chain (5.2.9 runs `iptables -t  -L` and fails); `show log <regex>`
   shows the matching messages (5.2.9 ignores the regex) and IPv6 searches use
-  the IPv6 pattern; `show ipsec` exits 0 (5.2.9 exits 1 when the SAD is
+  the IPv6 pattern; IPv6 `show log`, `logwatch` and `dump` shorten the
+  SRC= and DST= addresses only (5.2.9 runs its zero-shortening `sed` edits
+  on the whole message, so the time `08:00:02` is shown as `08::2` and the
+  MAC with `-m` as `02::::::2:...`); `show ipsec` exits 0 (5.2.9 exits 1 when the SAD is
   empty, the status of its final `egrep -v`); `dump extra` exits 2 like other
   usage errors (5.2.9 exits 0, the dumpfilter's status); IPv6 `show
   connections` without `conntrack` shows the kernel's table (5.2.9 tests a
@@ -485,81 +515,23 @@ or where its behaviour depends on chance.
   "Missing argument"; only the log commands need a packet log (5.2.9
   requires a readable LOGFILE for every `show` run as root).
 
-* **`stoppedrules` ports (a change from earlier shorewallng versions).** The
-  PROTO, DPORT and SPORT columns of `stoppedrules` are now checked by the
-  same code as the rules files, with Shorewall 5.2.9's port syntax. A range
-  whose two ends are equal, such as `22:22`, is now an error ("Invalid port
-  range (22:22)"), as it is in the rules files: write `22` instead.
-  `1000-2000`, `:1024`, `1024:` and hex ports (`0x16`) are now accepted there,
-  and port lists get the same MULTIPORT, XMULTIPORT and EMULTIPORT checks as
-  in the rules files. `tcp:!syn` now matches only packets without SYN; it
-  used to be read as plain `tcp` there.
-
-* **`shorewallng.conf` values read by both the compiler and the CLI (a
-  change from earlier shorewallng versions).** The CLI now reads them by the
-  compiler's rules, which are the documented ones; the shell CLI and earlier
-  shorewallng versions used narrower forms. Yes/no values are accepted in
+* **`shorewallng.conf` values read by both the compiler and the CLI.** The
+  CLI reads them by the compiler's rules, which are the documented ones;
+  Shorewall 5.2.9's shell CLI used narrower forms. Yes/no values are accepted in
   any case (`yEs`, `NO`) in MANGLE_ENABLED, WORKAROUNDS,
   SAVE_ARPTABLES, SAVE_IPSETS and DYNAMIC_BLACKLIST, and `no` in any case
   in TC_ENABLED is honoured by `dump`. AUTOMAKE takes what Shorewall
   5.2.9 takes (see the next item).
   MUTEX_TIMEOUT must be digits other than `0`: `0` and negative values,
-  which the CLI used to take as "no locking", and signed forms such as `+5`
-  are now errors there too. The compiler always rejected them, so such a
-  configuration could not be compiled anyway. The ipset form of
+  which the shell CLI took as "no locking", and signed forms such as `+5`
+  are errors there too. The compiler rejects them as well. The ipset form of
   DYNAMIC_BLACKLIST is read by the compiler's grammar,
   `ipset[-only][,option...][:set[:level[:tag]]]`: the options come before
   the first colon (written after the set name they are part of its name),
   an unknown option or a fifth field is an error, and a level the compiler
-  accepts (such as one ending in `,`) is no longer rejected by the dynamic
-  commands. VERBOSITY, which only the CLI reads, is unchanged (`-1`, `0`,
+  accepts (such as one ending in `,`) is accepted by the dynamic
+  commands too. VERBOSITY, which only the CLI reads, is unchanged (`-1`, `0`,
   `1` or `2`).
-
-* **Numbers with a leading `0` are octal; AUTOMAKE as in Shorewall 5.2.9 (a
-  change from earlier shorewallng versions).** A numeric value is read as
-  Shorewall 5.2.9 reads it: decimal, octal when it starts with `0` (`010`
-  is 8), or hexadecimal with `0x` (`0x10` is 16). `08` and `09` are not
-  numbers, and an error names the option. Earlier shorewallng versions read
-  a leading `0` as decimal (`010` was 10). This applies to TC_BITS,
-  MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET, ZONE_BITS and OPTIMIZE, and
-  to the numbers in the other configuration files that
-  Shorewall reads the same way: marks and masks, port numbers, provider
-  numbers, NFQUEUE queues, interface option values, tc priorities and
-  bands, and so on. MUTEX_TIMEOUT stays decimal, as in the shell CLI.
-  AUTOMAKE accepts only `Yes`, `No` (any case), empty, `Recursive` or
-  `recursive`, and a depth from 1 to 99 written without a leading zero;
-  `0`, `00`, `05`, `RECURSIVE` and other spellings, which earlier versions
-  accepted, are errors. What to do: check every number written with a
-  leading `0` and drop the `0` where the decimal value was meant; write
-  AUTOMAKE=No instead of `0`, `recursive` instead of `RECURSIVE`, and `5`
-  instead of `05`.
-
-* **DNAT/REDIRECT server ports and tcfilters ports (a change from earlier
-  shorewallng versions).** The server port in the DEST column of a DNAT or
-  REDIRECT rule (`loc:192.168.1.10:8080`, `REDIRECT ... 3128`), a DNAT
-  rule's single DPORT, and the DPORT and SPORT columns of `tcfilters` are
-  checked like every other port column, as Shorewall 5.2.9 checks them:
-  port `0` is an error ("Invalid/Unknown tcp port/service (0)"),
-  hexadecimal ports (`0x1f90`) are accepted, a leading `0` is octal (see
-  the previous item; `010` is port 8), and the error messages are the
-  ones of the other port columns. Earlier shorewallng versions accepted
-  port 0 in all of these columns, and read DNAT and REDIRECT ports as
-  decimal only (no hexadecimal; a leading `0` was decimal). A range's
-  first port of `0` in `tcfilters` (`0:1023`) still means 1.
-  What to do: replace a server port of `0` with the real port, and drop a
-  leading `0` from a DNAT or REDIRECT server port.
-
-* **IPSEC `in`/`out` in the FORWARD section of the accounting file, and
-  IPSEC `yes`/`no` (a change from earlier shorewallng versions).** An
-  accounting rule in the FORWARD section whose IPSEC column is just `in`
-  or `out` now gets the policy match (`-m policy --pol ipsec --dir in`), as
-  in Shorewall 5.2.9; earlier shorewallng versions generated no match, so
-  the rule counted all forwarded traffic. Counters of such rules now count
-  only IPsec traffic. The IPSEC values `yes` and `no` of the snat file, and
-  `yes`, `no`, `ipsec` and `none` of the accounting file, are accepted again
-  and give `-m policy --pol ipsec` or `--pol none` with the rule's
-  direction; earlier shorewallng versions always failed with "Invalid IPSEC
-  Option ()".
 
 * **The `in`/`out` prefix of the accounting IPSEC column is a plain
   prefix.** In the FORWARD section, an IPSEC value that starts with `in`
@@ -599,8 +571,16 @@ or where its behaviour depends on chance.
   name or a comma-separated list, is an error ("... is not an IPv4
   address, network or range", exit status 1) before any tool runs, with
   either back end. 5.2.9 passed the text on to iptables or ipset, which
-  also took host names. The protocol and port arguments of `open` and
-  `close` may contain only letters, digits and `-_.` (ports also
+  also took host names. A prefix length with a leading zero (`10.0.0.0/010`;
+  `/0` itself is fine) is refused too: 5.2.9 passed it on as written, and
+  iptables, ipset and nft read it as octal (`/010` is a /8). A host list
+  of `add` or `delete` with white space in it is an error ("Invalid host
+  list ...: white space is not allowed", exit status 1), where 5.2.9
+  warned "invalid comma-separated list" and went on with the trimmed
+  hosts; an empty host list is "Missing host list", and
+  `<interface>:<hosts>` without a zone "Missing zone" (exit status 1),
+  where 5.2.9 succeeded without doing anything. The protocol and port
+  arguments of `open` and `close` may contain only letters, digits and `-_.` (ports also
   `,:/`). With `BACKEND=nftables`, the arguments of `iptrace` and
   `noiptrace` may not contain `;`, `{`, `}`, `"`, `#` or control
   characters, since nft reads the rule as command text.
@@ -618,10 +598,13 @@ or where its behaviour depends on chance.
   when the firewall starts, compute it in the `init` user exit instead.
   The state files that the script writes (`zones`, `policies`, `marks`,
   `proxyarp`/`proxyndp` in VARDIR) are also written as they are, without
-  expansion.
+  expansion. With BACKEND=iptables, the names of the nfacct objects of an
+  `NFACCT(...)` entry are written as single-quoted shell words (`$NFACCT add 'cnt2!'`);
+  Shorewall 5.2.9 wrote them bare. For the names nfacct takes, this changes
+  nothing.
 
 * **`compile` and `check` check the generated script's shell syntax.**
-  They run `$SHOREWALL_SHELL -n` (`/bin/sh -n` when SHOREWALL_SHELL is not
+  They run `$SHOREWALLNG_SHELL -n` (`/bin/sh -n` when SHOREWALLNG_SHELL is not
   set or not executable) on the script. A syntax error, for example in a
   user exit such as `init` or `started`, makes them fail (exit status 1)
   with the script line and, where it comes from a user exit, an INCLUDEd
@@ -737,14 +720,10 @@ or where its behaviour depends on chance.
 * **`?BUILTIN` outside action files is an error** ("?BUILTIN is only allowed
   in action files"), at its line, in every file: `shorewallng.conf`, the
   zone, rule and other configuration files, macros, INCLUDEd files and user
-  exits. Earlier shorewallng versions skipped it without a message in most
-  files, and in `shorewallng.conf` stopped reading at it, so the options
-  after it were ignored. In an inline action used from the `mangle` or
+  exits. In an inline action used from the `mangle` or
   `snat` file it is an error at its line too ("?BUILTIN in an inline action
   used from the snat file is not supported yet"): the built-in actions are
   written for the filter table. Other action files run it.
-  `?SECTION` in a macro or an action file is an error, as in Shorewall 5.2.9
-  (earlier shorewallng versions skipped it in macros and inline actions).
 * **IPv6 `icmp` with a type number warns.** In an IPv6 configuration,
   `icmp` means `ipv6-icmp` (as in Shorewall 5.2.9), so `ACCEPT loc $FW icmp
   8` matches ICMPv6 type 8, not an echo request. Such rules still compile
@@ -756,8 +735,8 @@ or where its behaviour depends on chance.
 * **`compile` overwrites only compiled scripts.** Shorewall 5.2.9 replaced
   any executable file at the output path. shorewallng replaces an existing
   file only if it is executable, starts with `#!` and has the "Compiled
-  firewall script generated by Shorewall" header in its first five lines
-  (scripts written by Shorewall and by shorewallng have it). Otherwise
+  firewall script generated by shorewallng" header in its first five lines.
+  A script that Shorewall compiled is not replaced. Otherwise
   compile fails with exit status 1 and leaves the file alone. The script is
   also written more safely: through a new temporary file that only its
   owner can read (`O_EXCL`, so a symbolic link planted at its name is never
@@ -798,7 +777,7 @@ or where its behaviour depends on chance.
   5.2.9 accepted `SFILTER_LOG_LEVEL=info:tag` and `LOGALLNEW=info:tag` but
   dropped the tag. shorewallng puts it into the log prefix of the rules
   those options create, as for the other log level options (for example
-  `SFILTER_LOG_LEVEL=info:spoof` gives the prefix `Shorewall:sfilter:DROP:spoof`
+  `SFILTER_LOG_LEVEL=info:spoof` gives the prefix `sfilter DROP spoof`
   with the default LOGFORMAT). Log parsers
   that match those prefixes may need updating; without a tag nothing
   changes.
@@ -850,7 +829,7 @@ or where its behaviour depends on chance.
   iptables program. A capabilities file without the nftables part still
   works with `BACKEND=iptables`; with `BACKEND=nftables` it is an error.
   The new names are capabilities, so `$NFT_...` and `$IPTABLES_AVAILABLE`
-  in the configuration no longer come from the environment. What to do:
+  in the configuration do not come from the environment. What to do:
   with `BACKEND=nftables`, write the capabilities file again
   (`shorewallng show -f capabilities`).
 * **RPFILTER_DISPOSITION takes only DROP and A_DROP.** The `rpfilter`
@@ -901,9 +880,7 @@ or where its behaviour depends on chance.
     configuration's family, without brackets. Shorewall 5.2.9 checked
     them only roughly (it accepted `999.999.999.999`, which failed when
     the ruleset was loaded, and no IPv6 network or IPv4 part); such a
-    value is now an error at its line. Earlier shorewallng versions also
-    refused an IPv4 network in the snat and accounting IPSEC columns,
-    which Shorewall 5.2.9 accepts; it is accepted again.
+    value is now an error at its line.
 * **Basic traffic-shaping filters on a network match it
   (BASIC_FILTERS=Yes).** The kernel compares (packet data & mask) with the
   value. Shorewall 5.2.9 wrote each full 32-bit word of an IPv6 address
@@ -941,9 +918,7 @@ or where its behaviour depends on chance.
   shorewallng's alternate syntax accepts an empty value (`dport=""`),
   which Shorewall 5.2.9 refuses ("Mismatched_quotes"). An empty DEST PORT
   or SOURCE PORT list now adds no port match, so `udp ; dport="" sport=22`
-  is a filter on the source port. Earlier shorewallng versions wrote a
-  basic filter that tc refuses (`and and`, or a trailing `and`), which
-  stopped `start`, and a u32 filter that classified nothing.
+  is a filter on the source port.
 * **The ipset flags of a set in the tcfilters file give the ematch's
   directions (BASIC_FILTERS=Yes, BACKEND=iptables).** `+set2[dst]` and
   `+[set1,set2[dst]]` match the set `set2` with the direction `dst`, and
@@ -983,7 +958,7 @@ or where its behaviour depends on chance.
 * **The optimizer leaves the chains that are referred to by name alone.**
   The chains that the run-time commands, miniupnpd or Docker refer to by
   name are `logdrop`, `logreject`, `reject`, `dynamic`, `UPnP`,
-  `forwardUPnP`, `MINIUPNPD-POSTROUTING`, `SHOREWALL` and the chains whose
+  `forwardUPnP`, `MINIUPNPD-POSTROUTING`, `SHOREWALLNG` and the chains whose
   names start with `DOCKER`. OPTIMIZE category 8 never combines them with
   another chain, in either direction, so they are never renamed
   `~comb<n>`; category 4 never deletes them, never copies their rules into
@@ -1008,15 +983,8 @@ or where its behaviour depends on chance.
     for the xtables lock; an iptables without it is run again every 100 ms
     for up to 10 seconds. A probe that still cannot get the lock fails the
     compile ("Can't determine the capabilities: ... could not get the
-    xtables lock within 10 seconds"). Earlier shorewallng versions tried 4
-    times, 100 ms apart, and then recorded the capability as absent, so a
-    busy lock quietly changed the ruleset; Shorewall 5.2.9 retried for
-    ever. The CLI's `drop`, `reject`, `blacklist` and the like use the same
+    xtables lock within 10 seconds"). Shorewall 5.2.9 retried for ever. The CLI's `drop`, `reject`, `blacklist` and the like use the same
     10-second wait when they check for the `dynamic` chain.
-  * WAIT_OPTION is the result of that check, as in Shorewall 5.2.9, so a
-    script compiled by probing uses `--wait` in its run-time iptables
-    commands when iptables has it (earlier shorewallng versions never set
-    it when probing).
   * The probe commands run iptables, ipset, nfacct, tc, ip and arptables
     directly, without a shell, so IPTABLES and the other program settings
     may contain spaces or shell characters.
@@ -1024,11 +992,10 @@ or where its behaviour depends on chance.
     one that arrives stops the probe, the scratch chains (in every table),
     the scratch ipset and the nfacct object are removed, and the signal
     then takes effect. An internal error (exit status 70) removes them the
-    same way. Earlier versions left them behind on a signal, and Shorewall
-    5.2.9 also leaves them behind.
+    same way. Shorewall 5.2.9 leaves them behind.
   * A capability that a capabilities file does not list is probed when it
     is first needed (as root), with scratch objects of its own; Shorewall
-    5.2.9 and earlier shorewallng versions took it as absent. If that probe
+    5.2.9 took it as absent. If that probe
     fails, the compile fails with the probe's error.
   * What to do: nothing, normally. If a compile fails because the xtables
     lock is held, find the program that holds it (another firewall tool, a
@@ -1036,26 +1003,22 @@ or where its behaviour depends on chance.
     capabilities file (`shorewallng show -f capabilities`). To keep a
     capabilities file from probing at all, regenerate it with the current
     version so that it lists every capability.
-* **Environment variables in the configuration (a change from earlier
-  shorewallng versions).** As in Shorewall 5.2.9, the configuration sees the
+* **Environment variables in the configuration.** As in Shorewall 5.2.9, the
+  configuration sees the
   environment shorewallng was started with: `$NAME` in the configuration
   files, in `shorewallng.conf` values, in `?IF`/`?ELSIF` and in `params`
   (both its direct reader and the `/bin/sh` fallback), so `WAN_HAS_IP=1
-  shorewallng restart` with `?IF $WAN_HAS_IP` in the rules works. Earlier
-  shorewallng versions started from an empty environment: such a variable
-  was empty (or "undefined shell variable"). Built-in variables (CONFDIR,
+  shorewallng restart` with `?IF $WAN_HAS_IP` in the rules works. Built-in variables (CONFDIR,
   SHAREDIR, VARDIR, PRODUCT, CONFIG_PATH, FW, SW_DBL_IPSET, SW_DBL_TIMEOUT)
   and params come first, and an environment variable named like an option
   or a capability is not visible to the configuration files, so
   `AUTOHELPERS=No shorewallng restart` does not change the option. See
   "Where variables come from" in shorewallng-params(5).
-  * The `params` shell fallback works in any environment. It compared the
-    shell's environment with an empty one, so every inherited variable
-    counted as set by params, and PATH (an option name) failed with "the
-    variable name PATH is reserved" under systemd, sudo or a login shell. A
-    variable now counts as set by params only when the file creates it or
-    changes its value. The reserved-name error names the line of the
-    assignment (only the file when no `NAME=` line assigns it), not line 1.
+  * In the `params` shell fallback, a variable counts as set by params
+    only when the file creates it or changes its value, so inherited
+    variables (PATH under systemd, sudo or a login shell) are not taken
+    for params. The reserved-name error names the line of the assignment
+    (only the file when no `NAME=` line assigns it).
   * AUTOMAKE: the compiled script records in its header the environment
     variables the compile looked up (with their values, or as not set), and
     AUTOMAKE compiles again when one of them changed. A configuration that
@@ -1064,17 +1027,13 @@ or where its behaviour depends on chance.
     reload. At VERBOSITY 1 or more the command says why. Shorewall 5.2.9
     compared only file times. A script whose configuration reads no
     environment variable has no such line.
-  * `/etc/default/shorewallng` (`shorewallng6`): the SysV init script now
+  * `/etc/default/shorewallng` (`shorewallng6`): the SysV init script
     exports every variable it sets, as the systemd unit
     (`EnvironmentFile=`) does, so the configuration can use them.
   * The programs whose output the CLI and the compiler read (ip, iptables,
     ipset, conntrack, tc and the like; not `date`) run with `LC_ALL=C`. The
     generated script and the user exits still inherit the environment
     unchanged, including the `IPTABLES=... shorewallng start` override.
-  * The BLACKLIST action with `DYNAMIC_BLACKLIST=ipset...` works: the
-    action's SW_DBL_IPSET and SW_DBL_TIMEOUT are set from
-    DYNAMIC_BLACKLIST, as in Shorewall 5.2.9; earlier shorewallng versions
-    did not set them, and the action failed.
   * `check` and `compile` run shell code from the configuration, and the
     result can depend on the caller's environment (init system, root
     shell, sudo, hotplug script). What to do: test a change with the boot
@@ -1083,6 +1042,137 @@ or where its behaviour depends on chance.
     `/etc/default/shorewallng` or on the command line. A configuration that
     relied on an environment variable being invisible (for example a
     `?IF $HOME` test) must be checked.
+* **The IPv4 mangle file's DSCP column is named `dscp`** in the
+  column=value form, as in the IPv6 file and as the column heading and
+  the man page say. Shorewall 5.2.9 named it `scp` in its IPv4 column
+  list only (a typo; its IPv6 list has `dscp`), so `MARK(1):P - - ;
+  dscp=CS1` was "unknown column (dscp)" for IPv4. This corrects that
+  defect. `scp=` is an error whose message names `dscp=`, in both
+  families (see section 7 of [MIGRATION.md](MIGRATION.md)).
+* **A `nodbl` host and the blacklisting of other interfaces.** With
+  ipset-based dynamic blacklisting (DYNAMIC_BLACKLIST=ipset...), Shorewall
+  5.2.9 forgets the set once it has written the rules of an interface with
+  a single `nodbl` host, so every interface after that one in the
+  interfaces file gets no ipset blacklisting rules: an administrator who
+  exempts one management host loses blacklisting elsewhere, without a
+  message, and the result depends on the order of the interfaces.
+  shorewallng writes the rules of every interface with the `dbl` option;
+  the `nodbl` host is excluded on its own interface only.
+* **The USER column of a mangle inline action's invocation.** Shorewall
+  5.2.9 merges every column of the invocation with the body's except USER,
+  which it merges with itself (a typo: `merge_macro_column( $muser, $muser
+  )`), so `myinline:O - - tcp 22 - root` writes `-j MARK` without
+  `-m owner --uid-owner 0`, for every user's traffic. This corrects that
+  defect: the invocation's USER applies, as a non-inline action's does.
+* **The chain suffix of a conntrack ACTION and a protocol list.** In a
+  `?FORMAT 3` conntrack file, Shorewall 5.2.9 removes the `:O`, `:OP` or
+  `:PO` suffix from the ACTION inside its loop over the PROTO list, so
+  only the first protocol goes to the chains the suffix names; the others
+  go to PREROUTING (`NOTRACK:O - - tcp,udp 53` leaves the firewall's own
+  UDP traffic tracked and untracks forwarded UDP traffic instead).
+  shorewallng reads the suffix once, and every protocol of the list goes
+  to the chains it names.
+* **A `tproxy` provider and BALANCE_PROVIDERS=Yes.** Shorewall 5.2.9 takes
+  away the default `balance` of a `tproxy` (or `local`) provider only when
+  USE_DEFAULT_RT=Yes, so with BALANCE_PROVIDERS=Yes and USE_DEFAULT_RT=No
+  the provider joins the balanced default route (`via <gateway> dev eth0
+  nexthop dev lo weight 1`), which `ip route` refuses: the start fails and
+  the firewall is left stopped. Its man pages say that such a provider
+  takes no part in balancing; shorewallng leaves it out in every case.
+* **A masked destination MAC address in the arprules file.** Shorewall
+  5.2.9 writes `--destination-mac <address>/mask`, the word `mask` instead
+  of the mask (a typo: `$destmac $invert$addr/mask` lacks a `$`), which
+  arptables refuses at start. This corrects that defect: the mask is
+  written, as it is for the source MAC.
+* **Early inline matches after a blank.** Shorewall 5.2.9 recognizes the
+  `+` that puts the inline matches of a rules, mangle or snat entry before
+  its other matches with the pattern `^s*\+` (a typo for `^\s*\+`), so
+  `;; +-m length --length 200` writes a literal `+-m length ...` into the
+  rule, which iptables-restore refuses. This corrects that defect: blanks
+  before the `+` are allowed.
+* **A zone with an IPsec sub-zone (a super zone) and outgoing traffic.**
+  Shorewall 5.2.9 leaves out the IPsec policy match of such a zone on
+  incoming traffic but adds `--pol none` on outgoing traffic, because its
+  outgoing test reads the zone's options instead of the zone (a typo:
+  `$optionsref->{super}` is never set). With `vpn:loc ipsec`, encrypted
+  traffic from a loc host outside vpn's hosts is accepted as loc, and the
+  replies to it do not match loc on the way out. This corrects that
+  defect: neither direction has a policy match.
+* **An snat action with a log level and a list of interfaces.** Shorewall
+  5.2.9 clears the log level of an action invocation after the first
+  interface of the DEST column and does not restore it, so
+  `mysnat:info 192.168.9.0/24 eth0,ppp0` logs on eth0 only, while the same
+  rule on two lines logs on both. shorewallng gives each interface of the
+  list the same rule.
+* **PROTO, DPORT and SPORT in the netmap file.** Shorewall 5.2.9 validates
+  these columns, computes their matches and never adds them to the NETMAP
+  rule, so a line that names `tcp 80` maps every protocol and port,
+  without a message; its man page says only packets of that protocol are
+  mapped. shorewallng adds the matches, so the line maps what it names
+  (see section 7 of [MIGRATION.md](MIGRATION.md)).
+* **A hosts entry on an unmanaged interface** is an error that names the
+  interface. Shorewall 5.2.9 meant to refuse it ("Unmanaged interfaces may
+  not be associated with a zone"), but its check reads an attribute that
+  is never set, so the line was accepted and the generated rules refer to
+  chains that do not exist. This corrects that defect.
+* **A second `=` in an interface option** is an error that names the
+  option. Shorewall 5.2.9 splits `name=value=more` at every `=` and keeps
+  the first two parts, so `mss=1400=routeback` (a comma left out) loses an
+  option without a message. No interface option takes a value that
+  contains `=`.
+* **A run-time port variable in the tcfilters file** (`%{name}` in DPORT
+  or SPORT) is an error. Shorewall 5.2.9 computes the filter's port from
+  the variable's text and writes port 0, a filter that matches nothing, so
+  the traffic never reaches its class and nothing says why; a tc filter
+  cannot read a shell variable.
+* **INCLUDE in a user exit** is split at white space. Shorewall 5.2.9
+  splits the line at single spaces, so an indented `  INCLUDE foo` (as in
+  the body of an `if`) or `INCLUDE  foo` is "Invalid INCLUDE command",
+  while the same line in a configuration file is accepted.
+* **More than five fields in the OUT-BANDWIDTH column of the tcinterfaces
+  file** (`rate:burst:latency:peak:minburst`) are an error. Shorewall 5.2.9
+  meant to refuse them ("Invalid Out-BANDWIDTH"), but it splits the column
+  into five variables, so the test for a `:` left in the last one never
+  holds and the extra fields are ignored. This corrects that defect.
+* **Event names** (IfEvent, SetEvent, ResetEvent, AutoBL) start with a
+  letter or `_`. Shorewall 5.2.9 checks them with `[a-zA-z]` (a typo for
+  `[a-zA-Z]`), which also lets `[`, `\`, `]`, `^`, `_` and a backquote
+  start a name. This corrects that defect, keeping the leading `_`.
+* **The Docker chain declarations in `--preview`.** Shorewall 5.2.9's
+  preview writes the test of a DOCKER-ISOLATION-STAGE chain as
+  `[ "$g_dockeisostage" ]` (a misspelled variable, without `-n`), the
+  Docker chain declarations without indentation, and a command nested in
+  a run-time block without its nesting; its script writers have them
+  right. This corrects that defect: the preview shows what the script
+  writes.
+* **AutoBL's successive-interval message.** Shorewall 5.2.9 prints
+  "Invalid successive interval () passed to AutoBL" without the value (a
+  typo: `$succesive` for `$successive`). This corrects that defect.
+* **`ipcalc`, `iprange` and `ipdecimal` refuse malformed input** (exit
+  status 2, with a message naming the argument). Shorewall 5.2.9's
+  `decodeaddr` and `encodeaddr` are shell arithmetic over any number of
+  octets, in the shell's 64-bit integers, and `valid_address` does not
+  count the octets, so `ipdecimal 1.2.3.4.5` prints 4328719365,
+  `ipdecimal 4294967297` prints 0.0.0.1, `ipdecimal -1` prints
+  255.255.255.255, `ipcalc 1.2.3/8` works on 0.1.2.3, `iprange
+  1.2.3.4.5-1.2.3.4.9` on 2.3.4.5-2.3.4.9, and a malformed netmask in
+  `ipcalc <address> <netmask>` is read as some VLSM. A calculator that
+  answers a malformed question is worse than one that refuses it, so
+  shorewallng accepts only: an address of exactly four octets, each one to
+  three decimal digits of at most 255 (a three-digit octet starts with 1
+  or 2, as in Shorewall; `08` is 8); a VLSM of decimal digits of at most
+  32; a netmask that is such an address with contiguous one bits; an
+  `ipdecimal` integer without a sign, in decimal, `0x` hexadecimal or
+  leading-0 octal, of at most 4294967295; and an `iprange` range of two
+  such addresses joined by one `-`, the first not above the second.
+  Everything else is refused. A few messages differ from Shorewall's:
+  "Missing VLSM" for `ipcalc <address>`, "Invalid VLSM: /<vlsm>" for every
+  invalid VLSM, "Invalid IP address range" for a range without a `-`,
+  "Missing IP address" for an empty address, and "Integer out of range (0
+  to 4294967295)" for an integer outside that range.
+  `ipcalc`'s `CIDR=` line shows the address and the VLSM in plain decimal
+  (`ipcalc 08.0.0.1/024` shows `CIDR=8.0.0.1/24`); Shorewall's repeats
+  them as written.
 
 ## Exit statuses
 
@@ -1094,7 +1184,7 @@ tests for success (0) does not. The README's "Exit statuses" section has
 the table, and shorewallng(8) the statuses of each command under EXIT
 STATUS.
 
-Changed from Shorewall 5.2.9 (and earlier shorewallng versions):
+Changed from Shorewall 5.2.9:
 
 * Run-time failures exit 1, not 2: a command run by a user who is not root, a
   missing file or directory, a firewall that is not running, a failed
@@ -1106,9 +1196,7 @@ Changed from Shorewall 5.2.9 (and earlier shorewallng versions):
   fails, whatever status it returned. So do `stop`, `clear` and `reset`
   (Shorewall exited 0 whatever the script returned; `reset` when the
   firewall is not running or with a chain that does not exist exits 1).
-* `run` and `call` exit with the status of the command or function, as in
-  Shorewall (earlier shorewallng versions exited 1 for any failure). `call`
-  without `$VARDIR/firewall` exits 1.
+* `call` without `$VARDIR/firewall` exits 1.
 * `drop`, `logdrop`, `reject` and `logreject` exit 1 when a rule cannot be
   added, and `blacklist` when `ipset` cannot add the address (Shorewall
   exited 0). `iptrace`/`noiptrace` exit with the status of the first
@@ -1146,7 +1234,6 @@ names the new form.
 | A `-` inside a cluster (`-q-x`, `show -x- ...`) | The letters, then `--` if needed | `-` is not an option letter |
 | `-cq DIR` (Shorewall ignored the rest of the cluster after `-c`) | `-qc DIR` or `-q -c DIR` | The rest of the cluster is `-c`'s value |
 | `logwatch -30` | `logwatch -- -30` | `-30` reads as the options `-3` and `-0` |
-| `-d DIR`, `--directory=DIR` (earlier shorewallng versions, `compile` and `check`) | `-c DIR` | One option names the configuration directory for every command |
 | The global `-t`, `-T`, `-D`, `-N`, `-x`, `-n`, `-f` or `-p` with `compile` or `check` | Leave it out | It has no effect on the compiler (the compiler takes no lock, runs no script and uses no pager) |
 
 Newly accepted: an attached value (`-c/etc/fw`, `-c=/etc/fw`, `show -tnat`,

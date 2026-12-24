@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Shell quoting: the one place where text from the configuration is made
 //! safe to put into the generated script (or into a command for `/bin/sh`).
 //!

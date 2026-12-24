@@ -10,3 +10,4 @@ TPROXY(3128,[::1])	eth0	-	tcp	80
 IP6TABLES(MARK --set-mark 13)	eth1	-	udp
 CONTINUE	eth1		-		tcp	8080	-	-	-	-	-	-	-	-	-	-	NEW
 mymark6		eth1
+MARK(18):P	eth1		-		tcp	; dscp=CS1

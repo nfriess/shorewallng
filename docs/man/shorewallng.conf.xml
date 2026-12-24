@@ -81,32 +81,32 @@
     say"hi", a quote that is not closed, or text after the closing quote, is
     an error that names the option. A value with white space must be quoted:
     MACLIST_LOG_LEVEL="NFLOG(1,0,1)" or TC_PRIOMAP="2 3 3 3 2 3 1 1 2 2 2 2 2
-    2 2 2". A '#' starts a comment even inside quotes. Shorewall 5.2.9
-    accepted partly quoted values and kept the quotes of a single-quoted value
-    as part of it.</para>
+    2 2 2". A '#' starts a comment even inside quotes.</para>
 
     <para>A numeric value is decimal (TC_BITS=10), octal when it starts with
     0 (TC_BITS=010 is 8), or hexadecimal when it starts with 0x
-    (TC_BITS=0x10 is 16), as in Shorewall 5.2.9. A value such as 08 or 09 is
+    (TC_BITS=0x10 is 16). A value such as 08 or 09 is
     not a number, and the error names the option. This applies to TC_BITS,
     MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET, ZONE_BITS and OPTIMIZE, and
     to numbers such as marks, masks and port numbers in
     the other configuration files. MUTEX_TIMEOUT and an AUTOMAKE depth are
-    decimal. Earlier shorewallng versions read a number with a leading 0 as
-    decimal (010 was 10).</para>
+    decimal.</para>
 
-    <para>shorewallng.conf has the options of Shorewall 5.2.9's
-    shorewall.conf, except those listed under <link linkend="dropped">OPTIONS
-    NOT SUPPORTED</link> below. A name that is not an option at all is
-    treated like those: an error for the commands that compile the
-    configuration, and a warning for the others. The message suggests the
+    <para>A name that is not an option is an error for the commands that
+    compile the configuration (<command>check</command>,
+    <command>compile</command>, <command>start</command>,
+    <command>restart</command>, <command>reload</command>,
+    <command>try</command> and the <command>safe-</command> commands); the
+    other commands, such as <command>stop</command> and
+    <command>clear</command>, show the same message as a warning and go on.
+    The message suggests the
     option you probably meant when one is spelled almost the same
     ("Unknown configuration option (BLACKLIST_DISPOSITON); did you mean
     BLACKLIST_DISPOSITION?"); otherwise it says that your own variables
     belong in
     <citerefentry><refentrytitle>shorewallng-params</refentrytitle><manvolnum>5</manvolnum></citerefentry>
-    or the environment. Shorewall 5.2.9 ignored such a name with a
-    warning.</para>
+    or the environment. Some names are refused with a message that says
+    what replaces them; MIGRATION.md lists them.</para>
 
     <para>A variable ($NAME) used in a value of this file must be defined
     (a built-in variable such as CONFDIR, an option set earlier in the
@@ -153,7 +153,7 @@
     default).</para>
 
     <note>
-      <para>The ULOG log level of Shorewall is not supported; use NFLOG.</para>
+      <para>There is no ULOG log level; use NFLOG.</para>
 
       <para>If you want to specify parameters to NFLOG (e.g.,
       NFLOG(1,0,1)), then you must quote the setting.</para>
@@ -163,13 +163,13 @@
       <programlisting>LOG_LEVEL="NFLOG(1,0,1)"</programlisting>
     </note>
 
-    <para>Beginning with Shorewall 5.0.0, the log level may be followed by a
+    <para>The log level may be followed by a
     colon (":") and a <firstterm>log tag</firstterm>. The log tag normally
-    follows the packet disposition in Shorewall-generated Netfilter log
+    follows the packet disposition in the Netfilter log
     messages, separated from the disposition by a colon (e.g, "DROP:mytag").
     See LOGTAGONLY below for additional information.</para>
 
-    <para>Beginning with Shorewall 4.4.22, LOGMARK is also a valid level which
+    <para>LOGMARK is also a valid level which
     logs the packet's mark value along with the other usual information. The
     syntax is:</para>
 
@@ -241,14 +241,6 @@
         role="bold">none</emphasis>}</term>
 
         <listitem>
-          <para>In earlier shorewallng versions, a "<firstterm>default
-          action</firstterm>" for DROP and REJECT policies was specified in
-          the file /usr/share/shorewallng/actions.std.</para>
-
-          <para>In Shorewall 4.4.0, the DROP_DEFAULT, REJECT_DEFAULT,
-          ACCEPT_DEFAULT, QUEUE_DEFAULT and NFQUEUE_DEFAULT options were
-          added.</para>
-
           <para>DROP_DEFAULT describes the rules to be applied before a
           connection request is dropped by a DROP policy; REJECT_DEFAULT
           describes the rules to be applied if a connection request is
@@ -267,24 +259,7 @@
             role="bold">none</emphasis></member>
           </simplelist>
 
-          <para>Prior to Shorewall 5.1.2, the default values are:</para>
-
-          <simplelist>
-            <member>DROP_DEFAULT="Drop"</member>
-
-            <member>REJECT_DEFAULT="Reject"</member>
-
-            <member>BLACKLIST_DEFAULT="Drop" (added in Shorewall
-            5.1.1)</member>
-
-            <member>ACCEPT_DEFAULT="none"</member>
-
-            <member>QUEUE_DEFAULT="none"</member>
-
-            <member>NFQUEUE_DEFAULT="none"</member>
-          </simplelist>
-
-          <para>Beginning with Shorewall 5.1.2, the default value is 'none'
+          <para>The default value is 'none'
           for all of these. Note that the sample configuration files do,
           however, provide settings for DROP_DEFAULT, BLACKLIST_DEFAULT and
           REJECT_DEFAULT.</para>
@@ -297,13 +272,13 @@
           specified action (e.g.,
           <emphasis>myaction(audit,DROP)</emphasis>).</para>
 
-          <para>Beginning with Shorewall 4.5.10, the action name can be
+          <para>The action name can be
           followed optionally by a colon and a log
           <replaceable>level</replaceable>. The level will be applied to each
           rule in the action or body that does not already have a log
           level.</para>
 
-          <para>Beginning with Shorewall 5.1.2, multiple
+          <para>Multiple
           <replaceable>action</replaceable>[(<replaceable>parameters</replaceable>)][:<replaceable>level</replaceable>]
           specifications may be listed, separated by commas.</para>
         </listitem>
@@ -314,7 +289,7 @@
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.7. If set to Yes, shorewallng accounting
+          <para>If set to Yes, shorewallng accounting
           is enabled (see <citerefentry><refentrytitle>shorewallng-accounting</refentrytitle><manvolnum>5</manvolnum></citerefentry>). If
           not specified or set to the empty value, ACCOUNTING=Yes is
           assumed.</para>
@@ -327,7 +302,7 @@
         role="bold">mangle</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.20. This setting determines which
+          <para>This setting determines which
           Netfilter table the accounting rules are added in. By default,
           ACCOUNTING_TABLE=filter is assumed. See also <citerefentry><refentrytitle>shorewallng-accounting</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
         </listitem>
@@ -425,8 +400,7 @@ ACCEPT    eth0:192.0.2.10     $FW                 tcp     22
 ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlisting>
 
                 <para>Without <filename>stoppedrules</filename> entries,
-                existing connections are cut off too. Shorewall 5.2.9
-                behaves the same way.</para>
+                existing connections are cut off too.</para>
 
                 <para>To sever all existing connections when the firewall is
                 stopped, install the conntrack utility and place the command
@@ -444,7 +418,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">ARPTABLES=</emphasis>[<emphasis>pathname</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.12 and available in IPv4 only. This
+          <para>IPv4 only. This
           parameter names the arptables executable to be used by shorewallng. If
           not specified or if specified as a null value, then the arptables
           executable located using the PATH option is used.</para>
@@ -466,10 +440,10 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Formerly named AUTO_COMMENT. If set, if there is not a current
+          <para>If set, if there is not a current
           comment when a macro is invoked, the behavior is as if the first
           line of the macro file was "COMMENT &lt;macro name&gt;". If not
-          specified, the AUTO_COMMENT option has a default value of
+          specified, the AUTOCOMMENT option has a default value of
           'Yes'.</para>
         </listitem>
       </varlistentry>
@@ -479,7 +453,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.7. When set to <option>Yes</option>
+          <para>When set to <option>Yes</option>
           (the default), the generated ruleset will automatically associate
           helpers with applications that require them (FTP, IRC, etc.). When
           configuring your firewall on systems running kernel 3.5 or later, it
@@ -541,19 +515,17 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           (e.g.,<command> shorewallng restart
           /etc/shorewallng.new</command>).</para>
 
-          <para>When AUTOMAKE=Yes, each directory in the CONFIG_PATH was
-          originally searched recursively for files newer than the compiled
-          script. That was changed in Shorewall 5.1.10.2 such that only the
-          listed directories themselves were searched. That broke some
-          configurations that played tricks with embedded SHELL such as
-          "<command>SHELL cat /etc/shorewallng/rules.d/loc/*.rules".</command>
-          Prior to 5.1.10.2, a change to a file in or adding a file to
-          /etc/shorewallng/rules.d/loc/ would trigger recompilation. Beginning
-          with 5.1.10.2, such changes would not trigger recompilation.
-          Beginning with Shorewall 5.2.0, the pre-5.1.10.2 behavior can be
-          obtained by setting AUTOMAKE=recursive.</para>
+          <para>When AUTOMAKE=Yes, only the directories listed in
+          CONFIG_PATH themselves are searched for files newer than the
+          compiled script, not their sub-directories. A configuration that
+          reads files from a sub-directory with embedded SHELL, such as
+          "<command>SHELL cat /etc/shorewallng/rules.d/loc/*.rules</command>",
+          is not compiled again when a file in
+          /etc/shorewallng/rules.d/loc/ changes or is added. With
+          AUTOMAKE=recursive, every directory in CONFIG_PATH is searched
+          recursively, and such a change triggers a compile.</para>
 
-          <para>Also beginning with Shorewall 5.2.0, AUTOMAKE may be set to a
+          <para>AUTOMAKE may also be set to a
           numeric <replaceable>depth</replaceable> which specifies how deeply
           each listed directory is to be searched. AUTOMAKE=1 only searches
           each directory itself and is equivalent to AUTOMAKE=Yes. AUTOMAKE=2
@@ -565,8 +537,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           <para>The accepted values are Yes and No (in any case), Recursive
           or recursive, and a <replaceable>depth</replaceable> from 1 to 99
           written without a leading zero. Any other value, such as 0, 05 or
-          RECURSIVE, is an error, as in Shorewall 5.2.9; earlier shorewallng
-          versions accepted them.</para>
+          RECURSIVE, is an error.</para>
 
           <para>The configuration can use environment variables (see
           "Where variables come from" in
@@ -579,9 +550,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           (a params file that needs the shell, <literal>?BEGIN
           SHELL</literal>, <literal>SHELL</literal>), AUTOMAKE always compiles
           again, as the variables that code reads are not known. At
-          VERBOSITY 1 or more the command says why it compiles. This is a
-          difference from Shorewall 5.2.9, which compared only the
-          files.</para>
+          VERBOSITY 1 or more the command says why it compiles.</para>
         </listitem>
       </varlistentry>
 
@@ -592,12 +561,9 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
 
         <listitem>
           <para>The back end: what the compiler writes the rules for, and
-          what the commands act on (Shorewall 5.2.9 has no such option). With
+          what the commands act on. With
           <emphasis role="bold">iptables</emphasis>, the compiled script
-          loads the rules with iptables-restore and ip6tables-restore, as
-          Shorewall's does. Earlier shorewallng versions used iptables when
-          the option was not set; set it to keep a firewall on
-          iptables.</para>
+          loads the rules with iptables-restore and ip6tables-restore.</para>
 
           <para>With <emphasis role="bold">nftables</emphasis>, the default
           (also when the option is not set or empty), a compile
@@ -691,7 +657,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           disabled; tables of the <literal>inet</literal> family, such as
           OpenWrt's <literal>table inet fw4</literal>, are left as they are,
           and their rules are applied too. An empty chain
-          <literal>.kshorewall</literal> in the table says that the firewall
+          <literal>.kshorewallng</literal> in the table says that the firewall
           is started (<command>status</command>); the state and the time of
           the last start are in the files <filename>state</filename> and
           <filename>restarted</filename> in VARDIR, as with
@@ -742,7 +708,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           what to do: with BACKEND=nftables, rules in the legacy iptables
           tables (listed by <command>iptables-legacy-save</command> or
           <command>ip6tables-legacy-save</command>), or shorewallng's chain
-          <literal>shorewall</literal> in the <literal>filter</literal>
+          <literal>shorewallng</literal> in the <literal>filter</literal>
           table of iptables-nft; with BACKEND=iptables, shorewallng's
           nftables table. To change BACKEND, run <command>shorewallng
           clear</command> (<command>shorewallng6 clear</command>) with the
@@ -974,7 +940,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.1.1. When USE_DEFAULT_RT=Yes, this option
+          <para>When USE_DEFAULT_RT=Yes, this option
           determines whether the <option>balance</option> provider option (see
           <citerefentry><refentrytitle>shorewallng-providers</refentrytitle><manvolnum>5</manvolnum></citerefentry>) is
           the default. When BALANCE_PROVIDERS=Yes, then the
@@ -991,7 +957,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall-4.6.0. When set to <emphasis
+          <para>When set to <emphasis
           role="bold">Yes</emphasis>, causes entries in <citerefentry><refentrytitle>shorewallng-tcfilters</refentrytitle><manvolnum>5</manvolnum></citerefentry> to
           generate a basic filter rather than a u32 filter. This setting
           requires the <firstterm>Basic Ematch</firstterm> capability in your
@@ -1018,8 +984,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           <para>where state is one of NEW, ESTABLISHED, RELATED, INVALID,or
           UNTRACKED.</para>
 
-          <para>Added in Shorewall 4.5.13 to replace the BLACKLISTNEWONLY
-          option. Specifies the connection tracking states that are to be
+          <para>Specifies the connection tracking states that are to be
           subject to blacklist screening. If BLACKLIST is not specified then
           the states subject to blacklisting are
           NEW,ESTABLISHED,INVALID,UNTRACKED.</para>
@@ -1045,7 +1010,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           a value or if you assign an empty value then DROP is assumed.</para>
 
           <para>A_DROP and A_REJECT are audited versions of DROP and REJECT
-          respectively and were added in Shorewall 4.4.20. They require
+          respectively. They require
           AUDIT_TARGET in the kernel and iptables.</para>
 
           <para>The BLACKLIST_DISPOSITION setting determines the disposition
@@ -1060,7 +1025,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">BLACKLIST_LOG_LEVEL=</emphasis>[<emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]]</term>
 
         <listitem>
-          <para>Formerly named BLACKLIST_LOGLEVEL. This parameter determines
+          <para>This parameter determines
           if packets from blacklisted hosts are logged and it determines the
           syslog level that they are to be logged at. Its value is a syslog
           level (Example: BLACKLIST_LOG_LEVEL=debug). If you do not assign a
@@ -1068,6 +1033,18 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           hosts are not logged. The setting determines the log level of
           packets sent to the <emphasis role="bold">blacklog</emphasis> target
           of <citerefentry><refentrytitle>shorewallng-blrules</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><emphasis role="bold">BRIDGING=</emphasis>[<emphasis
+        role="bold">No</emphasis>]</term>
+
+        <listitem>
+          <para>Only No (or the empty setting) is accepted; any other
+          setting is an error. Use the <option>bport</option> zone type
+          (see <citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
+          for bridges.</para>
         </listitem>
       </varlistentry>
 
@@ -1124,7 +1101,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.12. When you set this option to Yes,
+          <para>When you set this option to Yes,
           you are asserting that the configuration is complete so that your
           set of zones encompasses any hosts that can send or receive traffic
           to/from/through the firewall. This causes shorewallng to omit the
@@ -1181,7 +1158,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
           one is given). See the output of <command>shorewallng show
           config</command> for the default on your system.</para>
 
-          <para>Beginning with Shorewall 5.1.10, the CONFIG_PATH setting may
+          <para>The CONFIG_PATH setting may
           begin with a colon (":"), to signal that the first
           <replaceable>directory</replaceable> listed will be skipped if the
           user performing a compilation is not root. This prevents the compiler
@@ -1203,7 +1180,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.12. When set to 'Yes' (the default),
+          <para>When set to 'Yes' (the default),
           DNS names are validated in the compiler and then passed on to the
           generated script where they are resolved by ip[6]tables-restore.
           This is an advantage if you use AUTOMAKE=Yes and the IP address
@@ -1260,7 +1237,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.0.6; IPv4 only. When set to
+          <para>IPv4 only. When set to
           <option>Yes</option>, the generated script will save
           Docker-generated rules before and restore them after executing the
           <command>start</command>, <command>stop</command>,
@@ -1278,7 +1255,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">DOCKER_BRIDGE=</emphasis>[<emphasis>bridgename</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.2.4; IPv4 only. Specifies the name of the
+          <para>IPv4 only. Specifies the name of the
           default Docker bridge. If not specified, the value 'docker0' is
           assumed.</para>
         </listitem>
@@ -1301,14 +1278,13 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">-only</emphasis>][<replaceable>,option</replaceable>[,...]][:[<replaceable>setname</replaceable>][:<replaceable>log_level</replaceable>|:l<replaceable>og_tag</replaceable>]]]}</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.7. When set to <emphasis
+          <para>When set to <emphasis
           role="bold">No</emphasis> or <emphasis role="bold">no</emphasis>,
           chain-based dynamic blacklisting using <command>shorewallng [-6] [-l]
           drop</command>, <command>shorewallng [-6] [-l] reject</command>,
           <command>shorewallng logdrop</command> and <command>shorewallng [-6]
           [-l] logreject</command> is disabled. Default is <emphasis
-          role="bold">Yes</emphasis>. Beginning with Shorewall 5.0.8,
-          ipset-based dynamic blacklisting using the <command>shorewallng
+          role="bold">Yes</emphasis>. ipset-based dynamic blacklisting using the <command>shorewallng
           blacklist</command> command is also supported. The name of the set
           (<replaceable>setname</replaceable>) and the level
           (<replaceable>log_level</replaceable>), if any, at which blacklisted
@@ -1337,8 +1313,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
               <term><option>disconnect</option></term>
 
               <listitem>
-                <para>The <option>disconnect</option> option was added in
-                Shorewall 5.0.13 and requires that the conntrack utility be
+                <para>The <option>disconnect</option> option requires that the conntrack utility be
                 installed on the firewall system. When an address is
                 blacklisted using the <command>blacklist</command> command,
                 all connections originating from that address are
@@ -1352,7 +1327,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
               <term><option>timeout</option>=<replaceable>seconds</replaceable></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.13. Normally, shorewallng creates
+                <para>Normally, shorewallng creates
                 the dynamic blacklisting ipset with timeout 0 which means that
                 entries are permanent. If you want entries in the set that are
                 not accessed for a period of time to be deleted from the set,
@@ -1374,7 +1349,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
               <term><option>log</option></term>
 
               <listitem>
-                <para>Added in Shorewall 5.2.5. When specified, successful
+                <para>When specified, successful
                 'blacklist' and 'allow' commands will log a message to the
                 system log.</para>
               </listitem>
@@ -1384,7 +1359,7 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
               <term><option>noupdate</option></term>
 
               <listitem>
-                <para>Added in Shorewall 5.2.5. Normally, once an address has
+                <para>Normally, once an address has
                 been blacklisted, each time that a packet is received from the
                 packet, the ipset's entry for the address is updated to reset
                 the timeout to the value specifyed in the
@@ -1434,7 +1409,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.17. When set to Yes, causes the
+          <para>When set to Yes, causes the
           contents of the helpers file to be copied into the
           compiled script. When set to No or not set, the compiled script
           reads the file itself.</para>
@@ -1466,10 +1441,9 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>}</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.11. Traditionally, shorewallng has
-          cleared the packet mark in the first rule in the mangle FORWARD
-          chain. This behavior is maintained with the default setting of this
-          option (FORWARD_CLEAR_MARK=Yes). If FORWARD_CLEAR_MARK is set to
+          <para>With FORWARD_CLEAR_MARK=Yes (the default), shorewallng
+          clears the packet mark in the first rule in the mangle FORWARD
+          chain. If FORWARD_CLEAR_MARK is set to
           'No', packet marks set in the mangle PREROUTING chain are retained
           in the FORWARD chains.</para>
         </listitem>
@@ -1480,7 +1454,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">GEOIPDIR</emphasis>=[<emphasis>pathname</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.4. Specifies the pathname of the
+          <para>Specifies the pathname of the
           directory containing the <firstterm>GeoIP Match</firstterm>
           database. See <ulink url="https://shorewall.org/ISO-3661.html">https://shorewall.org/ISO-3661.html</ulink>.
           If not specified, the default value is
@@ -1495,7 +1469,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">HELPERS</emphasis>=[<emphasis>helper</emphasis>[,<replaceable>helper</replaceable>...]]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.7. This option specifies a
+          <para>This option specifies a
           comma-separated list naming the Netfilter application helpers that
           are to be enabled. If not specified, the default is to enable all
           helpers.</para>
@@ -1526,7 +1500,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
 
             <listitem>
               <para><emphasis role="bold">none</emphasis> - This special value
-              was added in Shorewall 4.5.16 and indicates that no helpers are
+              indicates that no helpers are
               to be enabled. It also prevents the compiler for probing for
               helper support; such probing generates messages on the system
               log of the form "xt_CT: No such helper XXX" where XXX is the
@@ -1575,23 +1549,19 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.11. Normally, if an unknown shell
+          <para>Normally, if an unknown shell
           variable is encountered in a configuration file (except in ?IF and
           ?ELSIF directives), the compiler raises a fatal error. If
           IGNOREUNKNOWNVARIABLES is set to <emphasis
           role="bold">Yes</emphasis>, then such variables simply expand to an
-          empty string. Default is <emphasis role="bold">No</emphasis>.
-          Shorewall 5.2.9 treated a missing setting as <emphasis
-          role="bold">Yes</emphasis>; in shorewallng a missing setting is
-          <emphasis role="bold">No</emphasis>, so an undefined variable, or
-          an action parameter that was neither passed nor given a default,
-          is an error at the line that uses it.</para>
+          empty string. Default is <emphasis role="bold">No</emphasis>: an
+          undefined variable, or an action parameter that was neither passed
+          nor given a default, is an error at the line that uses it.</para>
 
           <para>The option takes effect once this file has been read: it
           applies to the configuration files read after it (rules,
           interfaces, the actions and macros, ...), never to this file
-          itself, where an undefined variable is always an error (in
-          Shorewall 5.2.9 the setting applied to the lines after it). The
+          itself, where an undefined variable is always an error. The
           params file follows the shell's rules: an undefined variable there
           is empty.</para>
         </listitem>
@@ -1627,12 +1597,11 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">INVALID_DISPOSITION=[A_DROP|A_REJECT|DROP|REJECT|CONTINUE]</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.13. shorewallng has traditionally passed
-          INVALID packets through the NEW section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>. When a
+          <para>When a
           packet in INVALID state fails to match any rule in the INVALID
-          section, the packet is disposed of based on this setting. The
-          default value is CONTINUE for compatibility with earlier
-          versions.</para>
+          section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>, the packet is disposed of based on this setting. The
+          default value is CONTINUE, which passes such packets on to the NEW
+          section.</para>
         </listitem>
       </varlistentry>
 
@@ -1641,7 +1610,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">INVALID_LOG_LEVEL=</emphasis><emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.13. Packets in the INVALID state that
+          <para>Packets in the INVALID state that
           do not match any rule in the INVALID section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry> are logged at
           this level. The default value is empty which means no logging is
           performed.</para>
@@ -1683,9 +1652,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
                 <para>packet forwarding will be enabled when the firewall
                 is started, restarted or reloaded, and disabled when it is
                 stopped (<command>stop</command>, or a failed start that
-                stops the firewall) or cleared (<command>clear</command>).
-                Shorewall 5.2.9 enabled it on <command>stop</command> and
-                <command>clear</command> as well.</para>
+                stops the firewall) or cleared (<command>clear</command>).</para>
               </listitem>
             </varlistentry>
 
@@ -1742,7 +1709,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>}</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.2. Default is Yes. When set, causes the
+          <para>Default is Yes. When set, causes the
           rules compiler to issue a warning when:</para>
 
           <itemizedlist>
@@ -1887,7 +1854,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">LOG_BACKEND=</emphasis>[<emphasis>backend</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.6.4. LOG_BACKEND determines the logging
+          <para>LOG_BACKEND determines the logging
           backend to be used for the <command>iptrace</command> command (see
           <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>).</para>
 
@@ -1920,7 +1887,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold"><option>src</option>|<option>dst</option>|<option>both</option></emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.2.0. When a log message is issued from a
+          <para>When a log message is issued from a
           chain that relates to a pair of zones (e.g, 'fw-net'), the chain
           name normally appears in the log message (unless LOGTAGONLY=Yes and
           a log tag is specified). This can prevent OPTIMIZE category 8 from
@@ -1938,7 +1905,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">LOG_LEVEL=</emphasis><emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.1.2. Beginning with that release, the
+          <para>The
           sample configurations use this as the default log level and changing
           it will change all packet logging done by the configuration. In any
           configuration file (except <citerefentry><refentrytitle>shorewallng-params</refentrytitle><manvolnum>5</manvolnum></citerefentry>), $LOG_LEVEL
@@ -1996,23 +1963,15 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
 
             <listitem>
               <para>A <replaceable>log-tag</replaceable>, if given, is
-              included in the log prefix as for the other log levels
-              (Shorewall 5.2.9 dropped it).</para>
+              included in the log prefix as for the other log levels.</para>
             </listitem>
           </itemizedlist>
 
           <blockquote>
             <para>For example, using the default LOGFORMAT, the log prefix for
-            logging from the nat table's PREROUTING chain is as follows in
-            versions prior to 5.1.0:</para>
+            logging from the nat table's PREROUTING chain is:</para>
 
-            <programlisting>    Shorewall:nat:PREROUTING
- </programlisting>
-
-            <para>In Shorewall 5.1.0 and later releases, the log prefix
-            is:</para>
-
-            <programlisting>    nat:PREROUTING
+            <programlisting>    "nat PREROUTING "
  </programlisting>
 
             <important>
@@ -2051,7 +2010,8 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           logging rule number is calculated and formatted in that position; if
           that substring is not included then the rule number is not included.
           If not supplied or supplied as empty (LOGFORMAT="") then
-          “Shorewall:%s:%s:” is assumed.</para>
+          “%s %s ” is assumed: the log prefix is the chain name and the
+          disposition, each followed by a blank.</para>
 
           <note>
             <para>The setting of LOGFORMAT has an effect of the permitted
@@ -2059,8 +2019,8 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           </note>
 
           <caution>
-            <para>Beginning with Shorewall 5.1.0, the default and sample
-            shorewallng[6].conf files set LOGFORMAT="%s %s ".</para>
+            <para>The template and sample shorewallng[6].conf files set
+            LOGFORMAT="%s %s " as well.</para>
 
             <para>Regardless of the LOGFORMAT setting, shorewallng IPv4 log
             messages that use this LOGFORMAT can be uniquely identified using
@@ -2098,7 +2058,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">day</emphasis>}[:<emphasis>burst</emphasis>]]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.12. Limits the logging rate, either
+          <para>Limits the logging rate, either
           overall, or by source or destination IP address.</para>
 
           <para>If the value starts with 's:' then logging is limited per
@@ -2110,8 +2070,7 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
           value of 5 is assumed.</para>
 
           <para>The keywords <emphasis role="bold">second</emphasis> and
-          <emphasis role="bold">minute</emphasis> are accepted beginning with
-          Shorewall 4.6.13.</para>
+          <emphasis role="bold">minute</emphasis> are also accepted.</para>
         </listitem>
       </varlistentry>
 
@@ -2120,26 +2079,26 @@ net     all  DROP   info</programlisting>then the chain name is 'net-all'
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Using LOGFORMAT=“Shorewall:%s:%s:”, chain names may not exceed
-          5 characters or truncation of the log prefix may occur. Longer chain
+          <para>A log prefix holds at most 29 characters, so a long chain
+          name may cause truncation of the log prefix. Longer chain
           names may be used with log tags if you set LOGTAGONLY=Yes. With
           LOGTAGONLY=Yes, if a log tag is specified then the tag is included
           in the log prefix in place of the chain name.</para>
 
-          <para>Beginning with Shorewall 4.5.12, when LOGTAGONLY=Yes, you have
-          more control over the generated log prefix. Beginning with that
-          release, the tag is interpreted as a <replaceable>chain
+          <para>When LOGTAGONLY=Yes, you have
+          more control over the generated log prefix: a tag with a comma is
+          interpreted as a <replaceable>chain
           name</replaceable> and a <replaceable>disposition</replaceable>
           separated by a comma. So this rule:</para>
 
           <programlisting>#ACTION                                SOURCE         DEST
 LOG:info:foo,bar                       net            fw</programlisting>
 
-          <para>would generate the following log prefix when using
-          LOGFORMAT=“Shorewall:%s:%s:”:</para>
+          <para>would generate the following log prefix when using the
+          default LOGFORMAT (“%s %s ”):</para>
 
           <simplelist>
-            <member>Shorewall:foo:bar:</member>
+            <member>"foo bar "</member>
           </simplelist>
 
           <para>Similarly,</para>
@@ -2150,7 +2109,7 @@ LOG:info:,bar                        net                    fw</programlisting>
           <para>would generate</para>
 
           <simplelist>
-            <member>Shorewall:net2fw:bar:</member>
+            <member>"net-fw bar "</member>
           </simplelist>
         </listitem>
       </varlistentry>
@@ -2170,7 +2129,7 @@ LOG:info:,bar                        net                    fw</programlisting>
           MACLIST_DISPOSITION=REJECT is assumed.</para>
 
           <para>A_DROP and A_REJECT are audited versions of DROP and REJECT
-          respectively and were added in Shorewall 4.4.20. They require
+          respectively. They require
           AUDIT_TARGET in the kernel and ip[6]tables.</para>
         </listitem>
       </varlistentry>
@@ -2253,7 +2212,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.0.8. If set to Yes, shorewallng will create
+          <para>If set to Yes, shorewallng will create
           a chain in the nat table named MINIUPNPD-POSTROUTING and will add
           jumps from POSTROUTING to that chain for each interface with the
           <option>upnpd</option> option specified. Default is No.</para>
@@ -2285,13 +2244,12 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">MASK_BITS</emphasis>=[<replaceable>number</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.26. Number of bits on the right of the
+          <para>Number of bits on the right of the
           32-bit packet mark to be masked when clearing the traffic shaping
           mark. Must be &gt;= TC_BITS and &lt;= PROVIDER_OFFSET (if
           PROVIDER_OFFSET &gt; 0). The default value of MASK_BITS is 8;
           the default value of PROVIDER_BITS, TC_BITS and PROVIDER_OFFSET is
-          also 8. (The WIDE_TC_MARKS and HIGH_ROUTE_MARKS options that chose
-          other layouts before Shorewall 5.0.0 are not supported.)</para>
+          also 8.</para>
         </listitem>
       </varlistentry>
 
@@ -2310,7 +2268,7 @@ LOG:info:,bar                        net                    fw</programlisting>
           role="bold">g_family</emphasis> holds '4' in IPv4 configurations and
           '6' in IPv6 configurations.</para>
 
-          <para>The option plus sign ('+') was added in Shorewall 5.0.3 and
+          <para>A leading plus sign ('+')
           causes the listed pathnames to be appended to the default list
           above.</para>
         </listitem>
@@ -2362,7 +2320,7 @@ LOG:info:,bar                        net                    fw</programlisting>
           fails too: it prints "ERROR: Can't lock
           <replaceable>file</replaceable>", sends the same message to the
           system log (daemon.err) and exits with status 2, leaving the
-          firewall as it is. Shorewall went on without the lock. With busybox
+          firewall as it is. With busybox
           <command>lock</command> (OpenWrt), the script tries <command>lock
           -n</command> once a second until MUTEX_TIMEOUT runs out.</para>
 
@@ -2385,7 +2343,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">NFACCT=</emphasis>[<emphasis>pathname</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.7. Specifies the pathname of the nfacct
+          <para>Specifies the pathname of the nfacct
           utility. If not specified, shorewallng will use the PATH setting to
           find the program. With BACKEND=nftables neither the compiled
           script nor <command>show nfacct</command> uses it: the NFACCT
@@ -2399,8 +2357,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">NFT=</emphasis>[<emphasis>pathname</emphasis>]</term>
 
         <listitem>
-          <para>Specifies the pathname of the nft utility (Shorewall 5.2.9
-          has no such option). If not specified, shorewallng will use the
+          <para>Specifies the pathname of the nft utility. If not specified, shorewallng will use the
           PATH setting to find the program. The capability probe uses it
           whatever BACKEND says (<command>shorewallng show
           capabilities</command>); if it names a program that does not
@@ -2430,7 +2387,7 @@ LOG:info:,bar                        net                    fw</programlisting>
           only accepted from interfaces having known routes to networks using
           such addresses.</para>
 
-          <para>Beginning with Shorewall 4.5.15, you may specify
+          <para>You may specify
           <option>blackhole</option>, <option>unreachable</option> or
           <option>prohibit</option> to set the type of route to be created.
           See <ulink url="https://shorewall.org/MultiISP.html#null_routing">https://shorewall.org/MultiISP.html#null_routing</ulink>.</para>
@@ -2447,14 +2404,14 @@ LOG:info:,bar                        net                    fw</programlisting>
           of two. To enable multiple optimization categories, simply add their
           corresponding numbers together.</para>
 
-          <para>Beginning with Shorewall 4.5.20, you may specify OPTIMIZE=All
+          <para>You may specify OPTIMIZE=All
           to enable all optimization categories, and you may also specify
           OPTIMIZE=None to disable optimization.</para>
 
           <itemizedlist>
             <listitem>
-              <para>Optimization category 1 - Traditionally, shorewallng has
-              created rules for the complete matrix of host groups defined by
+              <para>Optimization category 1 - Without it, shorewallng
+              creates rules for the complete matrix of host groups defined by
               the zones, interfaces and hosts files. Any traffic that didn't
               correspond to an element of that matrix was rejected in one of
               the built-in chains. When the matrix is sparse, this results in
@@ -2477,7 +2434,7 @@ LOG:info:,bar                        net                    fw</programlisting>
             </listitem>
 
             <listitem>
-              <para>Optimization category 2 - Added in Shorewall 4.4.7. When
+              <para>Optimization category 2 - When
               set, suppresses superfluous ACCEPT rules in a policy chain that
               implements an ACCEPT policy. Any ACCEPT rules that immediately
               precede the final blanket ACCEPT rule in the chain are now
@@ -2485,7 +2442,7 @@ LOG:info:,bar                        net                    fw</programlisting>
             </listitem>
 
             <listitem>
-              <para>Optimization category 4 - Added in Shorewall 4.4.7. When
+              <para>Optimization category 4 - When
               set, causes short chains (those with less than 2 rules) to be
               optimized away. The following chains are excluded from
               optimization:</para>
@@ -2511,7 +2468,7 @@ LOG:info:,bar                        net                    fw</programlisting>
                   <literal>dynamic</literal>, <literal>UPnP</literal> and
                   <literal>MINIUPNPD-POSTROUTING</literal> (nat table),
                   <literal>forwardUPnP</literal>,
-                  <literal>SHOREWALL</literal> (nat table) and the chains
+                  <literal>SHOREWALLNG</literal> (nat table) and the chains
                   whose names begin with <literal>DOCKER</literal>. These are
                   never deleted, never have their rules moved into the chains
                   that branch to them, and are never combined with other
@@ -2546,8 +2503,8 @@ LOG:info:,bar                        net                    fw</programlisting>
                 </listitem>
               </itemizedlist>
 
-              <para>An additional optimization was added in Shorewall 4.5.4.
-              If the last rule in a chain is an unqualified jump to a simple
+              <para>An additional optimization:
+              if the last rule in a chain is an unqualified jump to a simple
               target, then all immediately preceding rules with the same
               simple target are omitted.</para>
 
@@ -2565,7 +2522,7 @@ LOG:info:,bar                        net                    fw</programlisting>
             </listitem>
 
             <listitem>
-              <para>Optimization category 8 - Added in Shorewall 4.4.9. When
+              <para>Optimization category 8 - When
               set, causes chains with identical rules to be collapsed into a
               single chain. The chains named under category 4 that are
               referred to by name are left out: they are never combined with
@@ -2581,7 +2538,7 @@ LOG:info:,bar                        net                    fw</programlisting>
             </listitem>
 
             <listitem>
-              <para>Optimization category 16 - Added in Shorewall 4.4.26. When
+              <para>Optimization category 16 - When
               set, causes sequences of <firstterm>compatible</firstterm> rules
               to be combined into a single rule. Rules are considered
               compatible if they differ only in their destination ports and
@@ -2614,7 +2571,7 @@ LOG:info:,bar                        net                    fw</programlisting>
               'Others and'. Empty comments at the end of a group of combined
               comments are replaced by 'and others'.</para>
 
-              <para>Beginning in Shorewall 4.5.10, this option also suppresses
+              <para>This option also suppresses
               duplicate adjacent rules and duplicate non-adjacent rules that
               don't include <emphasis role="bold">mark</emphasis>, <emphasis
               role="bold">connmark</emphasis>, <emphasis
@@ -2672,8 +2629,7 @@ LOG:info:,bar                        net                    fw</programlisting>
             </listitem>
           </itemizedlist>
 
-          <para>In versions prior to 5.1.0, the default value is zero which
-          disables all optimizations. Beginning with Shorewall 5.1.0, the
+          <para>The
           default value is <emphasis role="bold">All</emphasis> which enables
           all optimizations.</para>
         </listitem>
@@ -2684,7 +2640,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.7. If set to Yes, shorewallng accounting
+          <para>If set to Yes, shorewallng accounting
           changes are subject to optimization (OPTIMIZE=4,5,6 or 7). If not
           specified or set to the empty value, OPTIMIZE_ACCOUNTING=No is
           assumed.</para>
@@ -2709,7 +2665,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">PROVIDER_BITS</emphasis>=[<replaceable>number</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.26. The number of bits in the 32-bit
+          <para>The number of bits in the 32-bit
           packet mark to be used for provider numbers. May be zero. See <link
           linkend="MASK_BITS">MASK_BITS</link> above for default value.</para>
         </listitem>
@@ -2720,7 +2676,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">PROVIDER_OFFSET</emphasis>=[<replaceable>number</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.26. The offset from the right
+          <para>The offset from the right
           (low-order end) of the provider number field in the 32-bit packet
           mark. If non-zero, must be &gt;= TC_BITS (shorewallng automatically
           adjusts PROVIDER_OFFSET's value). PROVIDER_OFFSET + PROVIDER_BITS +
@@ -2736,13 +2692,9 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">RELATED_DISPOSITION=[ACCEPT|A_ACCEPT|A_DROP|A_REJECT|DROP|REJECT|CONTINUE]</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.27. shorewallng has traditionally
-          ACCEPTed RELATED packets that don't match any rule in the RELATED
-          section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>. Concern about the safety of this practice resulted in the
-          addition of this option. When a packet in RELATED state fails to
-          match any rule in the RELATED section, the packet is disposed of
-          based on this setting. The default value is ACCEPT for compatibility
-          with earlier versions.</para>
+          <para>When a packet in RELATED state fails to
+          match any rule in the RELATED section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>, the packet is disposed of
+          based on this setting. The default value is ACCEPT.</para>
         </listitem>
       </varlistentry>
 
@@ -2751,7 +2703,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">RELATED_LOG_LEVEL=</emphasis><emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.27. Packets in the related state that
+          <para>Packets in the related state that
           do not match any rule in the RELATED section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry> are logged at
           this level. The default value is empty which means no logging is
           performed.</para>
@@ -2763,7 +2715,7 @@ LOG:info:,bar                        net                    fw</programlisting>
         role="bold">REJECT_ACTION=</emphasis><emphasis>action</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.21. When a REJECT target is specified,
+          <para>When a REJECT target is specified,
           shorewallng normally handles the response as follows:</para>
 
           <itemizedlist>
@@ -2838,18 +2790,17 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.2.0. Traditionally, when OPTIMIZE
+          <para>With the default setting RENAME_COMBINED=Yes, when OPTIMIZE
           category 8 is enabled, identical chains are combined under a name
-          beginning with '~comb' or '~blacklist'. This behavior is maintained
-          under the default setting RENAME_COMBINED=Yes. If
-          RENAMED_COMBINED=No, the chains are combined under the original name
+          beginning with '~comb' or '~blacklist'. If
+          RENAME_COMBINED=No, the chains are combined under the original name
           of one of the chains. The chains that the run-time commands,
           miniupnpd or Docker refer to by name (<literal>logdrop</literal>,
           <literal>logreject</literal>, <literal>reject</literal>,
           <literal>dynamic</literal>, <literal>UPnP</literal>,
           <literal>forwardUPnP</literal>,
           <literal>MINIUPNPD-POSTROUTING</literal>,
-          <literal>SHOREWALL</literal> and the <literal>DOCKER</literal>
+          <literal>SHOREWALLNG</literal> and the <literal>DOCKER</literal>
           chains) are never combined, so they keep their names in either
           case.</para>
         </listitem>
@@ -2860,10 +2811,9 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.10. The default is No. If set to Yes,
+          <para>The default is No. If set to Yes,
           at least one optional interface must be up in order for the firewall
-          to be in the started state. Shorewall intended it for use with the Shorewall Init package, which
-          shorewallng does not include.</para>
+          to be in the started state.</para>
         </listitem>
       </varlistentry>
 
@@ -2873,19 +2823,14 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">reload</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.0.1 to replace LEGACY_RESTART which was
-          added in Shorewall 5.0.0. In that release, the <emphasis
-          role="bold">reload</emphasis> command was redefined to do what
-          <emphasis role="bold">restart</emphasis> had done in earlier
-          releases and <emphasis role="bold">restart</emphasis> became a true
-          restart (equivalent to <emphasis role="bold">stop</emphasis>
-          followed by <emphasis role="bold">start</emphasis>). When
-          RESTART=reload, the <emphasis role="bold">restart</emphasis> command
-          performs the same operation as the <emphasis
-          role="bold">reload</emphasis> command making it compatible with
-          earlier releases. If not specified, RESTART=reload is
-          assumed. LEGACY_RESTART itself is not supported (an
-          error).</para>
+          <para>Determines what the <emphasis
+          role="bold">restart</emphasis> command does. When RESTART=restart,
+          <emphasis role="bold">restart</emphasis> is a true restart
+          (equivalent to <emphasis role="bold">stop</emphasis> followed by
+          <emphasis role="bold">start</emphasis>). When RESTART=reload, the
+          <emphasis role="bold">restart</emphasis> command performs the same
+          operation as the <emphasis role="bold">reload</emphasis> command. If
+          not specified, RESTART=reload is assumed.</para>
         </listitem>
       </varlistentry>
 
@@ -2899,8 +2844,7 @@ INLINE          -       -       -       ;; -j REJECT
           saved when here are 'balance' providers defined but all of them are
           down.</para>
 
-          <para>The default is RESTORE_DEFAULT_ROUTE=Yes which preserves the
-          pre-4.2.6 behavior.</para>
+          <para>The default is RESTORE_DEFAULT_ROUTE=Yes.</para>
 
           <para>RESTORE_DEFAULT_ROUTE=No is appropriate when you don't want a
           default route in the main table (USE_DEFAULT_RT=No) or in the
@@ -2915,7 +2859,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.9. When set to <emphasis
+          <para>When set to <emphasis
           role="bold">Yes</emphasis> (the default), provider marks are
           restored unconditionally at the top of the mangle OUTPUT and
           PREROUTING chains, even if the saved mark is zero. When this option
@@ -2981,6 +2925,17 @@ INLINE          -       -       -       ;; -j REJECT
       </varlistentry>
 
       <varlistentry>
+        <term><emphasis
+        role="bold">RFC1918_LOG_LEVEL=</emphasis></term>
+
+        <listitem>
+          <para>Only the empty setting is accepted; any other setting is an
+          error. There is no RFC 1918 filtering (no
+          <option>norfc1918</option> interface or host option).</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
         <term><emphasis role="bold">ROUTE_FILTER=</emphasis>[<emphasis
         role="bold">Yes</emphasis>|<emphasis
         role="bold">No</emphasis>|Keep]</term>
@@ -3015,7 +2970,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">DROP</emphasis>|A_DROP]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.7. Determines the disposition of
+          <para>Determines the disposition of
           packets entering from interfaces the <option>rpfilter</option>
           option (see <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
           Packets disposed of by this option are those whose response packets
@@ -3032,7 +2987,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">RPFILTER_LOG_LEVEL=</emphasis><emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]</term>
 
         <listitem>
-          <para>Added in shorewallng 4.5.7. Determines the logging of packets
+          <para>Determines the logging of packets
           disposed via the RPFILTER_DISPOSITION. The default value is
           <option>info</option>.</para>
         </listitem>
@@ -3043,7 +2998,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>}</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.12. If SAVE_ARPTABLES=Yes, then the
+          <para>If SAVE_ARPTABLES=Yes, then the
           current arptables contents will be saved by <emphasis
           role="bold">shorewallng save</emphasis> command and restored by
           <emphasis role="bold">shorewallng restore</emphasis> command. Default
@@ -3060,14 +3015,14 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">No|ipv4|<replaceable>setlist</replaceable></emphasis>}</term>
 
         <listitem>
-          <para>Re-enabled in Shorewall 4.4.6. If SAVE_IPSETS=Yes, then the
+          <para>If SAVE_IPSETS=Yes, then the
           current contents of your ipsets will be saved by the <emphasis
           role="bold">shorewallng stop</emphasis> and <emphasis
           role="bold">shorewallng save</emphasis> commands and restored by the
           <emphasis role="bold">shorewallng start</emphasis> and <emphasis
           role="bold">shorewallng restore</emphasis> commands.</para>
 
-          <para>Beginning with Shorewall 4.6.4, you can restrict the set of
+          <para>You can restrict the set of
           ipsets saved by specifying a setlist (a comma-separated list of ipv4
           ipset names). You may also restrict the saved sets to just the ipv4
           ones by specifying <emphasis role="bold">ipv4</emphasis>.</para>
@@ -3087,7 +3042,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">REJECT</emphasis>|A_DROP|A_REJECT]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.20. Determines the disposition of
+          <para>Determines the disposition of
           packets matching the <option>sfilter</option> option (see <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>) and
           of <firstterm>hairpin</firstterm> packets on interfaces without the
           <option>routeback</option> option.<footnote>
@@ -3102,7 +3057,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">SFILTER_LOG_LEVEL=</emphasis><emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]</term>
 
         <listitem>
-          <para>Added on Shorewall 4.4.20. Determines the logging of packets
+          <para>Determines the logging of packets
           matching the <option>sfilter</option> option (see <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>) and
           of <firstterm>hairpin</firstterm> packets on interfaces without the
           <option>routeback</option> option.<footnote>
@@ -3111,13 +3066,13 @@ INLINE          -       -       -       ;; -j REJECT
             </footnote> The default is <option>info</option>. If you don't
           wish for these packets to be logged, use
           SFILTER_LOG_LEVEL=none. A <replaceable>log-tag</replaceable> is
-          included in the log prefix (Shorewall 5.2.9 dropped it).</para>
+          included in the log prefix.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
         <term><emphasis
-        role="bold">SHOREWALL_SHELL=</emphasis>[<emphasis>pathname</emphasis>]</term>
+        role="bold">SHOREWALLNG_SHELL=</emphasis>[<emphasis>pathname</emphasis>]</term>
 
         <listitem>
           <para>This option is used to specify the shell program to be used to
@@ -3136,7 +3091,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">DROP</emphasis>|A_DROP]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.20. The default setting is DROP which
+          <para>The default setting is DROP which
           causes smurf packets (see the nosmurfs option in <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>) to
           be dropped. A_DROP causes the packets to be audited prior to being
           dropped and requires AUDIT_TARGET support in the kernel and
@@ -3176,11 +3131,8 @@ INLINE          -       -       -       ;; -j REJECT
           created, with a warning.</para>
 
           <important>
-            <para>In Shorewall 5.1.0 and later, this setting is ignored when
-            SERVICEDIR is non-empty in shorewallrc. shorewallng reads no
-            shorewallrc file, so the setting is ignored only when the
-            generated script runs with SERVICEDIR set in its
-            environment.</para>
+            <para>This setting is ignored when the generated script runs
+            with SERVICEDIR set in its environment.</para>
           </important>
         </listitem>
       </varlistentry>
@@ -3226,7 +3178,7 @@ INLINE          -       -       -       ;; -j REJECT
           role="bold">no</emphasis> then traffic shaping is not
           enabled.</para>
 
-          <para>If you set TC_ENABLED=Simple (Shorewall 4.4.6 and later),
+          <para>If you set TC_ENABLED=Simple,
           simple traffic shaping using <citerefentry><refentrytitle>shorewallng-tcinterfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>
           and <citerefentry><refentrytitle>shorewallng-tcpri</refentrytitle><manvolnum>5</manvolnum></citerefentry> is
           enabled.</para>
@@ -3235,7 +3187,7 @@ INLINE          -       -       -       ;; -j REJECT
           empty then shorewallng will use its builtin traffic shaper
           (tc4shorewall written by Arne Bernin.</para>
 
-          <para>Beginning with Shorewall 4.4.15, you can set
+          <para>You can set
           TC_ENABLED=Shared. This allows you to configure the tcdevices and
           tcclasses in your shorewallng6 configuration yet make them available
           to the compiler when compiling your shorewallng configuration. In
@@ -3266,7 +3218,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">TC_PRIOMAP</emphasis>=<emphasis>map</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.6. Determines the mapping of a packet's
+          <para>Determines the mapping of a packet's
           TOS field to priority bands. See <citerefentry><refentrytitle>shorewallng-tcpri</refentrytitle><manvolnum>5</manvolnum></citerefentry>. The
           <emphasis>map</emphasis> consists of 16 space-separated digits with
           values 1, 2 or 3. A value of 1 corresponds to Linux priority 0, 2 to
@@ -3296,7 +3248,7 @@ INLINE          -       -       -       ;; -j REJECT
           TCP_FLAGS_DISPOSITION=DROP is assumed.</para>
 
           <para>A_DROP and A_REJECT are audited versions of DROP and REJECT
-          respectively and were added in Shorewall 4.4.20. They require
+          respectively. They require
           AUDIT_TARGET in the kernel and iptables.</para>
         </listitem>
       </varlistentry>
@@ -3318,27 +3270,19 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>}</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.3. When set to Yes, causes the
+          <para>When set to Yes, causes the
           <option>track</option> option to be assumed on all providers defined
           in <citerefentry><refentrytitle>shorewallng-providers</refentrytitle><manvolnum>5</manvolnum></citerefentry>. May
           be overridden on an individual provider through use of the
           <option>notrack</option> option. The default value is 'No'.</para>
 
-          <para>Beginning in Shorewall 4.4.6, setting this option to 'Yes'
-          also simplifies PREROUTING rules in <citerefentry><refentrytitle>shorewallng-mangle</refentrytitle><manvolnum>5</manvolnum></citerefentry>.
-          Previously, when TC_EXPERT=No, packets arriving through 'tracked'
-          provider interfaces were unconditionally passed to the PREROUTING
-          mangle rules (then in the tcrules file). This was done so that those rules could reset the packet mark
-          to zero, thus allowing the packet to be routed using the 'main'
-          routing table. Using the main table allowed dynamic routes (such as
-          those added for VPNs) to be effective. The rtrules file was created
-          to provide a better alternative to clearing the packet mark. As a
-          consequence, passing these packets to PREROUTING complicates things
-          without providing any real benefit. Beginning with Shorewall 4.4.6,
+          <para>Setting this option to 'Yes'
+          also simplifies PREROUTING rules in <citerefentry><refentrytitle>shorewallng-mangle</refentrytitle><manvolnum>5</manvolnum></citerefentry>:
           when TRACK_PROVIDERS=Yes and TC_EXPERT=No, packets arriving through
-          'tracked' interfaces will not be passed to the PREROUTING rules.
-          Since TRACK_PROVIDERS was just introduced in 4.4.3, this change
-          should be transparent to most, if not all, users.</para>
+          'tracked' interfaces are not passed to the PREROUTING rules. To
+          have such packets routed using the 'main' routing table (so that
+          dynamic routes, such as those added for VPNs, are effective), use
+          the rtrules file rather than clearing the packet mark.</para>
         </listitem>
       </varlistentry>
 
@@ -3348,7 +3292,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">No</emphasis>|File}</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.20. If set to <emphasis
+          <para>If set to <emphasis
           role="bold">Yes</emphasis>, causes the compiler to add a comment to
           iptables rules to indicate the file name and line number of the
           configuration entry that generated the rule. If set to <emphasis
@@ -3359,7 +3303,7 @@ INLINE          -       -       -       ;; -j REJECT
           requires the <firstterm>Comments</firstterm> capability in iptables
           and kernel.</para>
 
-          <para>Beginning with Shorewall 5.0.5, the option may also be set to
+          <para>The option may also be set to
           <emphasis role="bold">File</emphasis>. That setting causes similar
           comments to be added to the
           <filename>.iptables-restore-input</filename> file, which is normally
@@ -3372,12 +3316,11 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">UNTRACKED_DISPOSITION=[ACCEPT|A_ACCEPT|A_DROP|A_REJECT|DROP|REJECT|CONTINUE]</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.13. shorewallng has traditionally passed
-          UNTRACKED packets through the NEW section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>. When a
+          <para>When a
           packet in UNTRACKED state fails to match any rule in the UNTRACKED
-          section, the packet is disposed of based on this setting. The
-          default value is CONTINUE for compatibility with earlier
-          versions.</para>
+          section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>, the packet is disposed of based on this setting. The
+          default value is CONTINUE, which passes such packets on to the NEW
+          section.</para>
         </listitem>
       </varlistentry>
 
@@ -3386,7 +3329,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">UNTRACKED_LOG_LEVEL=</emphasis><emphasis>log-level</emphasis>[:<replaceable>log-tag</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.13. Packets in the UNTRACKED state that
+          <para>Packets in the UNTRACKED state that
           do not match any rule in the UNTRACKED section of <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry> are logged at
           this level. The default value is empty which means no logging is
           performed.</para>
@@ -3403,7 +3346,7 @@ INLINE          -       -       -       ;; -j REJECT
           changes in the main routing table. Such changes can occur for a
           number of reasons, VPNs going up and down being an example. The idea
           is to send packets through the main table prior to applying any of
-          the Shorewall-generated routing rules. So changes to the main table
+          the routing rules that shorewallng generates. So changes to the main table
           will affect the routing of packets by default.</para>
 
           <para>When USE_DEFAULT_RT=Yes:</para>
@@ -3420,8 +3363,8 @@ INLINE          -       -       -       ;; -j REJECT
             </listitem>
 
             <listitem>
-              <para>If running Shorewall 5.1.0 or earlier or if
-              BALANCE_PROVIDERS=Yes (Shorewall 5.1.1 or later), then the
+              <para>If BALANCE_PROVIDERS=Yes (its default when
+              USE_DEFAULT_RT=Yes), then the
               <emphasis role="bold">balance</emphasis> provider option is
               assumed unless the <option>fallback</option>,
               <option>loose</option>, <option>load</option> or
@@ -3455,10 +3398,8 @@ INLINE          -       -       -       ;; -j REJECT
             </listitem>
           </orderedlist>
 
-          <para>Prior to Shorewall 4.6.0, if USE_DEFAULT_RT was not set or if
-          it was set to the empty string then USE_DEFAULT_RT=No was assumed.
-          Beginning with Shorewall 4.6.0, the default is USE_DEFAULT_RT=Yes
-          and use of USE_DEFAULT_RT=No is deprecated.</para>
+          <para>The default is USE_DEFAULT_RT=Yes, and USE_DEFAULT_RT=No is
+          not recommended.</para>
 
           <warning>
             <para>The <command>enable</command>, <command>disable</command>
@@ -3473,7 +3414,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.1.5. The second parameter to the NFLOG
+          <para>The second parameter to the NFLOG
           target specifies how many bytes of the packet to copy to the log; if
           omitted or if supplied as zero, the entire packet is copied. This
           feature has traditionally been implemented using the --nflog-range
@@ -3506,7 +3447,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.27. Normally, when shorewallng creates a
+          <para>Normally, when shorewallng creates a
           Netfilter chain that relates to an interface, it uses the
           interface's logical name as the base of the chain name. For example,
           if the logical name for an interface is OAKLAND, then the input
@@ -3521,7 +3462,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.15. When set to 'Yes', shorewallng will
+          <para>When set to 'Yes', shorewallng will
           use routing table (provider) names in the generated script rather
           than table numbers. When set to 'No' (the default), routing table
           numbers will be used.</para>
@@ -3554,7 +3495,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.0.9. When Yes (the default), messages
+          <para>When Yes (the default), messages
           produced by the ?INFO and ?WARNING directives include the filename
           and linenumber of the directive. When set to No, that additional
           information is omitted. The setting may be overridden on a directive
@@ -3568,9 +3509,8 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">VERBOSITY=</emphasis>[<emphasis>number</emphasis>]</term>
 
         <listitem>
-          <para>shorewallng has traditionally been very noisy (produced lots of
-          output). You may set the default level of verbosity using the
-          VERBOSITY OPTION.</para>
+          <para>Sets the default level of verbosity: how much progress
+          output the commands produce.</para>
 
           <para>Values are:</para>
 
@@ -3580,8 +3520,7 @@ INLINE          -       -       -       ;; -j REJECT
 
             <member>1 - Major progress messages displayed</member>
 
-            <member>2 - All progress messages displayed (pre Shorewall-3.2.0
-            behavior)</member>
+            <member>2 - All progress messages displayed</member>
           </simplelist>
 
           <para>If not specified, then 2 is assumed.</para>
@@ -3593,7 +3532,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.12. When set to <emphasis
+          <para>When set to <emphasis
           role="bold">Yes</emphasis> (the default), the compiler issues a
           warning when it finds a capabilities file that doesn't specify all
           of the capabilities supported by the compiler. When
@@ -3607,19 +3546,11 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.6.11. Over time, there have been a number
-          of changes in shorewallng that work around defects in other products
-          such as iptables and ipset. When WORKAROUNDS=Yes, these workarounds
+          <para>shorewallng has a number of workarounds for defects in other
+          products such as iptables and ipset. When WORKAROUNDS=Yes, these workarounds
           are enabled; when WORKAROUNDS=No, they are disabled. If not
           specified or if specified as empty, WORKAROUNDS=Yes is
           assumed.</para>
-
-          <warning>
-            <para>Do not set WORKAROUNDS=Yes if you need to be able to use
-            Shorewall-generated scripts (such as created by the
-            <command>save</command> command) built by Shorewall 4.4.7 or
-            older.</para>
-          </warning>
         </listitem>
       </varlistentry>
 
@@ -3628,7 +3559,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>Added in Shorewall 5.0.12, this is a workaround for an issue
+          <para>This is a workaround for an issue
           where packet marks are not zeroed by the kernel. It should be set to
           No (the default) unless you find that incoming packets are being
           mis-routed for no apparent reasons.</para>
@@ -3645,7 +3576,7 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">ZONE_BITS</emphasis>=[<replaceable>number</replaceable>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.26. When non-zero, enables automatic
+          <para>When non-zero, enables automatic
           packet marking by source zone and determines the number of bits in
           the 32-bit packet mark to be used for the zone mark. Default value
           is 0.</para>
@@ -3657,302 +3588,13 @@ INLINE          -       -       -       ;; -j REJECT
         role="bold">ZONE2ZONE</emphasis>=[<option>2</option>|<option>-</option>]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.4. This option determines how shorewallng
-          constructs chain names involving zone names and/or 'all'. Beginning
-          with Shorewall 4.6.0, the default is '-' (e.g., fw-net); prior to
-          that release, the default was '2' (e.g., fw2net).</para>
+          <para>This option determines how shorewallng
+          constructs chain names involving zone names and/or 'all'. The
+          default is '-' (e.g., fw-net); with '2', the names are like
+          fw2net.</para>
         </listitem>
       </varlistentry>
     </variablelist>
-  </refsect1>
-
-  <refsect1 id="dropped">
-    <title>OPTIONS NOT SUPPORTED</title>
-
-    <para>The options below were removed by Shorewall 5 or by shorewallng.
-    A setting of one of them, even an empty one, is an error for the
-    commands that compile the configuration (<command>check</command>,
-    <command>compile</command>, <command>start</command>,
-    <command>restart</command>, <command>reload</command>,
-    <command>try</command> and the <command>safe-</command> commands); the
-    other commands, such as <command>stop</command> and
-    <command>clear</command>, show the same message as a warning and go on.
-    The message says what replaces the option. Delete the line (or, for the
-    options Shorewall 5 removed, convert the configuration with Shorewall
-    5.2's <command>shorewall update</command> command).</para>
-
-    <variablelist role="rejected">
-      <varlistentry>
-        <term>BLACKLISTNEWONLY=</term>
-
-        <listitem>
-          <para>Replaced by BLACKLIST.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>CHAIN_SCRIPTS=</term>
-
-        <listitem>
-          <para>Chain extension scripts were Perl code run by the compiler;
-          embedded Perl is not supported.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>EXPORTPARAMS=</term>
-
-        <listitem>
-          <para>Removed in Shorewall 5.0.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>HIGH_ROUTE_MARKS=, WIDE_TC_MARKS=</term>
-
-        <listitem>
-          <para>Replaced by MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET and
-          TC_BITS.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>INLINE_MATCHES=</term>
-
-        <listitem>
-          <para>Removed in Shorewall 5.0; use ";;" to add matches to a
-          rule.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>IPSECFILE=</term>
-
-        <listitem>
-          <para>Removed in Shorewall 5.0; IPsec zones are defined in <citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>LEGACY_FASTSTART=</term>
-
-        <listitem>
-          <para>Removed in Shorewall 5.0.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>LEGACY_RESTART=</term>
-
-        <listitem>
-          <para>Replaced by RESTART.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>LOAD_HELPERS_ONLY=</term>
-
-        <listitem>
-          <para>Removed in Shorewall 5.2.3; only the modules in the helpers
-          file are loaded (see <citerefentry><refentrytitle>shorewallng-modules</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>LOGBURST=, LOGRATE=</term>
-
-        <listitem>
-          <para>Replaced by LOGLIMIT.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>MAPOLDACTIONS=</term>
-
-        <listitem>
-          <para>Removed in Shorewall 5.0.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>MODULE_SUFFIX=</term>
-
-        <listitem>
-          <para>Removed in Shorewall 5.0.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>AUTO_COMMENT=, BLACKLIST_LOGLEVEL=</term>
-
-        <listitem>
-          <para>Old spellings of AUTOCOMMENT and BLACKLIST_LOG_LEVEL.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>STARTUP_ENABLED=</term>
-
-        <listitem>
-          <para>Removed by shorewallng. Whether the firewall starts at boot
-          is decided by the init system alone: enable the service with
-          <command>systemctl enable shorewallng</command> (or
-          <command>update-rc.d shorewallng enable</command>, or
-          <command>/etc/init.d/shorewallng enable</command> on OpenWrt; the
-          same with shorewallng6 for IPv6). The Debian packages install the
-          service without enabling or starting it, and an upgrade leaves it
-          as it was. On OpenWrt, the standard post-install script enables
-          and starts the service of a newly installed package, and starts
-          it on an upgrade. <command>start</command>,
-          <command>restart</command> and <command>reload</command> no longer
-          check a setting.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>PAGER=</term>
-
-        <listitem>
-          <para>Removed by shorewallng: set PAGER in the environment instead
-          (see <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>).
-          DEFAULT_PAGER in an <option>--rc</option> file is no longer read
-          either.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>LOGFILE=</term>
-
-        <listitem>
-          <para>Removed by shorewallng. The <command>show log</command>,
-          <command>dump</command>, <command>hits</command> and
-          <command>logwatch</command> commands find the packet log
-          themselves: the systemd journal, then <command>logread</command>,
-          then the first readable file of <filename>/var/log/kern.log</filename>,
-          <filename>/var/log/messages</filename> and
-          <filename>/var/log/syslog</filename>. For a log elsewhere (ulogd
-          with NFLOG, for example), give the file with
-          <option>--log-file=</option><replaceable>path</replaceable> (see
-          <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>
-          and <citerefentry><refentrytitle>shorewallng-logging</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>STARTUP_LOG=, LOG_VERBOSITY=</term>
-
-        <listitem>
-          <para>Removed by shorewallng, with the start-up log they
-          configured. The init system keeps the output of
-          <command>start</command>, <command>restart</command> and
-          <command>reload</command>; under systemd, read it with
-          <command>journalctl -u shorewallng</command> (or shorewallng6).
-          When standard error is neither a terminal nor the journal (the
-          SysV init script, OpenWrt's init and hotplug scripts), the errors
-          of these commands also go to the system log (see
-          <citerefentry><refentrytitle>shorewallng</refentrytitle><manvolnum>8</manvolnum></citerefentry>).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>DISABLE_IPV6=</term>
-
-        <listitem>
-          <para>Removed by shorewallng. With Yes, the IPv4 firewall set the
-          ip6tables policies to DROP (and accepted the loopback interfaces)
-          on every <command>start</command>, <command>restart</command> and
-          <command>reload</command>. To disable IPv6, set the sysctl
-          <option>net.ipv6.conf.all.disable_ipv6=1</option> (for example
-          in a file under <filename>/etc/sysctl.d</filename>), or start
-          shorewallng6 with a configuration whose policies drop.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>PERL=, PERL_HASH_SEED=, SHOREWALL_COMPILER=</term>
-
-        <listitem>
-          <para>The Perl compiler and its interpreter and hash seed, which
-          shorewallng does not have.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>FIREWALL=, RCP_COMMAND=, RSH_COMMAND=</term>
-
-        <listitem>
-          <para>The default system of the remote-* commands, and how they
-          reached it; the remote commands are not supported.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>FAST_STOP=, PKTTYPE=</term>
-
-        <listitem>
-          <para>Obsolete; ignored by Shorewall 5.2.9 as well.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>DELAYBLACKLISTLOAD=, RFC1918_STRICT=</term>
-
-        <listitem>
-          <para>Removed by shorewallng. Shorewall 5.2.9 accepted them but
-          did not support the setting Yes (it ignored it with a
-          warning).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>DYNAMIC_ZONES=</term>
-
-        <listitem>
-          <para>Removed by shorewallng. Shorewall 5.2.9 did not support
-          DYNAMIC_ZONES=Yes either; use the dynamic_shared zone option and
-          the <command>add</command> and <command>delete</command>
-          commands.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>USE_ACTIONS=</term>
-
-        <listitem>
-          <para>Removed by shorewallng: actions are always used. Shorewall
-          5.2.9 did not support USE_ACTIONS=No either.</para>
-        </listitem>
-      </varlistentry>
-    </variablelist>
-
-    <para>The options below are accepted, but only with the setting given;
-    other settings are errors, as noted.
-    LOG_BACKEND=ULOG and the ULOG log level are also errors (use
-    NFLOG).</para>
-
-    <variablelist role="limited">
-      <varlistentry>
-        <term>BRIDGING=No</term>
-
-        <listitem>
-          <para>BRIDGING=Yes is an error (removed in Shorewall 4.4; use the
-          bport zone type).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term>RFC1918_LOG_LEVEL=</term>
-
-        <listitem>
-          <para>Only the empty setting is accepted; the norfc1918 interface
-          and host option was removed.</para>
-        </listitem>
-      </varlistentry>
-
-    </variablelist>
-
-    <para>The deprecated/ directory of Shorewall's sample configurations is
-    not provided.</para>
   </refsect1>
 
   <refsect1>

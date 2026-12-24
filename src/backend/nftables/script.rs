@@ -92,13 +92,13 @@ use crate::script::quote::dq_literal;
 use crate::script::writer::Writer;
 
 /// The name of the empty chain that says that the firewall is started (the
-/// iptables back end's chain `shorewall`), as it is named in the table.
+/// iptables back end's chain `shorewallng`), as it is named in the table.
 pub fn started_chain() -> String {
     chain_name(Table::Filter, STARTED_CHAIN)
 }
 
 /// The chain that says that the firewall is started, by its iptables name.
-pub const STARTED_CHAIN: &str = "shorewall";
+pub const STARTED_CHAIN: &str = crate::backend::STARTED_CHAIN;
 
 /// What the script of this back end cannot do yet, as an error.
 fn not_yet(what: &str) -> Error {
@@ -330,11 +330,11 @@ pub fn stop_restorefile(stop_part1: &str) -> String {
 }
 
 /// The start of `stop_firewall`, up to the part shared with the iptables
-/// script: `deletechain shorewall` deletes the started chain; `stop`,
+/// script: `deletechain shorewallng` deletes the started chain; `stop`,
 /// `clear` and `restore` save the rules of the dynamic blacklist chain
 /// when the configuration has it (`dynamic`).
 pub fn stop_preamble(dynamic: bool, w: &mut Writer) {
-    w.emit("    deletechain() { # $1 = shorewall\n        delete_started_chain\n    }\n\n    case $COMMAND in\n        stop|clear|restore)");
+    w.emit("    deletechain() { # $1 = shorewallng\n        delete_started_chain\n    }\n\n    case $COMMAND in\n        stop|clear|restore)");
     if dynamic {
         save_dynamic_chain("            ", w);
     }
@@ -419,10 +419,10 @@ mod tests {
     /// does.
     #[test]
     fn library_names_the_started_chain() {
-        assert_eq!(started_chain(), ".kshorewall");
+        assert_eq!(started_chain(), ".kshorewallng");
         let lib = super::super::LIB_NFTABLES;
         assert!(lib.contains(&format!("$g_nftable {}", started_chain())), "{}", lib);
-        for f in ["product_is_started()", "shorewall_is_started()", "shorewall6_is_started()", "add_started_chain()", "delete_started_chain()", "clear_firewall()", "delete_family_tables()", "nft_takes()", "save_nft_chain()", "save_nft_dynamic()", "save_nft_sets()", "docker_chain_exists()", "reset_nft_counters()", "reset_command()"] {
+        for f in ["product_is_started()", "shorewallng_is_started()", "shorewallng6_is_started()", "add_started_chain()", "delete_started_chain()", "clear_firewall()", "delete_family_tables()", "nft_takes()", "save_nft_chain()", "save_nft_dynamic()", "save_nft_sets()", "docker_chain_exists()", "reset_nft_counters()", "reset_command()"] {
             assert!(lib.contains(f), "{} missing", f);
         }
     }

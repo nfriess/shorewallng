@@ -231,7 +231,7 @@
           <replaceable>umax</replaceable> may only be given if
           <replaceable>dmax</replaceable> is also given.</para>
 
-          <para>Beginning with Shorewall 4.5.6, HFSC classes may omit this
+          <para>HFSC classes may omit this
           column (e.g, '-' in the column), provided that an
           <replaceable>lsrate</replaceable> is specified (see CEIL below).
           These rates are used to arbitrate between classes of the same
@@ -253,7 +253,7 @@
           class, or the OUT-BANDWIDTH of the device if there is no parent
           class.</para>
 
-          <para>Beginning with Shorewall 4.5.6, you can also specify an
+          <para>You can also specify an
           <replaceable>lsrate</replaceable> (link sharing rate).</para>
         </listitem>
       </varlistentry>
@@ -280,7 +280,7 @@
           </blockquote>
 
           <para>For both HTB and HFSC, the <emphasis>priority</emphasis> is
-          used to calculate the priority of following Shorewall-generated
+          used to calculate the priority of the following generated
           classification filters that refer to the class:</para>
 
           <itemizedlist>
@@ -297,7 +297,7 @@
           <para>The rules for classes with lower numeric priorities will
           appear before those with higher numeric priorities.</para>
 
-          <para>Beginning with Shorewall 4.5.8, the PRIORITY may be omitted
+          <para>The PRIORITY may be omitted
           from an HFSC class if you do not use the MARK column or the
           <emphasis role="bold">tcp-ack</emphasis> or <emphasis
           role="bold">tos</emphasis> options. If you use any of those features
@@ -345,7 +345,7 @@
                 combination of the IP packet's TOS/Precedence/DiffSrv octet
                 (aka the TOS byte).</para>
 
-                <para>Beginning with Shorewall 4.5.8, the
+                <para>The
                 <replaceable>value/mask</replaceable> may be followed by a
                 colon (":") and a <replaceable>priority</replaceable>. This
                 priority determines the order in which filter rules are
@@ -365,7 +365,7 @@
                 deprecated in favor of diffserve classes, but programs like
                 ssh, rlogin, and ftp still use them.</para>
 
-                <para>Beginning with Shorewall 4.5.8, the
+                <para>The
                 <replaceable>tos-name</replaceable> may be followed by a colon
                 (":") and a <replaceable>priority</replaceable>. This priority
                 determines the order in which filter rules are processed
@@ -398,7 +398,7 @@
                 limited to 64 bytes because we want only packets WITHOUT
                 payload to match.</para>
 
-                <para>Beginning with Shorewall 4.5.8, the <emphasis
+                <para>The <emphasis
                 role="bold">tcp-ack</emphasis> may be followed by a colon
                 (":") and a <replaceable>priority</replaceable>. This priority
                 determines the order in which filter rules are processed
@@ -516,7 +516,7 @@
               <term>limit=<emphasis>number</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.3. When specified for a leaf
+                <para>When specified for a leaf
                 class, determines the maximum number of packets that may be
                 queued within the class. The <emphasis>number</emphasis> must
                 be &gt; 2 and &lt;=128. If not specified, the value 127 is
@@ -529,7 +529,7 @@
               ...)</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.6. When specified on a leaf
+                <para>When specified on a leaf
                 class, causes the class to use the RED (Random Early
                 Detection) queuing discipline rather than SFQ. See tc-red (8)
                 for additional information.</para>
@@ -645,7 +645,7 @@
               ...)]</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.12. When specified for a leaf
+                <para>When specified for a leaf
                 class, causes the class to use the FQ_CODEL (Fair-queuing
                 Controlled Delay) queuing discipline rather than SFQ. See
                 tc-fq_codel (8) for additional information.</para>

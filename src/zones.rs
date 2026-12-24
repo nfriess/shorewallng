@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Zones, interfaces and hosts: the ZoneModel stage (Perl: Zones.pm).
+// Modified for shorewallng since 2026.
+//! Zones, interfaces and hosts: the ZoneModel stage.
 //!
 //! `determine_zones`, `validate_interfaces_file`, `validate_hosts_file` and
 //! `zone_report` fill a [`ZoneModel`] (see `compiler::determine_zone_model`).
@@ -21,7 +22,7 @@ use indexmap::{IndexMap, IndexSet};
 use regex_lite::Regex;
 use std::path::Path;
 
-/// The type of a zone (Perl: Zones.pm's `FIREWALL` ... `LOCAL`). A zone has
+/// The type of a zone. A zone has
 /// exactly one type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZoneType {
@@ -36,13 +37,12 @@ pub enum ZoneType {
 
 impl ZoneType {
     /// The firewall zone or a vserver zone: the firewall itself is the
-    /// endpoint (Perl: `FIREWALL | VSERVER`).
+    /// endpoint.
     pub fn is_firewall_or_vserver(self) -> bool {
         matches!(self, ZoneType::Firewall | ZoneType::Vserver)
     }
 
     /// The name in the zone report and in the script's zone list.
-    // Perl: Zones.pm's %zonetypes
     pub fn name(self, family: Family) -> &'static str {
         match self {
             ZoneType::Firewall => "firewall",
@@ -57,8 +57,7 @@ impl ZoneType {
 }
 
 bitflags::bitflags! {
-    /// The value of an interface's `ignore` option (Perl: Zones.pm
-    /// `NO_UPDOWN`, `NO_SFILTER`). Plain `ignore` is both.
+    /// The value of an interface's `ignore` option. Plain `ignore` is both.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct IfaceIgnore: u32 {
         /// The interface is not handled by `up`/`down` (enable/disable).
@@ -77,8 +76,7 @@ pub struct ZoneOptions {
     pub out: ZoneOptionSet,
 }
 
-/// The options of one column of a zones entry (Perl: the option hashes of
-/// a zone).
+/// The options of one column of a zones entry.
 #[derive(Debug, Clone, Default)]
 pub struct ZoneOptionSet {
     /// `mss=`: the value as written (`1` for `0`).
@@ -88,7 +86,7 @@ pub struct ZoneOptionSet {
     pub dynamic_shared: bool,
     /// Set by a host group with the `routeback` option (OPTIONS only).
     pub routeback: bool,
-    /// The `-m policy` options of the IPsec options (Perl `{ipsec}`), each
+    /// The `-m policy` options of the IPsec options, each
     /// followed by a space; empty when none.
     pub ipsec: String,
 }
@@ -136,7 +134,7 @@ pub struct Zone {
     /// type -> interface -> host groups
     pub hosts: IndexMap<HostType, IndexMap<String, Vec<HostGroup>>>,
     pub destonly: bool,
-    /// Set on non-ipsec parents of ipsec zones (Perl `super`).
+    /// Set on non-ipsec parents of ipsec zones.
     pub super_: bool,
 }
 
@@ -161,7 +159,7 @@ pub struct Interface {
     pub physwild: bool,
     pub ports: u32,
     pub ipsec: bool,
-    /// Host groups with the 'nodbl' option (Perl `nodbl`).
+    /// Host groups with the 'nodbl' option.
     pub nodbl: Vec<HostGroup>,
 }
 
@@ -223,7 +221,7 @@ pub struct ZoneModel {
     pub bport_zones: Vec<String>,
     pub loopback_zones: Vec<String>,
     pub local_zones: Vec<String>,
-    /// Ipsets created for dynamic zones (Perl: Config.pm `add_ipset`).
+    /// Ipsets created for dynamic zones.
     pub ipsets: std::collections::BTreeSet<String>,
     /// The lines of the zone report (also shown as progress messages).
     pub report: Vec<String>,
@@ -233,16 +231,14 @@ pub struct ZoneModel {
     pub var_bases: VarBases,
 }
 
-/// Shell variable names for interface names, unique within a compile
-/// (Perl: Zones.pm `%basemap`, `%mapbase`, `%basemap1`, `%mapbase1`,
-/// `$baseseq`).
+/// Shell variable names for interface names, unique within a compile.
 #[derive(Debug, Default, Clone)]
 pub struct VarBases {
     basemap: IndexMap<String, String>,
     mapbase: IndexMap<String, String>,
     baseseq: u32,
-    basemap1: IndexMap<String, String>,
-    mapbase1: IndexMap<String, String>,
+    basemap_keep_dash: IndexMap<String, String>,
+    mapbase_keep_dash: IndexMap<String, String>,
 }
 
 /// State used only while the zones file is read.
@@ -359,8 +355,7 @@ fn max_if_option(o: &str) -> u64 {
     }
 }
 
-/// Split a Shorewall list on commas, rejecting empty elements.
-// Perl: Config.pm::split_list
+/// Split a comma-separated list, rejecting empty elements.
 pub fn split_list(list: &str, kind: &str) -> Result<Vec<String>> {
     if list.starts_with(',') || list.ends_with(',') || list.contains(",,") {
         return Err(Error::config(ErrorKind::Syntax, format!("Invalid {} list ({})", kind, list), None));
@@ -371,7 +366,6 @@ pub fn split_list(list: &str, kind: &str) -> Result<Vec<String>> {
 impl ZoneModel {
     // ---- accessors -------------------------------------------------------
 
-    // Perl: Zones.pm::find_zone
     pub fn find_zone(&self, z: &str) -> Option<&Zone> {
         self.zones.get(z)
     }
@@ -412,37 +406,30 @@ impl ZoneModel {
         IfaceId(self.interfaces.insert_full(i.name.clone(), i).0)
     }
 
-    // Perl: Zones.pm::all_zones
     pub fn all_zones(&self) -> Vec<String> {
         self.order.clone()
     }
 
-    // Perl: Zones.pm::off_firewall_zones
     pub fn off_firewall_zones(&self) -> Vec<String> {
         self.order.iter().filter(|z| !self.zones[*z].ztype.is_firewall_or_vserver()).cloned().collect()
     }
 
-    // Perl: Zones.pm::non_firewall_zones
     pub fn non_firewall_zones(&self) -> Vec<String> {
         self.order.iter().filter(|z| self.zones[*z].ztype != ZoneType::Firewall).cloned().collect()
     }
 
-    // Perl: Zones.pm::firewall_zone
     pub fn firewall_zone(&self) -> &str {
         &self.firewall
     }
 
-    // Perl: Zones.pm::zone_type
     pub fn zone_type(&self, z: &str) -> Option<ZoneType> {
         self.zones.get(z).map(|z| z.ztype)
     }
 
-    // Perl: Zones.pm::vserver_zones
     pub fn vserver_zones(&self) -> Vec<String> {
         self.order.iter().filter(|z| self.zones[*z].ztype == ZoneType::Vserver).cloned().collect()
     }
 
-    // Perl: Zones.pm::all_parent_zones
     pub fn all_parent_zones(&self) -> Vec<String> {
         self.off_firewall_zones().into_iter().filter(|z| self.zones[z].parents.is_empty()).collect()
     }
@@ -452,7 +439,6 @@ impl ZoneModel {
         self.interfaces.get(name).or_else(|| self.aliases.get(name).and_then(|n| self.interfaces.get(n)))
     }
 
-    // Perl: Zones.pm::known_interface
     pub fn known_interface(&self, interface: &str) -> Option<Interface> {
         if let Some(i) = self.lookup(interface) {
             return Some(i.clone());
@@ -494,22 +480,18 @@ impl ZoneModel {
         physical_name_error(&physical)
     }
 
-    // Perl: Zones.pm::find_interface
     pub fn find_interface(&self, interface: &str) -> Result<Interface> {
         self.known_interface(interface).ok_or_else(|| Error::config(ErrorKind::Undefined, format!("Unknown interface ({})", interface), None))
     }
 
-    // Perl: Zones.pm::get_physical
     pub fn get_physical(&self, interface: &str) -> Result<String> {
         Ok(self.find_interface(interface)?.physical)
     }
 
-    // Perl: Zones.pm::get_interface_option
     pub fn get_interface_option(&self, interface: &str, option: &str) -> Result<Option<u32>> {
         Ok(self.find_interface(interface)?.options.get(option).copied())
     }
 
-    // Perl: Zones.pm::find_interfaces_by_option
     pub fn find_interfaces_by_option(&self, option: &str, nonzero: bool) -> Vec<String> {
         let mut v = Vec::new();
         for n in &self.order_if {
@@ -528,44 +510,37 @@ impl ZoneModel {
         v
     }
 
-    // Perl: Zones.pm::all_interfaces
     pub fn all_interfaces(&self) -> Vec<String> {
         self.order_if.clone()
     }
 
-    // Perl: Zones.pm::all_real_interfaces
     pub fn all_real_interfaces(&self) -> Vec<String> {
         self.order_if.iter().filter(|n| n.as_str() != "%vserver%" && self.interfaces[*n].opt("unmanaged") == 0).cloned().collect()
     }
 
-    // Perl: Zones.pm::managed_interfaces
     pub fn managed_interfaces(&self) -> Vec<String> {
         self.order_if.iter().filter(|n| self.interfaces[*n].opt("unmanaged") == 0).cloned().collect()
     }
 
-    // Perl: Zones.pm::unmanaged_interfaces
     pub fn unmanaged_interfaces(&self) -> Vec<String> {
         self.order_if.iter().filter(|n| self.interfaces[*n].opt("unmanaged") != 0 && self.interfaces[*n].opt("loopback") == 0).cloned().collect()
     }
 
-    // Perl: Zones.pm::interface_zones
     pub fn interface_zones(&self, interface: &str) -> Vec<String> {
         self.lookup(interface).map(|i| i.zones.iter().cloned().collect()).unwrap_or_default()
     }
 
-    // Perl: Zones.pm::interface_zone
     pub fn interface_zone(&self, interface: &str) -> String {
         self.lookup(interface).map(|i| i.zone.clone()).unwrap_or_default()
     }
 
-    // Perl: Zones.pm::zone_interfaces
     pub fn zone_interfaces(&self, zone: &str) -> Vec<String> {
         self.zones.get(zone).map(|z| z.interfaces.iter().cloned().collect()).unwrap_or_default()
     }
 }
 
 impl VarBases {
-    // Perl: Zones.pm::var_base
+    /// A shell variable name for an interface name, unique within the compile.
     pub fn var_base(&mut self, var: &str) -> String {
         if let Some(n) = self.basemap.get(var) {
             return n.clone();
@@ -604,9 +579,10 @@ impl VarBases {
         name
     }
 
-    // Perl: Zones.pm::var_base1
-    pub fn var_base1(&mut self, var: &str) -> String {
-        if let Some(n) = self.basemap1.get(var) {
+    /// Like `var_base`, but `-` is kept and a trailing `+` is dropped; these
+    /// names are unique among themselves.
+    pub fn var_base_keep_dash(&mut self, var: &str) -> String {
+        if let Some(n) = self.basemap_keep_dash.get(var) {
             return n.clone();
         }
         let key = var.to_string();
@@ -620,37 +596,34 @@ impl VarBases {
             loop {
                 self.baseseq += 1;
                 let n = format!("{}_{}", v, self.baseseq);
-                if !self.mapbase1.contains_key(&n) {
+                if !self.mapbase_keep_dash.contains_key(&n) {
                     name = n;
                     break;
                 }
             }
         } else {
             let mut n = v.clone();
-            while self.mapbase1.contains_key(&n) {
+            while self.mapbase_keep_dash.contains_key(&n) {
                 self.baseseq += 1;
                 n = format!("{}_{}", key, self.baseseq);
             }
             name = n;
         }
-        self.mapbase1.insert(name.clone(), key.clone());
-        self.basemap1.insert(key, name.clone());
+        self.mapbase_keep_dash.insert(name.clone(), key.clone());
+        self.basemap_keep_dash.insert(key, name.clone());
         name
     }
 }
 
 impl ZoneModel {
-    // Perl: Config.pm::add_ipset
     fn add_ipset(&mut self, name: &str) {
         self.ipsets.insert(name.to_string());
     }
 
-    // Perl: Zones.pm::have_bridges
     pub fn have_bridges(&self) -> bool {
         !self.bport_zones.is_empty()
     }
 
-    // Perl: Zones.pm::port_to_bridge
     pub fn port_to_bridge(&self, name: &str) -> String {
         match self.lookup(name) {
             Some(i) if i.opt("port") != 0 => i.bridge.clone(),
@@ -658,17 +631,14 @@ impl ZoneModel {
         }
     }
 
-    // Perl: Zones.pm::source_port_to_bridge
     pub fn source_port_to_bridge(&self, name: &str) -> String {
         self.lookup(name).map(|i| i.bridge.clone()).unwrap_or_default()
     }
 
-    // Perl: Zones.pm::all_bridges
     pub fn all_bridges(&self) -> Vec<String> {
         self.order_if.iter().filter(|n| self.interfaces[*n].opt("bridge") != 0).cloned().collect()
     }
 
-    // Perl: Zones.pm::find_zone_hosts_by_option
     pub fn find_zone_hosts_by_option(&self, zone: &str, option: &str, test: bool) -> Vec<(String, HostType, String, Vec<String>, u32, String)> {
         let mut v = Vec::new();
         let Some(z) = self.zones.get(zone) else { return v };
@@ -730,7 +700,8 @@ pub fn physical_name_error(name: &str) -> Option<String> {
     None
 }
 
-/// Perl: Zones.pm::map_physical
+/// The physical name for `name`, an interface of `i` (with a wildcard,
+/// `name`'s suffix after the root is kept).
 fn map_physical(name: &str, i: &Interface) -> String {
     if name == i.name {
         return i.physical.clone();
@@ -755,8 +726,8 @@ fn ipctx(ctx: &Ctx) -> IpCtx<'_> {
 // Zones file
 // ---------------------------------------------------------------------------
 
-/// Valid zone options and the format of their values (Perl
-/// `%validzoneoptions`); `None` for an unknown option.
+/// Valid zone options and the format of their values; `None` for an
+/// unknown option.
 fn zone_option_format(name: &str) -> Option<OptionValue> {
     Some(match name {
         "mss" | "reqid" | "spi" => OptionValue::Matching(static_re!("^(0x[0-9a-fA-F]+|[0-9]+)$")),
@@ -768,7 +739,6 @@ fn zone_option_format(name: &str) -> Option<OptionValue> {
     })
 }
 
-// Perl: Zones.pm::parse_zone_option_list
 fn parse_zone_option_list(ctx: &Ctx, list: Option<&str>, ztype: ZoneType, complex: &mut bool, column: &str, in_out: bool) -> Result<ZoneOptionSet> {
     let mut h = ZoneOptionSet::default();
     let mut options = String::new();
@@ -802,7 +772,7 @@ fn parse_zone_option_list(ctx: &Ctx, list: Option<&str>, ztype: ZoneType, comple
                     ctx.cfg.caps.require_feature(Cap::TcpmssTarget, &format!("mss={}", v), true, ctx.location.clone())?;
                 }
             }
-            // Perl: %zonekey
+            // the kind of each option
             let key: Option<(bool, bool, bool)> = match e.as_str() {
                 // (NOFW, COMPLEX, IN_OUT_ONLY)
                 "mss" => Some((false, true, false)),
@@ -852,7 +822,7 @@ fn parse_zone_option_list(ctx: &Ctx, list: Option<&str>, ztype: ZoneType, comple
     Ok(h)
 }
 
-// Perl: Zones.pm::set_super
+// Mark a zone and, recursively, its parents as super zones.
 fn set_super(zones: &mut ZoneModel, zone: &str) {
     let parents = match zones.zones.get_mut(zone) {
         Some(z) if !z.super_ => {
@@ -886,7 +856,6 @@ impl ZoneLine {
     }
 }
 
-// Perl: Zones.pm::process_zone
 fn process_zone(ctx: &mut Ctx, zm: &mut ZoneModel, zf: &mut ZonesFile, line: ZoneLine) -> Result<String> {
     let (zone, parents) = zone_name(ctx, zm, line.zone)?;
     let t = zone_type(ctx, zm, zf, &zone, line.ztype.as_deref(), &parents)?;
@@ -1083,7 +1052,6 @@ fn zone_blacklist(ctx: &mut Ctx, z: &mut Zone) {
 }
 
 /// Read the zones file and order the zones.
-// Perl: Zones.pm::determine_zones
 pub fn determine_zones(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
     let zone_offset = ctx.cfg.conf.globals.zone_offset;
     let zonemark = 1u64.checked_shl(zone_offset).ok_or_else(|| ctx.err(ErrorKind::InvalidValue, "ZONE_OFFSET too large"))?;
@@ -1108,8 +1076,7 @@ pub fn determine_zones(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
     if !zf.ip_seen {
         return Err(ctx.err(ErrorKind::Missing, "No IP zones defined"));
     }
-    // Perl checks "Loopback zones and vserver zones are mutually exclusive" here, but
-    // vserver_zones() reads @zones before it is filled, so the check never fires.
+    // Loopback zones and vserver zones are not refused together.
 
     // Topological sort placing sub-zones before all of their parents
     let mut ordered: Vec<String> = Vec::new();
@@ -1148,7 +1115,6 @@ struct NewGroup<'a> {
     inherit: bool,
 }
 
-// Perl: Zones.pm::add_group_to_zone
 fn add_group_to_zone(ctx: &mut Ctx, zm: &mut ZoneModel, g: &NewGroup, mut options: IndexMap<String, u32>) -> Result<HostGroup> {
     let NewGroup { zid, gtype, iid, networks, inherit } = *g;
     let origin_s = origin(ctx);
@@ -1311,7 +1277,6 @@ impl InterfaceLine {
     }
 }
 
-// Perl: Zones.pm::process_interface
 fn process_interface(ctx: &mut Ctx, zm: &mut ZoneModel, line: InterfaceLine, nextinum: u32) -> Result<IfaceId> {
     // an empty ZONE (only possible as `zone=""`) is the same as none
     let zone = line.zone.unwrap_or_default();
@@ -1464,7 +1429,7 @@ fn interface_broadcasts(ctx: &mut Ctx, bcasts: Option<&str>) -> Result<Option<Ve
             }
         }
         if ctx.cfg.caps.feature(Cap::Addrtype) {
-            ctx.warn("Shorewall no longer uses broadcast addresses in rule generation when Address Type Match is available");
+            ctx.warn("The BROADCAST column is ignored when Address Type Match is available");
         } else {
             broadcasts = Some(list);
         }
@@ -1490,7 +1455,7 @@ fn interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry, opti
 
     if let Some(options) = options {
         w.hostoptions.insert("dynamic".into(), 0);
-        for optstr in crate::config::columns::split_list1(&options, "option", false)? {
+        for optstr in crate::config::columns::split_paren_list(&options, "option", false)? {
             apply_interface_option(ctx, zm, w, &optstr)?;
         }
         check_interface_options(ctx, zm, w)?;
@@ -1508,13 +1473,16 @@ fn interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry, opti
 /// One `option[=value]` of an interfaces entry.
 fn apply_interface_option(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry, optstr: &str) -> Result<()> {
     let family = ctx.family;
-    // Perl: split /=/ (a second '=' and anything after it are dropped)
-    let mut it = optstr.split('=');
-    let option = it.next().unwrap_or("").to_string();
-    let value = it.next().map(str::to_string);
+    let (option, value) = match optstr.split_once('=') {
+        Some((o, v)) => (o.to_string(), Some(v.to_string())),
+        None => (optstr.to_string(), None),
+    };
     let Some(spec) = interface_option(family, &option) else {
         return Err(ctx.err(ErrorKind::InvalidValue, format!("Invalid Interface option ({})", option)));
     };
+    if value.as_deref().is_some_and(|v| v.contains('=')) {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("The value of option {} may not contain '=' ({})", option, optstr)));
+    }
     let hostopt = spec.host;
     if !(spec.t == IfType::Binary && value.as_deref() == Some("0")) {
         if !w.zone.is_empty() {
@@ -1581,7 +1549,7 @@ fn apply_interface_option(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry,
         IfType::IpList => interface_list_option(ctx, w, &option, value)?,
         IfType::Str => interface_physical_option(ctx, zm, w, &option, value)?,
         IfType::Obsolete => {
-            ctx.warn(&format!("Support for the {} interface option has been removed from Shorewall", option));
+            ctx.warn(&format!("The {} interface option is obsolete and ignored", option));
         }
     }
     Ok(())
@@ -1696,7 +1664,7 @@ fn check_interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry
             w.ioptions.insert("ignore".into(), 0);
         }
     }
-    // Perl iterates `keys %options` (hash order); the warnings are sorted here
+    // the warnings are sorted
     let mut keys: Vec<String> = w.ioptions.keys().cloned().collect();
     keys.sort();
     for k in keys {
@@ -1711,7 +1679,7 @@ fn check_interface_options(ctx: &mut Ctx, zm: &mut ZoneModel, w: &mut IfaceEntry
     if let Some(zid) = w.nets_dynamic {
         let mut ipset = if family == Family::Ipv4 { w.zone.clone() } else { format!("6_{}", w.zone) };
         if !zm.zone(zid).options.in_out.dynamic_shared {
-            let b = zm.var_bases.var_base1(&w.physical);
+            let b = zm.var_bases.var_base_keep_dash(&w.physical);
             ipset = format!("{}_{}", ipset, b);
         }
         w.nets = Some(vec![format!("+{}", ipset)]);
@@ -1820,11 +1788,8 @@ fn interface_zone_groups(ctx: &mut Ctx, zm: &mut ZoneModel, w: IfaceEntry, iid: 
             for o in [
                 "arp_filter", "arp_ignore", "bridge", "detectnets", "dhcp", "maclist", "logmartians", "norfc1918", "nosmurfs", "proxyarp", "routeback", "routefilter", "rpfilter", "sfilter", "sourceroute", "upnp", "upnpclient", "mss",
             ] {
-                // Shorewall 5.2.9 also refuses the `routeback` set by default,
-                // so it never accepts a loopback zone here, it names the
-                // interface '' (an undefined variable), and its list has
-                // `nosmurts` for `nosmurfs`; `sfilter` is kept in the
-                // interface's filter list, not in its options
+                // the `routeback` set by default does not count; `sfilter` is kept in
+                // the interface's filter list, not in its options
                 let given = match o {
                     "routeback" => ioptions.contains_key(o) && !implicit_routeback,
                     "sfilter" => !zm.iface(iid).filter.is_empty(),
@@ -1851,7 +1816,6 @@ fn interface_zone_groups(ctx: &mut Ctx, zm: &mut ZoneModel, w: IfaceEntry, iid: 
 }
 
 /// Read the interfaces file.
-// Perl: Zones.pm::validate_interfaces_file
 pub fn validate_interfaces_file(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
     let mut nextinum = 1;
     let mut ifaces: Vec<IfaceId> = Vec::new();
@@ -1928,7 +1892,6 @@ impl HostLine {
     }
 }
 
-// Perl: Zones.pm::process_host
 fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<bool> {
     let mut ipsec = false;
     let Some(zone) = line.zone else {
@@ -1964,7 +1927,9 @@ fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<boo
         _ => return Err(ctx.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface))),
     };
     let interface = zm.iface(iid).name.clone();
-    // Perl tests $interfaceref->{unmanaged}, which is never set (the option is in {options})
+    if zm.iface(iid).opt("unmanaged") != 0 {
+        return Err(ctx.err(ErrorKind::InvalidValue, format!("Unmanaged interfaces may not be associated with a zone ({})", interface)));
+    }
     let lo = zm.loopback_interface.clone();
     if zm.iface(iid).physical == lo {
         if !ctx.cfg.opts.test && ztype != ZoneType::Loopback {
@@ -2021,14 +1986,13 @@ fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<boo
                 }
                 ctx.cfg.caps.require_feature(Cap::TcpmssTarget, &option, true, ctx.location.clone())?;
                 hostopts.insert("mss".into(), n.min(u32::MAX as u64) as u32);
-                // Perl sets $zoneref->{options}{complex}, which nothing reads
             } else if option == "nodbl" {
                 if ztype != ZoneType::Ip {
                     return Err(ctx.err(ErrorKind::InvalidValue, "The 'nodbl' option is only allowed in 'ip' zones"));
                 }
                 hostopts.insert("nodbl".into(), 1);
             } else if valid.contains(&option.as_str()) {
-                // Perl's IF_OPTION_VSERVER test against %validhostoptions (all 1) always rejects
+                // every host option is refused in a vserver zone
                 if ztype == ZoneType::Vserver {
                     return Err(ctx.err(ErrorKind::InvalidValue, format!("The \"{}\" option is not allowed with Vserver zones", option)));
                 }
@@ -2056,7 +2020,7 @@ fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<boo
         let mut set = if family == Family::Ipv4 { zone.clone() } else { format!("6_{}", zone) };
         if !zm.zone(zid).options.in_out.dynamic_shared {
             let phys = zm.known_interface(&interface).map(|i| i.physical).unwrap_or_else(|| interface.clone());
-            let b = zm.var_bases.var_base1(&phys);
+            let b = zm.var_bases.var_base_keep_dash(&phys);
             set = format!("{}_{}", set, b);
         }
         hosts = format!("+{}", set);
@@ -2079,7 +2043,6 @@ fn process_host(ctx: &mut Ctx, zm: &mut ZoneModel, line: HostLine) -> Result<boo
 }
 
 /// Read the hosts file.
-// Perl: Zones.pm::validate_hosts_file
 pub fn validate_hosts_file(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
     let mut ipsec = false;
     if ctx.open_file("hosts", 1, false, false, 1)? {
@@ -2098,7 +2061,6 @@ pub fn validate_hosts_file(ctx: &mut Ctx, zm: &mut ZoneModel) -> Result<()> {
 }
 
 /// Lines of the zone report (also emitted as progress messages).
-// Perl: Zones.pm::zone_report
 pub fn zone_report(ctx: &mut Ctx, zm: &ZoneModel) -> Result<Vec<String>> {
     let mut out = Vec::new();
     ctx.diag.progress2("Determining Hosts in Zones...");
@@ -2141,7 +2103,6 @@ pub fn zone_report(ctx: &mut Ctx, zm: &ZoneModel) -> Result<Vec<String>> {
     Ok(out)
 }
 
-// Perl: Zones.pm::interface_match
 fn interface_match(z: &ZoneModel, piface: &str, ciface: &str) -> bool {
     if piface == ciface {
         return true;
@@ -2327,6 +2288,33 @@ mod tests {
         let interfaces = "?FORMAT 2\nnet\teth0\ttcpflags\nnet\tppp+\toptional\nloc\teth1\n";
         let e = case_error("v4-snat", &[("interfaces", interfaces), ("snat", "MASQUERADE\t192.168.1.0/24\tppp0123456789abc\n")]);
         assert!(e.contains(&format!("{} (ppp0123456789abc): longer than 15 bytes", msg)) && e.contains("/snat:1:"), "{}", e);
+    }
+
+    /// A hosts entry on an unmanaged interface is refused at its line,
+    /// with the interface's name, with both back ends.
+    #[test]
+    fn hosts_on_unmanaged_interface() {
+        use crate::compiler::tests_support::{case_error, case_error_nftables};
+        let interfaces = "?FORMAT 2\nnet\tNET_IF\tdhcp,physical=eth0\nloc\tLOC_IF\tphysical=eth1\n-\teth2\tunmanaged\n";
+        let files = [("interfaces", interfaces), ("hosts", "#ZONE\tHOSTS\nloc\teth2:192.168.2.0/24\n")];
+        for e in [case_error("v4-two-interfaces", &files), case_error_nftables("v4-two-interfaces", &files)] {
+            assert!(e.ends_with("/hosts:2: Unmanaged interfaces may not be associated with a zone (eth2)"), "{}", e);
+        }
+    }
+
+    /// A second `=` in an interface option is an error that names the
+    /// option.
+    #[test]
+    fn interface_option_with_two_equals_signs() {
+        use crate::compiler::tests_support::{case_error, case_error_nftables};
+        for (option, name) in [("mss=1400=9999", "mss"), ("routefilter=0=1", "routefilter"), ("mss=1400=routeback", "mss"), ("dbl=src=dst", "dbl"), ("physical=eth1=x", "physical")] {
+            let interfaces = format!("?FORMAT 2\nnet\tNET_IF\tdhcp,physical=eth0\nloc\tLOC_IF\ttcpflags,{}\n", option);
+            let interfaces = if name == "physical" { interfaces } else { interfaces.replace("tcpflags,", "tcpflags,physical=eth1,") };
+            let files = [("interfaces", interfaces.as_str())];
+            for e in [case_error("v4-two-interfaces", &files), case_error_nftables("v4-two-interfaces", &files)] {
+                assert!(e.ends_with(&format!("/interfaces:3: The value of option {} may not contain '=' ({})", name, option)), "{}", e);
+            }
+        }
     }
 
     #[test]

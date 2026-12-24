@@ -124,7 +124,7 @@ __EOF__
 -A loc_frwd -o eth0 -j loc-net
 -A loc_frwd -o eth2 -m set --match-set 6_dyn_eth2 dst -j ~comb1
 -A logdrop -j DROP
--A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "Shorewall:logflags:DROP:"
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
 -A logflags -j DROP
 -A logreject -j reject
 -A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL6 src -j dbl_src
@@ -153,7 +153,7 @@ __EOF__
 -A reject -p 17 -j REJECT
 -A reject -p 58 -j REJECT --reject-with icmp6-addr-unreachable
 -A reject -j REJECT --reject-with icmp6-adm-prohibited
--A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
 -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
 -A tcpflags -p tcp --tcp-flags ALL NONE -g logflags

@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The lifecycle commands: start, stop, clear,
 //! reset, restart, reload, restore, save, forget, savesets, enable, disable,
 //! reenable, run, call, status, try and safe-start/restart/reload.
-//!
-//! Perl/shell: lib.cli shorewall_cli (the per-command preambles), lib.cli-std
-//! std_start_command, std_restart_command, compiler, uptodate, safe_commands,
-//! try_command, run_command, and lib.cli save_config, do_save, savesets,
-//! restore_command, save_command, forget_command, status_command,
-//! show_status.
 //!
 //! Compiling happens in-process ([`crate::compiler`]) to `$VARDIR/.start`,
 //! `.restart`, `.reload` (or `.try`-less `.start`/`.reload` for try and
 //! safe-*); the generated script then runs with [`Runner`] exactly as
 //! `run_it` runs it, and copies itself to `$VARDIR/firewall` when it has
-//! started the firewall (`define_firewall`), as in Shorewall.
+//! started the firewall (`define_firewall`).
 //!
 //! Exit statuses follow the CLI's table ([`super::status`]): a failed
-//! compile, script run or user exit is 1, also in stop, clear and reset
-//! (the shell CLI exited 0 there, its last command being mutex_off), and so
+//! compile, script run or user exit is 1, also in stop, clear and reset, and so
 //! is a rejected safe-*. run and call exit with the status of the command
 //! or function ([`super::own_status`]); status exits 0, 3 or 4. The command
 //! line is checked ([`command_line`]) before the root check and the
@@ -71,7 +65,7 @@ pub(crate) fn instant_clock(sys: &dyn System) -> bool {
     test_hook(sys, TEST_CLOCK).as_deref() == Some("instant")
 }
 
-/// The state of one lifecycle command: the shell CLI's globals.
+/// The state of one lifecycle command.
 struct Life<'a> {
     env: CliEnv,
     g: Globals,
@@ -99,7 +93,7 @@ fn missing_argument() -> CliError {
     CliError::usage("Missing argument")
 }
 
-/// lib.core resolve_file: make a directory argument absolute.
+/// Make a directory argument absolute.
 fn resolve_dir(d: &str) -> Result<PathBuf, CliError> {
     let p = PathBuf::from(d);
     if !p.is_dir() {
@@ -151,10 +145,9 @@ fn newer_in(dir: &Path, maxdepth: Option<u32>, t: SystemTime, seen: &mut Vec<(u6
     rd.flatten().any(|e| newer_in(&e.path(), next, t, seen))
 }
 
-/// lib.cli-std uptodate: `file` is executable and no file in the
+/// Is `file` up to date: executable, and no file in the
 /// configuration directories is newer. AUTOMAKE sets the search depth (1 when
 /// it is empty, unlimited for `recursive`).
-// Perl/shell: lib.cli-std uptodate
 pub fn uptodate(file: &Path, automake: Automake, dirs: &[PathBuf]) -> bool {
     if !is_executable(file) {
         return false;
@@ -171,7 +164,6 @@ pub fn uptodate(file: &Path, automake: Automake, dirs: &[PathBuf]) -> bool {
 /// Wait for a y/n answer on standard input for at most `timeout`
 /// (read_yesno_with_timeout); `y` or `Y` accepts. The hidden test hook
 /// ([`TEST_ANSWER`], [`TEST_CLOCK`]) replaces the input and the clock.
-// Perl/shell: lib.cli-std read_yesno_with_timeout
 fn read_yesno_with_timeout(timeout: Duration, sys: &dyn System) -> bool {
     if let Some(a) = test_hook(sys, TEST_ANSWER) {
         return matches!(a.trim(), "y" | "Y");
@@ -237,8 +229,8 @@ impl<'a> Life<'a> {
         self.env.display_product()
     }
 
-    /// PATH for the script and the tools: the configuration's, or the one
-    /// the shell CLI sets.
+    /// PATH for the script and the tools: the configuration's, or
+    /// [`DEFAULT_PATH`].
     fn path(&self) -> String {
         self.cc.path.clone().unwrap_or_else(|| DEFAULT_PATH.to_string())
     }
@@ -259,7 +251,7 @@ impl<'a> Life<'a> {
         self.env.vardir.join(name)
     }
 
-    /// lib.core progress_message3.
+    /// As `progress_message3` of the runtime library.
     fn progress3(&self, msg: &str) {
         if self.cc.verbosity >= 0 {
             let ts = if self.g.timestamp { timestamp(self.sys) } else { String::new() };
@@ -295,30 +287,29 @@ impl<'a> Life<'a> {
         self.errors.error(self.sys, msg);
     }
 
-    /// A directory argument (`g_shorewalldir`); the configuration is read
+    /// A directory argument (`g_shorewallngdir`); the configuration is read
     /// again from it, as `compiler` does with `get_config Yes`. That `-c`
     /// was not also given is checked in [`command_line`].
     fn set_directory(&mut self, d: &str) -> Result<(), CliError> {
         let dir = resolve_dir(d)?;
-        self.env.shorewalldir = Some(dir.clone());
-        self.g.shorewalldir = Some(dir);
+        self.env.shorewallngdir = Some(dir.clone());
+        self.g.shorewallngdir = Some(dir);
         Ok(())
     }
 
     /// Re-read the configuration after a directory argument (the shell's
     /// compiler() calls `get_config Yes`), keeping the command's own flags.
     fn reread_config(&mut self) -> Result<(), CliError> {
-        if self.g.shorewalldir.is_some() {
+        if self.g.shorewallngdir.is_some() {
             let cc = env::get_config(&self.env, &self.g, self.sys, true)?;
             self.cc = cc;
         }
         Ok(())
     }
 
-    /// Compile the configuration to `file` in-process (lib.cli-std
-    /// compiler), then run the postcompile user exit. Returns the failing
+    /// Compile the configuration to `file` in-process, then run the
+    /// postcompile user exit. Returns the failing
     /// status on error.
-    // Perl/shell: lib.cli-std compiler
     fn compile(&mut self, file: &Path) -> Result<(), i32> {
         if let Err(e) = self.reread_config() {
             self.error(&e.msg);
@@ -333,7 +324,7 @@ impl<'a> Life<'a> {
         }
         self.progress3(&format!("Compiling using {} {}...", self.product(), crate::VERSION));
         let mut o = Options::new(Command::Compile, self.env.family);
-        o.directory = self.env.shorewalldir.clone();
+        o.directory = self.env.shorewallngdir.clone();
         o.verbosity = self.cc.verbosity;
         o.rc = self.g.rc.clone();
         o.share_dir = self.g.share_dir.clone();
@@ -356,7 +347,7 @@ impl<'a> Life<'a> {
         }
     }
 
-    /// lib.cli-std run_postcompile: source the `postcompile` file, if any.
+    /// Source the `postcompile` file, if any.
     fn run_postcompile(&self, file: &Path) -> i32 {
         let script = self.find_file("postcompile");
         if script.is_file() {
@@ -443,13 +434,12 @@ impl<'a> Life<'a> {
 
     // ---------------------------------------------------------------- start
 
-    // Perl/shell: lib.cli-std std_start_command
     fn start(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         if self.product_is_started() {
             eprintln!("   {} is already running", self.product());
             return Ok(0);
         }
-        // -d (Perl debugger), -T (confess) and -D (compiler trace) are
+        // -d, -T and -D are
         // accepted; they have no meaning for the built-in compiler
         self.fast |= o.has('f');
         if o.has('c') {
@@ -488,7 +478,6 @@ impl<'a> Life<'a> {
 
     // ------------------------------------------------------ restart / reload
 
-    // Perl/shell: lib.cli-std std_restart_command
     fn restart(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         let cmd = self.command.clone();
         // -d, -T, -D and -i are accepted and ignored, as for start
@@ -540,8 +529,7 @@ impl<'a> Life<'a> {
 
     // --------------------------------------------- stop, clear, reset, enable
 
-    /// stop and clear (shorewall_cli): 1 when the script fails (the shell
-    /// exited 0 whatever it returned).
+    /// stop and clear: 1 when the script fails.
     fn stop_clear(&mut self) -> Result<u8, CliError> {
         let firewall = self.env.firewall();
         if !is_executable(&firewall) {
@@ -551,7 +539,7 @@ impl<'a> Life<'a> {
         Ok(failure_status(self.runner().run(&firewall, &[&self.command])))
     }
 
-    /// reset [chain ...] (shorewall_cli): 1 when the script fails, as for
+    /// reset [chain ...]: 1 when the script fails, as for
     /// stop. A script of the nftables back end gets the chains' names in
     /// its table ([`super::nft::reset_chain_names`]).
     fn reset(&mut self, args: &[String]) -> Result<u8, CliError> {
@@ -588,7 +576,6 @@ impl<'a> Life<'a> {
     }
 
     /// run <command> [args]: exits with the command's own status.
-    // Perl/shell: lib.cli-std run_command
     fn run(&mut self, args: &[String]) -> Result<u8, CliError> {
         let firewall = self.existing_firewall()?;
         if !self.uptodate(&firewall) {
@@ -612,7 +599,7 @@ impl<'a> Life<'a> {
 
     // --------------------------------------------------------------- status
 
-    // Perl/shell: lib.cli status_command, show_status, show_interfaces
+    // `status [-i]`: the state, and with -i the interfaces
     fn status(&mut self, o: &CmdOpts) -> Result<u8, CliError> {
         let interfaces = o.has('i');
         let mut out = String::new();
@@ -641,7 +628,7 @@ impl<'a> Life<'a> {
         help.contains("savesets")
     }
 
-    /// lib.cli savesets1 (the `savesets` command).
+    /// The `savesets` command.
     fn savesets_command(&mut self) -> Result<u8, CliError> {
         if !self.script_has_savesets() {
             return Ok(status::FAILURE);
@@ -654,9 +641,8 @@ impl<'a> Life<'a> {
         Ok(failure_status(st))
     }
 
-    /// lib.cli save_config: save the running configuration to `restorepath`.
+    /// Save the running configuration to `restorepath`.
     /// Returns 0 on success.
-    // Perl/shell: lib.cli save_config
     fn save_config(&self, restorepath: &Path) -> Result<i32, CliError> {
         let nftables = self.cc.backend == Backend::Nftables;
         let iptables_save = format!("{}-save", self.cc.iptables);
@@ -690,7 +676,6 @@ impl<'a> Life<'a> {
         Ok(1)
     }
 
-    // Perl/shell: lib.cli do_save
     fn do_save(&self, restorepath: &Path, iptables_save: &str) -> i32 {
         use std::os::unix::fs::PermissionsExt;
         let mut status = 0;
@@ -849,7 +834,6 @@ impl<'a> Life<'a> {
         0
     }
 
-    // Perl/shell: lib.cli save_command
     fn save(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         self.flags.counters |= o.has('C');
         if let Some(f) = rest.first() {
@@ -860,7 +844,6 @@ impl<'a> Life<'a> {
         Ok(self.save_config(&restorepath)? as u8)
     }
 
-    // Perl/shell: lib.cli forget_command
     fn forget(&mut self, rest: &[String]) -> Result<u8, CliError> {
         if let Some(f) = rest.first() {
             self.restorefile = f.clone();
@@ -878,7 +861,6 @@ impl<'a> Life<'a> {
         Ok(0)
     }
 
-    // Perl/shell: lib.cli restore_command
     fn restore(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         self.flags.noroutes |= o.has('n');
         self.flags.counters |= o.has('C');
@@ -927,7 +909,6 @@ impl<'a> Life<'a> {
         }
     }
 
-    // Perl/shell: lib.cli-std try_command
     fn try_command(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         self.flags.noroutes |= o.has('n');
         // command_line checked that the directory is there
@@ -966,7 +947,6 @@ impl<'a> Life<'a> {
         Ok(0)
     }
 
-    // Perl/shell: lib.cli-std safe_commands
     fn safe(&mut self, o: &CmdOpts, rest: &[String]) -> Result<u8, CliError> {
         let cmd = self.command.clone();
         self.flags.noroutes |= o.has('n');
@@ -1033,7 +1013,7 @@ pub(crate) fn mutex_on(cc: &CliConf, g: &Globals, path: &str) -> Result<Option<l
     lock::mutex_on(&cfg, &mut |w| eprintln!("   {}", w))
 }
 
-/// lib.common product_is_started: `$g_tool -L shorewall -n` succeeds
+/// lib.common product_is_started: `$g_tool -L shorewallng -n` succeeds
 /// (retried while it reports a busy xtables lock, status 4). With
 /// BACKEND=nftables, lib.nftables product_is_started: the chain that says
 /// that the firewall is started is in shorewallng's table (NFT, or `nft`
@@ -1058,7 +1038,7 @@ pub(crate) fn product_is_started(cc: &CliConf, sys: &dyn System) -> bool {
         return false;
     }
     for _ in 0..100 {
-        match sys.run(&cc.iptables, &["-L", "shorewall", "-n"]) {
+        match sys.run(&cc.iptables, &["-L", crate::backend::STARTED_CHAIN, "-n"]) {
             Ok(o) if o.status == 4 => std::thread::sleep(Duration::from_millis(100)),
             Ok(o) => return o.status == 0,
             Err(_) => return false,
@@ -1072,7 +1052,7 @@ fn zero_counters(text: &str) -> String {
     static_re!(r"packets [0-9]+ bytes [0-9]+").replace_all(text, "packets 0 bytes 0").into_owned()
 }
 
-/// lib.cli show_status: the running/stopped line and the state, with the
+/// The running/stopped line and the state, with the
 /// exit status of `status` (0 running, 3 stopped or cleared, 4 not running).
 pub(crate) fn show_status(env: &CliEnv, cc: &CliConf, sys: &dyn System, r: &Runner, verbosity: i32) -> (String, u8) {
     let product = env.display_product();
@@ -1107,7 +1087,7 @@ pub(crate) fn show_status(env: &CliEnv, cc: &CliConf, sys: &dyn System, r: &Runn
                 state = format!("{} ({} {})", state, fw.display(), info);
             } else {
                 let (_, v) = r.capture(&fw, &["version"], false);
-                state = format!("{} ({} compiled by Shorewall version {})", state, fw.display(), v.trim_end());
+                state = format!("{} ({} compiled by version {})", state, fw.display(), v.trim_end());
             }
         }
         out.push_str(&format!("State:{}\n\n", state));
@@ -1115,7 +1095,7 @@ pub(crate) fn show_status(env: &CliEnv, cc: &CliConf, sys: &dyn System, r: &Runn
     (out, status)
 }
 
-/// lib.cli show_interfaces: `Interface X is Enabled|Disabled|Unknown` for
+/// `Interface X is Enabled|Disabled|Unknown` for
 /// each `$VARDIR/*.status` file.
 fn show_interfaces(vardir: &Path) -> String {
     let mut names: Vec<(String, PathBuf)> = std::fs::read_dir(vardir)
@@ -1143,14 +1123,13 @@ fn show_interfaces(vardir: &Path) -> String {
 /// the command: the options, the number of operands, and what can be
 /// checked from the command line alone. Returns the options and the
 /// operands.
-// Perl/shell: the option loops and argument checks of lib.cli and lib.cli-std
 fn command_line(command: &str, g: &Globals, args: &[String]) -> Result<(CmdOpts, Vec<String>), CliError> {
     let (o, rest) = if commands_with_options().contains(&command) { command_options(command, args)? } else { (CmdOpts::default(), args.to_vec()) };
     let at_most = |n: usize| rest.get(n).map_or(Ok(()), |a| Err(too_many_arguments(a)));
     // a directory operand, with -c or -f
     let directory = |fast: bool| -> Result<(), CliError> {
         if let Some(d) = rest.first() {
-            if g.shorewalldir.is_some() {
+            if g.shorewallngdir.is_some() {
                 return Err(CliError::usage(format!("A directory has already been specified: {}", d)));
             }
             if fast {
@@ -1211,7 +1190,6 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Run one lifecycle command; returns the exit status.
-// Perl/shell: lib.cli shorewall_cli (the lifecycle cases), lib.cli-std compiler_command
 pub fn run(family: Family, g: &Globals, command: &str, args: &[String], sys: &dyn System) -> Result<u8, CliError> {
     let errors = ErrorLog::new(sys, family, command);
     let r = dispatch(family, g, command, args, sys, errors);
@@ -1383,7 +1361,7 @@ exit 0
             set_mtime(&etc, old);
             let mut sys = FakeSystem::new();
             sys.uid = 0;
-            sys.commands.insert("/bin/true -L shorewall -n".into(), CmdOutput { status: if started { 0 } else { 1 }, stdout: String::new(), stderr: String::new() });
+            sys.commands.insert("/bin/true -L shorewallng -n".into(), CmdOutput { status: if started { 0 } else { 1 }, stdout: String::new(), stderr: String::new() });
             sys.commands.insert("date".into(), CmdOutput { status: 0, stdout: "today\n".into(), stderr: String::new() });
             Inst { g: Globals { rc: Some(rc), ..Globals::default() }, d, sys }
         }
@@ -1541,7 +1519,7 @@ exit 0
             logged(&i),
             [
                 format!("/usr/sbin/logger -p daemon.err -t shorewallng ERROR: {}:1: unrecognized capabilities entry", cap.display()),
-                "/usr/sbin/logger -p kern.err ERROR:Shorewallng start failed".to_string(),
+                "/usr/sbin/logger -p kern.err ERROR:shorewallng start failed".to_string(),
             ]
         );
         assert!(i.log().is_empty());
@@ -1558,7 +1536,7 @@ exit 0
                 i.sys.environment.insert("JOURNAL_STREAM".into(), "14:3".into());
             }
             assert_eq!(i.run("restart", &[etc.to_str().unwrap()]).unwrap(), 1);
-            assert_eq!(logged(&i), ["/usr/sbin/logger -p kern.err ERROR:Shorewallng restart failed"], "terminal {}", terminal);
+            assert_eq!(logged(&i), ["/usr/sbin/logger -p kern.err ERROR:shorewallng restart failed"], "terminal {}", terminal);
         }
         // other commands never: stop's script fails here, and try's
         // compile
@@ -1656,7 +1634,7 @@ exit 0
     fn stop_clear_reset_enable_run_call() {
         let i = Inst::new("", true);
         // a failed script run is a failure, whatever the script returns
-        // (the fake script's stop exits 3); the shell CLI exited 0
+        // (the fake script's stop exits 3)
         assert_eq!(i.run("stop", &[]).unwrap(), 1);
         assert_eq!(i.run("clear", &[]).unwrap(), 0);
         assert_eq!(i.run("reset", &["INPUT", "nat:PREROUTING"]).unwrap(), 0);
@@ -1680,10 +1658,10 @@ exit 0
         assert_eq!(i.run("run", &[]).unwrap_err().msg, "Missing function name");
         assert_eq!(i.run("call", &[]).unwrap_err().msg, "Missing argument");
         let i = Inst::new("", false);
-        assert_eq!(i.run("disable", &["eth1"]).unwrap_err().msg, "Shorewallng is not running");
+        assert_eq!(i.run("disable", &["eth1"]).unwrap_err().msg, "shorewallng is not running");
         std::fs::remove_file(i.var().join("firewall")).unwrap();
-        assert_eq!(i.run("stop", &[]).unwrap_err().msg, "Shorewallng has never been started");
-        assert_eq!(i.run("reset", &[]).unwrap_err().msg, "Shorewallng has never been started");
+        assert_eq!(i.run("stop", &[]).unwrap_err().msg, "shorewallng has never been started");
+        assert_eq!(i.run("reset", &[]).unwrap_err().msg, "shorewallng has never been started");
         for c in ["run", "call"] {
             let e = i.run(c, &["x"]).unwrap_err();
             assert_eq!(e.status(), 1, "{}", c);
@@ -1766,7 +1744,7 @@ exit 0
         use std::os::unix::fs::PermissionsExt;
         let mut i = Inst::new("BACKEND=nftables\nNFT=/bin/true\nSAVE_ARPTABLES=Yes\n", true);
         let ok = |stdout: &str| CmdOutput { status: 0, stdout: stdout.into(), stderr: String::new() };
-        i.sys.commands.insert("/bin/true list chain ip shorewallng .kshorewall".into(), ok(""));
+        i.sys.commands.insert("/bin/true list chain ip shorewallng .kshorewallng".into(), ok(""));
         let listing = "table ip shorewallng {\n\tset s {\n\t\ttype ipv4_addr\n\t\tflags timeout\n\t\telements = { 1.2.3.4 timeout 1h expires 59m }\n\t}\n\n\tchain INPUT {\n\t\ttcp dport 22 counter packets 12 bytes 3456 accept\n\t}\n}\n";
         i.sys.commands.insert("/bin/true list table ip shorewallng".into(), ok(listing));
         let arp = "table arp shorewallng {\n\tchain INPUT {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname \"eth0\" counter packets 2 bytes 56 drop\n\t}\n}\n";

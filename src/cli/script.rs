@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Running a generated script (`$VARDIR/firewall`, `.start`, a saved
 //! restore file, ...) the way lib.common `run_it` does:
 //!
 //! ```text
-//! $SHOREWALL_SHELL <script> -[D|T][n][t][p][r][c]V <VERBOSITY> [-R <RESTOREFILE>] <command> ...
+//! $SHOREWALLNG_SHELL <script> -[D|T][n][t][p][r][c]V <VERBOSITY> [-R <RESTOREFILE>] <command> ...
 //! ```
 //!
-//! with VARDIR exported and PATH set to the configuration's PATH (the shell
-//! CLI starts from a fixed PATH and then sources shorewallng.conf).
+//! with VARDIR exported and PATH set to the configuration's PATH.
 
 use super::Debugging;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The PATH the shell CLI sets before it reads the configuration
-/// (lib.cli shorewall_cli).
+/// The PATH used before the configuration is read, and when it sets none.
 pub const DEFAULT_PATH: &str = "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin:/usr/local/sbin";
 
 /// The `g_*` flags that `run_it` turns into script options.
@@ -38,7 +37,7 @@ pub struct RunFlags {
 /// Everything `run_it` needs.
 #[derive(Debug, Clone)]
 pub struct Runner {
-    /// SHOREWALL_SHELL (default /bin/sh).
+    /// SHOREWALLNG_SHELL (default /bin/sh).
     pub shell: String,
     pub vardir: PathBuf,
     /// The PATH the script runs with.
@@ -65,7 +64,6 @@ pub fn status_code(st: std::process::ExitStatus) -> i32 {
 
 impl Runner {
     /// The option words `run_it` puts between the script and the command.
-    // Perl/shell: lib.common run_it
     pub fn options(&self) -> Vec<String> {
         let mut o = match self.flags.debugging {
             Some(Debugging::Debug) => "-D".to_string(),

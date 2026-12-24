@@ -1,14 +1,14 @@
 #!/bin/sh
-#
-#     Shorewall interface helper utility - V5.2
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+#     shorewallng interface helper utility
 #
 #     (c) 2007,2014 - Tom Eastep (teastep@shorewall.net)
 #
 #	This file is installed in /usr/share/shorewallng/wait4ifup
 #
-#	shorewallng: copied from Shorewall 5.2.9 Shorewall-core/wait4ifup;
-#	only this header (install path, configuration directory and this
-#	note) was changed.
+#	Waits until <interface> is up, for at most <seconds to wait> (60
+#	by default). Exits 0 once the interface is up, 1 when the time runs
+#	out, and 2 on a usage error.
 #
 #	Shorewall documentation is available at https://shorewall.org
 #

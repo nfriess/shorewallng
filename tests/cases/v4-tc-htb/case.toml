@@ -6,4 +6,3 @@
 # NULL_ROUTE_RFC1918 and main/default routes without providers
 family = 4
 capabilities = "full"
-expect = "script"

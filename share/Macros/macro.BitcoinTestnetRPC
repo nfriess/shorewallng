@@ -1,7 +1,7 @@
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.BitcoinTestnetRPC
 #
-# Shorewall --/usr/share/shorewall/macro.BitcoinTestnetRPC
-#
-# Macro for handling Bitcoin RPC traffic (Testnet and Regtest mode)
+# This macro handles Bitcoin RPC traffic (Testnet and Regtest mode).
 #
 ##############################################################################################################################################################
 #ACTION     SOURCE      DEST        PROTO   DPORT   SPORT   ORIGDEST    RATE    USER    MARK    CONNLIMIT   TIME    HEADERS SWITCH  HELPER

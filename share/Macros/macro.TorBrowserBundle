@@ -1,7 +1,7 @@
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.TorBrowserBundle
 #
-# Shorewall --/usr/share/shorewall/macro.TorBrowserBundle
-#
-# Macro for handling Tor Onion Network traffic provided by Tor Browser Bundle
+# This macro handles Tor Onion Network traffic provided by Tor Browser Bundle.
 #
 ##############################################################################################################################################################
 #ACTION		SOURCE		DEST		PROTO	DPORT	SPORT	ORIGDEST	RATE	USER	MARK	CONNLIMIT	TIME	HEADERS	SWITCH	HELPER

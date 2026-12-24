@@ -5,6 +5,7 @@
 #     Derived from Shorewall 5.2.9 (Shorewall/init.sh),
 #     (c) 1999,2000,2001,2002,2003,2004,2005,2014 - Tom Eastep
 #     (teastep@shorewall.net)
+#     Modified for shorewallng since 2026.
 #
 #     This program is free software; you can redistribute it and/or modify
 #     it under the terms of the GNU General Public License as published by the

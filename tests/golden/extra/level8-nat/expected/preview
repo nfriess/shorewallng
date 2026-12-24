@@ -91,7 +91,7 @@ COMMIT
 -A reject -p 17 -j REJECT
 -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
 -A reject -j REJECT --reject-with icmp-host-prohibited
--A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
 -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
 -A tcpflags -p tcp --tcp-flags ALL NONE -j DROP

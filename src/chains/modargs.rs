@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Reading the arguments of an iptables match module (the text after
 //! `-m mark`, `-m policy`, ...) into a typed [`Match`], and the iptables
 //! names of the typed values (options, address types, set directions, ...).
@@ -811,8 +812,8 @@ mod tests {
                 "-m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip",
             ),
             (
-                Match::HashLimit(vec![H::Above(rate("5", Some("min"))), H::Name(s("shorewall0")), H::DstMask(s("56")), H::Mode(vec![HashMode::DstIp, HashMode::DstPort]), H::HtableExpire(s("60000"))]),
-                "-m hashlimit --hashlimit-above 5/min --hashlimit-name shorewall0 --hashlimit-dstmask 56 --hashlimit-mode dstip,dstport --hashlimit-htable-expire 60000",
+                Match::HashLimit(vec![H::Above(rate("5", Some("min"))), H::Name(s("shorewallng0")), H::DstMask(s("56")), H::Mode(vec![HashMode::DstIp, HashMode::DstPort]), H::HtableExpire(s("60000"))]),
+                "-m hashlimit --hashlimit-above 5/min --hashlimit-name shorewallng0 --hashlimit-dstmask 56 --hashlimit-mode dstip,dstport --hashlimit-htable-expire 60000",
             ),
             (
                 Match::HashLimit(vec![H::Upto(rate("3", None)), H::SrcMask(s("24")), H::HtableSize(s("16")), H::HtableMax(s("32")), H::HtableGcInterval(s("1000")), H::Mode(vec![HashMode::SrcIp, HashMode::SrcPort])]),

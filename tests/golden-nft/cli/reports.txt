@@ -1,6 +1,6 @@
 $ shorewallng show
 status: 0
-Shorewallng @VERSION@ filter Table at @HOST@ - DATE
+shorewallng @VERSION@ filter Table at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -162,7 +162,7 @@ table ip shorewallng {
 
 $ shorewallng show nat
 status: 0
-Shorewallng @VERSION@ nat Table at @HOST@ - DATE
+shorewallng @VERSION@ nat Table at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -182,7 +182,7 @@ table ip shorewallng {
 
 $ shorewallng show mangle
 status: 0
-Shorewallng @VERSION@ mangle Table at @HOST@ - DATE
+shorewallng @VERSION@ mangle Table at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -196,7 +196,7 @@ table ip shorewallng {
 
 $ shorewallng show -b
 status: 0
-Shorewallng @VERSION@ filter Table at @HOST@ - DATE
+shorewallng @VERSION@ filter Table at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -213,7 +213,7 @@ table ip shorewallng {
 
 $ shorewallng show chain INPUT reject
 status: 0
-Shorewallng @VERSION@ Chains INPUT reject at @HOST@ - DATE
+shorewallng @VERSION@ Chains INPUT reject at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -241,7 +241,7 @@ table ip shorewallng {
 
 $ shorewallng show -t nat chain POSTROUTING
 status: 0
-Shorewallng @VERSION@ Chain POSTROUTING at @HOST@ - DATE
+shorewallng @VERSION@ Chain POSTROUTING at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -254,7 +254,7 @@ table ip shorewallng {
 
 $ shorewallng show chain nosuch
 status: 0
-Shorewallng @VERSION@ Chain nosuch at @HOST@ - DATE
+shorewallng @VERSION@ Chain nosuch at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -263,7 +263,7 @@ table ip shorewallng {
 
 $ shorewallng show net-fw Broadcast
 status: 0
-Shorewallng @VERSION@ Chains net-fw Broadcast at @HOST@ - DATE
+shorewallng @VERSION@ Chains net-fw Broadcast at @HOST@ - DATE
 
 Counters reset RESTARTED
 
@@ -291,7 +291,7 @@ status: 1
 
 $ shorewallng show bl
 status: 0
-Shorewallng @VERSION@ blacklist chains at @HOST@ - DATE
+shorewallng @VERSION@ blacklist chains at @HOST@ - DATE
 
 table ip shorewallng {
 	chain .kdynamic {
@@ -300,7 +300,7 @@ table ip shorewallng {
 
 $ shorewallng show nfacct
 status: 0
-Shorewallng @VERSION@ NF Accounting at @HOST@ - DATE
+shorewallng @VERSION@ NF Accounting at @HOST@ - DATE
 
 table ip shorewallng {
 	counter nfacct.web {
@@ -311,7 +311,7 @@ table ip shorewallng {
 
 $ shorewallng show saves
 status: 0
-Shorewallng @VERSION@ Saves at @HOST@ - DATE
+shorewallng @VERSION@ Saves at @HOST@ - DATE
 Saved snapshots are:
 
    Jan 15 08:00 restore (default)
@@ -319,9 +319,9 @@ Saved snapshots are:
 
 $ shorewallng dump
 status: 0
-Shorewallng @VERSION@ Dump at @HOST@ - DATE
+shorewallng @VERSION@ Dump at @HOST@ - DATE
 
-Shorewallng is running
+shorewallng is running
 State:Unknown
 
 Counters reset RESTARTED
@@ -551,7 +551,7 @@ PFKEY SAD
 ARP
 
 
-Shorewallng has detected the following iptables/netfilter capabilities:
+shorewallng has detected the following iptables/netfilter capabilities:
    --nflog-size support (NFLOG_SIZE): Not available
    ACCOUNT Target (ACCOUNT_TARGET): Not available
    AUDIT Target (AUDIT_TARGET): Not available
@@ -643,7 +643,7 @@ Shorewallng has detected the following iptables/netfilter capabilities:
    iptables --wait option (WAIT_OPTION): Not available
    iptables -S (IPTABLES_S): Not available
    iptables-restore --wait option (RESTORE_WAIT_OPTION): Not available
-Shorewallng has detected the following nftables capabilities:
+shorewallng has detected the following nftables capabilities:
    nft (NFT_AVAILABLE): None
    nft JSON support (NFT_JSON): Not available
    nft Version (NFT_VERSION): Not available

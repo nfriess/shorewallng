@@ -173,7 +173,7 @@
     to change the 'net' interface to something other than ppp0. That way, it
     won't match ppp+.</para>
 
-    <para>If you are running shorewallng version 4.1.4 or later, a second way is
+    <para>A second way is
     to simply make the nested zones explicit:<programlisting>        #ZONE    TYPE        OPTION
         fw       firewall
         loc      ipv4

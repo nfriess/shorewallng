@@ -1,10 +1,8 @@
 # Feature case: a params file (values exported into the script) , DISABLE_IPV6 and INCLUDE in a user exit
 family = 4
 capabilities = "full"
-expect = "script"
-# A params value reaches the script exactly as written: Perl wrote the '"' of
-# QUOTED as '\"' inside single quotes, so the script's value had a backslash.
-accepted_command = QUOTED='it\"s' ==> QUOTED='it"s'
-# DISABLE_IPV6 is not an option of shorewallng (the tests drop the setting):
-# the script no longer runs disable_ipv6, which dropped all IPv6 traffic.
-accepted_command = 'disable_ipv6 ==>'
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+# 192.168.1.10 is $WEB
+topology = "eth0 203.0.113.1/24 203.0.113.2 198.51.100.7 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2 192.168.1.10"

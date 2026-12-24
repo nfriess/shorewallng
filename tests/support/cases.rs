@@ -8,34 +8,29 @@
 //! library's unit tests as `compiler::cases`. Its own tests are in
 //! `tests/golden.rs`, so that they run once.
 //!
-//! A case directory holds `case.toml`, `config/` (a configuration directory)
-//! and, for `tests/cases/`, `perl/` (the reference output).
+//! A case directory holds `case.toml` and `config/` (a configuration
+//! directory).
 //!
-//! The configurations of `tests/cases/` are the input of the committed Perl
-//! references, so they keep the options that shorewallng has removed
-//! (STARTUP_ENABLED, PERL, ...), which are errors for the compiler. Tests
-//! compile a [`ConfigCopy`] of them instead ([`Case::config_copy`]): a
-//! temporary copy without those settings ([`drop_removed_options`]). The
-//! golden-only cases under `tests/golden/extra/` do not set them.
-//! The copy also gets `BACKEND=iptables` as the last line of its main
-//! configuration file when the case sets no BACKEND ([`with_backend`]): the
-//! cases were written for iptables, and an empty BACKEND means nftables.
+//! The main configuration file of every case ends with `BACKEND=iptables`:
+//! the cases were written for iptables, and an empty BACKEND means
+//! nftables. Tests compile a [`ConfigCopy`] of a case
+//! ([`Case::config_copy`]), a temporary copy that they may change.
 //! [`Case::config_copy_nftables`] is such a copy for the nftables back end
-//! (`BACKEND=nftables` in its main configuration file instead); compile it
-//! with [`Case::nftables_capabilities_file`], since the capability fixtures
-//! hold the iptables capabilities only.
+//! (`BACKEND=nftables` in place of that line); compile it with
+//! [`Case::nftables_capabilities_file`], since the capability fixtures hold
+//! the iptables capabilities only. [`ConfigCopy::use_default_backend`]
+//! blanks the line out instead.
 //!
 //! `case.toml` is a small subset of TOML, one `key = value` per line:
 //! * blank lines and lines starting with `#` are ignored;
 //! * a value is `"basic"` (no escapes), `'literal'` or unquoted
 //!   (`4`, `script`); text after the closing quote, or after `#` in an
 //!   unquoted value, must be a comment;
-//! * a key may repeat (`accepted_command`, `topology`, ...); [`CaseToml::get`]
+//! * a key may repeat (`environment`, `topology`); [`CaseToml::get`]
 //!   returns the last value and [`CaseToml::get_all`] every value in order.
 //!
-//! The keys: `family`, `capabilities`, `expect`, `environment`, `accepted`,
-//! `accepted_rule`, `accepted_command`, `accepted_kept_chain`, and
-//! `topology` (the network of the packet tests, [`TopologyLink`]).
+//! The keys: `family`, `capabilities`, `environment`, and `topology` (the
+//! network of the packet tests, [`TopologyLink`]).
 //!
 //! The compiler and the CLI read the process environment. So that no result
 //! depends on the environment of whoever runs the tests, the tests give the
@@ -55,7 +50,8 @@ pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `tests/cases`, the cases with a Perl reference.
+/// `tests/cases`, the cases with a snapshot of both back ends' output and
+/// the configurations of most other tests.
 pub fn cases_dir() -> PathBuf {
     root().join("tests/cases")
 }
@@ -182,6 +178,11 @@ impl CaseToml {
     pub fn get_all(&self, key: &str) -> Vec<&str> {
         self.entries.iter().filter(|(k, _)| k == key).map(|(_, v)| v.as_str()).collect()
     }
+
+    /// The keys, in file order (repeated keys repeated).
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|(k, _)| k.as_str())
+    }
 }
 
 fn parse_value(v: &str) -> Result<String, String> {
@@ -239,8 +240,7 @@ impl Case {
         self.dir.join("config")
     }
 
-    /// A temporary copy of the configuration without the settings of the
-    /// removed options.
+    /// A temporary copy of the configuration.
     pub fn config_copy(&self) -> ConfigCopy {
         ConfigCopy::new(&self.config_dir())
     }
@@ -423,43 +423,6 @@ impl TopologyLink {
     }
 }
 
-/// `text` (a `shorewallng.conf` or `shorewall.conf`) with every setting of
-/// an option that shorewallng has removed blanked out. The line stays, empty,
-/// so that the other lines keep their numbers.
-pub fn drop_removed_options(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        let t = line.trim_start();
-        let name_len = t.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
-        let removed = t.as_bytes().get(name_len) == Some(&b'=') && shorewallng::config::conf::RemovedOption::find(&t[..name_len]).is_some();
-        if removed {
-            if line.ends_with('\n') {
-                out.push('\n');
-            }
-        } else {
-            out.push_str(line);
-        }
-    }
-    out
-}
-
-/// `text` (a main configuration file) with `BACKEND=iptables` added as its
-/// last line when it sets no BACKEND: the case configurations were written
-/// for the iptables back end, and an empty BACKEND means nftables. A copy
-/// for the default back end blanks that line out again
-/// ([`ConfigCopy::use_default_backend`]).
-pub fn with_backend(text: &str) -> String {
-    if setting_lines(text, "BACKEND").any(|(_, v)| !v.is_empty()) {
-        return text.to_string();
-    }
-    let mut out = text.to_string();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str("BACKEND=iptables\n");
-    out
-}
-
 /// The lines of `text` that set `name`: (line index, value without quotes).
 fn setting_lines<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = (usize, &'a str)> + 'a {
     text.lines().enumerate().filter_map(move |(i, l)| {
@@ -468,16 +431,14 @@ fn setting_lines<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = (usiz
     })
 }
 
-/// Whether `name` is a main configuration file, from which
-/// [`ConfigCopy`] drops the removed options.
+/// Whether `name` is a main configuration file, whose BACKEND setting
+/// [`ConfigCopy`] changes.
 fn is_conf_file(name: &str) -> bool {
     matches!(name, "shorewallng.conf" | "shorewallng6.conf" | "shorewall.conf" | "shorewall6.conf")
 }
 
-/// A copy of a configuration directory whose main configuration file has
-/// no settings of removed options ([`drop_removed_options`]) and sets
-/// BACKEND ([`with_backend`]). The copy is
-/// deleted when this is dropped. Nothing is written to the source.
+/// A copy of a configuration directory, deleted when this is dropped.
+/// Nothing is written to the source.
 #[derive(Debug)]
 pub struct ConfigCopy {
     dir: PathBuf,
@@ -528,9 +489,9 @@ impl ConfigCopy {
     }
 
     /// Set `BACKEND=<backend>` in the main configuration file: the last
-    /// BACKEND setting is replaced (the copy's `BACKEND=iptables` or the
-    /// case's own) and any earlier one blanked out, so the other lines keep
-    /// their numbers.
+    /// BACKEND setting is replaced (a case's `BACKEND=iptables`) and any
+    /// earlier one blanked out, so the other lines keep their numbers; a
+    /// file without one gets it as its last line.
     pub fn set_backend(&self, backend: &str) {
         self.edit_conf(|text| {
             let lines: Vec<usize> = setting_lines(text, "BACKEND").map(|(i, _)| i).collect();
@@ -560,9 +521,7 @@ impl Drop for ConfigCopy {
     }
 }
 
-/// Copy the configuration directory `from` to `to` (created), without the
-/// settings of removed options in its main configuration file, and with
-/// `BACKEND=iptables` when it sets no BACKEND ([`with_backend`]). The caller
+/// Copy the configuration directory `from` to `to` (created). The caller
 /// removes `to`; a [`ConfigCopy`] does that itself.
 pub fn copy_config(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap_or_else(|e| panic!("{}: {}", to.display(), e));
@@ -572,9 +531,6 @@ pub fn copy_config(from: &Path, to: &Path) {
         let target = to.join(&name);
         if p.is_dir() {
             copy_config(&p, &target);
-        } else if is_conf_file(&name.to_string_lossy()) {
-            let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {}", p.display(), e));
-            std::fs::write(&target, with_backend(&drop_removed_options(&text))).unwrap();
         } else {
             std::fs::copy(&p, &target).unwrap_or_else(|e| panic!("{}: {}", p.display(), e));
         }

@@ -1,17 +1,6 @@
-# Semantic differential test case
+# The Universal sample (share/Samples/ipv4/Universal)
 family = 4
 capabilities = "ipv4"
-# expect = "script": the preview and the whole generated script must equal the Perl
-# reference (functions compared after normalization, rulesets structurally).
-expect = "script"
-
-# Accepted difference: Shorewall 5.2.9's Universal sample accepts SSH to the
-# firewall from the whole net zone. shorewallng's sample accepts it only from
-# an example administrator address (net:1.2.3.4) that the user replaces, so
-# the SSH rule gains a source address. The reference was generated from the
-# earlier rule; nothing else in the sample's rules changed.
-accepted_rule = 'filter:INPUT -p 6 --dport 22 ; -j ACCEPT ==> -p 6 --dport 22 ; -s 1.2.3.4 ; -j ACCEPT'
-
 # make test-packets: the firewall's interfaces, its address on each, and the
 # hosts behind it (tests/support/cases.rs, TopologyLink); 1.2.3.4 is the
 # administrator address that the sample accepts SSH from

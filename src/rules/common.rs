@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The common rules (Perl: Misc.pm::add_common_rules and friends) and the mangle skeleton
-//! (Perl: Tc.pm::setup_tc).
+// Modified for shorewallng since 2026.
+//! The common rules (the reject chain, Docker, dynamic blacklisting, the per-interface
+//! rules and the SYN-flood chains) and the mangle skeleton.
 
 use crate::config::values::{Clampmss, RouteFilter, TriValue};
 use crate::config::capabilities::Cap;
@@ -10,7 +11,6 @@ use crate::chains::logging::LogRule;
 use crate::chains::{names, ChainId, Jump, Match, OptFlags, Restriction, Table};
 use crate::config::conf::DblFlags;
 use crate::ruleset::RuleBuilder;
-use crate::config::Config;
 use crate::diag::ErrorKind;
 use crate::zones::{HostGroup, HostType, Interface};
 
@@ -40,8 +40,7 @@ pub struct HostEntry {
 struct DblChains {
     /// The `dynamic` chain of classic blacklisting.
     dynamic: Option<ChainId>,
-    /// The ipset of ipset blacklisting; Perl clears it once an interface
-    /// with one `nodbl` host has its jumps.
+    /// The ipset of ipset blacklisting (empty without it).
     ipset: String,
     src_target: String,
     dst_target: String,
@@ -88,12 +87,11 @@ impl RuleBuilder<'_> {
     }
 
     /// `all_real_interfaces`
-    // Perl: Zones.pm::all_real_interfaces
     pub fn real_interfaces(&self) -> Vec<String> {
         self.cx.zones.all_real_interfaces()
     }
 
-    /// Perl: Zones.pm::find_hosts_by_option
+    /// The hosts that have `option`.
     pub fn find_hosts_by_option(&self, option: &str) -> Vec<HostEntry> {
         let mut v = Vec::new();
         let mut done: Vec<String> = Vec::new();
@@ -138,7 +136,7 @@ impl RuleBuilder<'_> {
         v
     }
 
-    // Perl: Chains.pm::source_exclusion (no exclusions only)
+    // A chain that excludes nothing: the target itself.
     pub(crate) fn source_exclusion_name(&mut self, exclusions: &[String], target: ChainId) -> Result<ChainId> {
         if exclusions.is_empty() {
             return Ok(target);
@@ -155,14 +153,14 @@ impl RuleBuilder<'_> {
         Ok(c)
     }
 
-    /// Perl: Rules.pm::process_reject_action (the REJECT_ACTION is always an inline action)
+    /// Process the REJECT_ACTION, which is always an inline action.
     fn process_reject_action(&mut self, action: &str, rejectref: ChainId) -> Result<()> {
         let save = self.rules.section;
         self.rules.section = Some(super::Section::PolicyAction);
         let file = self.rules.actions.get(action).map(|a| a.file.clone()).unwrap_or_default();
         self.cx.diag.progress2(&format!("Processing {} for chain reject...", file));
         self.process_inline(action, rejectref, "", super::actions::Invocation { matches: Vec::new(), matches1: Vec::new(), param: "", c: super::Cols::default() })?;
-        // Perl sets $section = '' afterwards
+        // back to the section before
         self.rules.section = save;
         Ok(())
     }
@@ -171,19 +169,18 @@ impl RuleBuilder<'_> {
     /// chains, MSS clamping, FASTACCEPT, the sfilter, blacklisting and
     /// FASTACCEPT rules of each interface, rpfilter, smurfs, DHCP, tcpflags,
     /// UPnP and the SYN-flood chains, in that order.
-    /// Perl: Misc.pm::add_common_rules
     pub fn add_common_rules(&mut self) -> Result<()> {
         let state: Vec<Match> = self.state_imatch(&self.cx.cfg.conf.globals.blacklist_states.clone());
         let faststate = if self.cx.cfg.conf.related_disposition.as_str() == "ACCEPT" && self.cx.cfg.conf.related_log_level.is_empty() { "ESTABLISHED,RELATED" } else { "ESTABLISHED" };
         self.setup_reject_chain()?;
-        // Perl: Misc.pm::create_docker_rules (early in the builtin chains)
+        // Docker's rules come early in the builtin chains
         if self.cx.cfg.conf.docker {
             let bridge = self.cx.cfg.conf.docker_bridge.clone();
             let iref = self.cx.zones.known_interface(&bridge);
             let est = self.state_imatch("ESTABLISHED,RELATED");
             self.chains.create_docker_rules(&bridge, iref.is_some(), iref.as_ref().is_some_and(|i| i.opt("routeback") != 0), est)?;
         }
-        let mut dbl = self.setup_dbl_chains()?;
+        let dbl = self.setup_dbl_chains()?;
 
         self.setup_mss()?;
 
@@ -195,7 +192,7 @@ impl RuleBuilder<'_> {
 
         let sf = self.setup_sfilter_chains()?;
         for interface in self.real_interfaces() {
-            self.add_interface_common_rules(&interface, &sf, &mut dbl, &state, faststate)?;
+            self.add_interface_common_rules(&interface, &sf, &dbl, &state, faststate)?;
         }
         for n in ["sfilter", "sfilter1"] {
             if let Some(c) = self.chains.find(Table::Filter, n) {
@@ -327,8 +324,7 @@ impl RuleBuilder<'_> {
     fn setup_sfilter_chains(&mut self) -> Result<Sfilter> {
         let policy_raw = self.cx.cfg.conf.sfilter_disposition.clone();
         let level = self.cx.cfg.conf.sfilter_log_level.clone();
-        // Shorewall 5.2.9 drops the tag of SFILTER_LOG_LEVEL; it is kept
-        // here, as for the other log levels
+        // the tag of SFILTER_LOG_LEVEL is kept, as for the other log levels
         let tag = self.cx.cfg.conf.globals.sfilter_log_tag.clone();
         let audit = policy_raw.starts_with("A_");
         let policy = policy_raw.trim_start_matches("A_").to_string();
@@ -369,7 +365,7 @@ impl RuleBuilder<'_> {
 
     /// The interface's chains, then (except for `lo`) its sfilter,
     /// blacklisting and FASTACCEPT rules.
-    fn add_interface_common_rules(&mut self, interface: &str, sf: &Sfilter, dbl: &mut DblChains, state: &[Match], faststate: &str) -> Result<()> {
+    fn add_interface_common_rules(&mut self, interface: &str, sf: &Sfilter, dbl: &DblChains, state: &[Match], faststate: &str) -> Result<()> {
         let base = self.ibase(interface);
         for n in [names::forward_chain(&base), names::input_chain(&base), names::output_chain(&base), names::forward_option_chain(&base), names::input_option_chain(&base), names::output_option_chain(&base)] {
             self.chains.ensure_chain(Table::Filter, &n)?;
@@ -428,7 +424,7 @@ impl RuleBuilder<'_> {
 
     /// The dynamic blacklisting rules of an interface with the `dbl`
     /// option, its `nodbl` hosts excepted.
-    fn add_dbl_rules(&mut self, iface: &Interface, base: &str, ops: &OptionChains, dbl: &mut DblChains, state: &[Match]) -> Result<()> {
+    fn add_dbl_rules(&mut self, iface: &Interface, base: &str, ops: &OptionChains, dbl: &DblChains, state: &[Match]) -> Result<()> {
         let setting = iface.dbl();
         let have_ipsec = self.cx.zones.have_ipsec;
         let mut d = DblJumps {
@@ -440,11 +436,14 @@ impl RuleBuilder<'_> {
             out_policy: if have_ipsec { vec![Match::module("policy", "--pol none --dir out")] } else { Vec::new() },
         };
         let nodbl = iface.nodbl.clone();
+        // the ipset rules of this interface were written with the exclusion
+        // of its single `nodbl` host
+        let mut ipset_done = false;
         if let Some(first) = nodbl.first() {
             if nodbl.len() > 1 || first.hosts.len() > 1 {
                 self.add_nodbl_chains(&nodbl, base, dbl, &mut d)?;
             } else if !dbl.ipset.is_empty() {
-                // easy case
+                // one host: the ipset rules exclude it themselves
                 let ipset = dbl.ipset.clone();
                 let excl = |ctx: &mut RuleBuilder, chain: ChainId, target: &str, src: bool, pol: &[Match]| -> Result<()> {
                     for net in &first.hosts {
@@ -464,9 +463,7 @@ impl RuleBuilder<'_> {
                     excl(self, d.fwd, &dbl.dst_target, false, &d.out_policy)?;
                     excl(self, d.output, &dbl.dst_target, false, &d.out_policy)?;
                 }
-                // Perl clears the shared $dbl_ipset here ("All ipset jumps have been
-                // added"), so later interfaces get no ipset blacklisting at all
-                dbl.ipset.clear();
+                ipset_done = true;
             }
             if setting.contains(DblFlags::CLASSIC) {
                 let c = self.chains.new_standard_chain(&format!("{}_ncbl", base))?;
@@ -481,7 +478,7 @@ impl RuleBuilder<'_> {
                 d.classic_target = Some(c);
             }
         }
-        if !dbl.ipset.is_empty() {
+        if !ipset_done && !dbl.ipset.is_empty() {
             let ipset = dbl.ipset.clone();
             let add = |ctx: &mut RuleBuilder, chain: ChainId, target: &str, dir: &str, pol: &[Match]| -> Result<()> {
                 let mut m = state.to_vec();
@@ -533,7 +530,7 @@ impl RuleBuilder<'_> {
                     self.chains.add_ijump(c, Jump::J, "RETURN", m)?;
                 }
             }
-            // Perl adds these jumps from the (already replaced) forward chain
+            // the jumps come from the (already replaced) forward chain
             self.chains.add_ijump(d.fwd, Jump::J, c, d.out_policy.clone())?;
             self.chains.add_ijump(d.output, Jump::J, c, d.out_policy.clone())?;
             d.output = c;
@@ -728,7 +725,7 @@ impl RuleBuilder<'_> {
             if self.cx.cfg.conf.miniupnpd {
                 let m = self.chains.new_nat_chain("MINIUPNPD-POSTROUTING")?;
                 self.chains.set_optflags(m, OptFlags::DONT_OPTIMIZE);
-                // Perl adds the restore command to the UPnP chain, not to MINIUPNPD-POSTROUTING
+                // the restore command goes to the UPnP chain, not to MINIUPNPD-POSTROUTING
                 self.chains.add_commands(c, &[MINIUPNPD_RULES]);
                 c1 = Some(m);
             }
@@ -775,7 +772,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::setup_syn_flood_chains
     fn setup_syn_flood_chains(&mut self) -> Result<()> {
         let nzones = self.cx.zones.non_firewall_zones().len();
         for c in self.rules.policy_chains.clone() {
@@ -801,7 +797,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::add_rule_pair
     fn add_rule_pair(&mut self, c: ChainId, target: &str, level: &str, tag: &str) -> Result<()> {
         if !level.is_empty() {
             let name = self.chains.get(c).name.clone();
@@ -811,7 +806,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::setup_mss
     fn setup_mss(&mut self) -> Result<()> {
         let clamp = self.cx.cfg.conf.clampmss.clone();
         let clampmss = clamp != Clampmss::No;
@@ -875,7 +869,8 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Tc.pm::setup_tc (mangle skeleton only)
+    /// The mangle skeleton (the tc chains and the jumps to them), then the tc
+    /// script and the mangle files.
     pub fn setup_tc(&mut self) -> Result<()> {
         if self.cx.cfg.conf.mangle_enabled {
             use crate::chains::MangleChains as MC;
@@ -896,7 +891,8 @@ impl RuleBuilder<'_> {
             if !self.prov.routemarked_interfaces.is_empty() && !self.cx.cfg.conf.tc_expert {
                 mark_part.push(Match::module("mark", format!("--mark 0/0x{:x}", self.cx.cfg.conf.globals.provider_mask)));
                 if !self.cx.cfg.conf.track_providers {
-                    // Perl: "overloading TRACK_PROVIDERS a bit"
+                    // without TRACK_PROVIDERS, everything that arrives on a route-marked
+                    // interface goes to the PREROUTING mark chain too
                     for i in self.prov.routemarked_interfaces.clone() {
                         let m = self.imatch_source_dev(&i)?;
                         self.chains.add_ijump(prerouting, Jump::J, pre, m)?;
@@ -926,43 +922,53 @@ impl RuleBuilder<'_> {
     }
 }
 
-/// Legacy files that Shorewall 5.2 converts with `shorewall update` are
-/// errors (README: dropped features).
-pub fn check_legacy_files(cfg: &Config) -> Result<()> {
-    for (f, new) in [("masq", "snat"), ("tcrules", "mangle"), ("blacklist", "blrules"), ("routestopped", "stoppedrules"), ("notrack", "conntrack"), ("tos", "mangle")] {
-        if file_has_entries(cfg, f) {
-            let p = cfg.config_path.find_file(f);
-            return Err(Error::config(
-                ErrorKind::Dropped,
-                format!("the {} file ({}) is no longer supported; convert it to a {} file with Shorewall 5.2 ('shorewall update') (see the list of dropped features in README.md)", f, p.display(), new),
-                None,
-            ));
+
+#[cfg(test)]
+mod tests {
+    use crate::compiler::tests_support::{case_ctx_with, case_preview_nftables};
+
+    const INTERFACES: &str = "?FORMAT 2\nnet\tNET_IF\tdbl=src,physical=eth0\nloc\tLOC_IF\tdbl=src,physical=eth1\ndmz\tDMZ_IF\tdbl=src,physical=eth2\n";
+
+    /// The files of v4-ifopts (ipset blacklisting, no saved sets) with
+    /// `dbl=src` on three interfaces and one `nodbl` host on `interface`.
+    fn files(interface: &str) -> [(&'static str, String); 4] {
+        let conf = std::fs::read_to_string(crate::compiler::cases::cases_dir().join("v4-ifopts/config/shorewallng.conf")).unwrap();
+        let conf = conf.replace("SAVE_IPSETS=myset,other", "SAVE_IPSETS=");
+        [
+            ("shorewallng.conf", conf),
+            ("zones", "fw\tfirewall\nadm\tipv4\nnet\tipv4\nloc\tipv4\ndmz\tipv4\n".to_string()),
+            ("interfaces", INTERFACES.to_string()),
+            ("hosts", format!("adm\t{}:198.51.100.7\tnodbl\n", interface)),
+        ]
+    }
+
+    /// A `nodbl` host on one interface leaves the ipset blacklisting of
+    /// the other interfaces alone, wherever that interface is in the
+    /// interfaces file; on its own interface the set rules exclude it.
+    /// (An interface of one zone has its option chains copied into the
+    /// zone's chains: its rules are in `<zone>-fw` and `<zone>-adm`.)
+    #[test]
+    fn nodbl_host_keeps_other_interfaces_blacklisting() {
+        let ifaces = [("NET_IF", "net"), ("LOC_IF", "loc"), ("DMZ_IF", "dmz")];
+        for (nodbl, _) in ifaces {
+            let f = files(nodbl);
+            let f: Vec<(&str, &str)> = f.iter().map(|(n, t)| (*n, t.as_str())).collect();
+            let (mut c, _d) = case_ctx_with("v4-ifopts", &f);
+            let iptables = crate::compiler::compile_to_preview(&mut c).unwrap();
+            let nftables = case_preview_nftables("v4-ifopts", &f);
+            for (iface, zone) in ifaces {
+                let (chains, exclusion, nft_exclusion) = if iface == nodbl {
+                    ([format!("{iface}_iop"), format!("{iface}_fop")], "! -s 198.51.100.7 ", "ip saddr != 198.51.100.7 ")
+                } else {
+                    ([format!("{zone}-fw"), format!("{zone}-adm")], "", "")
+                };
+                for chain in chains {
+                    let rules: Vec<&str> = iptables.lines().filter(|l| l.starts_with(&format!("-A {chain} ")) && l.contains("--match-set SW_DBL4 src")).collect();
+                    assert_eq!(rules, [format!("-A {chain} {exclusion}-m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src")], "nodbl on {nodbl}");
+                    let rules: Vec<&str> = nftables.lines().filter(|l| l.starts_with(&format!("add rule ip shorewallng {chain} ")) && l.contains("ip saddr @SW_DBL4")).collect();
+                    assert_eq!(rules, [format!("add rule ip shorewallng {chain} {nft_exclusion}ct state new,invalid,untracked ip saddr @SW_DBL4 counter jump dbl_src")], "nodbl on {nodbl}");
+                }
+            }
         }
     }
-    // Perl: Compiler.pm::compiler and Misc.pm::add_common_rules (run_user_exit):
-    // these two user exits are Perl code run inside the compiler
-    for f in ["compile", "initdone"] {
-        if file_has_entries(cfg, f) {
-            let p = cfg.config_path.find_file(f);
-            return Err(Error::config(
-                ErrorKind::Dropped,
-                format!("the {} user exit ({}) is Perl code run by the compiler; embedded Perl is no longer supported (see the list of dropped features in README.md)", f, p.display()),
-                None,
-            ));
-        }
-    }
-    Ok(())
 }
-
-/// True if the file exists and contains something other than comments and blank lines.
-fn file_has_entries(cfg: &Config, name: &str) -> bool {
-    let p = cfg.config_path.find_file(name);
-    match std::fs::read_to_string(&p) {
-        Ok(t) => t.lines().any(|l| {
-            let l = l.trim();
-            !l.is_empty() && !l.starts_with('#') && !l.starts_with("?FORMAT")
-        }),
-        Err(_) => false,
-    }
-}
-

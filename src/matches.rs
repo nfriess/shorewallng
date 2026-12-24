@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Typed match builders for interfaces, networks and state (Perl: Chains.pm
-//! `imatch_*`, `state_imatch`), used wherever the compiler builds a rule
+// Modified for shorewallng since 2026.
+//! Typed match builders for interfaces, networks and state, used wherever
+//! the compiler builds a rule
 //! itself: the common rules, the zone matrix, policies, providers,
 //! `stoppedrules` and the other generated rules. The protocol and ports
 //! (`do_iproto`) are in `proto.rs`.
@@ -9,7 +10,7 @@
 //! The interface and network builders use the builders of `domatch.rs`
 //! (`match_source_dev`, `match_net`), so a rule from a file and a generated
 //! rule get the same matches. Run-time addresses (`&eth0`, `%eth0`) are
-//! recorded as run-time variables and protected, as Perl does.
+//! recorded as run-time variables and protected.
 
 use crate::config::capabilities::Cap;
 use crate::chains::{Header, Match, Restriction};
@@ -17,7 +18,7 @@ use crate::ruleset::RuleBuilder;
 use crate::diag::Result;
 
 impl RuleBuilder<'_> {
-    /// Perl: Chains.pm::state_imatch
+    /// The state match (conntrack when available); none for `ALL`.
     pub fn state_imatch(&self, state: &str) -> Vec<Match> {
         if state == "ALL" {
             return Vec::new();
@@ -29,12 +30,12 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Chains.pm::imatch_source_dev
+    /// The incoming interface.
     pub fn imatch_source_dev(&self, interface: &str) -> Result<Vec<Match>> {
         self.imatch_dev(interface, true)
     }
 
-    /// Perl: Chains.pm::imatch_dest_dev
+    /// The outgoing interface.
     pub fn imatch_dest_dev(&self, interface: &str) -> Result<Vec<Match>> {
         self.imatch_dev(interface, false)
     }
@@ -48,7 +49,7 @@ impl RuleBuilder<'_> {
     }
 
     fn net_match(&mut self, net: &str, source: bool) -> Result<Vec<Match>> {
-        // run-time addresses are protected here (Perl passes $protect = 1)
+        // run-time addresses are protected here
         let (inv, n) = match net.strip_prefix('!') {
             Some(n) => ("! ", n),
             None => ("", net),
@@ -63,12 +64,12 @@ impl RuleBuilder<'_> {
         self.match_net(net, Restriction::empty(), source, None)
     }
 
-    /// Perl: Chains.pm::imatch_source_net
+    /// The source network.
     pub fn imatch_source_net(&mut self, net: &str) -> Result<Vec<Match>> {
         self.net_match(net, true)
     }
 
-    /// Perl: Chains.pm::imatch_dest_net
+    /// The destination network.
     pub fn imatch_dest_net(&mut self, net: &str) -> Result<Vec<Match>> {
         self.net_match(net, false)
     }

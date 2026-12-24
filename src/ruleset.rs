@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The RuleSet stage: the rule builder and the rule set it returns.
 //!
 //! [`RuleBuilder`] owns everything the rule files build: the chain table,
-//! the rules state (Rules.pm and Misc.pm), the match builders' state, the
+//! the rules state, the match builders' state, the
 //! run-time variables and the provider and traffic-shaping data. It reads
 //! its files through the reading context ([`Ctx`]), which it borrows.
 //! [`RuleBuilder::finish`] hands the result over as an immutable
@@ -25,17 +26,17 @@ pub struct RuleBuilder<'c> {
     /// The reading context: the Config and ZoneModel stages, the reader,
     /// the current position and the diagnostics.
     pub cx: &'c mut Ctx,
-    /// The chain table (Chains.pm package globals).
+    /// The chain table.
     pub chains: Chains,
-    /// Rules.pm / Misc.pm state.
+    /// The state of the rule files.
     pub rules: RulesState,
     /// Run-time interface variables needed by the ruleset.
     pub rt: RuntimeVars,
-    /// State of the match builders (Perl: Chains.pm package variables).
+    /// State of the match builders.
     pub ms: MatchState,
-    /// Providers.pm state.
+    /// The providers.
     pub prov: ProvState,
-    /// Tc.pm state.
+    /// Traffic shaping.
     pub tc: TcState,
 }
 

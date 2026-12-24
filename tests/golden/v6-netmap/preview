@@ -12,10 +12,14 @@ COMMIT
 :OUTPUT ACCEPT [0:0]
 :POSTROUTING ACCEPT [0:0]
 :NET_IF_in - [0:0]
+:NET_IF_out - [0:0]
 -A PREROUTING -i eth0 -j NET_IF_in
--A POSTROUTING -o eth0 -s 2001:db8:1::/64 -j NETMAP --to 2001:db8:99::/64
+-A POSTROUTING -o eth0 -j NET_IF_out
 -A NET_IF_in -d 2001:db8:99::/64 -j NETMAP --to 2001:db8:1::/64
 -A NET_IF_in -d 2001:db8:98::/64 -s 2001:db8:f::/48 -j NETMAP --to 2001:db8:2::/64
+-A NET_IF_in -d 2001:db8:96::/64 -p 17 --dport 53 --sport 1024:65535 -j NETMAP --to 2001:db8:2::/64
+-A NET_IF_out -s 2001:db8:1::/64 -j NETMAP --to 2001:db8:99::/64
+-A NET_IF_out -s 2001:db8:2::/64 -p 6 -m multiport --dports 80,443 -j NETMAP --to 2001:db8:97::/64
 COMMIT
 *mangle
 :PREROUTING ACCEPT [0:0]

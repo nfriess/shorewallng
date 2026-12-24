@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The `save_ipsets()`, `zap_ipsets()` and `load_ipsets()` functions of the
-//! compiled script (Perl: Chains.pm `ensure_ipsets`, `create_save_ipsets`,
-//! `create_load_ipsets`).
+//! compiled script.
 //!
 //! The sets handled here are the ones the compiler itself relies on: the
 //! dynamic blacklisting set, the sets of dynamic zones and the sets named in
@@ -25,7 +25,6 @@ fn words(sets: &[String]) -> String {
 
 /// The sets of the dynamic zones and the tc filters, and the dynamic
 /// blacklisting set, sorted.
-// Perl: Config.pm::all_ipsets
 pub fn all_ipsets(ctx: &Ctx, tc: &TcState) -> Vec<String> {
     let mut s = ctx.zones.ipsets.clone();
     s.extend(tc.ipsets.iter().cloned());
@@ -45,12 +44,11 @@ pub fn have_sets(ctx: &Ctx, tc: &TcState, ms: &MatchState) -> bool {
 }
 
 /// Create the sets that do not exist yet.
-// Perl: Chains.pm::ensure_ipsets
 fn ensure_ipsets(ctx: &Ctx, w: &mut Writer, sets: &[String]) {
     let counters = if ctx.cfg.caps.have(Cap::IpsetMatchCounters) { " counters" } else { "" };
     let dbl = &ctx.cfg.conf.globals.dbl_ipset_name;
     let mut sets = sets;
-    // Perl only recognizes the blacklisting set when it sorts first
+    // the blacklisting set is only recognized when it sorts first
     if sets.first() == Some(dbl) {
         sets = &sets[1..];
         let dbl = shell_word(dbl);
@@ -110,7 +108,6 @@ fn save_setting(ctx: &Ctx) -> SaveIpsets {
     ctx.cfg.conf.save_ipsets
 }
 
-// Perl: Chains.pm::create_save_ipsets
 pub fn create_save_ipsets(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let ipsets = all_ipsets(ctx, &rs.tc);
     let saved = &ctx.cfg.conf.globals.saved_ipsets;
@@ -132,7 +129,7 @@ pub fn create_save_ipsets(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
             }
             w.emit_all(&["    return 0", "}\n"]);
         } else {
-            // ($globals{SAVED_IPSETS} is an array reference, so this branch is always taken)
+            // no further condition: save the compiler's own sets and the named ones
             let mut sets: Vec<String> = ipsets.iter().chain(saved.iter()).cloned().collect();
             sets.sort();
             sets.dedup();
@@ -168,7 +165,6 @@ pub fn create_save_ipsets(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     }
 }
 
-// Perl: Chains.pm::create_load_ipsets
 pub fn create_load_ipsets(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let ipsets = all_ipsets(ctx, &rs.tc);
     let saved = &ctx.cfg.conf.globals.saved_ipsets;
@@ -236,8 +232,8 @@ pub fn create_load_ipsets(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
         if restore {
             w.emit_all(&[
                 "    if [ -f $(my_pathname)-ipsets ]; then",
-                "        if chain_exists shorewall; then",
-                "            startup_error \"Cannot restore $(my_pathname)-ipsets with Shorewall running\"",
+                "        if chain_exists shorewallng; then",
+                "            startup_error \"Cannot restore $(my_pathname)-ipsets with the firewall running\"",
                 "        else",
                 "            zap_ipsets",
                 "            $IPSET -R < $(my_pathname)-ipsets",

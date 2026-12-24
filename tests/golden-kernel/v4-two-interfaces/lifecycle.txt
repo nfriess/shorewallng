@@ -1,0 +1,2358 @@
+== 00 status before start
+status 4
+-- iptables
+-- ip6tables
+-- rule4
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+-- rule6
+0:	from all lookup local
+32766:	from all lookup main
+-- route4
+default via 10.1.0.1 dev eth0 
+10.1.0.0/24 dev eth0 proto kernel scope link src 10.1.0.2 
+192.168.1.0/24 dev eth1 proto kernel scope link src 192.168.1.1 
+local 10.1.0.2 dev eth0 table local proto kernel scope host src 10.1.0.2 
+broadcast 10.1.0.255 dev eth0 table local proto kernel scope link src 10.1.0.2 
+local 127.0.0.0/8 dev lo table local proto kernel scope host src 127.0.0.1 
+local 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1 
+broadcast 127.255.255.255 dev lo table local proto kernel scope link src 127.0.0.1 
+local 192.168.1.1 dev eth1 table local proto kernel scope host src 192.168.1.1 
+broadcast 192.168.1.255 dev eth1 table local proto kernel scope link src 192.168.1.1 
+-- route6
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+fe80::/64 dev eth1 proto kernel metric 256 pref medium
+local ::1 dev lo table local proto kernel metric 0 pref medium
+local fe80::ff:fe00:0 dev eth0 table local proto kernel metric 0 pref medium
+local fe80::ff:fe00:1 dev eth1 table local proto kernel metric 0 pref medium
+multicast ff00::/8 dev eth0 table local proto kernel metric 256 pref medium
+multicast ff00::/8 dev eth1 table local proto kernel metric 256 pref medium
+-- forward
+0
+0
+-- tc
+qdisc noqueue 0: dev lo root refcnt 2
+qdisc noqueue 0: dev eth0 root refcnt 2
+qdisc noqueue 0: dev eth1 root refcnt 2
+== lo
+== eth0
+== eth1
+-- vardir
+
+== 01 stop before start
+status 1
+== 02 start
+status 0
+-- iptables changed
++ *filter
++ :FORWARD DROP
++ :INPUT DROP
++ :OUTPUT DROP
++ :dynamic -
++ :fw-loc -
++ :fw-net -
++ :loc-fw -
++ :loc_frwd -
++ :logdrop -
++ :logflags -
++ :logreject -
++ :net-fw -
++ :net-loc -
++ :net_frwd -
++ :reject -
++ :sha-lh- -
++ :sha-rh- -
++ :shorewallng -
++ :smurflog -
++ :smurfs -
++ :tcpflags -
++ -A FORWARD -i eth0 -j net_frwd
++ -A FORWARD -i eth1 -j loc_frwd
++ -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
++ -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
++ -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A FORWARD -g reject
++ -A INPUT -i eth0 -j net-fw
++ -A INPUT -i eth1 -j loc-fw
++ -A INPUT -i lo -j ACCEPT
++ -A INPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A INPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A INPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A INPUT -g reject
++ -A OUTPUT -o eth0 -j fw-net
++ -A OUTPUT -o eth1 -j fw-loc
++ -A OUTPUT -o lo -j ACCEPT
++ -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
++ -A OUTPUT -g reject
++ -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-loc -p icmp -j ACCEPT
++ -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
++ -A fw-loc -g reject
++ -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
++ -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p icmp -j ACCEPT
++ -A fw-net -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-net -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-net -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
++ -A fw-net -g reject
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc-fw -p tcp -j tcpflags
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
++ -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
++ -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc-fw -g reject
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc_frwd -p tcp -j tcpflags
++ -A loc_frwd -o eth0 -j ACCEPT
++ -A logdrop -j DROP
++ -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
++ -A logflags -j DROP
++ -A logreject -j reject
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
++ -A net-fw -p tcp -j tcpflags
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
++ -A net-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A net-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A net-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-fw -j DROP
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A net-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A net-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net-loc -j DROP
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net_frwd -p tcp -j tcpflags
++ -A net_frwd -o eth1 -j net-loc
++ -A reject -m addrtype --src-type BROADCAST -j DROP
++ -A reject -s 224.0.0.0/4 -j DROP
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A reject -j REJECT --reject-with icmp-host-prohibited
++ -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
++ -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
++ -A smurflog -j DROP
++ -A smurfs -s 0.0.0.0/32 -j RETURN
++ -A smurfs -m addrtype --src-type BROADCAST -g smurflog
++ -A smurfs -s 224.0.0.0/4 -g smurflog
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
++ *mangle
++ :FORWARD ACCEPT
++ :INPUT ACCEPT
++ :OUTPUT ACCEPT
++ :POSTROUTING ACCEPT
++ :PREROUTING ACCEPT
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
++ *nat
++ :INPUT ACCEPT
++ :NET_IF_masq -
++ :OUTPUT ACCEPT
++ :POSTROUTING ACCEPT
++ :PREROUTING ACCEPT
++ -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
++ -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
++ -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
++ -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
++ -A POSTROUTING -o eth0 -j NET_IF_masq
++ *raw
++ :OUTPUT ACCEPT
++ :PREROUTING ACCEPT
+-- forward changed
++ 1
+- 0
+-- vardir changed
++ .iptables-restore-input .modules .modulesdir .start* firewall* marks nat policies proxyarp restarted state zones
+- 
+-- vardir/.iptables-restore-input
+*filter
+:FORWARD DROP
+:INPUT DROP
+:OUTPUT DROP
+:dynamic -
+:fw-loc -
+:fw-net -
+:loc-fw -
+:loc_frwd -
+:logdrop -
+:logflags -
+:logreject -
+:net-fw -
+:net-loc -
+:net_frwd -
+:reject -
+:sha-lh- -
+:sha-rh- -
+:smurflog -
+:smurfs -
+:tcpflags -
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+-A FORWARD -g reject
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+-A INPUT -g reject
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o eth1 -j fw-loc
+-A OUTPUT -o lo -j ACCEPT
+-A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+-A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+-A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+-A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "OUTPUT REJECT "
+-A OUTPUT -g reject
+-A fw-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-loc -p 1 -j ACCEPT
+-A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+-A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+-A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+-A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-loc REJECT "
+-A fw-loc -g reject
+-A fw-net -p udp --dport 67:68 -j ACCEPT
+-A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A fw-net -p 17 --dport 53 -j ACCEPT -m comment --comment "DNS"
+-A fw-net -p 6 --dport 53 -j ACCEPT -m comment --comment "DNS"
+-A fw-net -p 1 -j ACCEPT
+-A fw-net -m addrtype --dst-type BROADCAST -j DROP
+-A fw-net -m addrtype --dst-type ANYCAST -j DROP
+-A fw-net -m addrtype --dst-type MULTICAST -j DROP
+-A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-net REJECT "
+-A fw-net -g reject
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A loc-fw -p 6 --dport 22 -j ACCEPT -m comment --comment "SSH"
+-A loc-fw -p 1 --icmp-type 8 -j ACCEPT -m comment --comment "Ping"
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+-A loc-fw -g reject
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j ACCEPT
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
+-A logflags -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net-fw -p udp --dport 67:68 -j ACCEPT
+-A net-fw -p tcp -j tcpflags
+-A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-fw -m conntrack --ctstate INVALID -p 6 -j DROP
+-A net-fw -p 1 --icmp-type 8 -j DROP -m comment --comment "Ping"
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP "
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A net-loc -m conntrack --ctstate INVALID -p 6 -j DROP
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
+-A net-loc -j DROP
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+-A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -j net-loc
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p 2 -j DROP
+-A reject -p 6 -j REJECT --reject-with tcp-reset
+-A reject -p 17 -j REJECT
+-A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "smurfs DROP "
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+-A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+-A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+-A tcpflags -p tcp --syn --sport 0 -g logflags
+*mangle
+:FORWARD ACCEPT
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-mark 0/0xff
+*nat
+:INPUT ACCEPT
+:NET_IF_masq -
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+-A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+-A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+-A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+-A POSTROUTING -o eth0 -j NET_IF_masq
+*raw
+:OUTPUT ACCEPT
+:PREROUTING ACCEPT
+-- vardir/.modules
+loadmodule nf_conntrack_ftp
+loadmodule nf_conntrack_h323
+loadmodule nf_conntrack_irc
+loadmodule nf_conntrack_netbios_ns
+loadmodule nf_conntrack_netlink
+loadmodule nf_conntrack_pptp
+loadmodule nf_conntrack_proto_gre
+loadmodule nf_conntrack_proto_sctp
+loadmodule nf_conntrack_proto_udplite
+loadmodule nf_conntrack_sip         sip_direct_media=0
+loadmodule nf_conntrack_tftp
+loadmodule nf_conntrack_sane
+loadmodule nf_nat_amanda
+loadmodule nf_nat_ftp
+loadmodule nf_nat_h323
+loadmodule nf_nat_irc
+loadmodule nf_nat
+loadmodule nf_nat_pptp
+loadmodule nf_nat_proto_gre
+loadmodule nf_nat_sip
+loadmodule nf_nat_snmp_basic
+loadmodule nf_nat_tftp
+loadmodule ipt_LOG
+loadmodule nf_log_ipv4
+loadmodule xt_LOG
+loadmodule xt_NFLOG
+loadmodule nfnetlink_log
+-- vardir/marks
+Traffic Shaping:0-255 (0x0-0xff) mask 0xff
+User: Not Enabled
+Provider:1-255 (0x1-0xff) mask 0xff
+Zone: Not Enabled
+Exclusion:256 mask 0x100
+TProxy:512 mask 0x200
+-- vardir/nat
+-- vardir/policies
+fw 	=>	net	REJECT using chain fw-net
+fw 	=>	loc	REJECT using chain fw-loc
+net 	=>	fw	DROP using chain net-fw
+net 	=>	loc	DROP using chain net-loc
+loc 	=>	fw	REJECT using chain loc-fw
+loc 	=>	net	ACCEPT
+-- vardir/proxyarp
+-- vardir/state
+Started <date> from <CFG>/
+-- vardir/zones
+fw firewall
+net ipv4 eth0:0.0.0.0/0
+loc ipv4 eth1:0.0.0.0/0
+== 03 status -i
+status 0
+== 04 start when running
+status 0
+== 05 reload
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .modules .modulesdir .start* firewall* marks nat policies proxyarp restarted state zones
+- .iptables-restore-input .modules .modulesdir .start* firewall* marks nat policies proxyarp restarted state zones
+-- vardir/.dynamic
+== 06 restart
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* firewall* marks nat policies proxyarp restarted state zones
+- .dynamic .iptables-restore-input .modules .modulesdir .start* firewall* marks nat policies proxyarp restarted state zones
+-- vardir/.iptables-restore-stop-input
+*filter
+:FORWARD DROP
+:INPUT DROP
+:OUTPUT ACCEPT
+-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A FORWARD -i eth1 -j ACCEPT
+-A FORWARD -o eth1 -j ACCEPT
+-A FORWARD -p udp --dport 67:68 -i eth0 -o eth0 -j ACCEPT
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p udp --dport 67:68 -i eth0 -j ACCEPT
+*mangle
+:FORWARD ACCEPT
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+*nat
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+*raw
+:OUTPUT ACCEPT
+:PREROUTING ACCEPT
+== 07 restart -f
+status 0
+== 08 reload -C
+status 0
+-- vardir/.iptables-restore-input changed
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
++ -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+- -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "OUTPUT REJECT "
++ -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-loc -p icmp -j ACCEPT
+- -A fw-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+- -A fw-loc -p 1 -j ACCEPT
++ -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+- -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-loc REJECT "
++ -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
++ -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p icmp -j ACCEPT
+- -A fw-net -p udp --dport 67:68 -j ACCEPT
+- -A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+- -A fw-net -p 17 --dport 53 -j ACCEPT -m comment --comment "DNS"
+- -A fw-net -p 6 --dport 53 -j ACCEPT -m comment --comment "DNS"
+- -A fw-net -p 1 -j ACCEPT
++ -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+- -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-net REJECT "
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
++ -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+- -A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+- -A loc-fw -p 6 --dport 22 -j ACCEPT -m comment --comment "SSH"
+- -A loc-fw -p 1 --icmp-type 8 -j ACCEPT -m comment --comment "Ping"
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
++ -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+- -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+- -A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+- -A net-fw -p udp --dport 67:68 -j ACCEPT
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+- -A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+- -A net-fw -m conntrack --ctstate INVALID -p 6 -j DROP
+- -A net-fw -p 1 --icmp-type 8 -j DROP -m comment --comment "Ping"
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP "
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+- -A net-loc -m conntrack --ctstate INVALID -p 6 -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
+- -A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -p 2 -j DROP
+- -A reject -p 6 -j REJECT --reject-with tcp-reset
+- -A reject -p 17 -j REJECT
+- -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
++ -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+- -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "smurfs DROP "
++ -A smurfs -s 0.0.0.0/32 -j RETURN
+- -A smurfs -s 0.0.0.0 -j RETURN
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
+- -A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
+- -A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
+- -A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
+- -A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
+- -A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
+- -A tcpflags -p tcp --syn --sport 0 -g logflags
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
+- -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-mark 0/0xff
+== 09 restart -c (compile)
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .start* firewall* marks nat policies proxyarp restarted state zones
+-- vardir/.iptables-restore-input changed
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "INPUT REJECT "
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "OUTPUT REJECT "
+- -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
++ -A fw-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
++ -A fw-loc -p 1 -j ACCEPT
+- -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-loc -p icmp -j ACCEPT
++ -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-loc REJECT "
+- -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
++ -A fw-net -p udp --dport 67:68 -j ACCEPT
++ -A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
++ -A fw-net -p 17 --dport 53 -j ACCEPT -m comment --comment "DNS"
++ -A fw-net -p 6 --dport 53 -j ACCEPT -m comment --comment "DNS"
++ -A fw-net -p 1 -j ACCEPT
+- -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+- -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p icmp -j ACCEPT
++ -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "fw-net REJECT "
+- -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
++ -A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
++ -A loc-fw -p 6 --dport 22 -j ACCEPT -m comment --comment "SSH"
++ -A loc-fw -p 1 --icmp-type 8 -j ACCEPT -m comment --comment "Ping"
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+- -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
+- -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
++ -A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
++ -A net-fw -p udp --dport 67:68 -j ACCEPT
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
++ -A net-fw -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
++ -A net-fw -m conntrack --ctstate INVALID -p 6 -j DROP
++ -A net-fw -p 1 --icmp-type 8 -j DROP -m comment --comment "Ping"
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-fw DROP "
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
++ -A net-loc -m conntrack --ctstate INVALID -p 6 -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "net-loc DROP "
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
++ -A net_frwd -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A reject -p 2 -j DROP
++ -A reject -p 6 -j REJECT --reject-with tcp-reset
++ -A reject -p 17 -j REJECT
++ -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "smurfs DROP "
+- -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
++ -A smurfs -s 0.0.0.0 -j RETURN
+- -A smurfs -s 0.0.0.0/32 -j RETURN
++ -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -g logflags
++ -A tcpflags -p tcp --tcp-flags ALL NONE -g logflags
++ -A tcpflags -p tcp --tcp-flags SYN,RST SYN,RST -g logflags
++ -A tcpflags -p tcp --tcp-flags FIN,RST FIN,RST -g logflags
++ -A tcpflags -p tcp --tcp-flags SYN,FIN SYN,FIN -g logflags
++ -A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
++ -A tcpflags -p tcp --syn --sport 0 -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
++ -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-mark 0/0xff
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+== 10 reset
+status 0
+== 11 reset filter chains
+status 0
+== 12 save
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted state zones
+-- vardir/restore-iptables
+*filter
+:FORWARD DROP
+:INPUT DROP
+:OUTPUT DROP
+:dynamic -
+:fw-loc -
+:fw-net -
+:loc-fw -
+:loc_frwd -
+:logdrop -
+:logflags -
+:logreject -
+:net-fw -
+:net-loc -
+:net_frwd -
+:reject -
+:sha-lh- -
+:sha-rh- -
+:shorewallng -
+:smurflog -
+:smurfs -
+:tcpflags -
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+-A FORWARD -g reject
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+-A INPUT -g reject
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o eth1 -j fw-loc
+-A OUTPUT -o lo -j ACCEPT
+-A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+-A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+-A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+-A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+-A OUTPUT -g reject
+-A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A fw-loc -p icmp -j ACCEPT
+-A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+-A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+-A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+-A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+-A fw-loc -g reject
+-A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+-A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+-A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+-A fw-net -p icmp -j ACCEPT
+-A fw-net -m addrtype --dst-type BROADCAST -j DROP
+-A fw-net -m addrtype --dst-type ANYCAST -j DROP
+-A fw-net -m addrtype --dst-type MULTICAST -j DROP
+-A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+-A fw-net -g reject
+-A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+-A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+-A loc-fw -g reject
+-A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j ACCEPT
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+-A logflags -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+-A net-fw -p tcp -j tcpflags
+-A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+-A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+-A net-loc -j DROP
+-A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -j net-loc
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p igmp -j DROP
+-A reject -p tcp -j REJECT --reject-with tcp-reset
+-A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+-A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0/32 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+-A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+*mangle
+:FORWARD ACCEPT
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-xmark 0x0/0xff
+*nat
+:INPUT ACCEPT
+:NET_IF_masq -
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+-A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+-A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+-A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+-A POSTROUTING -o eth0 -j NET_IF_masq
+*raw
+:OUTPUT ACCEPT
+:PREROUTING ACCEPT
+== 13 save -C keep
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks nat policies proxyarp restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-iptables state zones
+-- vardir/keep-iptables
+*filter
+:FORWARD DROP
+:INPUT DROP
+:OUTPUT DROP
+:dynamic -
+:fw-loc -
+:fw-net -
+:loc-fw -
+:loc_frwd -
+:logdrop -
+:logflags -
+:logreject -
+:net-fw -
+:net-loc -
+:net_frwd -
+:reject -
+:sha-lh- -
+:sha-rh- -
+:shorewallng -
+:smurflog -
+:smurfs -
+:tcpflags -
+-A FORWARD -i eth0 -j net_frwd
+-A FORWARD -i eth1 -j loc_frwd
+-A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+-A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+-A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+-A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+-A FORWARD -g reject
+-A INPUT -i eth0 -j net-fw
+-A INPUT -i eth1 -j loc-fw
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m addrtype --dst-type BROADCAST -j DROP
+-A INPUT -m addrtype --dst-type ANYCAST -j DROP
+-A INPUT -m addrtype --dst-type MULTICAST -j DROP
+-A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+-A INPUT -g reject
+-A OUTPUT -o eth0 -j fw-net
+-A OUTPUT -o eth1 -j fw-loc
+-A OUTPUT -o lo -j ACCEPT
+-A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+-A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+-A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+-A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+-A OUTPUT -g reject
+-A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A fw-loc -p icmp -j ACCEPT
+-A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+-A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+-A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+-A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+-A fw-loc -g reject
+-A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+-A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+-A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+-A fw-net -p icmp -j ACCEPT
+-A fw-net -m addrtype --dst-type BROADCAST -j DROP
+-A fw-net -m addrtype --dst-type ANYCAST -j DROP
+-A fw-net -m addrtype --dst-type MULTICAST -j DROP
+-A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+-A fw-net -g reject
+-A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A loc-fw -p tcp -j tcpflags
+-A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+-A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+-A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+-A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+-A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+-A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+-A loc-fw -g reject
+-A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A loc_frwd -p tcp -j tcpflags
+-A loc_frwd -o eth0 -j ACCEPT
+-A logdrop -j DROP
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+-A logflags -j DROP
+-A logreject -j reject
+-A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+-A net-fw -p tcp -j tcpflags
+-A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+-A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+-A net-fw -m addrtype --dst-type BROADCAST -j DROP
+-A net-fw -m addrtype --dst-type ANYCAST -j DROP
+-A net-fw -m addrtype --dst-type MULTICAST -j DROP
+-A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+-A net-fw -j DROP
+-A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+-A net-loc -m addrtype --dst-type BROADCAST -j DROP
+-A net-loc -m addrtype --dst-type ANYCAST -j DROP
+-A net-loc -m addrtype --dst-type MULTICAST -j DROP
+-A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+-A net-loc -j DROP
+-A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+-A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+-A net_frwd -p tcp -j tcpflags
+-A net_frwd -o eth1 -j net-loc
+-A reject -m addrtype --src-type BROADCAST -j DROP
+-A reject -s 224.0.0.0/4 -j DROP
+-A reject -p igmp -j DROP
+-A reject -p tcp -j REJECT --reject-with tcp-reset
+-A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+-A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+-A reject -j REJECT --reject-with icmp-host-prohibited
+-A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+-A smurflog -j DROP
+-A smurfs -s 0.0.0.0/32 -j RETURN
+-A smurfs -m addrtype --src-type BROADCAST -g smurflog
+-A smurfs -s 224.0.0.0/4 -g smurflog
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+-A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+-A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+*mangle
+:FORWARD ACCEPT
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j MARK --set-xmark 0x0/0xff
+*nat
+:INPUT ACCEPT
+:NET_IF_masq -
+:OUTPUT ACCEPT
+:POSTROUTING ACCEPT
+:PREROUTING ACCEPT
+-A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+-A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+-A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+-A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+-A POSTROUTING -o eth0 -j NET_IF_masq
+*raw
+:OUTPUT ACCEPT
+:PREROUTING ACCEPT
+== 14 stop
+status 0
+-- iptables changed
++ :OUTPUT ACCEPT
++ -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A FORWARD -i eth1 -j ACCEPT
++ -A FORWARD -o eth1 -j ACCEPT
++ -A FORWARD -i eth0 -o eth0 -p udp -m udp --dport 67:68 -j ACCEPT
++ -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- :OUTPUT DROP
+- :dynamic -
+- :fw-loc -
+- :fw-net -
+- :loc-fw -
+- :loc_frwd -
+- :logdrop -
+- :logflags -
+- :logreject -
+- :net-fw -
+- :net-loc -
+- :net_frwd -
+- :reject -
+- :sha-lh- -
+- :sha-rh- -
+- :shorewallng -
+- :smurflog -
+- :smurfs -
+- :tcpflags -
+- -A FORWARD -i eth0 -j net_frwd
+- -A FORWARD -i eth1 -j loc_frwd
+- -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+- -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+- -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -g reject
+- -A INPUT -i eth0 -j net-fw
+- -A INPUT -i eth1 -j loc-fw
++ -A INPUT -i eth0 -p udp -m udp --dport 67:68 -j ACCEPT
+- -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A INPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -g reject
+- -A OUTPUT -o eth0 -j fw-net
+- -A OUTPUT -o eth1 -j fw-loc
+- -A OUTPUT -o lo -j ACCEPT
+- -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+- -A OUTPUT -g reject
+- -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-loc -p icmp -j ACCEPT
+- -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+- -A fw-loc -g reject
+- -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+- -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p icmp -j ACCEPT
+- -A fw-net -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-net -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-net -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+- -A fw-net -g reject
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc-fw -p tcp -j tcpflags
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+- -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+- -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -g reject
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc_frwd -p tcp -j tcpflags
+- -A loc_frwd -o eth0 -j ACCEPT
+- -A logdrop -j DROP
+- -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+- -A logflags -j DROP
+- -A logreject -j reject
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+- -A net-fw -p tcp -j tcpflags
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+- -A net-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A net-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A net-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A net-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A net-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -j DROP
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net_frwd -p tcp -j tcpflags
+- -A net_frwd -o eth1 -j net-loc
+- -A reject -m addrtype --src-type BROADCAST -j DROP
+- -A reject -s 224.0.0.0/4 -j DROP
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -j REJECT --reject-with icmp-host-prohibited
+- -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+- -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+- -A smurflog -j DROP
+- -A smurfs -s 0.0.0.0/32 -j RETURN
+- -A smurfs -m addrtype --src-type BROADCAST -g smurflog
+- -A smurfs -s 224.0.0.0/4 -g smurflog
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+- :NET_IF_masq -
+- -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+- -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+- -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+- -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+- -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 0
+- 1
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks policies restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks nat policies proxyarp restarted restore* restore-iptables state zones
+-- vardir/state changed
++ Stopped <date>
+- Started <date> from <CFG>/
+== 15 status when stopped
+status 3
+== 16 restore
+status 0
+-- iptables changed
++ :OUTPUT DROP
++ :dynamic -
++ :fw-loc -
++ :fw-net -
++ :loc-fw -
++ :loc_frwd -
++ :logdrop -
++ :logflags -
++ :logreject -
++ :net-fw -
++ :net-loc -
++ :net_frwd -
++ :reject -
++ :sha-lh- -
++ :sha-rh- -
++ :shorewallng -
++ :smurflog -
++ :smurfs -
++ :tcpflags -
++ -A FORWARD -i eth0 -j net_frwd
++ -A FORWARD -i eth1 -j loc_frwd
++ -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
++ -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
++ -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A FORWARD -g reject
++ -A INPUT -i eth0 -j net-fw
++ -A INPUT -i eth1 -j loc-fw
+- :OUTPUT ACCEPT
+- -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A FORWARD -i eth1 -j ACCEPT
+- -A FORWARD -o eth1 -j ACCEPT
+- -A FORWARD -i eth0 -o eth0 -p udp -m udp --dport 67:68 -j ACCEPT
+- -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A INPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A INPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A INPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A INPUT -g reject
++ -A OUTPUT -o eth0 -j fw-net
++ -A OUTPUT -o eth1 -j fw-loc
++ -A OUTPUT -o lo -j ACCEPT
++ -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
++ -A OUTPUT -g reject
++ -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-loc -p icmp -j ACCEPT
++ -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
++ -A fw-loc -g reject
++ -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
++ -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p icmp -j ACCEPT
++ -A fw-net -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-net -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-net -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
++ -A fw-net -g reject
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc-fw -p tcp -j tcpflags
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
++ -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
++ -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc-fw -g reject
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc_frwd -p tcp -j tcpflags
++ -A loc_frwd -o eth0 -j ACCEPT
++ -A logdrop -j DROP
++ -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
++ -A logflags -j DROP
++ -A logreject -j reject
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
++ -A net-fw -p tcp -j tcpflags
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
++ -A net-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A net-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A net-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-fw -j DROP
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A net-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A net-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net-loc -j DROP
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net_frwd -p tcp -j tcpflags
++ -A net_frwd -o eth1 -j net-loc
++ -A reject -m addrtype --src-type BROADCAST -j DROP
++ -A reject -s 224.0.0.0/4 -j DROP
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A reject -j REJECT --reject-with icmp-host-prohibited
++ -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
++ -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
++ -A smurflog -j DROP
++ -A smurfs -s 0.0.0.0/32 -j RETURN
++ -A smurfs -m addrtype --src-type BROADCAST -g smurflog
++ -A smurfs -s 224.0.0.0/4 -g smurflog
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A INPUT -i eth0 -p udp -m udp --dport 67:68 -j ACCEPT
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
++ :NET_IF_masq -
++ -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
++ -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
++ -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
++ -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
++ -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 1
+- 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks nat policies proxyarp restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks policies restarted restore* restore-iptables state zones
+-- vardir/state changed
++ Started <date> from <CFG>/
+- Stopped <date>
+== 17 clear
+status 0
+-- iptables changed
++ :FORWARD ACCEPT
++ :INPUT ACCEPT
++ :OUTPUT ACCEPT
+- :FORWARD DROP
+- :INPUT DROP
+- :OUTPUT DROP
+- :dynamic -
+- :fw-loc -
+- :fw-net -
+- :loc-fw -
+- :loc_frwd -
+- :logdrop -
+- :logflags -
+- :logreject -
+- :net-fw -
+- :net-loc -
+- :net_frwd -
+- :reject -
+- :sha-lh- -
+- :sha-rh- -
+- :shorewallng -
+- :smurflog -
+- :smurfs -
+- :tcpflags -
+- -A FORWARD -i eth0 -j net_frwd
+- -A FORWARD -i eth1 -j loc_frwd
+- -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+- -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+- -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -g reject
+- -A INPUT -i eth0 -j net-fw
+- -A INPUT -i eth1 -j loc-fw
+- -A INPUT -i lo -j ACCEPT
+- -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A INPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -g reject
+- -A OUTPUT -o eth0 -j fw-net
+- -A OUTPUT -o eth1 -j fw-loc
+- -A OUTPUT -o lo -j ACCEPT
+- -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+- -A OUTPUT -g reject
+- -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-loc -p icmp -j ACCEPT
+- -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+- -A fw-loc -g reject
+- -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+- -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p icmp -j ACCEPT
+- -A fw-net -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-net -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-net -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+- -A fw-net -g reject
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc-fw -p tcp -j tcpflags
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+- -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+- -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -g reject
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc_frwd -p tcp -j tcpflags
+- -A loc_frwd -o eth0 -j ACCEPT
+- -A logdrop -j DROP
+- -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+- -A logflags -j DROP
+- -A logreject -j reject
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+- -A net-fw -p tcp -j tcpflags
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+- -A net-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A net-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A net-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A net-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A net-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -j DROP
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net_frwd -p tcp -j tcpflags
+- -A net_frwd -o eth1 -j net-loc
+- -A reject -m addrtype --src-type BROADCAST -j DROP
+- -A reject -s 224.0.0.0/4 -j DROP
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -j REJECT --reject-with icmp-host-prohibited
+- -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+- -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+- -A smurflog -j DROP
+- -A smurfs -s 0.0.0.0/32 -j RETURN
+- -A smurfs -m addrtype --src-type BROADCAST -g smurflog
+- -A smurfs -s 224.0.0.0/4 -g smurflog
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+- :NET_IF_masq -
+- -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+- -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+- -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+- -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+- -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 0
+- 1
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks policies restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks nat policies proxyarp restarted restore* restore-iptables state zones
+-- vardir/state changed
++ Cleared <date>
+- Started <date> from <CFG>/
+== 18 status when clear
+status 3
+== 19 restore -C keep
+status 0
+-- iptables changed
++ :FORWARD DROP
++ :INPUT DROP
++ :OUTPUT DROP
++ :dynamic -
++ :fw-loc -
++ :fw-net -
++ :loc-fw -
++ :loc_frwd -
++ :logdrop -
++ :logflags -
++ :logreject -
++ :net-fw -
++ :net-loc -
++ :net_frwd -
++ :reject -
++ :sha-lh- -
++ :sha-rh- -
++ :shorewallng -
++ :smurflog -
++ :smurfs -
++ :tcpflags -
++ -A FORWARD -i eth0 -j net_frwd
++ -A FORWARD -i eth1 -j loc_frwd
++ -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
++ -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
++ -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A FORWARD -g reject
++ -A INPUT -i eth0 -j net-fw
++ -A INPUT -i eth1 -j loc-fw
++ -A INPUT -i lo -j ACCEPT
++ -A INPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A INPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A INPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A INPUT -g reject
++ -A OUTPUT -o eth0 -j fw-net
++ -A OUTPUT -o eth1 -j fw-loc
++ -A OUTPUT -o lo -j ACCEPT
++ -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
++ -A OUTPUT -g reject
++ -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-loc -p icmp -j ACCEPT
++ -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
++ -A fw-loc -g reject
++ -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
++ -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p icmp -j ACCEPT
++ -A fw-net -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-net -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-net -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
++ -A fw-net -g reject
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc-fw -p tcp -j tcpflags
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
++ -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
++ -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc-fw -g reject
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc_frwd -p tcp -j tcpflags
++ -A loc_frwd -o eth0 -j ACCEPT
++ -A logdrop -j DROP
++ -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
++ -A logflags -j DROP
++ -A logreject -j reject
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
++ -A net-fw -p tcp -j tcpflags
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
++ -A net-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A net-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A net-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-fw -j DROP
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A net-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A net-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net-loc -j DROP
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net_frwd -p tcp -j tcpflags
++ -A net_frwd -o eth1 -j net-loc
++ -A reject -m addrtype --src-type BROADCAST -j DROP
++ -A reject -s 224.0.0.0/4 -j DROP
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A reject -j REJECT --reject-with icmp-host-prohibited
++ -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
++ -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
++ -A smurflog -j DROP
++ -A smurfs -s 0.0.0.0/32 -j RETURN
++ -A smurfs -m addrtype --src-type BROADCAST -g smurflog
++ -A smurfs -s 224.0.0.0/4 -g smurflog
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- :FORWARD ACCEPT
+- :INPUT ACCEPT
+- :OUTPUT ACCEPT
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
++ :NET_IF_masq -
++ -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
++ -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
++ -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
++ -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
++ -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 1
+- 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks nat policies proxyarp restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks policies restarted restore* restore-iptables state zones
+-- vardir/state changed
++ Started <date> from <CFG>/
+- Cleared <date>
+== 20 forget keep
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* keep* keep-iptables marks nat policies proxyarp restarted restore* restore-iptables state zones
+== 21 restore keep (forgotten)
+status 1
+== 22 run
+status 0
+== 23 call
+status 143
+-- vardir/state changed
++ Restored from <VARDIR>/restore <date>
+- Started <date> from <CFG>/
+== 24 savesets
+status 0
+== 25 restart without the lock
+status 0
+-- vardir/state changed
++ Started <date> from <CFG>/
+- Restored from <VARDIR>/restore <date>
+== 26 restart without the lock (--nolock)
+status 0
+-- stdout
+Stopping shorewallng....
+Preparing iptables-restore input...
+Running /sbin/iptables-restore --wait 60...
+IPv4 Forwarding Disabled!
+done.
+Starting shorewallng....
+Initializing...
+Setting up Route Filtering...
+Setting up Martian Logging...
+Setting up Accept Source Routing...
+Preparing iptables-restore input...
+Running /sbin/iptables-restore --wait 60...
+IPv4 Forwarding Enabled
+done.
+== 27 restart at VERBOSITY 0 (--verbosity=0)
+status 0
+-- stdout
+Stopping shorewallng....
+done.
+Starting shorewallng....
+done.
+== 28 status at VERBOSITY -1 (--verbosity=-1)
+status 0
+-- stdout
+== 29 start -f when running
+status 0
+== 30 stop
+status 0
+-- iptables changed
++ :OUTPUT ACCEPT
++ -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A FORWARD -i eth1 -j ACCEPT
++ -A FORWARD -o eth1 -j ACCEPT
++ -A FORWARD -i eth0 -o eth0 -p udp -m udp --dport 67:68 -j ACCEPT
++ -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- :OUTPUT DROP
+- :dynamic -
+- :fw-loc -
+- :fw-net -
+- :loc-fw -
+- :loc_frwd -
+- :logdrop -
+- :logflags -
+- :logreject -
+- :net-fw -
+- :net-loc -
+- :net_frwd -
+- :reject -
+- :sha-lh- -
+- :sha-rh- -
+- :shorewallng -
+- :smurflog -
+- :smurfs -
+- :tcpflags -
+- -A FORWARD -i eth0 -j net_frwd
+- -A FORWARD -i eth1 -j loc_frwd
+- -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+- -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+- -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -g reject
+- -A INPUT -i eth0 -j net-fw
+- -A INPUT -i eth1 -j loc-fw
++ -A INPUT -i eth0 -p udp -m udp --dport 67:68 -j ACCEPT
+- -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A INPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -g reject
+- -A OUTPUT -o eth0 -j fw-net
+- -A OUTPUT -o eth1 -j fw-loc
+- -A OUTPUT -o lo -j ACCEPT
+- -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+- -A OUTPUT -g reject
+- -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-loc -p icmp -j ACCEPT
+- -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+- -A fw-loc -g reject
+- -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+- -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p icmp -j ACCEPT
+- -A fw-net -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-net -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-net -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+- -A fw-net -g reject
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc-fw -p tcp -j tcpflags
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+- -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+- -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -g reject
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc_frwd -p tcp -j tcpflags
+- -A loc_frwd -o eth0 -j ACCEPT
+- -A logdrop -j DROP
+- -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+- -A logflags -j DROP
+- -A logreject -j reject
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+- -A net-fw -p tcp -j tcpflags
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+- -A net-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A net-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A net-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A net-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A net-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -j DROP
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net_frwd -p tcp -j tcpflags
+- -A net_frwd -o eth1 -j net-loc
+- -A reject -m addrtype --src-type BROADCAST -j DROP
+- -A reject -s 224.0.0.0/4 -j DROP
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -j REJECT --reject-with icmp-host-prohibited
+- -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+- -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+- -A smurflog -j DROP
+- -A smurfs -s 0.0.0.0/32 -j RETURN
+- -A smurfs -m addrtype --src-type BROADCAST -g smurflog
+- -A smurfs -s 224.0.0.0/4 -g smurflog
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+- :NET_IF_masq -
+- -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+- -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+- -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+- -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+- -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 0
+- 1
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks policies restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-iptables state zones
+-- vardir/state changed
++ Stopped <date>
+- Started <date> from <CFG>/
+== 31 start -f (AUTOMAKE, up to date)
+status 0
+-- iptables changed
++ :OUTPUT DROP
++ :dynamic -
++ :fw-loc -
++ :fw-net -
++ :loc-fw -
++ :loc_frwd -
++ :logdrop -
++ :logflags -
++ :logreject -
++ :net-fw -
++ :net-loc -
++ :net_frwd -
++ :reject -
++ :sha-lh- -
++ :sha-rh- -
++ :shorewallng -
++ :smurflog -
++ :smurfs -
++ :tcpflags -
++ -A FORWARD -i eth0 -j net_frwd
++ -A FORWARD -i eth1 -j loc_frwd
++ -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
++ -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
++ -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A FORWARD -g reject
++ -A INPUT -i eth0 -j net-fw
++ -A INPUT -i eth1 -j loc-fw
+- :OUTPUT ACCEPT
+- -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A FORWARD -i eth1 -j ACCEPT
+- -A FORWARD -o eth1 -j ACCEPT
+- -A FORWARD -i eth0 -o eth0 -p udp -m udp --dport 67:68 -j ACCEPT
+- -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A INPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A INPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A INPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A INPUT -g reject
++ -A OUTPUT -o eth0 -j fw-net
++ -A OUTPUT -o eth1 -j fw-loc
++ -A OUTPUT -o lo -j ACCEPT
++ -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
++ -A OUTPUT -g reject
++ -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-loc -p icmp -j ACCEPT
++ -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
++ -A fw-loc -g reject
++ -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
++ -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p icmp -j ACCEPT
++ -A fw-net -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-net -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-net -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
++ -A fw-net -g reject
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc-fw -p tcp -j tcpflags
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
++ -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
++ -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc-fw -g reject
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc_frwd -p tcp -j tcpflags
++ -A loc_frwd -o eth0 -j ACCEPT
++ -A logdrop -j DROP
++ -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
++ -A logflags -j DROP
++ -A logreject -j reject
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
++ -A net-fw -p tcp -j tcpflags
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
++ -A net-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A net-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A net-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-fw -j DROP
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A net-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A net-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net-loc -j DROP
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net_frwd -p tcp -j tcpflags
++ -A net_frwd -o eth1 -j net-loc
++ -A reject -m addrtype --src-type BROADCAST -j DROP
++ -A reject -s 224.0.0.0/4 -j DROP
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A reject -j REJECT --reject-with icmp-host-prohibited
++ -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
++ -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
++ -A smurflog -j DROP
++ -A smurfs -s 0.0.0.0/32 -j RETURN
++ -A smurfs -m addrtype --src-type BROADCAST -g smurflog
++ -A smurfs -s 224.0.0.0/4 -g smurflog
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A INPUT -i eth0 -p udp -m udp --dport 67:68 -j ACCEPT
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
++ :NET_IF_masq -
++ -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
++ -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
++ -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
++ -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
++ -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 1
+- 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks policies restarted restore* restore-iptables state zones
+-- vardir/state changed
++ Started <date> from <CFG>/
+- Stopped <date>
+== 32 touch the configuration, then restart (recompile)
+status 0
+== 33 forget
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-iptables state zones
+== 34 STARTUP_ENABLED=No: start refused
+status 1
+-- iptables changed
++ :OUTPUT ACCEPT
++ -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A FORWARD -i eth1 -j ACCEPT
++ -A FORWARD -o eth1 -j ACCEPT
++ -A FORWARD -i eth0 -o eth0 -p udp -m udp --dport 67:68 -j ACCEPT
++ -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- :OUTPUT DROP
+- :dynamic -
+- :fw-loc -
+- :fw-net -
+- :loc-fw -
+- :loc_frwd -
+- :logdrop -
+- :logflags -
+- :logreject -
+- :net-fw -
+- :net-loc -
+- :net_frwd -
+- :reject -
+- :sha-lh- -
+- :sha-rh- -
+- :shorewallng -
+- :smurflog -
+- :smurfs -
+- :tcpflags -
+- -A FORWARD -i eth0 -j net_frwd
+- -A FORWARD -i eth1 -j loc_frwd
+- -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+- -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+- -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -g reject
+- -A INPUT -i eth0 -j net-fw
+- -A INPUT -i eth1 -j loc-fw
++ -A INPUT -i eth0 -p udp -m udp --dport 67:68 -j ACCEPT
+- -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A INPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -g reject
+- -A OUTPUT -o eth0 -j fw-net
+- -A OUTPUT -o eth1 -j fw-loc
+- -A OUTPUT -o lo -j ACCEPT
+- -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+- -A OUTPUT -g reject
+- -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-loc -p icmp -j ACCEPT
+- -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+- -A fw-loc -g reject
+- -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+- -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p icmp -j ACCEPT
+- -A fw-net -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-net -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-net -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+- -A fw-net -g reject
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc-fw -p tcp -j tcpflags
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+- -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+- -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -g reject
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc_frwd -p tcp -j tcpflags
+- -A loc_frwd -o eth0 -j ACCEPT
+- -A logdrop -j DROP
+- -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+- -A logflags -j DROP
+- -A logreject -j reject
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+- -A net-fw -p tcp -j tcpflags
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+- -A net-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A net-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A net-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A net-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A net-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -j DROP
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net_frwd -p tcp -j tcpflags
+- -A net_frwd -o eth1 -j net-loc
+- -A reject -m addrtype --src-type BROADCAST -j DROP
+- -A reject -s 224.0.0.0/4 -j DROP
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -j REJECT --reject-with icmp-host-prohibited
+- -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+- -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+- -A smurflog -j DROP
+- -A smurfs -s 0.0.0.0/32 -j RETURN
+- -A smurfs -m addrtype --src-type BROADCAST -g smurflog
+- -A smurfs -s 224.0.0.0/4 -g smurflog
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+- :NET_IF_masq -
+- -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+- -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+- -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+- -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+- -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 0
+- 1
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks policies restarted state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted state zones
+-- vardir/state changed
++ Stopped <date>
+- Started <date> from <CFG>/
+== 35 STARTUP_ENABLED=No: restore still works
+status 1
+== 36 start with a directory
+status 0
+-- iptables changed
++ :OUTPUT DROP
++ :dynamic -
++ :fw-loc -
++ :fw-net -
++ :loc-fw -
++ :loc_frwd -
++ :logdrop -
++ :logflags -
++ :logreject -
++ :net-fw -
++ :net-loc -
++ :net_frwd -
++ :reject -
++ :sha-lh- -
++ :sha-rh- -
++ :shorewallng -
++ :smurflog -
++ :smurfs -
++ :tcpflags -
++ -A FORWARD -i eth0 -j net_frwd
++ -A FORWARD -i eth1 -j loc_frwd
++ -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
++ -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
++ -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
++ -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
++ -A FORWARD -g reject
++ -A INPUT -i eth0 -j net-fw
++ -A INPUT -i eth1 -j loc-fw
+- :OUTPUT ACCEPT
+- -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A FORWARD -i eth1 -j ACCEPT
+- -A FORWARD -o eth1 -j ACCEPT
+- -A FORWARD -i eth0 -o eth0 -p udp -m udp --dport 67:68 -j ACCEPT
+- -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A INPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A INPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A INPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
++ -A INPUT -g reject
++ -A OUTPUT -o eth0 -j fw-net
++ -A OUTPUT -o eth1 -j fw-loc
++ -A OUTPUT -o lo -j ACCEPT
++ -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
++ -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
++ -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
++ -A OUTPUT -g reject
++ -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-loc -p icmp -j ACCEPT
++ -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
++ -A fw-loc -g reject
++ -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
++ -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
++ -A fw-net -p icmp -j ACCEPT
++ -A fw-net -m addrtype --dst-type BROADCAST -j DROP
++ -A fw-net -m addrtype --dst-type ANYCAST -j DROP
++ -A fw-net -m addrtype --dst-type MULTICAST -j DROP
++ -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
++ -A fw-net -g reject
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc-fw -p tcp -j tcpflags
++ -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
++ -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
++ -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
++ -A loc-fw -g reject
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A loc_frwd -p tcp -j tcpflags
++ -A loc_frwd -o eth0 -j ACCEPT
++ -A logdrop -j DROP
++ -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
++ -A logflags -j DROP
++ -A logreject -j reject
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
++ -A net-fw -p tcp -j tcpflags
++ -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
++ -A net-fw -p tcp -m tcp --dport 2222 -j ACCEPT
++ -A net-fw -m addrtype --dst-type BROADCAST -j DROP
++ -A net-fw -m addrtype --dst-type ANYCAST -j DROP
++ -A net-fw -m addrtype --dst-type MULTICAST -j DROP
++ -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
++ -A net-fw -j DROP
++ -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
++ -A net-loc -m addrtype --dst-type BROADCAST -j DROP
++ -A net-loc -m addrtype --dst-type ANYCAST -j DROP
++ -A net-loc -m addrtype --dst-type MULTICAST -j DROP
++ -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
++ -A net-loc -j DROP
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
++ -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
++ -A net_frwd -p tcp -j tcpflags
++ -A net_frwd -o eth1 -j net-loc
++ -A reject -m addrtype --src-type BROADCAST -j DROP
++ -A reject -s 224.0.0.0/4 -j DROP
++ -A reject -p igmp -j DROP
++ -A reject -p tcp -j REJECT --reject-with tcp-reset
++ -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
++ -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
++ -A reject -j REJECT --reject-with icmp-host-prohibited
++ -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
++ -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
++ -A smurflog -j DROP
++ -A smurfs -s 0.0.0.0/32 -j RETURN
++ -A smurfs -m addrtype --src-type BROADCAST -g smurflog
++ -A smurfs -s 224.0.0.0/4 -g smurflog
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
++ -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
++ -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A INPUT -i eth0 -p udp -m udp --dport 67:68 -j ACCEPT
++ -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
++ -A FORWARD -j MARK --set-xmark 0x0/0xff
++ :NET_IF_masq -
++ -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
++ -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
++ -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
++ -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
++ -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 1
+- 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks policies restarted state zones
+-- vardir/.iptables-restore-input changed
++ -A net-fw -p 6 --dport 2222 -j ACCEPT
+-- vardir/state changed
++ Started <date> from <TRY>/
+- Stopped <date>
+== 37 restart with a directory
+status 0
+-- iptables changed
+- -A net-fw -p tcp -m tcp --dport 2222 -j ACCEPT
+-- vardir/.iptables-restore-input changed
+- -A net-fw -p 6 --dport 2222 -j ACCEPT
+-- vardir/state changed
++ Started <date> from <CFG>/
+- Started <date> from <TRY>/
+== 38 bad option
+status 2
+== 39 too many arguments
+status 2
+== 40 enable (not optional)
+status 1
+== 41 save with SAVE_ARPTABLES=Yes
+status 0
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-arptables restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted state zones
+-- vardir/restore-arptables
+*filter
+:INPUT ACCEPT
+:OUTPUT ACCEPT
+-A INPUT -j DROP -s 10.9.9.9
+== 42 stop at the end
+status 0
+-- iptables changed
++ :OUTPUT ACCEPT
++ -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
++ -A FORWARD -i eth1 -j ACCEPT
++ -A FORWARD -o eth1 -j ACCEPT
++ -A FORWARD -i eth0 -o eth0 -p udp -m udp --dport 67:68 -j ACCEPT
++ -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- :OUTPUT DROP
+- :dynamic -
+- :fw-loc -
+- :fw-net -
+- :loc-fw -
+- :loc_frwd -
+- :logdrop -
+- :logflags -
+- :logreject -
+- :net-fw -
+- :net-loc -
+- :net_frwd -
+- :reject -
+- :sha-lh- -
+- :sha-rh- -
+- :shorewallng -
+- :smurflog -
+- :smurfs -
+- :tcpflags -
+- -A FORWARD -i eth0 -j net_frwd
+- -A FORWARD -i eth1 -j loc_frwd
+- -A FORWARD -m addrtype --dst-type BROADCAST -j DROP
+- -A FORWARD -m addrtype --dst-type ANYCAST -j DROP
+- -A FORWARD -m addrtype --dst-type MULTICAST -j DROP
+- -A FORWARD -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "FORWARD REJECT " --log-level 6
+- -A FORWARD -g reject
+- -A INPUT -i eth0 -j net-fw
+- -A INPUT -i eth1 -j loc-fw
++ -A INPUT -i eth0 -p udp -m udp --dport 67:68 -j ACCEPT
+- -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A INPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A INPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "INPUT REJECT " --log-level 6
+- -A INPUT -g reject
+- -A OUTPUT -o eth0 -j fw-net
+- -A OUTPUT -o eth1 -j fw-loc
+- -A OUTPUT -o lo -j ACCEPT
+- -A OUTPUT -m addrtype --dst-type BROADCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type ANYCAST -j DROP
+- -A OUTPUT -m addrtype --dst-type MULTICAST -j DROP
+- -A OUTPUT -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "OUTPUT REJECT " --log-level 6
+- -A OUTPUT -g reject
+- -A fw-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-loc -p icmp -j ACCEPT
+- -A fw-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-loc REJECT " --log-level 6
+- -A fw-loc -g reject
+- -A fw-net -p udp -m udp --dport 67:68 -j ACCEPT
+- -A fw-net -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A fw-net -p udp -m udp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p tcp -m tcp --dport 53 -m comment --comment DNS -j ACCEPT
+- -A fw-net -p icmp -j ACCEPT
+- -A fw-net -m addrtype --dst-type BROADCAST -j DROP
+- -A fw-net -m addrtype --dst-type ANYCAST -j DROP
+- -A fw-net -m addrtype --dst-type MULTICAST -j DROP
+- -A fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "fw-net REJECT " --log-level 6
+- -A fw-net -g reject
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc-fw -p tcp -j tcpflags
+- -A loc-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A loc-fw -p tcp -m tcp --dport 22 -m comment --comment SSH -j ACCEPT
+- -A loc-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j ACCEPT
+- -A loc-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A loc-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A loc-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "loc-fw REJECT " --log-level 6
+- -A loc-fw -g reject
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A loc_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A loc_frwd -p tcp -j tcpflags
+- -A loc_frwd -o eth0 -j ACCEPT
+- -A logdrop -j DROP
+- -A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "logflags DROP " --log-level 6 --log-ip-options
+- -A logflags -j DROP
+- -A logreject -j reject
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net-fw -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net-fw -p udp -m udp --dport 67:68 -j ACCEPT
+- -A net-fw -p tcp -j tcpflags
+- -A net-fw -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-fw -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-fw -p icmp -m icmp --icmp-type 8 -m comment --comment Ping -j DROP
+- -A net-fw -m addrtype --dst-type BROADCAST -j DROP
+- -A net-fw -m addrtype --dst-type ANYCAST -j DROP
+- -A net-fw -m addrtype --dst-type MULTICAST -j DROP
+- -A net-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-fw DROP " --log-level 6
+- -A net-fw -j DROP
+- -A net-loc -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+- -A net-loc -p tcp -m conntrack --ctstate INVALID -j DROP
+- -A net-loc -m addrtype --dst-type BROADCAST -j DROP
+- -A net-loc -m addrtype --dst-type ANYCAST -j DROP
+- -A net-loc -m addrtype --dst-type MULTICAST -j DROP
+- -A net-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "net-loc DROP " --log-level 6
+- -A net-loc -j DROP
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j dynamic
+- -A net_frwd -m conntrack --ctstate INVALID,NEW,UNTRACKED -j smurfs
+- -A net_frwd -p tcp -j tcpflags
+- -A net_frwd -o eth1 -j net-loc
+- -A reject -m addrtype --src-type BROADCAST -j DROP
+- -A reject -s 224.0.0.0/4 -j DROP
+- -A reject -p igmp -j DROP
+- -A reject -p tcp -j REJECT --reject-with tcp-reset
+- -A reject -p udp -j REJECT --reject-with icmp-port-unreachable
+- -A reject -p icmp -j REJECT --reject-with icmp-host-unreachable
+- -A reject -j REJECT --reject-with icmp-host-prohibited
+- -A shorewallng -m recent --set --name %CURRENTTIME --mask 255.255.255.255 --rsource
+- -A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-mode srcip --hashlimit-name lograte -j LOG --log-prefix "smurfs DROP " --log-level 6
+- -A smurflog -j DROP
+- -A smurfs -s 0.0.0.0/32 -j RETURN
+- -A smurfs -m addrtype --src-type BROADCAST -g smurflog
+- -A smurfs -s 224.0.0.0/4 -g smurflog
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG FIN,PSH,URG -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags SYN,RST SYN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,RST FIN,RST -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -g logflags
+- -A tcpflags -p tcp -m tcp --tcp-flags FIN,PSH,ACK FIN,PSH -g logflags
+- -A tcpflags -p tcp -m tcp --sport 0 --tcp-flags FIN,SYN,RST,ACK SYN -g logflags
+- -A FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+- -A FORWARD -j MARK --set-xmark 0x0/0xff
+- :NET_IF_masq -
+- -A NET_IF_masq -s 10.0.0.0/8 -j MASQUERADE
+- -A NET_IF_masq -s 169.254.0.0/16 -j MASQUERADE
+- -A NET_IF_masq -s 172.16.0.0/12 -j MASQUERADE
+- -A NET_IF_masq -s 192.168.0.0/16 -j MASQUERADE
+- -A POSTROUTING -o eth0 -j NET_IF_masq
+-- forward changed
++ 0
+- 1
+-- vardir changed
++ .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks policies restarted restore* restore-arptables restore-iptables state zones
+- .dynamic .iptables-restore-input .iptables-restore-stop-input .modules .modulesdir .restart* .start* firewall* marks nat policies proxyarp restarted restore* restore-arptables restore-iptables state zones
+-- vardir/state changed
++ Stopped <date>
+- Started <date> from <CFG>/

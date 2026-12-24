@@ -67,7 +67,7 @@
         <term><emphasis role="bold">ALL</emphasis></term>
 
         <listitem>
-          <para>This section was added in Shorewall 4.4.23. Rules in this
+          <para>Rules in this
           section are applied, regardless of the connection tracking state of
           the packet and are applied before rules in the other
           sections.</para>
@@ -108,7 +108,7 @@
         <term><emphasis role="bold">INVALID</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.13. Packets in the INVALID state are
+          <para>Packets in the INVALID state are
           processed by rules in this section.</para>
 
           <para>The only Actions allowed in this section are ACCEPT, DROP,
@@ -123,7 +123,7 @@
         <term><emphasis role="bold">UNTRACKED</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.13. Packets in the UNTRACKED state are
+          <para>Packets in the UNTRACKED state are
           processed by rules in this section.</para>
 
           <para>The only Actions allowed in this section are ACCEPT, DROP,
@@ -158,8 +158,7 @@
       <emphasis role="bold">ALL, ESTABLISHED</emphasis> and <emphasis
       role="bold">RELATED</emphasis> sections must be empty.</para>
 
-      <para>An exception is made if you are running Shorewall 4.4.27 or later
-      and you have specified a non-default value for RELATED_DISPOSITION or
+      <para>An exception is made if you have specified a non-default value for RELATED_DISPOSITION or
       RELATED_LOG_LEVEL. In that case, you may have rules in the RELATED
       section of this file.</para>
     </warning>
@@ -223,8 +222,7 @@
                 role="bold">DNAT</emphasis>[<emphasis
                 role="bold">-</emphasis>] or <emphasis
                 role="bold">REDIRECT</emphasis>[<emphasis
-                role="bold">-</emphasis>] rules. Use with IPv6 requires
-                Shorewall 4.5.14 or later.</para>
+                role="bold">-</emphasis>] rules.</para>
               </listitem>
             </varlistentry>
 
@@ -252,7 +250,7 @@
               role="bold">ADD(<replaceable>ipset</replaceable>:<replaceable>flags</replaceable>[:<replaceable>timeout</replaceable>])</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.12. Causes addresses and/or port
+                <para>Causes addresses and/or port
                 numbers to be added to the named
                 <replaceable>ipset</replaceable>. The
                 <replaceable>flags</replaceable> specify the address or tuple
@@ -264,7 +262,7 @@
                 role="bold">dst</emphasis> respectively (see the -A command in
                 ipset (8)).</para>
 
-                <para>Beginning with Shorewall 5.0.3, an optional
+                <para>An optional
                 <replaceable>timeout</replaceable> can be specified. This is
                 the number of seconds that the new entry in the ipset is to
                 remain valid and overrides any timeout specified when the
@@ -280,7 +278,7 @@
               role="bold">AUDIT</emphasis>[(accept|drop|reject)]</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.10. Audits the packet with the
+                <para>Audits the packet with the
                 specified type; if the type is omitted, then
                 <option>drop</option> is assumed. Require AUDIT_TARGET support
                 in the kernel and iptables.</para>
@@ -295,10 +293,9 @@
               role="bold">!</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.20. Audited versions of ACCEPT,
+                <para>Audited versions of ACCEPT,
                 ACCEPT+ and ACCEPT! respectively. Require AUDIT_TARGET support
-                in the kernel and iptables. A_ACCEPT+ with IPv6 requires
-                Shorewall 4.5.14 or later.</para>
+                in the kernel and iptables.</para>
               </listitem>
             </varlistentry>
 
@@ -307,7 +304,7 @@
               role="bold"> A_DROP!</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.20. Audited versions of DROP and
+                <para>Audited versions of DROP and
                 DROP! respectively. Require AUDIT_TARGET support in the kernel
                 and iptables.</para>
               </listitem>
@@ -318,7 +315,7 @@
               role="bold">A_REJECT!</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.20. Audited versions of REJECT
+                <para>Audited versions of REJECT
                 and REJECT! respectively. Require AUDIT_TARGET support in the
                 kernel and iptables.</para>
               </listitem>
@@ -342,7 +339,7 @@
               role="bold">CONMARK({<replaceable>mark</replaceable>})</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.0.7, CONNMARK is identical to MARK
+                <para>CONNMARK is identical to MARK
                 with the exception that the mark is assigned to connection to
                 which the packet belongs is marked rather than to the packet
                 itself.</para>
@@ -389,7 +386,7 @@
               role="bold">DEL(<replaceable>ipset</replaceable>:<replaceable>flags</replaceable>)</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.12. Causes an entry to be deleted
+                <para>Causes an entry to be deleted
                 from the named <replaceable>ipset</replaceable>. The
                 <replaceable>flags</replaceable> specify the address or tuple
                 to be deleted from the set and must match the type of ipset
@@ -410,8 +407,7 @@
 
               <listitem>
                 <para>Forward the request to another system (and optionally
-                another port). Use with IPv6 requires Shorewall 4.5.14 or
-                later.</para>
+                another port).</para>
               </listitem>
             </varlistentry>
 
@@ -424,8 +420,7 @@
                 <para>Like <emphasis role="bold">DNAT</emphasis> but only
                 generates the <emphasis role="bold">DNAT</emphasis> iptables
                 rule and not the companion <emphasis
-                role="bold">ACCEPT</emphasis> rule. Use with IPv6 requires
-                Shorewall 4.5.14 or later.</para>
+                role="bold">ACCEPT</emphasis> rule.</para>
               </listitem>
             </varlistentry>
 
@@ -450,7 +445,7 @@
               <term><emphasis role="bold">HELPER</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.7. This action requires that the
+                <para>This action requires that the
                 HELPER column contains the name of the Netfilter helper to be
                 associated with connections matching this connection. May only
                 be specified in the NEW section and is useful for being able
@@ -464,7 +459,7 @@
               role="bold">INLINE</emphasis>[(<replaceable>action</replaceable>)]</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.16. This action allows you to
+                <para>This action allows you to
                 construct most of the rule yourself using iptables syntax. The
                 part that you specify must follow two semicolons (';;') and is
                 completely free-form. If the target of the rule (the part
@@ -502,8 +497,7 @@
                 '$(' or a back-quote, every '"' or "'" that opens a quoted part
                 must be closed (inside double quotes a backslash escapes the
                 next character), and it may not end with a backslash. Such
-                text is an error at its line (Shorewall 5.2.9 accepted it, and
-                the shell ran the command or the ruleset failed to load).
+                text is an error at its line.
                 $NAME and ${NAME} are replaced when the file is read, before
                 this check.</para>
                   </listitem>
@@ -629,8 +623,8 @@
 
                 <para>Example: FTP(ACCEPT).</para>
 
-                <para>The older syntax where the macro name and the target are
-                separated by a slash (e.g. FTP/ACCEPT) is still allowed but is
+                <para>The macro name and the target may also be separated by
+                a slash (e.g. FTP/ACCEPT), but that syntax is
                 deprecated.</para>
               </listitem>
             </varlistentry>
@@ -643,7 +637,7 @@
                 <para>where <replaceable>mark</replaceable> is a packet mark
                 value.</para>
 
-                <para>Added in Shorewall 5.0.7, MARK requires "Mark in filter
+                <para>MARK requires "Mark in filter
                 table" support in your kernel and iptables.</para>
 
                 <para>Normally will set the mark value of the current packet.
@@ -669,7 +663,7 @@
               role="bold">NFLOG</emphasis>[(<replaceable>nflog-parameters</replaceable>)]</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.9.3. Queues matching packets to a
+                <para>Queues matching packets to a
                 back end logging daemon via a netlink socket then continues to
                 the next rule. See <ulink url="https://shorewall.org/shorewall_logging.html">https://shorewall.org/shorewall_logging.html</ulink>.</para>
 
@@ -711,12 +705,11 @@
                 <para>Queues the packet to a user-space application using the
                 nfnetlink_queue mechanism. If a
                 <replaceable>queuenumber</replaceable>1 is not specified,
-                queue zero (0) is assumed. Beginning with Shorewall 4.6.10,
-                the keyword <emphasis role="bold">bypass</emphasis> can be
+                queue zero (0) is assumed. The keyword <emphasis role="bold">bypass</emphasis> can be
                 given. By default, if no userspace program is listening on an
                 NFQUEUE, then all packets that are to be queued are dropped.
                 When this option is used, the NFQUEUE rule behaves like ACCEPT
-                instead. Also beginning in Shorewall 4.6.10, a second queue
+                instead. A second queue
                 number (<replaceable>queuenumber2</replaceable>) may be
                 specified. This specifies a range of queues to use. Packets
                 are then balanced across the given queues. This is useful for
@@ -725,7 +718,7 @@
                 belonging to the same connection are put into the same
                 nfqueue.</para>
 
-                <para>Beginning with Shorewall 5.1.0, queuenumber2 may be
+                <para>Queuenumber2 may be
                 followed by the letter 'c' to indicate that the CPU ID will be
                 used as an index to map packets to the queues. The idea is
                 that you can improve performance if there's a queue per CPU.
@@ -751,8 +744,7 @@
                 <para>Excludes the connection from any subsequent <emphasis
                 role="bold">DNAT</emphasis>[-] or <emphasis
                 role="bold">REDIRECT</emphasis>[-] rules but doesn't generate
-                a rule to accept the traffic. Use with IPv6 requires Shorewall
-                4.5.14 or later.</para>
+                a rule to accept the traffic.</para>
               </listitem>
             </varlistentry>
 
@@ -784,7 +776,7 @@
                 an RST packet. If no option is passed, shorewallng selects the
                 appropriate option based on the protocol of the packet.</para>
 
-                <para>Beginning with Shorewall 5.0.8, the type of reject may
+                <para>The type of reject may
                 be specified in the <replaceable>option</replaceable>
                 paramater. Valid IPv4 <replaceable>option</replaceable> values
                 are:</para>
@@ -805,7 +797,7 @@
                   <member><option>icmp-admin-prohibited</option></member>
 
                   <member><option>icmp-tcp-reset</option> (the PROTO column
-                  must specify TCP). Beginning with Shorewall 5.1.3, this
+                  must specify TCP). This
                   option may also be specified as
                   <option>tcp-reset</option>.</member>
                 </simplelist>
@@ -848,8 +840,7 @@
 
               <listitem>
                 <para>Redirect the request to a server running on the
-                firewall. Use with IPv6 requires Shorewall 4.5.14 or
-                later.</para>
+                firewall.</para>
               </listitem>
             </varlistentry>
 
@@ -862,8 +853,7 @@
                 <para>Like <emphasis role="bold">REDIRECT</emphasis> but only
                 generates the <emphasis role="bold">REDIRECT</emphasis>
                 iptables rule and not the companion <emphasis
-                role="bold">ACCEPT</emphasis> rule. Use with IPv6 requires
-                Shorewall 4.5.14 or later.</para>
+                role="bold">ACCEPT</emphasis> rule.</para>
               </listitem>
             </varlistentry>
 
@@ -874,8 +864,6 @@
               role="bold">reset</emphasis>)]</term>
 
               <listitem>
-                <para>Added in Shorewall 4.6.6.</para>
-
                 <para>TARPIT captures and holds incoming TCP connections using
                 no local per-connection resources.</para>
 
@@ -1072,7 +1060,7 @@
                 that arrive through the named interface will match the
                 rule.</para>
 
-                <para>Beginning with Shorweall 5.2.1, the
+                <para>The
                 <replaceable>interface</replaceable> may be preceded with '!'
                 which matches all interfaces associated with the zone except
                 the one specified.</para>
@@ -1162,7 +1150,7 @@
             </varlistentry>
           </variablelist>
 
-          <para>Beginning with Shorewall 5.1.0, multiple
+          <para>Multiple
           <replaceable>source-spec</replaceable>s may be listed, provided that
           extended forms of the source-spec are used:</para>
 
@@ -1429,7 +1417,7 @@
                 that are sent through the named interface will match the
                 rule.</para>
 
-                <para>Beginning with Shorweall 5.2.1, the
+                <para>The
                 <replaceable>interface</replaceable> may be preceded with '!'
                 which matches all interfaces associated with the zone except
                 the one specified.</para>
@@ -1490,7 +1478,7 @@
                 both the outgoing interface and destinationaddress
                 match.</para>
 
-                <para>Beginning with Shorweall 5.2.1, the
+                <para>The
                 <replaceable>interface</replaceable> may be preceded with '!'
                 which matches all interfaces associated with the zone except
                 the one specified.</para>
@@ -1516,7 +1504,7 @@
                 address does not match any entry in the
                 <replaceable>exclusion</replaceable>.</para>
 
-                <para>Beginning with Shorweall 5.2.1, the
+                <para>The
                 <replaceable>interface</replaceable> may be preceded with '!'
                 which matches all interfaces associated with the zone except
                 the one specified.</para>
@@ -1595,7 +1583,7 @@
                 <para>the SOURCE <replaceable>zone</replaceable> must be an
                 ipv4 zone that is associated with only the same bridge.</para>
               </listitem>
-            </orderedlist>Beginning with Shorewall 5.1.0, multiple
+            </orderedlist>Multiple
           <replaceable>dest-spec</replaceable>s may be listed, provided that
           extended forms of the source-spec are used:</para>
 
@@ -1740,12 +1728,11 @@
           requires ipp2p match support in your kernel and iptables. <emphasis
           role="bold">tcp:syn</emphasis> implies <emphasis
           role="bold">tcp</emphasis> plus the SYN flag must be set and the
-          RST, ACK and FIN flags must be reset. Beginning with Shorewall
-          5.1.3, you may also specify <emphasis
+          RST, ACK and FIN flags must be reset. You may also specify <emphasis
           role="bold">tcp:!syn</emphasis>, which matches if SYN is not set or
           if RST, ACK or FIN is set.</para>
 
-          <para>Beginning with Shorewall 4.4.19, this column can contain a
+          <para>This column can contain a
           comma-separated list of protocol-numbers and/or protocol
           names.</para>
         </listitem>
@@ -1762,9 +1749,7 @@
           protocol is <emphasis role="bold">icmp</emphasis>, this column is
           interpreted as the destination icmp-type(s). ICMP types may be
           specified as a numeric type, a numeric type and code separated by a
-          slash (e.g., 3/4), or a typename. See <ulink url="https://shorewall.org/configuration_file_basics.htm#ICMP">https://shorewall.org/configuration_file_basics.htm#ICMP</ulink>.
-          Note that prior to Shorewall 4.4.19, only a single ICMP type may be
-          listed.</para>
+          slash (e.g., 3/4), or a typename. See <ulink url="https://shorewall.org/configuration_file_basics.htm#ICMP">https://shorewall.org/configuration_file_basics.htm#ICMP</ulink>.</para>
 
           <para>In an IPv6 configuration, <emphasis role="bold">icmp</emphasis>
           means <emphasis role="bold">ipv6-icmp</emphasis>, so a numeric type
@@ -1798,12 +1783,10 @@
           <para>2. No port ranges are included or your kernel and iptables
           contain extended multi-port match support.</para>
 
-          <para>Beginning with Shorewall 4.6.0, an
+          <para>An
           <replaceable>ipset</replaceable> name can be specified in this
           column. This is intended to be used with
           <firstterm>bitmap:port</firstterm> ipsets.</para>
-
-          <para>This column was formerly labelled DEST PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -1817,7 +1800,7 @@
           port is acceptable. Specified as a comma- separated list of port
           names, port numbers or port ranges.</para>
 
-          <para>Beginning with Shorewall 4.5.15, you may place '=' in this
+          <para>You may place '=' in this
           column, provided that the DPORT column is non-empty. This causes the
           rule to match when either the source port or the destination port in
           a packet matches one of the ports specified in DEST PORTS(S). Use of
@@ -1843,12 +1826,10 @@
           <para>2. No port ranges are included or your kernel and iptables
           contain extended multi-port match support.</para>
 
-          <para>Beginning with Shorewall 4.6.0, an
+          <para>An
           <replaceable>ipset</replaceable> name can be specified in this
           column. This is intended to be used with
           <firstterm>bitmap:port</firstterm> ipsets.</para>
-
-          <para>This column was formerly labelled SOURCE PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -1874,7 +1855,7 @@
           if the original destination address in the connection request does
           not match any of the addresses listed.</para>
 
-          <para>Beginning with Shorewall 4.4.17, the primary IP address of a
+          <para>The primary IP address of a
           firewall interface can be specified by an ampersand ('&amp;')
           followed by the logical name of the interface as found in the
           INTERFACE column of <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
@@ -1898,8 +1879,6 @@
           <para>See <ulink url="https://shorewall.org/PortKnocking.html">https://shorewall.org/PortKnocking.html</ulink>
           for an example of using an entry in this column with a user-defined
           action rule.</para>
-
-          <para>This column was formerly labelled ORIGINAL DEST.</para>
         </listitem>
       </varlistentry>
 
@@ -1955,8 +1934,7 @@
           role="bold">shorewallN</emphasis> (where N is a unique integer) is
           assumed. Where more than one rule or POLICY specifies the same name,
           the connections counts for the rules are aggregated and the
-          individual rates apply to the aggregated count. Beginning with
-          Shorewall 5.2.1, the <emphasis role="bold">s</emphasis> or <emphasis
+          individual rates apply to the aggregated count. The <emphasis role="bold">s</emphasis> or <emphasis
           role="bold">d</emphasis> may be followed by a slash ("/") and an
           integer <replaceable>vlsm</replaceable>. When a
           <replaceable>vlsm</replaceable> is specified, all source or
@@ -1966,7 +1944,7 @@
 
           <para>Example: <emphasis role="bold">s/24::10/sec</emphasis></para>
 
-          <para>Beginning with Shorewall 4.6.5, two<replaceable>
+          <para>Two<replaceable>
           limit</replaceable>s may be specified, separated by a comma. In this
           case, the first limit (<replaceable>name1</replaceable>,
           <replaceable>rate1</replaceable>, burst1) specifies the per-source
@@ -1981,7 +1959,7 @@
           name for the hash table that tracks the per-destination
           limit.</para>
 
-          <para>Beginning with Shorewall 5.2.1, the table name, if any, may be
+          <para>The table name, if any, may be
           followed by two integers separated by commas and enclosed in
           parentheses. The first integer
           (<replaceable>ht-buckets</replaceable>) specifies the number of
@@ -1991,8 +1969,6 @@
 
           <para>Example: <emphasis
           role="bold">s:netfw(1024,65536):10/sec</emphasis></para>
-
-          <para>This column was formerly labelled RATE LIMIT.</para>
         </listitem>
       </varlistentry>
 
@@ -2010,7 +1986,7 @@
           <emphasis>user</emphasis> and/or <emphasis>group</emphasis>
           specified (or is NOT running under that id if "!" is given).</para>
 
-          <para>Beginning with Shorewall 4.5.8, multiple user or group
+          <para>Multiple user or group
           names/ids separated by commas may be specified.</para>
 
           <para>Examples:</para>
@@ -2046,13 +2022,10 @@
               <term>2001-2099</term>
 
               <listitem>
-                <para>UIDs 2001 through 2099 (Shorewall 4.5.6 and
-                later)</para>
+                <para>UIDs 2001 through 2099</para>
               </listitem>
             </varlistentry>
           </variablelist>
-
-          <para>This column was formerly labelled USER/GROUP.</para>
         </listitem>
       </varlistentry>
 
@@ -2167,7 +2140,7 @@
               <term>contiguous</term>
 
               <listitem>
-                <para>Added in Shoreawll 5.0.12. When <emphasis
+                <para>When <emphasis
                 role="bold">timestop</emphasis> is smaller than <emphasis
                 role="bold">timestart</emphasis> value, match this as a single
                 time period instead of distinct intervals.</para>
@@ -2196,7 +2169,7 @@
               <term>kerneltz</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.2. Times are expressed in Local
+                <para>Times are expressed in Local
                 Kernel Time (requires iptables 1.4.12 or later).</para>
               </listitem>
             </varlistentry>
@@ -2246,7 +2219,7 @@
       <varlistentry>
         <term><emphasis role="bold">HEADERS -
         [!][any:|exactly:]</emphasis><replaceable>header-list
-        </replaceable>(Optional - Added in Shorewall 4.4.15)</term>
+        </replaceable>(Optional)</term>
 
         <listitem>
           <para>This column is only used in IPv6. In IPv4, supply "-" in this
@@ -2346,7 +2319,7 @@
         [!]<replaceable>switch-name</replaceable>[={0|1}]</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.24 and allows enabling and disabling
+          <para>Allows enabling and disabling
           the rule without requiring <command>shorewallng
           reload</command>.</para>
 
@@ -2381,7 +2354,7 @@
           <para>Switch settings are retained over <command>shorewallng
           reload</command>.</para>
 
-          <para>Beginning with Shorewall 4.5.10, when the
+          <para>When the
           <replaceable>switch-name</replaceable> is followed by
           <option>=0</option> or <option>=1</option>, then the switch is
           initialized to off or on respectively by the
@@ -2394,8 +2367,6 @@
         <term><emphasis role="bold">HELPER</emphasis> - [helper]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.7.</para>
-
           <para>In the NEW section, causes the named conntrack
           <replaceable>helper</replaceable> to be associated with this
           connection; the contents of this column are ignored unless ACTION is
@@ -2546,7 +2517,7 @@
         <listitem>
           <para>shorewallng does not impose as much structure on the Netfilter
           rules in the 'nat' table as it does on those in the filter table. As
-          a consequence, when using shorewallng versions before 4.1.4, care must
+          a consequence, care must
           be exercised when using DNAT and REDIRECT rules with zones defined
           with wildcard interfaces (those ending with '+'. Here is an
           example:</para>

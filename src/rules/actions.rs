@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Actions, inline actions and macros (Perl: Rules.pm, "functions moved from the Actions module").
+// Modified for shorewallng since 2026.
+//! Actions, inline actions and macros: the action files, action chains, macro and inline bodies, and the built-in actions.
 
 use crate::config::capabilities::Cap;
 use super::*;
 use crate::chains::logging::LogRule;
 use crate::chains::{ActionChain, ChainId, ChainKind, Jump, MangleChains, Match, OptFlags, Table};
-use crate::config::columns::{split_column_list, split_line, split_list, split_list3, SplitOpts};
+use crate::config::columns::{split_column_list, split_line, split_list, split_paren_args, SplitOpts};
 use crate::config::reader::{Item, Line, ReadOpts};
 use crate::config::vars::ActParams;
 use crate::ruleset::RuleBuilder;
@@ -15,8 +16,7 @@ use crate::family::Family;
 use std::path::PathBuf;
 
 bitflags::bitflags! {
-    /// The COMMAND of the IfEvent action and its options (Perl:
-    /// action.IfEvent `$UPDATE_CMD` ... `$TTL_OPT`).
+    /// The COMMAND of the IfEvent action and its options.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct EventCmd: u32 {
         const UPDATE = 1;
@@ -43,8 +43,8 @@ pub struct PopResult {
     pub used_caller: bool,
 }
 
-/// What a rule passes to the body of a macro or an inline action (Perl: the
-/// arguments of process_macro and process_inline): the rule's matches and
+/// What a rule passes to the body of a macro or an inline action: the
+/// rule's matches and
 /// those added before them (`matches1`), the parameter, and the columns.
 pub struct Invocation<'a> {
     pub matches: Vec<Match>,
@@ -94,7 +94,6 @@ impl RuleBuilder<'_> {
         Ok(r)
     }
 
-    // Perl: Config.pm::push_action_params
     pub fn push_action_params(&mut self, action: &str, chain: ChainId, parms: &str, loglevel: &str, logtag: &str, caller: &str) -> Result<SavedParams> {
         let parms = split_params(parms)?;
         let saved = SavedParams { act: self.cx.act.clone(), act_chain: self.rules.act_chain, action_chain: self.chains.action_chain.clone(), action_disposition: self.chains.action_disposition.clone() };
@@ -126,7 +125,6 @@ impl RuleBuilder<'_> {
         Ok(saved)
     }
 
-    // Perl: Config.pm::pop_action_params
     pub fn pop_action_params(&mut self, saved: SavedParams) -> PopResult {
         let r = PopResult { modified: self.cx.act.modified, used_caller: self.cx.act.used_caller };
         self.cx.act = saved.act;
@@ -136,7 +134,6 @@ impl RuleBuilder<'_> {
         r
     }
 
-    // Perl: Config.pm::default_action_params
     pub fn default_action_params(&mut self, action: &str, defaults: &[String]) -> Result<()> {
         let mut i = 1;
         for val in defaults {
@@ -152,7 +149,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Config.pm::get_action_params
     pub fn get_action_params(&self, num: usize) -> Vec<Option<String>> {
         (1..=num)
             .map(|i| {
@@ -169,7 +165,6 @@ impl RuleBuilder<'_> {
             .collect()
     }
 
-    // Perl: Config.pm::setup_audit_action
     fn setup_audit_action(&mut self, action: &str) -> Result<()> {
         let p = self.get_action_params(2);
         let target = p[0].clone().unwrap_or_default();
@@ -192,7 +187,6 @@ impl RuleBuilder<'_> {
     // ---- processing of the actions files -----------------------------------------
 
     /// Read actions.std and actions.
-    // Perl: Rules.pm::process_actions
     pub fn process_actions(&mut self) -> Result<()> {
         self.cx.diag.progress2("Locating Action Files...");
         let reject_action = self.cx.cfg.conf.reject_action.clone();
@@ -355,7 +349,6 @@ impl RuleBuilder<'_> {
 
     // ---- action tuples and chains -------------------------------------------------
 
-    // Perl: Rules.pm::normalize_action
     pub fn normalize_action(&self, action: &str, level: &str, param: &str) -> String {
         let mut it = level.splitn(2, ':');
         let mut lvl = it.next().unwrap_or("").to_string();
@@ -374,7 +367,6 @@ impl RuleBuilder<'_> {
         format!("{}:{}:{}::{}", action, lvl, tag, p)
     }
 
-    // Perl: Rules.pm::createlogactionchain / createsimpleactionchain / createactionchain
     fn create_action_chain(&mut self, table: Table, normalized: &str) -> Result<ChainId> {
         let parts: Vec<&str> = normalized.splitn(5, ':').collect();
         let (target, level, tag, _caller, param) = (parts[0], parts[1], parts[2], parts[3], parts[4]);
@@ -383,7 +375,6 @@ impl RuleBuilder<'_> {
         if simple {
             let exists = self.chains.find(Table::Filter, target).is_some() || self.chains.find(Table::Nat, target).is_some();
             if !exists {
-                // Perl: new_action_chain
                 let id = self.chains.new_chain_of_kind(table, target, action_chain(normalized))?;
                 self.chains.get_mut(id).referenced = true;
                 self.rules.usedactions.insert(normalized.to_string(), id);
@@ -397,7 +388,7 @@ impl RuleBuilder<'_> {
             name.truncate(28);
         }
         if self.chains.find(table, &name).is_some() {
-            // Perl's counter starts undefined, which interpolates as '' ("%Action", then "%Action1", ...)
+            // The counter starts out empty: "%Action", then "%Action1", ...
             let sfx = |n: u32| if n == 0 { String::new() } else { n.to_string() };
             let mut n = self.rules.actions.get(target).map(|a| a.actchain).unwrap_or(0);
             loop {
@@ -426,7 +417,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Mark an action as used and create its chain. Returns the chain if it was created by this call.
-    // Perl: Rules.pm::use_action
     pub fn use_action(&mut self, table: Table, normalized: &str) -> Result<Option<ChainId>> {
         if self.rules.usedactions.contains_key(normalized) {
             Ok(None)
@@ -436,7 +426,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Create a policy action chain if it doesn't already exist.
-    // Perl: Rules.pm::use_policy_action
     pub fn use_policy_action(&mut self, normalized: &str, caller: &str) -> Result<ChainId> {
         match self.use_action(Table::Filter, normalized)? {
             Some(chain) => {
@@ -449,7 +438,6 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Rules.pm::find_macro
     pub fn find_macro(&mut self, name: &str) -> Option<PathBuf> {
         let m = name.strip_prefix("macro.").unwrap_or(name).to_string();
         if let Some(f) = self.rules.macros.get(&m) {
@@ -462,7 +450,7 @@ impl RuleBuilder<'_> {
 
     // ---- process_action -----------------------------------------------------------
 
-    /// Process the body of an action (Perl: Rules.pm::process_action).
+    /// Process the body of an action.
     pub fn process_action(&mut self, wholeaction: &mut String, chainref: &mut ChainId, caller: &str) -> Result<()> {
         let tuple: Vec<String> = wholeaction.splitn(5, ':').map(str::to_string).collect();
         let (action, level, tag, param) = (tuple[0].clone(), tuple[1].clone(), tuple[2].clone(), tuple[4].clone());
@@ -536,7 +524,7 @@ impl RuleBuilder<'_> {
                             let check = self.check_state(state)?;
                             if check != 0 {
                                 let m = if check == 1 { self.state_imatch(state) } else { Vec::new() };
-                                self.perl_action_helper(&a, m, state, Vec::new())?;
+                                self.add_action_rule(&a, m, state, Vec::new())?;
                             }
                         }
                         continue;
@@ -650,8 +638,7 @@ impl RuleBuilder<'_> {
                     return Err(self.err(ErrorKind::InvalidValue, format!("Invalid interval ({}) passed to AutoBL", g(1))));
                 }
                 if !num(&g(3), false) {
-                    // Perl interpolates the misspelled $succesive (empty)
-                    return Err(self.err(ErrorKind::InvalidValue, "Invalid successive interval () passed to AutoBL"));
+                    return Err(self.err(ErrorKind::InvalidValue, format!("Invalid successive interval ({}) passed to AutoBL", g(3))));
                 }
                 if !num(&g(2), true) {
                     return Err(self.err(ErrorKind::InvalidValue, format!("Invalid packet count ({}) passed to AutoBL", g(2))));
@@ -675,7 +662,6 @@ impl RuleBuilder<'_> {
         Ok((level, tag))
     }
 
-    // Perl: action.Limit
     fn builtin_limit(&mut self, chain: ChainId) -> Result<()> {
         let p = self.get_action_params(3);
         let (level, tag) = self.action_logging()?;
@@ -698,7 +684,7 @@ impl RuleBuilder<'_> {
         self.require_capability(Cap::RecentMatch, "Limit rules", false)?;
         self.warn("The Limit action is deprecated in favor of per-IP rate limiting using the RATE LIMIT column");
         self.chains.add_ijump(chain, Jump::None, "", vec![Match::module("recent", format!("--name {} --set", set))])?;
-        // Perl tests the raw level, which is 'none' (not '') for an unlogged action
+        // The raw level is 'none' (not '') for an unlogged action.
         let rawlevel = self.cx.act.get("loglevel").unwrap_or("").to_string();
         if !rawlevel.is_empty() {
             let name = format!("{}%", self.chains.get(chain).name);
@@ -713,8 +699,8 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: action.DropSmurfs. Perl tests `$level ne '-'`, which is always true
-    // (an unlogged action has level ''), so the log chain is always created.
+    // The log chain is always created: an unlogged action has the level '',
+    // which is not '-'.
     fn builtin_dropsmurfs(&mut self, chain: ChainId) -> Result<()> {
         let audit = self.get_action_params(1)[0].clone().unwrap_or_default();
         let (level, tag) = self.action_logging()?;
@@ -751,15 +737,14 @@ impl RuleBuilder<'_> {
         if event.is_empty() {
             return Err(self.err(ErrorKind::Missing, "An event name is required"));
         }
-        // Perl's class is [a-zA-z] (which includes [\]^_`)
-        let ok = event.chars().next().is_some_and(|c| ('A'..='z').contains(&c)) && event.chars().skip(1).all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+        // A letter or `_`, then letters, digits, `_` and `-`.
+        let ok = event.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && event.chars().skip(1).all(|c| c.is_alphanumeric() || c == '_' || c == '-');
         if !ok {
             return Err(self.err(ErrorKind::InvalidValue, format!("Invalid event name ({})", event)));
         }
         Ok(())
     }
 
-    // Perl: set_action_name_to_caller
     fn set_action_name_to_caller(&mut self) {
         let caller = self.cx.act.get("caller").unwrap_or("").to_string();
         self.cx.act.set("chain", caller.clone());
@@ -771,25 +756,24 @@ impl RuleBuilder<'_> {
     fn helper_matches(&mut self, target: &str, matches: Vec<Match>, matches1: Vec<Match>) -> Result<()> {
         let m1 = self.merge_matches(&matches1.into())?;
         let m = self.merge_matches(&matches.into())?;
-        self.perl_action_helper(target, m, "", m1)
+        self.add_action_rule(target, m, "", m1)
     }
 
     /// An INLINE rule of an event action, given as inline matches with
-    /// their `-j` part (Perl: set_inline_matches).
+    /// their `-j` part.
     fn helper_inline(&mut self, matches: &str) -> Result<()> {
         let m = format!("{} ", matches.trim_end());
-        self.perl_action_helper_inline("INLINE", &m, Vec::new())
+        self.add_action_inline_rule("INLINE", &m, Vec::new())
     }
 
-    fn perl_action_helper_inline(&mut self, target: &str, matches: &str, m1: Vec<Match>) -> Result<()> {
+    fn add_action_inline_rule(&mut self, target: &str, matches: &str, m1: Vec<Match>) -> Result<()> {
         self.rules.inline_matches = matches.trim_end().to_string();
         self.rules.helper_inline = true;
-        let r = self.perl_action_helper(target, Vec::new(), "", m1);
+        let r = self.add_action_rule(target, Vec::new(), "", m1);
         self.rules.helper_inline = false;
         r
     }
 
-    // Perl: action.SetEvent / action.ResetEvent
     fn builtin_setevent(&mut self, set: bool) -> Result<()> {
         let p = self.get_action_params(4);
         let g = |i: usize| p[i].clone().unwrap_or_default();
@@ -814,7 +798,6 @@ impl RuleBuilder<'_> {
         self.helper_matches(&action, Vec::new(), vec![Match::of("recent", &format!("--name {} {} {}", event, cmd, dir))])
     }
 
-    // Perl: action.IfEvent
     fn builtin_ifevent(&mut self) -> Result<()> {
         let p = self.get_action_params(7);
         let g = |i: usize| p[i].clone().unwrap_or_default();
@@ -900,7 +883,6 @@ impl RuleBuilder<'_> {
 
     /// Is the passed connection state compatible with the current section?
     /// 0: no rule; 1: rule with state match; 2: rule without.
-    // Perl: Rules.pm::check_state
     pub fn check_state(&mut self, state: &str) -> Result<u32> {
         if self.rules.section == Some(Section::Blacklist) {
             let bs = self.cx.cfg.conf.globals.blacklist_states.clone();
@@ -967,8 +949,7 @@ impl RuleBuilder<'_> {
     }
 
     /// May be called by (inline) action bodies to generate a rule.
-    // Perl: Rules.pm::perl_action_helper
-    pub fn perl_action_helper(&mut self, target: &str, matches: Vec<Match>, isstatematch: &str, matches1: Vec<Match>) -> Result<()> {
+    pub fn add_action_rule(&mut self, target: &str, matches: Vec<Match>, isstatematch: &str, matches1: Vec<Match>) -> Result<()> {
         let action = self.cx.act.action.clone();
         let chainref = self.rules.act_chain.ok_or_else(|| self.err(ErrorKind::Syntax, "internal error: no action chain"))?;
         let mut isstate = isstatematch.to_string();
@@ -993,8 +974,8 @@ impl RuleBuilder<'_> {
             let cols = self.rules.columns.clone();
             self.process_rule(Some(chainref), matches, matches1, &t, "", cols)?
         } else if self.rules.targets.get(target).copied().unwrap_or_default().contains(TargetType::NATRULE) {
-            // Perl: merge_action_column: the invocation's column when it is
-            // given and not empty, else the one of %nat_columns
+            // The invocation's column when it is given and not empty, else the one of
+            // the NAT columns
             let cols = &self.rules.columns;
             let nc = &self.rules.nat_columns;
             let c = Cols { dest: merge_column(&nc.dest, &cols.dest), proto: merge_column(&nc.proto, &cols.proto), ports: merge_column(&nc.ports, &cols.ports), ..Cols::default() };
@@ -1012,7 +993,6 @@ impl RuleBuilder<'_> {
     // ---- macros and inline actions ----------------------------------------------------
 
     /// Expand a macro rule from the rules file.
-    // Perl: Rules.pm::process_macro
     pub fn process_macro(&mut self, macro_name: &str, chainref: Option<ChainId>, target: &str, inv: Invocation) -> Result<bool> {
         let Invocation { matches, matches1, param, c } = inv;
         let mut generated = false;
@@ -1126,7 +1106,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Expand an inline action rule.
-    // Perl: Rules.pm::process_inline
     pub fn process_inline(&mut self, inline: &str, chainref: ChainId, loglevel: &str, inv: Invocation) -> Result<bool> {
         let Invocation { matches, matches1, param, c } = inv;
         let mut generated = false;
@@ -1151,7 +1130,7 @@ impl RuleBuilder<'_> {
             let l = match item {
                 Item::Line(l) => l,
                 Item::Builtin(name) => {
-                    // the embedded Perl of the original runs with the invoking rule's columns
+                    // a built-in action runs with the invoking rule's columns
                     self.rules.columns = c.clone();
                     self.builtin_action(&name, chainref)?;
                     continue;
@@ -1175,7 +1154,7 @@ impl RuleBuilder<'_> {
                         let mm = if check == 1 { self.state_imatch(state) } else { Vec::new() };
                         // columns of the invoking rule are the ones in effect
                         self.rules.columns = c.clone();
-                        self.perl_action_helper(&a, mm, state, Vec::new())?;
+                        self.add_action_rule(&a, mm, state, Vec::new())?;
                     }
                 }
                 continue;
@@ -1203,17 +1182,68 @@ impl RuleBuilder<'_> {
     }
 }
 
-// Perl: Config.pm::reserved_name
+/// Names an action may not have.
 pub fn reserved_name(name: &str) -> bool {
     matches!(name, "none" | "all" | "any" | "SOURCE" | "DEST" | "NONE" | "ALL") || name.starts_with("PARAM")
 }
 
-/// The kind of a new action chain (Perl: new_action_chain).
+/// The kind of a new action chain.
 fn action_chain(normalized: &str) -> ChainKind {
     ChainKind::Action(ActionChain { action: normalized.to_string(), allowedchains: MangleChains::ALLCHAINS | MangleChains::REALPREROUTING | MangleChains::ACTIONCHAIN })
 }
 
 #[allow(dead_code)]
 fn _unused(_: Vec<String>) -> Result<Vec<String>> {
-    split_list3("", "x")
+    split_paren_args("", "x")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::compiler::tests_support::{case_ctx_with, case_error, case_error_nftables};
+
+    fn rules(line: &str) -> String {
+        format!("?SECTION NEW\n{}\tnet\t$FW\ttcp\t22\n", line)
+    }
+
+    /// AutoBL's parameter errors show the value that was given.
+    #[test]
+    fn autobl_messages_show_the_value() {
+        for (line, msg) in [
+            ("AutoBL(SSH,60,5,x,300,DROP,info)", "Invalid successive interval (x) passed to AutoBL"),
+            ("AutoBL(SSH,60,5,-1,300,DROP,info)", "Invalid successive interval (-1) passed to AutoBL"),
+            ("AutoBL(SSH,y,5,2,300,DROP,info)", "Invalid interval (y) passed to AutoBL"),
+        ] {
+            let text = rules(line);
+            let files = [("rules", text.as_str())];
+            for e in [case_error("v4-builtins", &files), case_error_nftables("v4-builtins", &files)] {
+                assert!(e.ends_with(msg), "{}: {}", line, e);
+            }
+        }
+    }
+
+    /// An event name starts with a letter or `_`; the other characters are
+    /// letters, digits, `_` and `-`. The same check applies to IfEvent,
+    /// SetEvent, ResetEvent and AutoBL (whose body uses them).
+    #[test]
+    fn event_names() {
+        // (a backslash or a backquote cannot appear in an entry at all)
+        for name in ["[x", "]x", "^x", "1x", "-x", "x.y"] {
+            for action in ["IfEvent({},ACCEPT,10,1)", "SetEvent({})", "ResetEvent({})", "AutoBL({})"] {
+                let line = action.replace("{}", name);
+                let text = rules(&line);
+                let files = [("rules", text.as_str())];
+                for e in [case_error("v4-builtins", &files), case_error_nftables("v4-builtins", &files)] {
+                    assert!(e.contains(&format!("Invalid event name ({}", name)), "{}: {}", line, e);
+                }
+            }
+        }
+        for name in ["x", "_x", "Ev-1_b", "Z9"] {
+            for action in ["IfEvent({},ACCEPT,10,1)", "SetEvent({})", "ResetEvent({})", "AutoBL({})"] {
+                let line = action.replace("{}", name);
+                let (mut c, _d) = case_ctx_with("v4-builtins", &[("rules", &rules(&line))]);
+                let preview = crate::compiler::compile_to_preview(&mut c).unwrap();
+                assert!(preview.contains(&format!("--name {} ", name)), "{}: {}", line, preview);
+            }
+        }
+    }
 }

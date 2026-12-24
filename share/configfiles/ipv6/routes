@@ -1,4 +1,4 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng6 -- /etc/shorewallng6/routes
 #
 # For information about entries in this file, type "man shorewallng-routes"

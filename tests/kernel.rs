@@ -9,9 +9,12 @@
 
 #[path = "support/restore_args.rs"]
 mod restore_args;
-// the configurations of tests/cases are copied without the removed options
+// the configurations of tests/cases, copied
 #[path = "support/cases.rs"]
 mod cases;
+// the command sequences and their transcripts (tests/golden-kernel)
+#[path = "support/sequences.rs"]
+mod sequences;
 
 use std::path::Path;
 use std::process::Command;
@@ -235,8 +238,8 @@ fn start_stop_v4_providers_and_tc() {
         std::fs::copy(root.join("tests/cases/v4-tc-script/config").join(f), cfg.join(f)).unwrap();
     }
     let conf = std::fs::read_to_string(root.join("tests/cases/v4-tc-htb/config/shorewallng.conf")).unwrap();
-    let conf = cases::drop_removed_options(&conf).replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No").replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=");
-    std::fs::write(cfg.join("shorewallng.conf"), cases::with_backend(&conf)).unwrap();
+    let conf = conf.replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No").replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=");
+    std::fs::write(cfg.join("shorewallng.conf"), conf).unwrap();
     let files = [
         ("interfaces", "?FORMAT 2\nnet eth0 -\nnet eth1 -\nloc eth2 routeback\n"),
         ("providers", "ISP1 1 1 - eth0 10.1.0.1 track,balance\nISP2 2 2 - eth1 10.2.0.1 track,balance=2\n"),
@@ -321,11 +324,11 @@ fn basic_filters_match_their_networks() {
         let conf_name = if family == 4 { "shorewallng.conf" } else { "shorewallng6.conf" };
         let case = if family == 4 { "v4-tc-htb" } else { "v6-tc" };
         let conf = std::fs::read_to_string(root.join("tests/cases").join(case).join("config").join(conf_name)).unwrap();
-        let conf = cases::drop_removed_options(&conf)
+        let conf = conf
             .replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No")
             .replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=")
             .replace("BASIC_FILTERS=No", "BASIC_FILTERS=Yes");
-        std::fs::write(cfg.join(conf_name), cases::with_backend(&conf)).unwrap();
+        std::fs::write(cfg.join(conf_name), conf).unwrap();
         let files = [
             ("zones", format!("fw firewall\nnet {}\n", ztype)),
             ("interfaces", "?FORMAT 2\nnet eth0 -\n".to_string()),
@@ -380,8 +383,7 @@ fn basic_filters_match_their_networks() {
 /// TOS: the IPv4 protocol is read at offset 9 and the next header at 6, the
 /// IPv4 TOS byte at offset 1 and the IPv6 traffic class from the 16 bits at
 /// offset 0. A probe that the filter describes is put in its class; one
-/// that it does not describe is not. (Shorewall 5.2.9's `u8 at 6` and
-/// `u16 at 1` made the IPv4 PROTO and every TOS filter match nothing.)
+/// that it does not describe is not.
 #[test]
 #[ignore]
 fn basic_filters_match_protocol_and_tos() {
@@ -407,11 +409,11 @@ fn basic_filters_match_protocol_and_tos() {
         let conf_name = if family == 4 { "shorewallng.conf" } else { "shorewallng6.conf" };
         let case = if family == 4 { "v4-tc-htb" } else { "v6-tc" };
         let conf = std::fs::read_to_string(root.join("tests/cases").join(case).join("config").join(conf_name)).unwrap();
-        let conf = cases::drop_removed_options(&conf)
+        let conf = conf
             .replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No")
             .replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=")
             .replace("BASIC_FILTERS=No", "BASIC_FILTERS=Yes");
-        std::fs::write(cfg.join(conf_name), cases::with_backend(&conf)).unwrap();
+        std::fs::write(cfg.join(conf_name), conf).unwrap();
         let ztype = if family == 4 { "ipv4" } else { "ipv6" };
         let files = [
             ("zones", format!("fw firewall\nnet {}\n", ztype)),
@@ -482,11 +484,11 @@ fn tc_filter_probes(family: u8, basic: bool, filter: &str, probes: &[String]) ->
     let conf_name = if family == 4 { "shorewallng.conf" } else { "shorewallng6.conf" };
     let case = if family == 4 { "v4-tc-htb" } else { "v6-tc" };
     let conf = std::fs::read_to_string(root.join("tests/cases").join(case).join("config").join(conf_name)).unwrap();
-    let conf = cases::drop_removed_options(&conf)
+    let conf = conf
         .replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No")
         .replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=")
         .replace("BASIC_FILTERS=No", if basic { "BASIC_FILTERS=Yes" } else { "BASIC_FILTERS=No" });
-    std::fs::write(cfg.join(conf_name), cases::with_backend(&conf)).unwrap();
+    std::fs::write(cfg.join(conf_name), conf).unwrap();
     let ztype = if family == 4 { "ipv4" } else { "ipv6" };
     let files = [
         ("zones", format!("fw firewall\nnet {}\n", ztype)),
@@ -538,8 +540,7 @@ fn tc_filter_probes(family: u8, basic: bool, filter: &str, probes: &[String]) ->
 }
 
 /// tcfilters with a SOURCE PORT: with a DEST PORT (basic filters compare
-/// the source port with its value; Shorewall 5.2.9 wrote `eq 0xsport`,
-/// which tc reads as port 0), as a range, alone with an empty DEST PORT
+/// the source port with its value), as a range, alone with an empty DEST PORT
 /// (`dport=""`, an omitted column) in basic and u32 filters, and for IPv6.
 /// Each probe must be classified exactly when the filter describes it.
 #[test]
@@ -587,8 +588,7 @@ fn tc_filters_match_source_ports() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// IPv6 rtrules with an `interface:network` SOURCE (deliberate divergence from
-/// Perl 5.2.9, which emits the raw column and so a broken `ip -6 rule add`).
+/// IPv6 rtrules with an `interface:network` SOURCE.
 /// The generated `iif <dev> from <net>` rules must be accepted by `ip -6 rule
 /// add` in the namespace on `start`, map the logical interface (LOC_IF) to its
 /// physical name (eth1), and be removed again on `stop`.
@@ -678,7 +678,7 @@ fn show_capabilities_in_namespace() {
         let out = Command::new("unshare").args(["-rn", "sh", "-c", &script]).output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{}: show capabilities failed:\n{}\n{}", case, stdout, String::from_utf8_lossy(&out.stderr));
-        let product = if family == 4 { "Shorewallng" } else { "Shorewallng6" };
+        let product = if family == 4 { "shorewallng" } else { "shorewallng6" };
         assert!(stdout.starts_with(&format!("{} has detected the following iptables/netfilter capabilities:\n", product)), "{}", stdout);
         assert!(stdout.contains("   Multi-port Match (MULTIPORT): Available"), "{}", stdout);
         let file = std::fs::read_to_string(&caps).unwrap();
@@ -853,7 +853,7 @@ fn without_started_chain(listing: &str) -> String {
     let mut out = String::new();
     let mut skip = false;
     for l in listing.lines() {
-        if l == "\tchain .kshorewall {" {
+        if l == "\tchain .kshorewallng {" {
             skip = true;
         } else if skip && l == "\t}" {
             skip = false;
@@ -899,7 +899,7 @@ fn nftables_lifecycle(case: &str, family: u32) {
          nft add table {fam} mine; nft add chain {fam} mine keep; nft add table {other} theirs; nft add table inet both; \
          run() {{ tag=$1; shift; if \"$@\" > {t}/$tag.out 2> {t}/$tag.err; then echo \"$tag 0\"; else echo \"$tag $?\"; fi; }}; \
          listing() {{ nft -s list table {fam} shorewallng > {t}/$1 2>/dev/null && echo \"$1 $(grep -c \"$(printf '^\\t\\t')\" {t}/$1)\" || echo \"$1 none\"; }}; \
-         started() {{ nft list chain {fam} shorewallng .kshorewall >/dev/null 2>&1 && echo \"$1 yes\" || echo \"$1 no\"; }}; \
+         started() {{ nft list chain {fam} shorewallng .kshorewallng >/dev/null 2>&1 && echo \"$1 yes\" || echo \"$1 no\"; }}; \
          dynamic() {{ echo \"$1 $(nft list chain {fam} shorewallng .kdynamic 2>/dev/null | grep -c '{blocked} counter packets 0 bytes 0 drop')\"; }}; \
          run start {cli} start; listing after-start; started started-1; run status-1 {cli} status; \
          echo STATE-STARTED $(cut -d' ' -f1 {var}/state) $(test -s {var}/restarted && echo restarted); \
@@ -1491,8 +1491,8 @@ fn nftables_configs(tmp: &Path, v4: (&str, &str), v6: (&str, &str), extra: &str)
 /// With IP_FORWARDING=On, `start` turns forwarding on and `stop` turns it
 /// off again, for IPv4 (`/proc/sys/net/ipv4/ip_forward`) and IPv6
 /// (`/proc/sys/net/ipv6/conf/all/forwarding`), with both back ends; `clear`
-/// turns it off too, from a started firewall as from a stopped one
-/// (Shorewall 5.2.9's stop and clear turned it on). The sysctls are those
+/// turns it off too, from a started firewall as from a stopped one.
+/// The sysctls are those
 /// of the namespace.
 #[test]
 #[ignore]
@@ -1622,10 +1622,10 @@ fn nftables_loads_replace_only_their_family_tables() {
          v6listing v6-after-v4-reload; \
          c v4-stop {cli4} stop; v6listing v6-after-v4-stop; \
          c v4-clear {cli4} clear; v6listing v6-after-v4-clear; \
-         nft list chain ip6 shorewallng .kshorewall > /dev/null && echo V6-RUNNING yes; \
+         nft list chain ip6 shorewallng .kshorewallng > /dev/null && echo V6-RUNNING yes; \
          c v4-start-again {cli4} start; v4listing v4-started-again; \
          c v6-reload {cli6} reload; c v6-stop {cli6} stop; c v6-clear {cli6} clear; v4listing v4-after-v6-clear; \
-         nft list chain ip shorewallng .kshorewall > /dev/null && echo V4-RUNNING yes"
+         nft list chain ip shorewallng .kshorewallng > /dev/null && echo V4-RUNNING yes"
     ));
     assert!(!out.contains("FAILED"), "{out}\n{}", std::fs::read_to_string(tmp.path().join("v4-start.out")).unwrap_or_default());
     let v4 = |extra: &[&str]| with(&[V6, ANY], extra);
@@ -1688,7 +1688,7 @@ fn nftables_loads_replace_only_their_family_tables() {
 /// A switch of back end is refused before anything changes, in each
 /// direction, and the message says to clear with the old setting:
 /// BACKEND=nftables while shorewallng's iptables firewall is started
-/// (iptables-nft's `filter` table has the chain `shorewall`) or while the
+/// (iptables-nft's `filter` table has the chain `shorewallng`) or while the
 /// legacy iptables tables have rules; BACKEND=iptables while shorewallng's
 /// nftables table is there (started or stopped). After `clear` with the old
 /// setting, the new back end starts.
@@ -1816,8 +1816,8 @@ fn nftables_save_restore_providers_and_tc() {
         std::fs::copy(root.join("tests/cases/v4-tc-script/config").join(f), cfg.join(f)).unwrap();
     }
     let conf = std::fs::read_to_string(root.join("tests/cases/v4-tc-htb/config/shorewallng.conf")).unwrap();
-    let conf = cases::drop_removed_options(&conf).replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No").replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=");
-    std::fs::write(cfg.join("shorewallng.conf"), format!("{conf}BACKEND=nftables\n")).unwrap();
+    let conf = conf.replace("NULL_ROUTE_RFC1918=unreachable", "NULL_ROUTE_RFC1918=No").replace("LOG_LEVEL=\"info\"", "LOG_LEVEL=");
+    std::fs::write(cfg.join("shorewallng.conf"), conf.replace("\nBACKEND=iptables\n", "\nBACKEND=nftables\n")).unwrap();
     let files = [
         ("interfaces", "?FORMAT 2\nnet eth0 -\nnet eth1 -\nloc eth2 routeback\n"),
         ("providers", "ISP1 1 1 - eth0 10.1.0.1 track,balance\nISP2 2 2 - eth1 10.2.0.1 track,balance=2\n"),
@@ -1900,7 +1900,7 @@ fn nftables_save_restore(case: &str, family: u32) {
          nft add table {other} theirs; nft add table inet both; \
          run() {{ tag=$1; shift; if \"$@\" > {t}/$tag.out 2> {t}/$tag.err; then echo \"$tag 0\"; else echo \"$tag $?\"; fi; }}; \
          listing() {{ nft -s list table {fam} shorewallng > {t}/$1 2>/dev/null && echo \"$1 $(grep -c \"$(printf '^\\t\\t')\" {t}/$1)\" || echo \"$1 none\"; }}; \
-         started() {{ nft list chain {fam} shorewallng .kshorewall >/dev/null 2>&1 && echo \"$1 yes\" || echo \"$1 no\"; }}; \
+         started() {{ nft list chain {fam} shorewallng .kshorewallng >/dev/null 2>&1 && echo \"$1 yes\" || echo \"$1 no\"; }}; \
          lo() {{ echo \"$1 $(nft list chain {fam} shorewallng INPUT | grep -c 'iiftype loopback counter packets [1-9]')\"; }}; \
          run start {cli} start; \
          nft add rule {fam} shorewallng .kdynamic {fam} saddr {blocked} counter drop; \
@@ -2148,4 +2148,75 @@ fn a_killed_probe_leaves_nothing_behind() {
         assert_eq!(tagged(&stdout, "OBJECTS "), Some(0), "{}: {}", point, stdout);
         assert!(!t.join("firewall").exists());
     }
+}
+
+// The command sequences of tests/support/sequences.rs: lifecycle, try and
+// safe-*, the reporting and the dynamic commands, each transcript compared
+// with tests/golden-kernel/<configuration>/<sequence>.txt.
+
+#[test]
+#[ignore]
+fn cli_sequences_v4_two_interfaces() {
+    sequences::run_cases("v4-two-interfaces", true);
+}
+
+#[test]
+#[ignore]
+fn cli_sequences_v6_two_interfaces() {
+    sequences::run_cases("v6-two-interfaces", true);
+}
+
+#[test]
+#[ignore]
+fn cli_sequences_v4_providers_tc() {
+    sequences::run_cases("v4-providers-tc", true);
+}
+
+#[test]
+#[ignore]
+fn cli_sequences_v4_providers() {
+    sequences::run_cases("v4-providers", false);
+}
+
+#[test]
+#[ignore]
+fn cli_sequences_v6_providers() {
+    sequences::run_cases("v6-providers", false);
+}
+
+#[test]
+fn cli_sequences_normalisation() {
+    use sequences::*;
+    let a = "# Generated\n*filter\n:INPUT DROP [1:2]\n:b - [0:0]\n:a - [0:0]\n[5:6] -A b -j ACCEPT\n-A a -j DROP\n-A INPUT -j a\nCOMMIT\n*nat\n:PREROUTING ACCEPT [0:0]\nCOMMIT\n";
+    let b = "*nat\n:PREROUTING ACCEPT [9:9]\nCOMMIT\n*filter\n:a - [0:0]\n:INPUT DROP [0:0]\n:b - [0:0]\n-A INPUT -j a\n-A a -j DROP\n-A b -j ACCEPT\nCOMMIT\n";
+    assert_eq!(normalize_iptables(a), normalize_iptables(b));
+    assert_ne!(normalize_iptables(a), normalize_iptables(&b.replace("-A a -j DROP", "-A a -j ACCEPT")));
+    assert_eq!(strip_dates("Restored Sat 12 Dec 2026 12:34:00 PM CST from /v/restore Sat Dec 12 12:34:07 CST 2026\n"), "Restored <date> from /v/restore <date>\n");
+    assert_eq!(diff("f", "a\nb\nc\n", "a\nc\nd\n"), "f differs (- expected, + now):\n- b\n+ d\n");
+    let modules = |m: &str| format!("Neighbors\n\nx\n\nModules\n\n{}\nshorewallng has detected\nModules\nkept\n", m);
+    let want = modules("<modules>\n");
+    assert_eq!(drop_loaded_modules(&modules("nf_conntrack 1 2\nxt_TRACE 3 0\n")), want);
+    assert_eq!(drop_loaded_modules(&modules("nf_conntrack 1 2\n")), want);
+    assert_eq!(drop_loaded_modules(&modules("")), want);
+    // the HTB counter of packets sent without a class
+    assert_eq!(normalize_tc("qdisc htb 1: root refcnt 2 r2q 10 default 0x10 direct_packets_stat 3 direct_qlen 1000\n"), "qdisc htb 1: root refcnt 2 r2q 10 default 0x10 direct_packets_stat N direct_qlen 1000\n");
+}
+
+/// A driver that does not finish is killed at the deadline, with the
+/// children of its steps (the process group).
+#[test]
+fn cli_sequences_driver_deadline() {
+    use std::time::{Duration, Instant};
+    if !sequences::netns_usable() {
+        return;
+    }
+    let w = tempfile::tempdir().unwrap();
+    let script = w.path().join("driver.sh");
+    std::fs::write(&script, "sleep 300 & sleep 300\n").unwrap();
+    let t = Instant::now();
+    let r = sequences::run_driver(&script, Instant::now() + Duration::from_secs(1));
+    assert!(r.is_err_and(|e| e.contains("timeout")));
+    assert!(t.elapsed() < Duration::from_secs(10));
+    std::fs::write(&script, "echo ok >&2\n").unwrap();
+    assert_eq!(sequences::run_driver(&script, Instant::now() + Duration::from_secs(30)).unwrap(), "ok\n");
 }

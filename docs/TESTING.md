@@ -4,6 +4,16 @@ This guide describes the tests: what each tier checks, how to run it, and
 how to add a case. [DEVELOPMENT.md](DEVELOPMENT.md) describes the code, and
 its section 9 the harnesses in more detail.
 
+The reference for shorewallng's behaviour is its own recorded output: the
+golden snapshots, the transcripts of the kernel tests, the address-tool
+fixture and the private large test's reference. No test compares with the
+output of another program. A change that is meant to
+change behaviour rewrites the recorded output (`SW_GOLDEN_UPDATE=1`, or
+`SW_LARGETEST_UPDATE=1` for the large test), and reviewing that diff, line
+by line, is the review of the behaviour change. A deliberate difference
+from the program shorewallng is derived from is described in
+[DIFFERENCES.md](DIFFERENCES.md).
+
 Build and test through the Makefile. It uses Ubuntu 24.04's versioned
 toolchain (`cargo-1.91`); `make CARGO=cargo` uses another one.
 
@@ -13,14 +23,13 @@ toolchain (`cargo-1.91`); `make CARGO=cargo` uses another one.
 |------|-------|----------|-------|
 | Unit tests | `#[cfg(test)]` modules in `src/` (and `src/cli/*_tests.rs`, `src/config/environment_tests.rs`, `src/chains/optimize_level8_tests.rs`, `src/chains/matches_corpus_tests.rs`, `src/chains/targets_corpus_tests.rs`) | `make test` | nothing |
 | Golden snapshot | `tests/golden.rs`, `tests/golden/`, `tests/golden-nft/` | `make test`, or `make golden` alone | `sh`; `bash` and `busybox` if installed |
-| Semantic (against Perl) | `tests/semantic.rs`, `tests/cases/*/perl/` | `make test` | nothing (the references are committed) |
 | CLI | `tests/cli.rs` | `make test` | `unshare -rn` for some checks (skipped with a note otherwise) |
 | Man cross-reference and documentation | `tests/man_xref.rs`, `tests/doc_refs.rs` | `make test` | nothing |
-| Address tools | `tests/addr_golden.rs`: `ipcalc`, `iprange` and `ipdecimal` against the original shell functions | `make test` | `../old/shorewall` (skipped otherwise) |
-| Canonicalizer | `tests/canon_unit.rs`: the ruleset comparison used by the semantic tests | `make test` | nothing |
-| Large test | `tests/largetest.rs` | `make test` | a private configuration in `largetest/` (skipped when absent) |
-| Kernel | `tests/kernel.rs`, `tests/lock.rs` (`#[ignore]`d) | `make test-kernel` | `unshare -rnm`, iptables; some checks iptables-legacy, flock and nft |
-| Side by side | `tests/cli_side.rs` (`#[ignore]`d) | `make test-cli` | `unshare -rnm`, the original Shorewall 5.2.9 source in `../old/shorewall` (read only), Perl |
+| Notices | `tests/notices.rs`, `tests/notices.txt` | `make test` | nothing |
+| Address tools | `tests/addr_golden.rs`, `tests/fixtures/addresses/commands.txt`: `ipcalc`, `iprange` and `ipdecimal` | `make test` | nothing |
+| Address tools, expected results | `tests/addr_cases.rs`, `tests/fixtures/addresses/cases.txt`: `ipcalc`, `iprange` and `ipdecimal` against independently computed answers | `make test` (cases marked `~` with `--ignored`) | nothing |
+| Large test | `tests/largetest.rs` | `make test` | a private configuration and its reference in `largetest/` (skipped when absent) |
+| Kernel | `tests/kernel.rs` with the command sequences of `tests/support/sequences.rs` and their transcripts in `tests/golden-kernel/`, `tests/lock.rs` (`#[ignore]`d) | `make test-kernel` | `unshare -rnm`, iptables; some checks iptables-legacy, flock and nft |
 | Packets | `tests/packets.rs`, `tests/support/probe.rs` (opt-in) | `make test-packets` | `unshare -rnm` with network namespaces, `nsenter`, `ip`, iptables and ip6tables; nft for the nftables runs |
 | nftables acceptance | `tests/nft.rs`, the large test's load test (`#[ignore]`d) | `make test-nft` | `unshare -rn`, nft |
 
@@ -31,8 +40,7 @@ None of the tests needs root, and none touches the host's firewall,
 routing, traffic shaping or system log: everything that changes kernel
 state runs inside an unprivileged user and network namespace.
 
-**Unprivileged user namespaces.** The kernel, packet, side-by-side and
-some CLI tests need `unshare -rn` to work for a normal user. Stock
+**Unprivileged user namespaces.** The kernel, packet and some CLI tests need `unshare -rn` to work for a normal user. Stock
 Ubuntu 24.04 does not allow it: it sets
 `kernel.apparmor_restrict_unprivileged_userns=1`, and `unshare -rn` fails
 with "write failed /proc/self/uid_map: Operation not permitted". Those
@@ -56,11 +64,10 @@ the script (`compile`) or the error message, plus the CLI's help and
 version texts and a table of exit statuses (`tests/golden/cli/`). Every
 generated script also passes `sh -n`, `bash -n` and `busybox ash -n`.
 Warnings are not stored; `WARNINGS` in `tests/golden.rs` lists the
-warnings each case must show. Every case is compiled from a copy of its
-configuration with `BACKEND=iptables` added when the case sets no BACKEND
-(`cases::with_backend`): the cases were written for iptables, and the
-default back end is nftables. The CLI exit-status table compiles the
-`extra/broken` case as committed, for the default back end.
+warnings each case must show. Every case's main configuration file sets
+`BACKEND=iptables` (its last line): the cases were written for iptables,
+and the default back end is nftables. The CLI exit-status table compiles
+the `extra/broken` case for the default back end (that line blanked out).
 
 The same outputs of every case with BACKEND=nftables (the nftables
 capabilities added to its capabilities file) go to a second snapshot,
@@ -81,15 +88,32 @@ and review every hunk of `git diff tests/golden` and every change under
 `tests/golden-nft` before committing it. Any other change must pass
 `make golden` unchanged.
 
-### Semantic tests
+### Address tools
 
-Each case in `tests/cases/<case>/` is compiled and compared with the
-committed output of Shorewall 5.2.9's Perl compiler in `perl/`. Rulesets
-are compared structurally (`tests/support/canon.rs`) and shell functions
-after normalization (`tests/support/script_cmp.rs`). Where shorewallng
-differs on purpose, the case's `case.toml` says so (see "Adding a case").
-`make perl-ref` regenerates the references; it needs Perl and the original
-source tree in `../old/shorewall`.
+`tests/addr_golden.rs` runs the binary on each command line of
+`tests/fixtures/addresses/commands.txt` (`$ -4 ipcalc 10.0.0.1/8`) and
+compares its exit status (`?`), standard output (`>` lines) and standard
+error (`!` lines) with the ones recorded there. `SW_GOLDEN_UPDATE=1`
+rewrites it from the binary. The fixture holds the boundary values that
+must work (`0.0.0.0`, `255.255.255.255`, `0`, `4294967295`, `/0`, `/32`,
+a range of one address) and a line for each kind of malformed input that
+is refused. `documented_differences` checks the inputs that are refused or
+read as decimal on purpose (`ipdecimal abc`, `ipdecimal 08`, an octet with
+a leading zero, a non-numeric prefix length, more or fewer than four
+octets, an integer outside 0..4294967295).
+
+`tests/addr_cases.rs` checks the same commands against
+`tests/fixtures/addresses/cases.txt`, whose answers were computed
+independently of shorewallng (with Python's `ipaddress` module) and are
+never rewritten from the binary's output: every VLSM on several
+addresses, every contiguous netmask, the boundaries of `ipdecimal` in
+decimal, hexadecimal and octal, range decompositions across octet, /8 and
+sign-bit boundaries, and the malformed input that must be refused (too
+many or too few octets, out-of-range or overflowing numbers, signs,
+blanks, newlines, non-ASCII digits, IPv6, CIDR where an address is due,
+missing and extra arguments). A case marked `~ <reason>` fails at present;
+`make test` skips it and `addr_cases::known_failures` (`--ignored`) runs
+it, so the mark goes once that test passes for it.
 
 ### CLI tests
 
@@ -105,29 +129,77 @@ the code and the other way round, and every command has a row in the
 EXIT STATUS table of shorewallng(8). `tests/doc_refs.rs`: no source, test,
 documentation, packaging or build file refers to documents that are not
 in the repository, and every module in `src/` has a `//!` comment that
-describes it.
+describes it; in every scanned file, no line names the program
+shorewallng is derived from, the language of its compiler or its last
+version number (`ORIGIN`), or uses that program's names for what
+shorewallng names after itself (`OLD_NAMES`), outside the notices, links
+to shorewall.org, the files of `ORIGIN_FILES` (the migration hints
+`src/config/migration.rs`, the documents written for its users
+`README.md`, `CHANGELOG.md`, `docs/MIGRATION.md` and `docs/DIFFERENCES.md`,
+the Debian changelog and copyright files, and the notice list and its
+check), the test-code lines of `ORIGIN_LINES` that must write an original
+name as data, and the test input data of `origin_test_data` (the test
+cases' configurations, copied from the samples, and recorded program
+output in `tests/fixtures/capabilities/` and `tests/fixtures/nft-json/`).
+
+### Notices
+
+`tests/notices.txt` lists every licence and attribution notice in the
+repository, one line per file and notice: the path, a tab, and the notice
+line exactly as it is in the file. Notices are the copyright lines and
+credits, the "Derived from" and "Adapted from" headers with the line
+"Modified for shorewallng since 2026." beside them (and the
+tc4shorewall credit of `src/tc/`), the licence identifiers (SPDX lines,
+the `License:` fields of `pkg/deb/copyright`, `license` in `Cargo.toml`,
+`PKG_LICENSE` of the OpenWrt package), the line of each licence grant that
+names the licence and its version, the titles of the licence texts
+(`COPYING`, `share/Samples/LICENSE`), the author credits of the man pages
+and of the sample READMEs, and the line that `shorewallng version -a`
+prints. `tests/notices.rs` fails when a listed notice is no longer in its
+file, and when a line that looks like a notice (its `NOTICE` patterns) is
+not listed, so the list is always the complete inventory. A notice is never
+removed: when an edit moves one to another file, list it under the new
+file; a new file with a notice (every new Rust file has an SPDX line) adds
+its lines. The failure message gives each missing line in the list's form.
+The snapshots and transcripts (program output), the guides in `docs/` and
+`CLAUDE.md` (which describe the notices), and HTML files directly in
+`docs/` are not scanned for unlisted notices.
 
 ### Large test
 
 `tests/largetest.rs` compiles a private real-world configuration kept in
-`largetest/` (git-ignored) and compares it with its Perl reference. It
-copies the configuration into `target/`, applies the migration of
-[MIGRATION.md](MIGRATION.md) to the copy (removed options dropped,
-`shorewall.conf` renamed, CONFIG_PATH pointed at shorewallng's
-directories) and deletes the copy afterwards; `largetest/` itself is never
-changed. Without `largetest/` it passes with a note.
+`largetest/` (git-ignored): `largetest/shorewall` (IPv4) and
+`largetest/shorewall6` (IPv6, when present), each with and without all the
+helper capabilities, with both back ends. It copies the configuration into
+`target/`, applies the migration of [MIGRATION.md](MIGRATION.md) to the
+copy (removed options dropped, `shorewall.conf` renamed, CONFIG_PATH
+pointed at shorewallng's directories, BACKEND=iptables set) and deletes the
+copy afterwards; the configuration itself is never changed. Without
+`largetest/shorewall` (or `shorewall6`) that family passes with a note.
 
-`SW_DUMP_LARGETEST=DIR make test` writes the preview, the script and the
-warnings of each run to `DIR` (and `DIR/helpers`), so that two versions can
-be compared with `diff -r`.
+The outputs (the preview, the script or the error, and the warnings of
+each) must equal the reference that shorewallng wrote, in
+`largetest/reference/<ipv4|ipv6>/<iptables|nftables>/` (and its `helpers/`
+directory), with the copy's directory written `@CFG@` and the repository's
+`@ROOT@`. A difference is reported by file, as numbers of lines only (the
+configuration is private). After a change that is meant to change the
+output, check the change with the dumps below and write the reference again:
 
-The copy sets BACKEND=iptables (as every test copy does, `cases::with_backend`).
-Each run also compiles the configuration for the default back end,
-nftables (that line blanked out); it must
-succeed or stop with the nftables writer's error for what it does not
-support (or for text it refuses, such as raw iptables text without an
-nftables form), and it prints counts only (chains and rules, or the kind of
-error). `SW_DUMP_LARGETEST_NFT=DIR2` writes those outputs (`preview` or
+```sh
+SW_LARGETEST_UPDATE=1 make test CARGOFLAGS="--test largetest"
+```
+
+The reference stays private, in `largetest/`, like the configuration.
+
+`SW_DUMP_LARGETEST=DIR make test` writes the IPv4 preview, script and
+warnings of each run to `DIR` (and `DIR/helpers`), as they are, so that
+two versions can be compared with `diff -r`.
+
+The compile for the default back end, nftables (the BACKEND line blanked
+out), must succeed or stop with the nftables writer's error for what it
+does not support (or for text it refuses, such as raw iptables text
+without an nftables form), and it prints counts only (chains and rules, or
+the kind of error). `SW_DUMP_LARGETEST_NFT=DIR2` writes those outputs (`preview` or
 `error.preview`, `script` or `error.script`, and the warnings) to `DIR2`
 (and `DIR2/helpers`). Give it a directory of its own, never the
 `SW_DUMP_LARGETEST` directory, whose `diff -r` against an older dump must
@@ -185,14 +257,36 @@ that last test reads the legacy `filter` table through a wrapper, because
 `/proc/net/ip_tables_names` is not readable in the namespace.
 A test whose tools are not usable in the namespace skips with a note.
 
-### Side-by-side tests
-
-`make test-cli` stages a sandbox install of the original Shorewall 5.2.9
-(shell CLI and Perl compiler) from `../old/shorewall`, runs the same
-command sequences (lifecycle, `try`/`safe-*`, reporting and dynamic
-commands) with both CLIs, each in its own `unshare -rnm` namespace, and
-compares the exit statuses, the kernel state, the VARDIR files and the
-normalized output. Known, deliberate differences are listed in the test.
+**Command sequences.** The `cli_sequences_*` tests run the CLI with
+BACKEND=iptables through four command sequences (`lifecycle`: start,
+stop, restart, reload, save, restore, clear, reset, run, call, enable and
+disable, removed options, bad options; `try/safe`: `try` and the `safe-*`
+commands, confirmed and timed out; `report`: every form of `show`, `dump`,
+`hits` and `logwatch`, on a fixed synthetic log; `dynamic`: `drop`,
+`reject`, `allow`, `blacklist`, `open`, `close`, `iptrace` and their
+errors, across restart, save, restore and reload) on five configurations
+(the two-interfaces samples and three providers configurations), each
+sequence in its own `unshare -rnm` namespace (`tests/support/sequences.rs`).
+After every step the transcript records the exit status, the standard
+output of the reporting steps and the standard error of the dynamic ones,
+and the kernel state and VARDIR when they changed: `iptables-save` and
+`ip6tables-save`, `ip rule`, the routes of all tables, tc qdiscs, classes
+and filters (HTB's `direct_packets_stat` counter written `N`, since a
+stray packet in the namespace changes it), both forwarding sysctls, and
+the VARDIR files (compiled scripts by name only). A block is written in
+full the first time and then as its removed (`-`) and added (`+`) lines.
+The transcript must equal
+`tests/golden-kernel/<configuration>/<sequence>.txt`;
+`SW_GOLDEN_UPDATE=1 make test-kernel` rewrites the transcripts, and a
+failure shows the steps that differ. Paths, dates, counters, the host
+name, versions, the loaded modules and the probed capability values are
+written as placeholders (`<CFG>`, `<TODAY>`, `<N>`, ...). The namespace
+has its own sysfs and starts with forwarding off, so no host setting shows.
+The expected transcripts are what this machine's iptables, ip and tc
+print: other versions of those tools may list the same state in another
+form. The capabilities are probed once per family in a namespace; steps
+that need conntrack, ipset or arptables are left out with a note when the
+tool is missing.
 
 ### Packet tests
 
@@ -289,13 +383,13 @@ that the new sets do not take give a warning and a load without them.
 
 | Variable | Used by | Effect |
 |----------|---------|--------|
-| `SW_CASES=a,b` | golden, semantic | Run only these cases |
-| `SW_GOLDEN_UPDATE=1` | golden (`make golden-update`) | Rewrite both snapshots instead of comparing |
-| `SW_DUMP_PREVIEW=DIR`, `SW_DUMP_SCRIPT=DIR` | semantic | Write each case's preview or script to `DIR` |
+| `SW_CASES=a,b` | golden | Run only these cases |
+| `SW_GOLDEN_UPDATE=1` | golden (`make golden-update`), address tools, command sequences | Rewrite the snapshots, the fixture or the transcripts instead of comparing |
+| `SW_LARGETEST_UPDATE=1` | largetest | Write the large test's reference instead of comparing |
 | `SW_DUMP_LARGETEST=DIR` | largetest | Write the outputs to `DIR` |
 | `SW_DUMP_LARGETEST_NFT=DIR` | largetest | Write the outputs of the nftables compiles (the default back end) to `DIR` (a directory of its own) |
-| `CLI_SIDE_SEQ=<sequence>` | side by side | Run one command sequence |
-| `CLI_SIDE_STEP_TIMEOUT`, `CLI_SIDE_CASE_TIMEOUT` | side by side | Seconds before a step (default 60) or a case (default 1800) is killed |
+| `SW_SEQUENCE=<sequence>` | command sequences | Run one command sequence (`lifecycle`, `try/safe`, `report`, `dynamic`) |
+| `SW_SEQUENCE_STEP_TIMEOUT`, `SW_SEQUENCE_CASE_TIMEOUT` | command sequences | Seconds before a step (default 60) or a configuration's sequences (default 1800) are killed |
 
 **A controlled environment.** shorewallng reads the process environment
 (variables can be used in the configuration), so the harnesses give the
@@ -307,41 +401,30 @@ in for logger(1): it writes its arguments to the file named by
 `SW_TEST_LOGGER_FILE`, if set, and never to the system log. The kernel
 tests run with the caller's environment.
 
-**Copies of the configurations.** The case configurations in
-`tests/cases` are the inputs of the Perl references, and some still set
-options that shorewallng has removed. Every test that compiles one uses a
-copy under `target/test-configs/` with those lines blanked (so line
-numbers stay the same), deleted when the test ends. The copy also gets
-`BACKEND=iptables` as an extra last line when the case sets no BACKEND,
-so that a test compiles for iptables unless it asks for nftables
-(`set_backend`) or for the default (`use_default_backend`).
+**Copies of the configurations.** Every test that compiles a case uses a
+copy under `target/test-configs/`, deleted when the test ends. The cases'
+main configuration files end with `BACKEND=iptables`, so that a test
+compiles for iptables unless it asks for nftables (`set_backend`, which
+replaces that line) or for the default (`use_default_backend`, which
+blanks it out); either keeps the other lines' numbers.
 
 ## Adding a case
 
-* **A configuration with a Perl reference:** create
-  `tests/cases/<v4|v6>-<name>/` with `case.toml` (`family`,
-  `capabilities` naming a fixture in `tests/fixtures/capabilities/`,
-  `expect = "preview"` or `"script"`) and `config/`. Run `make perl-ref`
-  for the reference, then `make golden-update` for its snapshot, and review
-  both.
-* **Behaviour with no Perl reference** (a fix, a feature of shorewallng's
-  own, an error message): add `tests/golden/extra/<name>/` with
-  `case.toml` and `config/`, run `make golden-update` and review the new
-  files under `expected/`. Add a row to `WARNINGS` in `tests/golden.rs`
-  when the case is about a warning.
-* **A deliberate difference from Perl:** in the case's `case.toml`,
-  `accepted` skips whole chains, `accepted_rule = 'TABLE:CHAIN REFERENCE
-  RULE ==> NEW RULE'` replaces one rule of the reference, and
-  `accepted_command = 'REFERENCE LINE ==> NEW LINE'` one script command
-  (`'REFERENCE LINE ==>'`: the command is gone; lines joined by ` <NL> `,
-  the same number on both sides, replace a run of consecutive lines, for a
-  line that changes only where it follows another), and
-  `accepted_kept_chain = 'TABLE:CHAIN'` a chain that the optimizer keeps
-  where the reference copied its rules into the chains that jump to it
-  (the comparison puts its rules in place of those jumps);
-  give the reason in a comment. An entry that matches nothing fails the
-  case. A change to the shared runtime (`share/runtime/`) is accepted once,
-  in `tests/support/script_cmp.rs`.
+* **A configuration:** add `tests/golden/extra/<name>/` (or, for a
+  configuration that many tests use, `tests/cases/<v4|v6>-<name>/`) with
+  `case.toml` (`family`, `capabilities` naming a fixture in
+  `tests/fixtures/capabilities/`) and `config/`, whose main configuration
+  file ends with `BACKEND=iptables`. Run `make golden-update` and review
+  the new files of both snapshots (under `expected/`, or
+  `tests/golden/<case>/`, and `tests/golden-nft/`). Add a row to
+  `WARNINGS` in `tests/golden.rs` when the case is about a warning.
+  `case.toml` takes no other keys than `family`, `capabilities`,
+  `environment` and `topology`.
+* **A change of behaviour:** make the change, rewrite the snapshots that
+  it changes and review their diff; that review is the review of the
+  change. A deliberate difference from the program shorewallng is derived
+  from also gets an entry in [DIFFERENCES.md](DIFFERENCES.md) (and in
+  [MIGRATION.md](MIGRATION.md) when users must act).
 * **Packet tests for a case:** add one `topology = "<interface>
   <firewall address>/<prefix length> <host address>... [default]"` line
   per interface of the firewall to its `case.toml`, the interface named as
@@ -359,8 +442,8 @@ so that a test compiles for iptables unless it asks for nftables
 
 Three environment variables change the behaviour of a debug build (the
 build of `make build` and of every test target: `make test`,
-`make test-kernel`, `make test-cli`, `make test-packets` and
-`make test-nft` all run `cargo test`, which builds without
+`make test-kernel`, `make test-packets` and `make test-nft` all run
+`cargo test`, which builds without
 optimisation and with debug assertions) so that the tests can drive
 interactive and timed commands. They are read only from the environment
 and have no command-line or configuration equivalent. A release build

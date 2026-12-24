@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The `shorewallng.conf` options: one table of names, typed fields, kinds
-//! of value and readers (Config.pm %config). It generates [`Opt`] and
+//! of value and readers. It generates [`Opt`] and
 //! [`Values`], the validated options with one typed field each.
 
 use super::values::{Automake, Backend, Clampmss, DynamicBlacklist, LogZone, Optimize, OptionValue, RouteFilter, SaveIpsets, Spelled, TableOption, TcEnabled, TrackRules, TriValue};
@@ -209,7 +210,7 @@ macro_rules! options {
     };
 }
 
-// Perl: Config.pm::initialize (%config)
+// The option table (the columns are described at the `options!` macro).
 options! {
     Verbosity = "VERBOSITY", verbosity: String, Verbosity, CLI;
     Logformat = "LOGFORMAT", logformat: String, Special, CLI;
@@ -235,7 +236,7 @@ options! {
     Tc = "TC", tc: String, Program, CLI;
     Ipset = "IPSET", ipset: String, Program, CLI;
     Path = "PATH", path: String, Path, CLI;
-    ShorewallShell = "SHOREWALL_SHELL", shorewall_shell: String, Program, CLI;
+    ShorewallngShell = "SHOREWALLNG_SHELL", shorewallng_shell: String, Program, CLI;
     Subsyslock = "SUBSYSLOCK", subsyslock: String, Path, -;
     Modulesdir = "MODULESDIR", modulesdir: String, Path, -;
     ConfigPath = "CONFIG_PATH", config_path: String, Path, CLI;
@@ -464,7 +465,7 @@ mod tests {
                 "TC",
                 "IPSET",
                 "PATH",
-                "SHOREWALL_SHELL",
+                "SHOREWALLNG_SHELL",
                 "CONFIG_PATH",
                 "RESTOREFILE",
                 "LOCKFILE",

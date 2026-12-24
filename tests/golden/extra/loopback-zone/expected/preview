@@ -73,19 +73,19 @@ COMMIT
 -A INPUT -i lo -j lo_in
 -A INPUT -i eth0 -j net-fw
 -A INPUT -i eth1 -j loc-fw
--A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -j LOG --log-level 6 --log-prefix "INPUT REJECT "
 -A INPUT -g reject
 -A FORWARD -i lo -j lo_fwd
 -A FORWARD -i eth0 -j net_frwd
 -A FORWARD -i eth1 -j loc_frwd
--A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
 -A FORWARD -g reject
 -A OUTPUT -o lo -j lo_out
 -A OUTPUT -o eth0 -j fw-net
 -A OUTPUT -o eth1 -j fw-loc
--A OUTPUT -j LOG --log-level 6 --log-prefix "Shorewall:OUTPUT:REJECT:"
+-A OUTPUT -j LOG --log-level 6 --log-prefix "OUTPUT REJECT "
 -A OUTPUT -g reject
--A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -j LOG --log-level 6 --log-prefix "all-all REJECT "
 -A all-all -g reject
 __EOF__
 
@@ -111,7 +111,7 @@ __EOF__
 -A lb-fw -p 6 --dport 22 -j ACCEPT
 -A lb-fw -p 6 --dport 2226 -m conntrack --ctorigdstport 2227 -j ACCEPT
 -A lb-fw -p 6 --dport 99 -j ACCEPT
--A lb-fw -j LOG --log-level 6 --log-prefix "Shorewall:lb-fw:DROP:"
+-A lb-fw -j LOG --log-level 6 --log-prefix "lb-fw DROP "
 -A lb-fw -j DROP
 -A lb-lb2 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A lb-lb2 -p 6 --dport 99 -j ACCEPT
@@ -148,7 +148,7 @@ __EOF__
 -A loc_frwd -o eth0 -j loc-net
 -A logdrop -j DROP
 -A logreject -j reject
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 -A net-fw -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -j dynamic
 -A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j smurfs
@@ -172,7 +172,7 @@ __EOF__
 -A reject -p 17 -j REJECT
 -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
 -A reject -j REJECT --reject-with icmp-host-prohibited
--A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
 -A smurfs -s 0.0.0.0 -j RETURN
 -A smurfs -m addrtype --src-type BROADCAST -j DROP

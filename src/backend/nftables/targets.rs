@@ -108,7 +108,7 @@ fn secmark(context: &str, text: Text, sets: &mut Sets) -> Result<String, Missing
     Ok(format!("meta secmark set \"{}\"", sets.secmark(context)))
 }
 
-/// The nftables name of an iptables log level, as Shorewall writes it (a
+/// The nftables name of an iptables log level, as a configuration gives it (a
 /// number or a syslog name).
 fn log_level(level: &str) -> Option<&'static str> {
     Some(match level {

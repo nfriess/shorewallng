@@ -87,6 +87,7 @@ __EOF__
     cat << __EOF__ >&3
 -A tcpre -m length --length 0:500 -m statistic --mode random --probability 0.25 -i eth1 -j MARK --set-mark 16
 -A tcpre -p 6 -m tos --tos 0x10/0xff -m connbytes --connbytes 10000: --connbytes-dir both --connbytes-mode bytes -m helper --helper ftp-0 -i eth1 -j MARK --set-mark 17
+-A tcpre -p 6 -m dscp --dscp 8 -i eth1 -j MARK --set-mark 18
 COMMIT
 *filter
 :INPUT DROP [0:0]

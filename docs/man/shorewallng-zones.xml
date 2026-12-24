@@ -63,20 +63,20 @@
           "none", "any", "SOURCE" and "DEST" are reserved and may not be used
           as zone names. The maximum length of a zone name is determined by
           the setting of the LOGFORMAT option in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>. With
-          the default LOGFORMAT, zone names can be at most 5 characters
+          the default LOGFORMAT, zone names can be at most 10 characters
           long.</para>
 
           <blockquote>
             <para>The maximum length of an iptables log prefix is 29 bytes. As
             explained in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
-            the legacy default LOGPREFIX formatting string is
-            “Shorewall:%s:%s:” where the first %s is replaced by the chain
-            name and the second is replaced by the disposition.</para>
+            in the default formatting string “%s %s ”, the first %s is
+            replaced by the chain name and the second is replaced by the
+            disposition.</para>
 
             <itemizedlist>
               <listitem>
-                <para>The "Shorewall:%s:%s:" formatting string has 12 fixed
-                characters ("Shorewall" and three colons).</para>
+                <para>The "%s %s " formatting string has 2 fixed
+                characters (two blanks).</para>
               </listitem>
 
               <listitem>
@@ -96,22 +96,22 @@
                 have length 2*M + 1.</para>
 
                 <simplelist>
-                  <member>12 + 6 + 2*M + 1 = 29 which reduces to</member>
+                  <member>2 + 6 + 2*M + 1 = 29 which reduces to</member>
 
-                  <member>2*M = 29 - 12 - 6 - 1 = 10 or</member>
+                  <member>2*M = 29 - 2 - 6 - 1 = 20 or</member>
 
-                  <member>M = 5</member>
+                  <member>M = 10</member>
                 </simplelist>
               </listitem>
             </itemizedlist>
 
-            <para>In Shorewall 5.1.0, the LOGFORMAT in the default and sample
-            shorewallng.conf files was changed to "%s:%s ".</para>
+            <para>The default LOGFORMAT, which the template and sample
+            shorewallng.conf files also set, is "%s %s ".</para>
 
             <itemizedlist>
               <listitem>
-                <para>That formatting string has 2 fixed characters (":" and a
-                space).</para>
+                <para>That formatting string has 2 fixed characters (two
+                spaces).</para>
               </listitem>
 
               <listitem>
@@ -153,7 +153,11 @@ c:a,b     ip</programlisting>
           <para>Where an <emphasis role="bold">ipsec</emphasis> zone is
           explicitly included as a child of an <emphasis
           role="bold">ip</emphasis> zone, the ruleset allows CONTINUE policies
-          (explicit or implicit) to work as expected.</para>
+          (explicit or implicit) to work as expected. Such a parent zone
+          matches its hosts' traffic whether it is encrypted or not, in both
+          directions: encrypted traffic from or to a host outside the
+          <emphasis role="bold">ipsec</emphasis> zone belongs to the
+          parent.</para>
 
           <para>In the future, shorewallng may make additional use of nesting
           information.</para>
@@ -220,7 +224,7 @@ c:a,b     ip</programlisting>
               <term><emphasis role="bold">vserver</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.4.11 Beta 2 - A zone composed of
+                <para>A zone composed of
                 Linux-vserver guests. The zone contents must be defined in
                 <citerefentry><refentrytitle>shorewallng-hosts</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
@@ -233,8 +237,6 @@ c:a,b     ip</programlisting>
               <term><emphasis role="bold">loopback</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.17.</para>
-
                 <para>Normally, shorewallng treats the loopback interface (lo)
                 in the following way:</para>
 
@@ -297,9 +299,7 @@ c:a,b     ip</programlisting>
                 $FW -&gt; local rules. DNAT, REDIRECT and conntrack rules
                 with the <emphasis role="bold">loopback</emphasis> zone as
                 SOURCE are applied in the OUTPUT chains of the nat and raw
-                tables, where the firewall sets up the connection; Shorewall
-                5.2.9 applied them in PREROUTING, where they never
-                matched.</para>
+                tables, where the firewall sets up the connection.</para>
 
                 <para>Example (zones, then interfaces):</para>
 
@@ -320,7 +320,7 @@ local   lo              -</programlisting>
               <term>local</term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.17. <emphasis
+                <para><emphasis
                 role="bold">local</emphasis> is the same as <emphasis
                 role="bold">ipv4</emphasis> with the exception that the zone
                 is only accessible from the <emphasis
@@ -348,7 +348,7 @@ local   lo              -</programlisting>
               <term><emphasis role="bold">dynamic_shared</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 4.5.9. May only be specified in the
+                <para>May only be specified in the
                 OPTIONS column and indicates that only a single ipset should
                 be created for this zone if it has multiple dynamic entries in
                 <citerefentry><refentrytitle>shorewallng-hosts</refentrytitle><manvolnum>5</manvolnum></citerefentry>.

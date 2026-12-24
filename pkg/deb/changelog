@@ -1,3 +1,30 @@
+shorewallng (1.0.0) noble; urgency=medium
+
+  * Version 1.0.0. The configuration format is stable throughout 1.x;
+    see "Versioning" in the README and CHANGELOG.md.
+  * Upgrade with care: stop the firewall with the old version before you
+    install this one, then start it with the new version. The chain that
+    marks a started firewall is renamed (shorewall -> shorewallng; with
+    BACKEND=nftables .kshorewall -> .kshorewallng), so this version does
+    not see a firewall that the old version started. The package does not
+    stop the firewall on an upgrade (and on OpenWrt the upgrade starts the
+    service by itself). See "Upgrading" in the README.
+  * The option SHOREWALL_SHELL is renamed SHOREWALLNG_SHELL; the old name
+    is an error with a hint.
+  * The default LOGFORMAT is "%s %s " (was "Shorewall:%s:%s:"); set
+    LOGFORMAT="Shorewall:%s:%s:" to keep the old log prefix.
+  * Renamed in the compiled script and the running firewall: the nat chain
+    SHOREWALL -> SHOREWALLNG (DOCKER=Yes), SHOREWALL_VERSION ->
+    SHOREWALLNG_VERSION, shorewall[6]_is_started -> shorewallng[6]_is_started,
+    g_shorewalldir -> g_shorewallngdir, and the hashlimit tables
+    shorewall<n> -> shorewallng<n>. User exits that use them must change
+    (docs/MIGRATION.md, section 7).
+  * compile overwrites only scripts that shorewallng compiled.
+  * The product name is written shorewallng in every message, in the
+    system log and in the compiled script ("Starting shorewallng....").
+
+ -- Nathan Friess <nathan.friess@gmail.com>  Tue, 22 Dec 2026 12:00:00 +0000
+
 shorewallng (0.1.0) noble; urgency=medium
 
   * Initial release: a Rust port of the Shorewall 5.2.9 compiler and

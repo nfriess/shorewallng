@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! `dump [-x] [-l] [-m] [-c]`: everything the other
 //! reporting commands show, in one listing, through the user's `dumpfilter`
 //! file when there is one. With BACKEND=nftables, shorewallng's nftables
 //! table as `nft list table` lists it takes the place of the iptables
 //! tables, and the modules listed are those of nftables.
-//!
-//! Perl/shell: lib.cli do_dump_command, dump_command, dump_filter.
 
 use super::lifecycle;
 use super::log::{self, LogReader};
 use super::nft;
 use super::report::{heading, Rep};
 use super::args::CmdOpts;
-use super::show::{self, perip_accounting, resolve_arptables, show_events, show_ipsec, show_nfacct, show_routing, show_tc1};
+use super::show::{self, perip_accounting, resolve_arptables, show_events, show_ipsec, show_nfacct, show_routing, show_device_tc};
 use super::{CliError, Output};
 use std::path::Path;
 
@@ -26,7 +25,6 @@ fn apply_dump_options(rep: &mut Rep, o: &CmdOpts) {
 }
 
 /// The dump itself (before the dump filter).
-// Perl/shell: lib.cli do_dump_command
 pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), CliError> {
     // the status runs `$VARDIR/firewall info`
     super::env::check_vardir(&rep.env.vardir, rep.sys, false)?;
@@ -43,7 +41,7 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
     out.line(&rep.header("Dump"));
     out.line("");
     if !rep.v4() {
-        // Shorewall6 named the IPv4 product here; there is one product
+        // the version line names the program without the 6: both families are one product
         out.line(&format!("   {} {}", rep.env.display_product().trim_end_matches('6'), crate::VERSION));
         out.line("");
     }
@@ -183,13 +181,12 @@ pub fn dump_text(rep: &Rep, log: &LogReader, out: &mut Output) -> Result<(), Cli
 
     if !rep.cc.tc_disabled {
         heading(out, "Traffic Control");
-        show_tc1(rep, None, out);
+        show_device_tc(rep, None, out);
     }
     Ok(())
 }
 
 /// `dump` with its options (it takes no operands).
-// Perl/shell: lib.cli dump_command
 pub fn dump(rep: &mut Rep, o: &CmdOpts, out: &mut Output) -> Result<(), CliError> {
     apply_dump_options(rep, o);
     let log = log::setup_logread(rep, o.long_value("log-file"))?;

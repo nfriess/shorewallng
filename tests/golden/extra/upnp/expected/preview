@@ -81,14 +81,14 @@ __EOF__
 -A loc-net -j ACCEPT
 -A loc_frwd -o eth1 -g sfilter
 -A loc_frwd -o eth0 -j loc-net
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 -A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A net-loc -j forwardUPnP
 -A net-loc -g net-all
 -A net_frwd -o eth0 -g sfilter
 -A net_frwd -o eth1 -j net-loc
--A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
 COMMIT
 __EOF__

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Shared pieces of the reporting commands: the
-//! context they run in ([`Rep`]: the shell CLI's `g_*` globals for show,
-//! dump, hits and logwatch) and the text filters that lib.cli builds from
-//! awk, sed, sort and `read` loops, as pure functions over recorded tool
-//! output.
+//! context they run in ([`Rep`]: the settings and tools of show, dump,
+//! hits and logwatch) and the text filters (what awk, sed, sort and `read`
+//! loops would do), as pure functions over recorded tool output.
 //!
 //! Every system tool runs through [`System`], so the unit tests use
 //! [`crate::system::FakeSystem`]. Tools are looked up in the configuration's
-//! PATH (lib.common mywhich); bare `ip` and `tc` are used where lib.cli uses
-//! them, `$IP` where it uses that. Sorting is bytewise (the shell's `sort`
-//! follows the locale; the side-by-side tests run both with LC_ALL=C).
+//! PATH (`mywhich` of the runtime library); bare `ip` and `tc` are used for
+//! some reports, `$IP` for others. Sorting is bytewise (as `sort` with
+//! LC_ALL=C).
 
 use super::env::{CliConf, CliEnv};
 use super::script::{RunFlags, Runner, DEFAULT_PATH};
@@ -26,7 +26,7 @@ pub struct Rep<'a> {
     pub cc: &'a CliConf,
     pub g: &'a Globals,
     pub sys: &'a dyn System,
-    /// PATH for the tools: the configuration's, or the shell CLI's default.
+    /// PATH for the tools: the configuration's, or [`super::script::DEFAULT_PATH`].
     pub path: String,
     /// `g_ipt_options`: `-nv`, or `-xnv` with `-x`.
     pub exact: bool,
@@ -108,8 +108,8 @@ impl<'a> Rep<'a> {
         }
     }
 
-    /// Run a tool; its standard error goes to ours, as in the shell. A tool
-    /// that cannot be found is reported as the shell would (`not found`).
+    /// Run a tool; its standard error goes to ours. A tool that cannot be
+    /// found is reported as a shell would (`not found`).
     pub fn run(&self, prog: &str, args: &[&str]) -> Option<CmdOutput> {
         let Some(p) = self.resolve(prog) else {
             eprintln!("{}: not found", prog);
@@ -159,7 +159,7 @@ impl<'a> Rep<'a> {
             .clone()
     }
 
-    /// `$g_product $SHOREWALL_VERSION <what> at $g_hostname - $(date)`.
+    /// `<product> <version> <what> at <host name> - <date>`.
     pub fn header(&self, what: &str) -> String {
         format!("{} {} {} at {} - {}", self.env.display_product(), crate::VERSION, what, self.env.hostname, self.date())
     }
@@ -170,7 +170,7 @@ impl<'a> Rep<'a> {
         self.sys.read_file(path).ok().map(|s| s.trim_end_matches('\n').to_string())
     }
 
-    /// lib.cli show_reset.
+    /// The "Counters reset" line, when the counters have been reset.
     pub fn show_reset(&self, out: &mut Output) {
         if let Some(t) = self.read(&self.env.vardir.join("restarted")) {
             out.line(&format!("Counters reset {}", t));
@@ -178,7 +178,7 @@ impl<'a> Rep<'a> {
         }
     }
 
-    /// lib.cli show_proc.
+    /// One line `path = value` for a /proc file, when it can be read.
     pub fn show_proc(&self, out: &mut Output, path: &str) {
         if let Some(t) = self.read(Path::new(path)) {
             out.line(&format!("   {} = {}", path, t));
@@ -212,8 +212,7 @@ impl<'a> Rep<'a> {
 
     /// Pass text through a user filter file (`scfilter`, `dumpfilter`) when
     /// one exists: it runs with the interpreter named on its `#!` line, or
-    /// SHOREWALL_SHELL.
-    // Perl/shell: lib.cli show_connections_filter, dump_filter
+    /// SHOREWALLNG_SHELL.
     pub fn user_filter(&self, name: &str, text: String) -> String {
         let f = self.find_file(name);
         if !f.is_file() {
@@ -239,7 +238,7 @@ impl<'a> Rep<'a> {
     }
 }
 
-/// lib.cli heading: a blank line, the text, a blank line.
+/// A heading: a blank line, the text, a blank line.
 pub fn heading(out: &mut Output, s: &str) {
     out.line("");
     out.line(s);
@@ -282,7 +281,7 @@ pub fn echo_words(s: &str) -> String {
 }
 
 /// show's `-b`: drop the rules whose counters are zero, and the chains left
-/// empty (lib.cli brief_output).
+/// empty.
 pub fn brief_output(text: &str) -> String {
     let mut out = String::new();
     let mut lines = text.lines();
@@ -320,7 +319,7 @@ pub fn brief_output(text: &str) -> String {
     out
 }
 
-/// The blacklist chains of `iptables -L` (lib.cli show_bl's awk program).
+/// The blacklist chains of `iptables -L`.
 pub fn blacklist_chains(text: &str) -> String {
     let mut out = String::new();
     let mut prnt = false;
@@ -346,7 +345,7 @@ pub fn blacklist_chains(text: &str) -> String {
     out
 }
 
-/// The members of an ipset as show_bl prints them (lib.cli blacklist_filter).
+/// The members of an ipset, as the blacklist report shows them.
 pub fn blacklist_members(text: &str) -> String {
     let mut out = String::new();
     let mut prnt = false;
@@ -384,7 +383,7 @@ fn logical_lines(text: &str) -> Vec<String> {
     v
 }
 
-/// lib.cli sort_routes: routes ordered by prefix length, longest first, the
+/// Routes ordered by prefix length, longest first, the
 /// default route last; whitespace collapsed (`echo $rest`).
 pub fn sort_routes(text: &str, family: Family) -> String {
     let maxvlsm = if family == Family::Ipv4 { "032" } else { "128" };
@@ -425,7 +424,7 @@ pub fn sort_routes(text: &str, family: Family) -> String {
     out
 }
 
-/// lib.cli find_tables + `sort -u`: the routing tables named by `ip rule`.
+/// The routing tables named by `ip rule`, sorted and unique.
 pub fn find_tables(rules: &str) -> Vec<String> {
     let mut v: Vec<String> = rules
         .lines()
@@ -437,7 +436,7 @@ pub fn find_tables(rules: &str) -> Vec<String> {
     v
 }
 
-/// lib.cli spd_filter: the non-empty SPD entries of the family.
+/// The non-empty SPD entries of the family.
 pub fn spd_filter(text: &str, family: Family) -> String {
     let mut out = String::new();
     let mut held: Vec<&str> = Vec::new();
@@ -477,7 +476,7 @@ pub fn sad_filter(text: &str) -> String {
     text.lines().filter(|l| !re.is_match(l)).map(|l| format!("{}\n", l)).collect()
 }
 
-/// lib.cli show_event: the entries of one xt_recent list of the family,
+/// The entries of one xt_recent list of the family,
 /// with the ages of their packets.
 pub fn show_event(text: &str, family: Family, currenttime: i64) -> String {
     let triple = static_re!(r"([0-9]{3}) ");
@@ -562,7 +561,7 @@ fn key_1_2(line: &str) -> &str {
     &line[..i]
 }
 
-/// lib.cli sort_actions: the action records (`?if` lines and continuation
+/// The action records (`?if` lines and continuation
 /// lines kept with their action), sorted by action name.
 pub fn sort_actions(text: &str) -> String {
     const SEP: &str = "##";
@@ -600,7 +599,7 @@ pub fn sort_actions(text: &str) -> String {
 
 /// A shipped file of the merged share tree as the family sees it: `?if`
 /// blocks on `__IPV4` / `__IPV6` are resolved (their directives dropped),
-/// so the text matches Shorewall's per-family file. Blocks on any other
+/// so the text is what the family reads. Blocks on any other
 /// condition are kept as written.
 pub fn family_view(text: &str, family: Family) -> String {
     // per open ?if: Some(state) for a family block, None for another one
@@ -716,7 +715,7 @@ pub fn family_view(text: &str, family: Family) -> String {
     out
 }
 
-/// One line of `show macros` (lib.cli show_macro): the macro's name and
+/// One line of `show macros`: the macro's name and
 /// the sentence after "This macro" in its file, if it has one.
 pub fn macro_line(file_name: &str, text: &str) -> Option<String> {
     let desc: Vec<String> = text.lines().filter(|l| l.contains("This macro")).map(|l| l.replacen("This macro ", "", 1)).collect();
@@ -923,7 +922,7 @@ mod tests {
 
     #[test]
     fn macro_descriptions() {
-        assert_eq!(macro_line("macro.FTP", "#\n# Shorewall -- /usr/share/shorewall/macro.FTP\n#\n# This macro handles FTP traffic.\n").unwrap(), "  FTP\t\t handles FTP traffic\n");
+        assert_eq!(macro_line("macro.FTP", "#\n# shorewallng -- /usr/share/shorewallng/Macros/macro.FTP\n#\n# This macro handles FTP traffic.\n").unwrap(), "  FTP\t\t handles FTP traffic\n");
         assert_eq!(macro_line("macro.Amanda", "# This macro handles Amanda Backup. It\n").unwrap(), "  Amanda\t handles Amanda Backup\n");
         assert!(macro_line("macro.X", "# nothing\n").is_none());
     }

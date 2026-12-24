@@ -13,10 +13,10 @@ COMMIT
 :POSTROUTING ACCEPT [0:0]
 __EOF__
 
-[ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
+    [ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
 
     cat << __EOF__ >&3
-:SHOREWALL - [0:0]
+:SHOREWALLNG - [0:0]
 __EOF__
 
     [ -n "$g_docker" ] && echo "-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER" >&3
@@ -24,7 +24,7 @@ __EOF__
     [ -f ${VARDIR}/.nat_POSTROUTING ] && cat ${VARDIR}/.nat_POSTROUTING >&3
 
     cat << __EOF__ >&3
--A POSTROUTING -j SHOREWALL
+-A POSTROUTING -j SHOREWALLNG
 __EOF__
 
     [ -f ${VARDIR}/.nat_DOCKER ] && cat ${VARDIR}/.nat_DOCKER >&3
@@ -55,12 +55,12 @@ COMMIT
 :OUTPUT DROP [0:0]
 __EOF__
 
-[ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
-[ -n "$g_dockeringress" ] && echo ":DOCKER-INGRESS - [0:0]" >&3
-[ -n "$g_dockeriso" ] && echo ":DOCKER-ISOLATION - [0:0]" >&3
-[ "$g_dockeisostage" ] && echo ":DOCKER-ISOLATION-STAGE-1 - [0:0]" >&3
-[ "$g_dockeisostage" ] && echo ":DOCKER-ISOLATION-STAGE-2 - [0:0]" >&3
-[ -n "$g_dockeruser" ] && echo ":DOCKER-USER - [0:0]" >&3
+    [ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
+    [ -n "$g_dockeringress" ] && echo ":DOCKER-INGRESS - [0:0]" >&3
+    [ -n "$g_dockeriso" ] && echo ":DOCKER-ISOLATION - [0:0]" >&3
+    [ -n "$g_dockerisostage" ] && echo ":DOCKER-ISOLATION-STAGE-1 - [0:0]" >&3
+    [ -n "$g_dockerisostage" ] && echo ":DOCKER-ISOLATION-STAGE-2 - [0:0]" >&3
+    [ -n "$g_dockeruser" ] && echo ":DOCKER-USER - [0:0]" >&3
 
     cat << __EOF__ >&3
 :all-all - [0:0]
@@ -76,7 +76,7 @@ __EOF__
 -A INPUT -i eth0 -j net-fw
 -A INPUT -i eth1 -j all-all
 -A INPUT -m iface --dev-in --loopback -j ACCEPT
--A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -j LOG --log-level 6 --log-prefix "INPUT REJECT "
 -A INPUT -g reject
 __EOF__
 
@@ -89,7 +89,7 @@ __EOF__
     cat << __EOF__ >&3
 -A FORWARD -i eth0 -j net_frwd
 -A FORWARD -i eth1 -j loc_frwd
--A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
 -A FORWARD -g reject
 -A OUTPUT -o eth0 -j fw-all
 -A OUTPUT -o eth1 -j fw-all
@@ -107,7 +107,7 @@ __EOF__
     cat << __EOF__ >&3
 -A all-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLD src -j DROP
 -A all-all -p tcp -j tcpflags
--A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -j LOG --log-level 6 --log-prefix "all-all REJECT "
 -A all-all -g reject
 -A fw-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLD dst -j DROP
 -A fw-all -j ACCEPT
@@ -117,7 +117,7 @@ __EOF__
 -A loc_frwd -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLD src -j DROP
 -A loc_frwd -p tcp -j tcpflags
 -A loc_frwd -o eth0 -j loc-net
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 -A net-fw -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m set --match-set SW_DBLD src -j DROP
 -A net-fw -p tcp -j tcpflags
@@ -136,7 +136,7 @@ __EOF__
 -A reject -p 17 -j REJECT
 -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
 -A reject -j REJECT --reject-with icmp-host-prohibited
--A sfilter -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
 -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
 -A tcpflags -p tcp --tcp-flags ALL NONE -j DROP

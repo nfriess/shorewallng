@@ -75,8 +75,7 @@
         <emphasis>network-address</emphasis></term>
 
         <listitem>
-          <para>Network in CIDR format (e.g., 192.168.1.0/24). Beginning with
-          Shorewall 4.4.24, exclusion (<citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry>) is
+          <para>Network in CIDR format (e.g., 192.168.1.0/24). Exclusion (<citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry>) is
           supported.</para>
         </listitem>
       </varlistentry>
@@ -110,7 +109,7 @@
         <emphasis>network-address</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.11. If specified, qualifies INTERFACE.
+          <para>If specified, qualifies INTERFACE.
           It specifies a SOURCE network for DNAT rules and a DESTINATION
           network for SNAT rules.</para>
         </listitem>
@@ -121,8 +120,11 @@
         <emphasis>protocol-number-or-name</emphasis></term>
 
         <listitem>
-          <para>Optional -- added in Shorewall 4.4.23.2. Only packets
-          specifying this protocol will have their IP header modified.</para>
+          <para>Optional. Only packets
+          specifying this protocol will have their IP header modified. With
+          DPORT and SPORT, the entry maps only the connections of that
+          protocol and those ports; without them, it maps every protocol
+          and port of the networks.</para>
         </listitem>
       </varlistentry>
 
@@ -131,7 +133,7 @@
         <emphasis>port-number-or-name-list</emphasis></term>
 
         <listitem>
-          <para>Optional - added in Shorewall 4.4.23.2. Destination Ports. A
+          <para>Optional. Destination Ports. A
           comma-separated list of Port names (from services(5)),
           <emphasis>port number</emphasis>s or <emphasis>port
           range</emphasis>s; if the protocol is <emphasis
@@ -149,8 +151,6 @@
           <para>An entry in this field requires that the PROTO column specify
           icmp (1), tcp (6), udp (17), sctp (132) or udplite (136). Use '-' if
           any of the following field is supplied.</para>
-
-          <para>This column was formerly labelled DEST PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -159,7 +159,7 @@
         <emphasis>port-number-or-name-list</emphasis></term>
 
         <listitem>
-          <para>Optional -- added in Shorewall 4.4.23.2. Source port(s). If
+          <para>Optional. Source port(s). If
           omitted, any source port is acceptable. Specified as a
           comma-separated list of port names, port numbers or port
           ranges.</para>
@@ -167,8 +167,6 @@
           <para>An entry in this field requires that the PROTO column specify
           tcp (6), udp (17), sctp (132) or udplite (136). Use '-' if any of
           the following fields is supplied.</para>
-
-          <para>This column was formerly labelled SOURCE PORT(S).</para>
         </listitem>
       </varlistentry>
     </variablelist>

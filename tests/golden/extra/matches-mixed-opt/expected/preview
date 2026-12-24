@@ -150,7 +150,7 @@ COMMIT
 -A OUTPUT -j ACCEPT
 -A @loc-net -m limit --limit 10/sec --limit-burst 20 -m connlimit ! --connlimit-above 5 --connlimit-mask 24 -j RETURN
 -A @loc-net -j DROP
--A @net-all -m hashlimit --hashlimit-upto 3/min --hashlimit-burst 5 --hashlimit-name shorewall0 --hashlimit-mode srcip --hashlimit-htable-expire 60000 -j RETURN
+-A @net-all -m hashlimit --hashlimit-upto 3/min --hashlimit-burst 5 --hashlimit-name shorewallng0 --hashlimit-mode srcip --hashlimit-htable-expire 60000 -j RETURN
 -A @net-all -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "@net-all DROP "
 -A @net-all -j DROP
 -A AMix -p 6 --dport 3021 -m mark --mark 0x32/0xff -m mark --mark 0x33 -j ACCEPT
@@ -368,7 +368,7 @@ __EOF__
 -A net-fw -j DROP
 -A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A net-loc -p tcp --syn -j @net-all
--A net-loc -m set --match-set s1 src -d 192.168.1.5 -p 6 -m multiport --dports 80,443 -m multiport --sports 1024:65535 -m hashlimit --hashlimit-upto 10/sec --hashlimit-burst 20 --hashlimit-name web --hashlimit-mode srcip -m hashlimit --hashlimit-upto 5/min --hashlimit-name shorewall1 --hashlimit-mode dstip --hashlimit-htable-expire 60000 -m mark --mark 0x10/0xff -m connlimit ! --connlimit-above 5 --connlimit-mask 24 --connlimit-daddr -m time --timestart 08:00 --weekday Mon --utc -m condition ! --condition sw2 -m set ! --match-set s3 src -m nfacct --nfacct-name cnt -j ACCEPT
+-A net-loc -m set --match-set s1 src -d 192.168.1.5 -p 6 -m multiport --dports 80,443 -m multiport --sports 1024:65535 -m hashlimit --hashlimit-upto 10/sec --hashlimit-burst 20 --hashlimit-name web --hashlimit-mode srcip -m hashlimit --hashlimit-upto 5/min --hashlimit-name shorewallng1 --hashlimit-mode dstip --hashlimit-htable-expire 60000 -m mark --mark 0x10/0xff -m connlimit ! --connlimit-above 5 --connlimit-mask 24 --connlimit-daddr -m time --timestart 08:00 --weekday Mon --utc -m condition ! --condition sw2 -m set ! --match-set s3 src -m nfacct --nfacct-name cnt -j ACCEPT
 -A net-loc -m set --match-set s2 src -m nfacct --nfacct-name cnt2 -p 17 --dport 53 -m connmark --mark 0x20/0xff -m connlimit --connlimit-above 7 -m time --datestart 2020-01-01 --datestop 2030-12-31T23:59 -m condition --condition sw3 -j ACCEPT
 -A net-loc -d 192.168.1.7 -m conntrack --ctorigdst 1.2.3.4 -p 6 --dport 8080 -m conntrack --ctorigdst 1.2.3.5 --ctstate NEW -j ACCEPT
 -A net-loc -d 192.168.1.30 -m conntrack --ctorigdst 1.2.3.4 -p 6 --dport 8080 -m mark --mark 0x7/0xff -m condition --condition sw4 -m mark --mark 0x9 -m conntrack --ctorigdstport 8081 -j ACCEPT

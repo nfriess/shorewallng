@@ -43,7 +43,7 @@ add rule ip6 shorewallng mangle/FORWARD tcp flags & (syn|rst) == syn counter tcp
 add rule ip6 shorewallng mangle/FORWARD counter meta mark set meta mark & 0xff00ffff
 add rule ip6 shorewallng mangle/divert counter meta mark set meta mark & 0xfdffffff | 0x2000000
 add rule ip6 shorewallng mangle/divert counter accept
-add rule ip6 shorewallng mangle/rplog update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:rplog:DROP:" level info
+add rule ip6 shorewallng mangle/rplog update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "rplog DROP " level info
 add rule ip6 shorewallng mangle/rplog counter drop
 add rule ip6 shorewallng mangle/tcpre tcp dport 1001 iifname "eth1" counter meta mark set meta mark & 0xffffff00 | 0x7
 add rule ip6 shorewallng mangle/tcpre tcp dport 1001 iifname "eth1" counter ct mark set ct mark & 0xff00ffff | 0x30000
@@ -114,7 +114,7 @@ add rule ip6 shorewallng loc_frwd ct state new,invalid,untracked counter jump .k
 add rule ip6 shorewallng loc_frwd meta l4proto 6 counter jump .ktcpflags
 add rule ip6 shorewallng loc_frwd oifname "eth0" counter accept
 add rule ip6 shorewallng .klogdrop counter drop
-add rule ip6 shorewallng .klogflags update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:logflags:DROP:" level info flags ip options
+add rule ip6 shorewallng .klogflags update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "logflags DROP " level info flags ip options
 add rule ip6 shorewallng .klogflags counter drop
 add rule ip6 shorewallng .klogreject counter jump .kreject
 add rule ip6 shorewallng net-fw ct state new,invalid,untracked counter jump .kdynamic
@@ -138,9 +138,9 @@ add rule ip6 shorewallng .kreject meta l4proto 6 counter reject with tcp reset
 add rule ip6 shorewallng .kreject meta l4proto 17 counter reject
 add rule ip6 shorewallng .kreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
 add rule ip6 shorewallng .kreject counter reject with icmpv6 admin-prohibited
-add rule ip6 shorewallng .ksfilter update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip6 shorewallng .ksfilter update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "sfilter DROP " level info
 add rule ip6 shorewallng .ksfilter counter drop
-add rule ip6 shorewallng .ksmurflog update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "Shorewall:smurfs:DROP:" level info
+add rule ip6 shorewallng .ksmurflog update @hashlimit.lograte { ip6 saddr limit rate 1/second burst 10 packets } counter log prefix "smurfs DROP " level info
 add rule ip6 shorewallng .ksmurflog counter drop
 add rule ip6 shorewallng .ksmurfs ip6 saddr :: counter return
 add rule ip6 shorewallng .ksmurfs fib saddr type broadcast counter goto .ksmurflog

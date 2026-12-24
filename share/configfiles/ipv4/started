@@ -1,14 +1,14 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng -- /etc/shorewallng/started
 #
-# Add commands below that you want to be executed after shorewall has
+# Add commands below that you want to be executed after shorewallng has
 # been completely started, reloaded or restarted. The difference between
 # this extension script and /etc/shorewallng/start is that this one is
-# invoked after the 'shorewall' chain has been created (thus
+# invoked after the 'shorewallng' chain has been created (thus
 # signaling that the firewall is completely up).
 #
 # This script should not change the firewall configuration directly but
-# may do so indirectly by running /sbin/shorewall with the -N
+# may do so indirectly by running shorewallng with the -N (--nolock)
 # option.
 #
 # See https://shorewall.org/shorewall_extension_scripts.htm for additional

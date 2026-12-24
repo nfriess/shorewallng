@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! `show` (alias `list`, `ls`) and its sub-forms. Perl/shell: lib.cli
-//! show_command and the show_* functions.
+// Modified for shorewallng since 2026.
+//! `show` (alias `list`, `ls`) and its sub-forms.
 
 use super::args::command_options;
 use super::env::{get_config, CliConf, CliEnv};
@@ -13,12 +13,12 @@ use crate::chains::Table;
 use crate::config::capabilities::{Cap, CapGroup, Capabilities};
 use crate::config::probe::{self, ProbeEnv};
 use crate::system::XtablesWait;
-use crate::config::shorewallrc::{DEFAULT_SBINDIR, DEFAULT_VARLIB};
+use crate::config::install_paths::{DEFAULT_SBINDIR, DEFAULT_VARLIB};
 use crate::config::values::{is_executable, DynamicBlacklist};
 use crate::family::Family;
 use crate::system::System;
 
-/// Options of `show` (lib.cli show_command).
+/// Options of `show`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ShowOptions {
     pub verbose: u32,
@@ -43,7 +43,6 @@ pub struct ShowOptions {
 impl ShowOptions {
     /// The options of `show` (also `list` and `ls`); returns them and the
     /// remaining arguments.
-    // Perl/shell: lib.cli show_command (option loop)
     pub fn from_args(args: &[String]) -> Result<(ShowOptions, Vec<String>), CliError> {
         let (o, rest) = command_options("show", args)?;
         for (_, t) in o.values.iter().filter(|(c, _)| *c == 't') {
@@ -67,20 +66,18 @@ impl ShowOptions {
 }
 
 /// The ipset of DYNAMIC_BLACKLIST (`g_blacklistipset`), checking the
-/// setting as lib.cli setup_dbl does.
-// Perl/shell: lib.cli setup_dbl
+/// setting.
 pub fn setup_dbl(setting: &Result<DynamicBlacklist, String>, have_conntrack: bool) -> Result<Option<String>, CliError> {
     super::dynamic::parse_dbl(setting, have_conntrack).map(|d| d.ipset)
 }
 
 /// `show ...`; `args` excludes the command word. Returns the exit status.
-// Perl/shell: lib.cli show_command
 pub fn show(env: &CliEnv, g: &Globals, sys: &dyn System, args: &[String], out: &mut Output) -> Result<u8, CliError> {
     let (o, rest) = ShowOptions::from_args(args)?;
     if o.log_file.is_some() && rest.first().map(String::as_str) != Some("log") {
         return Err(CliError::usage("--log-file is only valid with show log"));
     }
-    // the shell reads the configuration before every show command;
+    // the configuration is read before every show command;
     // `show capabilities` probes nftables too, so it needs no iptables
     let cc = if rest.first().map(String::as_str) == Some("capabilities") { super::env::get_config_without_iptables(env, g, sys)? } else { get_config(env, g, sys, false)? };
     let mut rep = Rep::new(env, &cc, g, sys);
@@ -188,7 +185,7 @@ const fn sub(names: &'static [&'static str], max: Option<usize>, root: bool, pag
     Sub { names, operand: false, min: None, v4_only: false, max, check: None, root, pager, body }
 }
 
-/// The sub-commands of `show`, in lib.cli's order. Anything else is a list
+/// The sub-commands of `show`. Anything else is a list
 /// of chain names ([`show_named_chains`]).
 const SUBCOMMANDS: &[Sub] = &[
     sub(&["connections"], None, true, true, |s, out| show_connections(s.rep, &s.rest[1..], out).map(|()| 0)),
@@ -335,7 +332,7 @@ fn show_tc(s: &ShowCtx, out: &mut Output) -> Result<u8, CliError> {
         out.text(&brief_if(s.o.brief, t));
         out.line("");
     }
-    show_tc1(rep, dev, out);
+    show_device_tc(rep, dev, out);
     Ok(0)
 }
 
@@ -532,7 +529,7 @@ fn brief_if(brief: bool, text: String) -> String {
     }
 }
 
-/// lib.cli show_table.
+/// `show <table>`: the rules of a table.
 fn show_table(rep: &Rep, table: &str, brief: bool, out: &mut Output) {
     out.line(&rep.header(&format!("{} Table", table)));
     out.line("");
@@ -556,7 +553,7 @@ fn table_of(name: &str) -> Table {
     }
 }
 
-/// lib.cli show_chains (and show_chain, whose heading is garbled in 5.2.9).
+/// `show <chain>...`: the named chains of a table.
 fn show_chains(rep: &Rep, chains: &[String], table: &str, brief: bool, out: &mut Output) {
     out.line(&rep.header(&format!("{}{}", if chains.len() > 1 { "Chains " } else { "Chain " }, chains.join(" "))));
     out.line("");
@@ -573,7 +570,7 @@ fn show_chains(rep: &Rep, chains: &[String], table: &str, brief: bool, out: &mut
     }
 }
 
-/// lib.cli show_connections.
+/// `show connections`: the connection-tracking table.
 fn show_connections(rep: &Rep, extra: &[String], out: &mut Output) -> Result<(), CliError> {
     let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
     let nf = std::path::Path::new("/proc/sys/net/netfilter");
@@ -611,8 +608,7 @@ fn show_connections(rep: &Rep, extra: &[String], out: &mut Output) -> Result<(),
         };
         out.text(&rep.user_filter("scfilter", t));
     } else {
-        // Shorewall 5.2.9 tests a file that never exists here and prints
-        // nothing; this lists the kernel's table when there is one
+        // list the kernel's table when there is one
         match rep.sys.read_file(proc_ct) {
             Ok(t) => {
                 match counts() {
@@ -629,8 +625,8 @@ fn show_connections(rep: &Rep, extra: &[String], out: &mut Output) -> Result<(),
     Ok(())
 }
 
-/// lib.cli show_tc1: traffic control of one or every device.
-pub fn show_tc1(rep: &Rep, dev: Option<&str>, out: &mut Output) {
+/// The traffic control of one or every device.
+pub fn show_device_tc(rep: &Rep, dev: Option<&str>, out: &mut Output) {
     let devs = match dev {
         Some(d) => vec![d.to_string()],
         None => link_names(&rep.stdout("ip", &["-o", "link", "list"])),
@@ -649,7 +645,7 @@ pub fn show_tc1(rep: &Rep, dev: Option<&str>, out: &mut Output) {
     }
 }
 
-/// lib.cli show_one_classifier.
+/// The tc filters of a device.
 fn show_one_classifier(rep: &Rep, dev: &str, out: &mut Output) {
     if rep.quiet("tc", &["-s", "filter", "ls", "root", "dev", dev]) {
         let t = rep.stdout("tc", &["-s", "filter", "ls", "root", "dev", dev]);
@@ -666,7 +662,7 @@ fn show_one_classifier(rep: &Rep, dev: &str, out: &mut Output) {
     out.line("");
 }
 
-/// lib.cli show_routing.
+/// `show routing`: the routing rules and the routing tables.
 pub fn show_routing(rep: &Rep, out: &mut Output) {
     let fam = format!("-{}", rep.fam());
     let rules = rep.stdout("ip", &[&fam, "rule", "list"]);
@@ -699,7 +695,7 @@ pub fn show_routing(rep: &Rep, out: &mut Output) {
     }
 }
 
-/// lib.cli perip_accounting.
+/// `show ipa`: the per-IP accounting tables of iptaccount.
 pub fn perip_accounting(rep: &Rep, out: &mut Output) {
     let Some(ipta) = rep.which("iptaccount") else {
         out.line("   iptaccount is not installed");
@@ -719,7 +715,7 @@ pub fn perip_accounting(rep: &Rep, out: &mut Output) {
     }
 }
 
-/// lib.cli show_nfacct.
+/// `show nfacct`: the accounting objects.
 pub fn show_nfacct(rep: &Rep, out: &mut Output) {
     if rep.nftables() {
         nft::show_counters(rep, out);
@@ -743,8 +739,8 @@ pub fn show_nfacct(rep: &Rep, out: &mut Output) {
     }
 }
 
-/// lib.cli show_events: the xt_recent lists (all, or the named ones).
-/// Returns 1 when the last named event does not exist (the shell's status).
+/// The xt_recent lists (all, or the named ones).
+/// Returns 1 when the last named event does not exist.
 pub fn show_events(rep: &Rep, names: Option<&[String]>, out: &mut Output) -> u8 {
     let mut status = 0;
     let dir = std::path::Path::new("/proc/net/xt_recent");
@@ -786,7 +782,7 @@ pub fn show_events(rep: &Rep, names: Option<&[String]>, out: &mut Output) -> u8 
     status
 }
 
-/// lib.cli show_ipsec.
+/// `show ipsec`: the IPsec policies and associations.
 pub fn show_ipsec(rep: &Rep, out: &mut Output) {
     let fam = format!("-{}", rep.fam());
     heading(out, "PFKEY SPD");
@@ -795,7 +791,7 @@ pub fn show_ipsec(rep: &Rep, out: &mut Output) {
     out.text(&sad_filter(&rep.stdout(&rep.cc.ip, &["-s", &fam, "xfrm", "state"])));
 }
 
-/// lib.cli resolve_arptables: ARPTABLES or `arptables` in PATH, if executable.
+/// ARPTABLES or `arptables` in PATH, if executable.
 pub fn resolve_arptables(rep: &Rep) -> Option<String> {
     let a = Some(rep.cc.arptables.as_str()).filter(|v| !v.is_empty()).unwrap_or("arptables");
     if a.contains('/') {
@@ -816,7 +812,7 @@ pub fn ls_time(sys: &dyn System, mtime: i64) -> String {
     col.split(' ').take(3).collect::<Vec<_>>().join(" ")
 }
 
-/// lib.cli show_saves_command.
+/// `show saves`: the saved snapshots.
 fn show_saves(rep: &Rep, out: &mut Output) {
     out.line(&rep.header("Saves"));
     out.line("Saved snapshots are:");
@@ -832,7 +828,6 @@ fn show_saves(rep: &Rep, out: &mut Output) {
 }
 
 /// `show dynamic <zone>`: the members of a dynamic zone's ipsets.
-// Perl/shell: lib.cli list_zone, find_sets
 fn list_zone(rep: &Rep, zone: &str, out: &mut Output) -> Result<(), CliError> {
     if rep.nftables() {
         nft::show_zone_sets(rep, zone, out);
@@ -880,7 +875,7 @@ fn shipped_text(env: &CliEnv, f: &std::path::Path) -> String {
     }
 }
 
-/// lib.cli show_actions.
+/// `show actions`: the actions and their descriptions.
 fn show_actions(rep: &Rep, out: &mut Output) {
     let std = shipped_text(rep.env, &rep.env.paths.sharedir().join("actions.std"));
     let actions = rep.find_file("actions");
@@ -891,7 +886,7 @@ fn show_actions(rep: &Rep, out: &mut Output) {
     out.text(&sort_actions(&text));
 }
 
-/// lib.cli show_macros: each CONFIG_PATH directory (and its `Macros/`
+/// Each CONFIG_PATH directory (and its `Macros/`
 /// subdirectory) with its macros and their descriptions.
 fn show_macros(cc: &CliConf, out: &mut Output) {
     for d in &cc.config_path {
@@ -917,8 +912,7 @@ fn show_macros(cc: &CliConf, out: &mut Output) {
 /// Probe the kernel for `show capabilities` and `dump`.
 pub fn probe_capabilities(rep: &Rep) -> Result<Capabilities, CliError> {
     let cc = rep.cc;
-    // bare tool names are found in the configuration's PATH, as the shell
-    // CLI (which sets PATH itself) finds them
+    // bare tool names are found in the configuration's PATH
     let resolve = |t: &str| if t.contains('/') { t.to_string() } else { rep.which(t).unwrap_or_else(|| t.to_string()) };
     let arptables = cc.arptables.clone();
     // NFT as the compiler finds it: a path that exists, or a name in PATH
@@ -944,7 +938,7 @@ pub fn probe_capabilities(rep: &Rep) -> Result<Capabilities, CliError> {
     Ok(probe::determine_capabilities(&pe)?)
 }
 
-/// `show rc [<directory>]`. No shorewallrc is installed: this shows
+/// `show rc [<directory>]`. No rc file is installed: this shows
 /// the `--rc` file if one was given, else the built-in paths in rc syntax.
 fn show_rc(env: &CliEnv, dir: Option<&str>, out: &mut Output) -> Result<(), CliError> {
     let file = match dir {
@@ -958,7 +952,7 @@ fn show_rc(env: &CliEnv, dir: Option<&str>, out: &mut Output) -> Result<(), CliE
         return Ok(());
     }
     out.line("#");
-    out.line("# shorewallng has no shorewallrc file; these are its built-in paths");
+    out.line("# shorewallng has no installed rc file; these are its built-in paths");
     out.line("#");
     out.line(&format!("SHAREDIR={}", env.paths.sharedir_parent.display()));
     out.line(&format!("CONFDIR={}", env.paths.confdir_parent.display()));
@@ -991,8 +985,8 @@ fn show_config(env: &CliEnv, filemode: bool, out: &mut Output) {
     }
 }
 
-/// `(description, capability, shown only if all these are available)`, as in
-/// lib.cli report_capabilities_unsorted. `{tool}` is iptables or ip6tables.
+/// `(description, capability, shown only if all these are available)`.
+/// `{tool}` is iptables or ip6tables.
 const REPORT: &[(&str, Cap, &[Cap])] = &[
     ("NAT (NAT_ENABLED)", Cap::NatEnabled, &[]),
     ("Packet Mangling (MANGLE_ENABLED)", Cap::MangleEnabled, &[]),
@@ -1137,9 +1131,7 @@ fn recorded(caps: &Capabilities, cap: Cap) -> String {
 }
 
 /// `show capabilities`: for each back end a header and the sorted report
-/// lines; the iptables part as Shorewall 5.2.9 shows it, with
-/// IPTABLES_AVAILABLE.
-// Perl/shell: lib.cli report_capabilities
+/// lines; the iptables part with IPTABLES_AVAILABLE.
 pub fn report_capabilities(family: Family, caps: &Capabilities) -> String {
     let tool = family.tool_name();
     let mut lines: Vec<String> = REPORT
@@ -1164,9 +1156,8 @@ pub fn report_capabilities(family: Family, caps: &Capabilities) -> String {
 
 /// `show -f capabilities`: a capabilities file the compiler reads. The
 /// iptables part (with the kernel's and the tools' capabilities and the
-/// versions) as Shorewall 5.2.9 writes it, with IPTABLES_AVAILABLE; then
+/// versions) in the capabilities-file format, with IPTABLES_AVAILABLE; then
 /// the nftables part.
-// Perl/shell: lib.cli report_capabilities1
 pub fn report_capabilities_file(family: Family, caps: &Capabilities, date: &str) -> String {
     // sorted below, so the table order does not matter
     let line = |c: Cap| format!("{}={}", c.name(), recorded(caps, c));
@@ -1211,7 +1202,7 @@ mod tests {
     fn capability_file_round_trips() {
         let c = caps();
         let text = report_capabilities_file(Family::Ipv4, &c, "Sat Dec 12 00:00:00 2026");
-        assert!(text.starts_with("#\n# Shorewallng "));
+        assert!(text.starts_with("#\n# shorewallng "));
         let mut w = Vec::new();
         let back = Capabilities::parse(&text, "x", &mut w).unwrap();
         assert!(w.is_empty(), "{:?}", w);
@@ -1265,7 +1256,7 @@ mod tests {
         let c = caps();
         let text = report_capabilities(Family::Ipv6, &c);
         let mut lines = text.lines();
-        assert_eq!(lines.next(), Some("Shorewallng6 has detected the following iptables/netfilter capabilities:"));
+        assert_eq!(lines.next(), Some("shorewallng6 has detected the following iptables/netfilter capabilities:"));
         assert!(text.contains("   NAT (NAT_ENABLED): Available\n"));
         assert!(text.contains("   ip6tables -S (IPTABLES_S): "));
         assert!(text.contains("   Kernel Version (KERNELVERSION): "));
@@ -1274,7 +1265,7 @@ mod tests {
         assert!(!text.contains("OLD_CONNTRACK_MATCH"));
         assert!(text.contains("   ip6tables (IPTABLES_AVAILABLE): Available\n"));
         // then the nftables part: nothing known from an old file
-        let (ipt, nft) = text.split_once("Shorewallng6 has detected the following nftables capabilities:\n").unwrap();
+        let (ipt, nft) = text.split_once("shorewallng6 has detected the following nftables capabilities:\n").unwrap();
         assert!(!ipt.contains("NFT_"));
         assert_eq!(nft.lines().count(), 16);
         assert!(nft.starts_with("   nft (NFT_AVAILABLE): None\n"), "{}", nft);

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Reading the providers, rtrules and routes files into `ProvState`, and the
-//! route-marking and stickiness rules (Perl: Providers.pm). Writes no script
+//! route-marking and stickiness rules. Writes no script
 //! text: `emit.rs` does that from the data.
 
 use crate::ruleset::RuleBuilder;
 use super::*;
 use crate::chains::{names, ChainId, Jump, Match, OptFlags, Table, To};
 use crate::config::capabilities::Cap;
-use crate::config::columns::{split_column_list, split_line, split_list, split_list1, SplitOpts};
+use crate::config::columns::{split_column_list, split_line, split_list, split_paren_list, SplitOpts};
 use crate::config::values::{RouteFilter, TriValue};
 
 /// The columns of a providers entry (`None`: omitted or `-`).
@@ -78,13 +79,13 @@ impl RuleBuilder<'_> {
         self.cx.cfg.conf.require_mangle_capability(&self.cx.cfg.caps, cap, desc, singular)
     }
 
-    /// Perl: Zones.pm::set_interface_option($interface, 'gateway', ...)
+    /// Set the `gateway` option of an interface.
     fn set_interface_gateway(&mut self, interface: &str, value: &str) {
         let key = self.cx.zones.lookup(interface).map(|i| i.name.clone()).unwrap_or_else(|| interface.to_string());
         self.prov.iface_gateway.insert(key, value.to_string());
     }
 
-    /// Perl: Providers.pm::lookup_provider
+    /// The provider of a name or number.
     fn lookup_provider(&self, provider: &str) -> Option<String> {
         if self.prov.table.contains_key(provider) {
             return Some(provider.to_string());
@@ -109,7 +110,6 @@ impl RuleBuilder<'_> {
 
     /// One providers-file entry (or a pseudo-provider for an optional interface).
     /// Returns false when a pseudo-provider is skipped (wildcard interface).
-    // Perl: Providers.pm::process_a_provider
     fn process_a_provider(&mut self, pseudo: bool, line: ProviderLine) -> Result<bool> {
         let ProviderLine { table, number, mark, duplicate, interface: interface_col, gateway: gateway_col, options, copy } = line;
         let Some(table) = table else {
@@ -364,9 +364,8 @@ impl RuleBuilder<'_> {
             if self.cx.cfg.conf.track_providers {
                 w.track = false;
             }
-            if self.cx.cfg.conf.use_default_rt {
-                w.default_balance = 0;
-            }
+            // a tproxy provider takes no part in the balanced default route
+            w.default_balance = 0;
         } else if let Some(c) = static_re!(r"^load=(0?\.\d{1,8})").captures(&option) {
             if w.gatewaycase == "none" {
                 return Err(none_err(self, "fallback"));
@@ -657,11 +656,8 @@ impl RuleBuilder<'_> {
                 Ok(RuleSource::Iif(physical(source)?))
             }
         } else if let Some(c) = static_re!(r"^(.+?):<(.+)>\s*$").captures(source).or_else(|| static_re!(r"^(.+?):\[(.+)\]\s*$").captures(source)).or_else(|| static_re!(r"^(.+?):(\[.+?\](?:/\d+))$").captures(source)) {
-            // Deliberate divergence from Perl 5.2.9 (user decision 2026-12-11):
-            // Perl's branch declares a new lexical $source (`my ($interface,
-            // $source) = ...`), so its rule gets the raw SOURCE column (`ip -6
-            // rule add eth2:[2001:db8::]/64 ...`), which fails at run time. We
-            // emit the intended `iif <physical> from <net>`, as for IPv4.
+            // the rule is `iif <physical> from <net>`, as for IPv4 (the raw SOURCE
+            // column, `eth2:[2001:db8::]/64`, would fail at run time)
             let net = ip.validate_net(&c[2], false)?;
             Ok(RuleSource::IifFrom(physical(&c[1])?, net.to_string()))
         } else if static_re!(r":.*:").is_match(source) || static_re!(r"\..*\..*").is_match(source) {
@@ -671,8 +667,7 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Providers.pm::add_an_rtrule1
-    fn add_an_rtrule1(&mut self, source: Option<&str>, dest: Option<&str>, provider: &str, priority: &str, originalmark: Option<&str>) -> Result<()> {
+    fn add_rtrule_source_dest(&mut self, source: Option<&str>, dest: Option<&str>, provider: &str, priority: &str, originalmark: Option<&str>) -> Result<()> {
         let provider = self.find_provider_by_name_or_number(provider)?;
         let number = self.prov.table[&provider].number;
         if number == LOCAL_TABLE || number == UNSPEC_TABLE {
@@ -710,7 +705,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Providers.pm::add_an_rtrule
     fn add_an_rtrule(&mut self, text: &str) -> Result<()> {
         let mut sp = split_line(text, "rtrules file", &["source", "dest", "provider", "priority", "mark"], &SplitOpts::default())?;
         let [sources, dests, provider, priority, mark] = sp.take();
@@ -718,13 +712,12 @@ impl RuleBuilder<'_> {
         let (provider, priority) = (provider.unwrap_or_else(|| "-".into()), priority.unwrap_or_else(|| "-".into()));
         for s in split_column_list(sources.as_deref(), "source")? {
             for d in split_column_list(dests.as_deref(), "dest")? {
-                self.add_an_rtrule1(s.as_deref(), d.as_deref(), &provider, &priority, mark.as_deref())?;
+                self.add_rtrule_source_dest(s.as_deref(), d.as_deref(), &provider, &priority, mark.as_deref())?;
             }
         }
         Ok(())
     }
 
-    // Perl: Providers.pm::add_a_route
     fn add_a_route(&mut self, text: &str) -> Result<()> {
         let mut sp = split_line(text, "routes file", &["provider", "dest", "gateway", "device", "options"], &SplitOpts::default())?;
         let [provider, dest, gateway, device, options] = sp.take();
@@ -772,8 +765,8 @@ impl RuleBuilder<'_> {
         self.prov.provider_mut(&provider).routedests.insert(dest.clone());
         let mut persistent = false;
         if let Some(options) = &options {
-            for _ in split_list1(options, "option", false)? {
-                // Perl splits $options (not the list element) on '='
+            for _ in split_paren_list(options, "option", false)? {
+                // the whole options string is split on '=', not the list element
                 let mut it = options.splitn(2, '=');
                 let option = it.next().unwrap_or("");
                 let value = it.next();
@@ -810,7 +803,6 @@ impl RuleBuilder<'_> {
 
     /// Read the providers, rtrules and routes files into `prov`, and prepare
     /// what the provider functions need (`Provider::script`).
-    // Perl: Providers.pm::process_providers
     pub fn process_providers(&mut self, tcdevices: &BTreeSet<String>) -> Result<()> {
         let rt_names = self.cx.cfg.conf.use_rt_names;
         for p in self.prov.table.values_mut() {
@@ -847,9 +839,8 @@ impl RuleBuilder<'_> {
             }
         }
         if self.prov.providers > 0 {
-            // Perl: the 'fallback' weight check uses $fallback and $metrics, which are
-            // only set later by add_a_provider (prepare_provider_script here), so it
-            // never fires.
+            // there is no 'fallback' weight check: the counts it would need are
+            // only known once prepare_provider_script has run
             let mut name = "route_rules";
             let mut found = self.open_file(name, 1, false, false, 1)?;
             if found {
@@ -895,12 +886,10 @@ impl RuleBuilder<'_> {
 
 
     /// What the functions of provider `name` need from the reading stage
-    /// (`Provider::script`). Perl computes these in add_a_provider while it
-    /// writes the functions: the variable base of the interface, the run-time
+    /// (`Provider::script`): the variable base of the interface, the run-time
     /// address, MAC and gateway variables it records, the fwmark mask (a
-    /// capability check) and the COPY list (which may be in error). Done here,
-    /// for each provider in order, so that they happen at the same point.
-    // Perl: Providers.pm::add_a_provider
+    /// capability check) and the COPY list (which may be in error). Done for
+    /// each provider in order, at the point where its functions are prepared.
     fn prepare_provider_script(&mut self, name: &str, tcdevices: &BTreeSet<String>) -> Result<()> {
         let p = self.prov.table[name].clone();
         let interface = p.interface.as_str();
@@ -949,7 +938,6 @@ impl RuleBuilder<'_> {
 
     /// The COPY list of a provider with DUPLICATE (its own interface first):
     /// interfaces and null-route types, each once.
-    // Perl: Providers.pm::copy_and_edit_table
     fn copy_routes(&self, copy: &str) -> Result<CopyRoutes> {
         let mut copied = BTreeSet::new();
         let mut r = CopyRoutes::default();
@@ -969,7 +957,6 @@ impl RuleBuilder<'_> {
 
     /// The warnings of the provider part of `setup_routing_and_traffic_shaping()`
     /// (`emit::routing` writes it), and the route-marking rules.
-    // Perl: Providers.pm::setup_providers
     pub fn setup_providers(&mut self) -> Result<()> {
         if self.prov.providers > 0 {
             let maxload = self.prov.maxload;
@@ -993,7 +980,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Marking for `track`ed providers and `load=` balancing.
-    // Perl: Providers.pm::setup_route_marking
     fn setup_route_marking(&mut self) -> Result<()> {
         let mask = in_hex(self.cx.cfg.conf.globals.provider_mask);
         let exmask = if self.cx.cfg.caps.feature(Cap::Exmark) { format!("/{}", mask) } else { String::new() };
@@ -1076,7 +1062,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Apply the SAME rules collected in `tcpre`/`tcout` to the tracked providers.
-    // Perl: Providers.pm::handle_stickiness
     pub fn handle_stickiness(&mut self, havesticky: bool) -> Result<()> {
         let mask = in_hex(self.cx.cfg.conf.globals.provider_mask);
         let setsticky = self.chains.find(Table::Mangle, "setsticky");
@@ -1157,7 +1142,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Chains.pm::add_trule
     fn add_trule(&mut self, chain: ChainId, r: crate::chains::Rule) {
         let c = self.chains.get_mut(chain);
         if r.target.name() == "RETURN" {
@@ -1168,7 +1152,6 @@ impl RuleBuilder<'_> {
     }
 }
 
-// Perl: Chains.pm::clear_rule_target
 fn clear_target(r: &mut crate::chains::Rule) {
     r.jump = None;
     r.target = crate::chains::Target::None;

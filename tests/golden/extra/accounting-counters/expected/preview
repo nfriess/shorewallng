@@ -100,7 +100,7 @@ __EOF__
 -A loc_frwd -p tcp -j tcpflags
 -A loc_frwd -o eth0 -j ACCEPT
 -A logdrop -j DROP
--A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "Shorewall:logflags:DROP:"
+-A logflags -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-ip-options --log-level 6 --log-prefix "logflags DROP "
 -A logflags -j DROP
 -A logreject -j reject
 -A net-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -j dynamic
@@ -123,9 +123,9 @@ __EOF__
 -A reject -p 17 -j REJECT
 -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
 -A reject -j REJECT --reject-with icmp-host-prohibited
--A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:sfilter:DROP:"
+-A sfilter -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "sfilter DROP "
 -A sfilter -j DROP
--A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "Shorewall:smurfs:DROP:"
+-A smurflog -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "smurfs DROP "
 -A smurflog -j DROP
 -A smurfs -s 0.0.0.0 -j RETURN
 -A smurfs -m addrtype --src-type BROADCAST -g smurflog

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The tunnels file (Perl: Tunnels.pm::setup_tunnels).
+// Modified for shorewallng since 2026.
+//! The tunnels file.
 
 use crate::config::capabilities::Cap;
 use super::*;
@@ -31,7 +32,7 @@ impl TunnelLine {
 struct TRule {
     inbound: bool,
     /// The protocol and its ports; iptables text for those of `openvpn`
-    /// and `generic`, which are not checked (as in Perl).
+    /// and `generic`, which are not checked.
     proto: MatchSeq,
     multiport: Option<&'static str>,
     state: bool,
@@ -64,7 +65,6 @@ fn pd(proto: &str, dport: &str) -> Vec<Match> {
 }
 
 impl RuleBuilder<'_> {
-    // Perl: Chains.pm::add_tunnel_rule
     fn add_tunnel_rule(&mut self, chain: ChainId, t: &TRule, net: &[Match], options: &[Match]) -> Result<()> {
         let mut m = self.merge_matches(&t.proto)?;
         m.extend(net.iter().cloned());
@@ -90,7 +90,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: setup_one_openvpn* (protocol and port)
+    // The protocol and port of an openvpn tunnel.
     fn openvpn_port(&self, kind: &str) -> Result<(String, String)> {
         let parts: Vec<&str> = kind.splitn(4, ':').collect();
         if parts.len() > 3 {
@@ -113,7 +113,6 @@ impl RuleBuilder<'_> {
         Ok((protocol, port))
     }
 
-    // Perl: setup_one_tunnel
     fn setup_one_tunnel(&mut self, kind: &str, zone: &str, gateways: Option<&str>, gatewayzones: Option<&str>) -> Result<()> {
         let fw = self.cx.zones.firewall_zone().to_string();
         if self.cx.zones.find_zone(zone).is_none() {
@@ -183,7 +182,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: setup_one_ipsec
     fn setup_one_ipsec(&mut self, g: &TunnelGateway, kind: &str, ktype: &str, gatewayzones: Option<&str>) -> Result<()> {
         let TunnelGateway { inc, outc, source, dest } = *g;
         let parts: Vec<&str> = kind.splitn(3, ':').collect();
@@ -244,7 +242,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Tunnels.pm::setup_tunnels
+    /// The tunnels file.
     pub fn setup_tunnels(&mut self) -> Result<()> {
         if !self.open_file("tunnels", 1, true, false, 1)? {
             return Ok(());

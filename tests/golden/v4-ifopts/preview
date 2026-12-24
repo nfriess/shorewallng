@@ -46,8 +46,10 @@ COMMIT
 :+dmz-nb - [0:0]
 :+dmz-net - [0:0]
 :+dmz-wan - [0:0]
+:+fw-dmz - [0:0]
 :+fw-loc - [0:0]
 :+fw-net - [0:0]
+:+fw-wan - [0:0]
 :+loc-dmz - [0:0]
 :+loc-fw - [0:0]
 :+loc-loc - [0:0]
@@ -76,8 +78,10 @@ COMMIT
 :_dmz-nb - [0:0]
 :_dmz-net - [0:0]
 :_dmz-wan - [0:0]
+:_fw-dmz - [0:0]
 :_fw-loc - [0:0]
 :_fw-net - [0:0]
+:_fw-wan - [0:0]
 :_loc-dmz - [0:0]
 :_loc-fw - [0:0]
 :_loc-loc - [0:0]
@@ -106,8 +110,10 @@ COMMIT
 :dmz-net - [0:0]
 :dmz-wan - [0:0]
 :dmz_frwd - [0:0]
+:fw-dmz - [0:0]
 :fw-loc - [0:0]
 :fw-net - [0:0]
+:fw-wan - [0:0]
 :loc-dmz - [0:0]
 :loc-fw - [0:0]
 :loc-loc - [0:0]
@@ -164,6 +170,8 @@ COMMIT
 -A FORWARD -g reject
 -A OUTPUT -o eth0 -j fw-net
 -A OUTPUT -o br0 -j fw-loc
+-A OUTPUT -o eth2 -j fw-dmz
+-A OUTPUT -o ppp+ -j fw-wan
 -A OUTPUT -j ACCEPT
 -A +dmz-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+dmz-fw REJECT "
 -A +dmz-fw -g reject
@@ -175,10 +183,14 @@ COMMIT
 -A +dmz-net -g reject
 -A +dmz-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+dmz-wan REJECT "
 -A +dmz-wan -g reject
+-A +fw-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+fw-dmz REJECT "
+-A +fw-dmz -g reject
 -A +fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+fw-loc REJECT "
 -A +fw-loc -g reject
 -A +fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+fw-net REJECT "
 -A +fw-net -g reject
+-A +fw-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+fw-wan REJECT "
+-A +fw-wan -g reject
 -A +loc-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-dmz REJECT "
 -A +loc-dmz -g reject
 -A +loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "+loc-fw REJECT "
@@ -244,12 +256,18 @@ COMMIT
 -A _dmz-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_dmz-wan A_DROP "
 -A _dmz-wan -j AUDIT --type drop
 -A _dmz-wan -j DROP
+-A _fw-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_fw-dmz A_DROP "
+-A _fw-dmz -j AUDIT --type drop
+-A _fw-dmz -j DROP
 -A _fw-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_fw-loc A_DROP "
 -A _fw-loc -j AUDIT --type drop
 -A _fw-loc -j DROP
 -A _fw-net -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_fw-net A_DROP "
 -A _fw-net -j AUDIT --type drop
 -A _fw-net -j DROP
+-A _fw-wan -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_fw-wan A_DROP "
+-A _fw-wan -j AUDIT --type drop
+-A _fw-wan -j DROP
 -A _loc-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "_loc-dmz A_DROP "
 -A _loc-dmz -j AUDIT --type drop
 -A _loc-dmz -j DROP
@@ -318,6 +336,7 @@ COMMIT
 -A dbl_src -j DROP
 -A dmz-fw -s 10.1.0.0/16 -g sfilter
 -A dmz-fw -s 10.2.0.0/16 -g sfilter
+-A dmz-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
 -A dmz-fw -p tcp -j tcpflags
 __EOF__
 
@@ -336,6 +355,8 @@ __EOF__
 -A dmz-fw -g reject
 -A dmz-loc -s 10.1.0.0/16 -g sfilter
 -A dmz-loc -s 10.2.0.0/16 -g sfilter
+-A dmz-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A dmz-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A dmz-loc -p tcp -j tcpflags
 -A dmz-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A dmz-loc -m conntrack --ctstate RELATED -j +dmz-loc
@@ -347,6 +368,8 @@ __EOF__
 -A dmz-loc -g reject
 -A dmz-nb -s 10.1.0.0/16 -g sfilter
 -A dmz-nb -s 10.2.0.0/16 -g sfilter
+-A dmz-nb -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A dmz-nb -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A dmz-nb -p tcp -j tcpflags
 -A dmz-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A dmz-nb -m conntrack --ctstate RELATED -j +dmz-nb
@@ -358,6 +381,8 @@ __EOF__
 -A dmz-nb -g reject
 -A dmz-net -s 10.1.0.0/16 -g sfilter
 -A dmz-net -s 10.2.0.0/16 -g sfilter
+-A dmz-net -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A dmz-net -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A dmz-net -p tcp -j tcpflags
 -A dmz-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A dmz-net -m conntrack --ctstate RELATED -j +dmz-net
@@ -369,6 +394,8 @@ __EOF__
 -A dmz-net -g reject
 -A dmz-wan -s 10.1.0.0/16 -g sfilter
 -A dmz-wan -s 10.2.0.0/16 -g sfilter
+-A dmz-wan -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A dmz-wan -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A dmz-wan -p tcp -j tcpflags
 -A dmz-wan -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A dmz-wan -m conntrack --ctstate RELATED -j +dmz-wan
@@ -382,6 +409,12 @@ __EOF__
 -A dmz_frwd -o br0 -j dmz-loc
 -A dmz_frwd -o ppp+ -j dmz-wan
 -A dmz_frwd -o eth0 -d 10.0.0.1 -j dmz-nb
+-A fw-dmz -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
+-A fw-dmz -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-dmz -m conntrack --ctstate RELATED -j +fw-dmz
+-A fw-dmz -m conntrack --ctstate INVALID -j _fw-dmz
+-A fw-dmz -j ACCEPT
+-A fw-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A fw-loc -p udp --dport 67:68 -j ACCEPT
 -A fw-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A fw-loc -m conntrack --ctstate RELATED -j +fw-loc
@@ -393,7 +426,14 @@ __EOF__
 -A fw-net -m conntrack --ctstate RELATED -j +fw-net
 -A fw-net -m conntrack --ctstate INVALID -j _fw-net
 -A fw-net -j ACCEPT
+-A fw-wan -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
+-A fw-wan -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A fw-wan -m conntrack --ctstate RELATED -j +fw-wan
+-A fw-wan -m conntrack --ctstate INVALID -j _fw-wan
+-A fw-wan -j ACCEPT
 -A loc-dmz -s 192.168.1.0/24 -g sfilter
+-A loc-dmz -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A loc-dmz -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A loc-dmz -p udp --dport 67:68 -o br0 -j ACCEPT
 -A loc-dmz -p tcp -j tcpflags
 -A loc-dmz -m conntrack --ctstate ESTABLISHED -j ACCEPT
@@ -405,6 +445,7 @@ __EOF__
 -A loc-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-dmz REJECT "
 -A loc-dmz -g reject
 -A loc-fw -s 192.168.1.0/24 -g sfilter
+-A loc-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
 -A loc-fw -p udp --dport 67:68 -j ACCEPT
 -A loc-fw -p tcp -j tcpflags
 -A loc-fw -i br0 -s ${SW_BR0_GATEWAY:-0.0.0.0} -p udp -j ACCEPT
@@ -417,6 +458,8 @@ __EOF__
 -A loc-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-fw REJECT "
 -A loc-fw -g reject
 -A loc-loc -s 192.168.1.0/24 -g sfilter
+-A loc-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A loc-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A loc-loc -p udp --dport 67:68 -o br0 -j ACCEPT
 -A loc-loc -p tcp -j tcpflags
 -A loc-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
@@ -424,6 +467,8 @@ __EOF__
 -A loc-loc -m conntrack --ctstate INVALID -j _loc-loc
 -A loc-loc -j ACCEPT
 -A loc-nb -s 192.168.1.0/24 -g sfilter
+-A loc-nb -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A loc-nb -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A loc-nb -p udp --dport 67:68 -o br0 -j ACCEPT
 -A loc-nb -p tcp -j tcpflags
 -A loc-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
@@ -435,6 +480,8 @@ __EOF__
 -A loc-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "loc-nb REJECT "
 -A loc-nb -g reject
 -A loc-net -s 192.168.1.0/24 -g sfilter
+-A loc-net -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A loc-net -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A loc-net -p udp --dport 67:68 -o br0 -j ACCEPT
 -A loc-net -p tcp -j tcpflags
 -A loc-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
@@ -442,6 +489,8 @@ __EOF__
 -A loc-net -m conntrack --ctstate INVALID -j _loc-net
 -A loc-net -j ACCEPT
 -A loc-wan -s 192.168.1.0/24 -g sfilter
+-A loc-wan -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A loc-wan -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A loc-wan -p udp --dport 67:68 -o br0 -j ACCEPT
 -A loc-wan -p tcp -j tcpflags
 -A loc-wan -m conntrack --ctstate ESTABLISHED -j ACCEPT
@@ -588,6 +637,8 @@ __EOF__
 -A tcpflags -p tcp --tcp-flags ACK,PSH,FIN PSH,FIN -g logflags
 -A tcpflags -p tcp --syn --sport 0 -g logflags
 -A wan-dmz -o ppp+ -g sfilter
+-A wan-dmz -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A wan-dmz -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A wan-dmz -p tcp -j tcpflags
 -A wan-dmz -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A wan-dmz -m conntrack --ctstate RELATED -j +wan-dmz
@@ -597,6 +648,7 @@ __EOF__
 -A wan-dmz -m addrtype --dst-type MULTICAST -j DROP
 -A wan-dmz -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-dmz REJECT "
 -A wan-dmz -g reject
+-A wan-fw -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
 -A wan-fw -p tcp -j tcpflags
 -A wan-fw -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A wan-fw -m conntrack --ctstate RELATED -j +wan-fw
@@ -607,6 +659,8 @@ __EOF__
 -A wan-fw -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-fw REJECT "
 -A wan-fw -g reject
 -A wan-loc -o ppp+ -g sfilter
+-A wan-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A wan-loc -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A wan-loc -p tcp -j tcpflags
 -A wan-loc -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A wan-loc -m conntrack --ctstate RELATED -j +wan-loc
@@ -617,6 +671,8 @@ __EOF__
 -A wan-loc -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-loc REJECT "
 -A wan-loc -g reject
 -A wan-nb -o ppp+ -g sfilter
+-A wan-nb -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A wan-nb -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A wan-nb -p tcp -j tcpflags
 -A wan-nb -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A wan-nb -m conntrack --ctstate RELATED -j +wan-nb
@@ -627,6 +683,8 @@ __EOF__
 -A wan-nb -m hashlimit --hashlimit-upto 1/sec --hashlimit-burst 10 --hashlimit-name lograte --hashlimit-mode srcip -j LOG --log-level 6 --log-prefix "wan-nb REJECT "
 -A wan-nb -g reject
 -A wan-net -o ppp+ -g sfilter
+-A wan-net -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 src -j dbl_src
+-A wan-net -m conntrack --ctstate NEW,INVALID,UNTRACKED -m set --match-set SW_DBL4 dst -j dbl_dst
 -A wan-net -p tcp -j tcpflags
 -A wan-net -m conntrack --ctstate ESTABLISHED -j ACCEPT
 -A wan-net -m conntrack --ctstate RELATED -j +wan-net

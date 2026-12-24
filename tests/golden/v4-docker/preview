@@ -13,10 +13,10 @@ COMMIT
 :POSTROUTING ACCEPT [0:0]
 __EOF__
 
-[ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
+    [ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
 
     cat << __EOF__ >&3
-:SHOREWALL - [0:0]
+:SHOREWALLNG - [0:0]
 __EOF__
 
     [ -n "$g_docker" ] && echo "-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER" >&3
@@ -24,13 +24,13 @@ __EOF__
     [ -f ${VARDIR}/.nat_POSTROUTING ] && cat ${VARDIR}/.nat_POSTROUTING >&3
 
     cat << __EOF__ >&3
--A POSTROUTING -j SHOREWALL
+-A POSTROUTING -j SHOREWALLNG
 __EOF__
 
     [ -f ${VARDIR}/.nat_DOCKER ] && cat ${VARDIR}/.nat_DOCKER >&3
 
     cat << __EOF__ >&3
--A SHOREWALL -o eth0 -s 192.168.1.0/24 -j MASQUERADE
+-A SHOREWALLNG -o eth0 -s 192.168.1.0/24 -j MASQUERADE
 COMMIT
 *mangle
 :PREROUTING ACCEPT [0:0]
@@ -47,12 +47,12 @@ COMMIT
 :OUTPUT DROP [0:0]
 __EOF__
 
-[ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
-[ -n "$g_dockeringress" ] && echo ":DOCKER-INGRESS - [0:0]" >&3
-[ -n "$g_dockeriso" ] && echo ":DOCKER-ISOLATION - [0:0]" >&3
-[ "$g_dockeisostage" ] && echo ":DOCKER-ISOLATION-STAGE-1 - [0:0]" >&3
-[ "$g_dockeisostage" ] && echo ":DOCKER-ISOLATION-STAGE-2 - [0:0]" >&3
-[ -n "$g_dockeruser" ] && echo ":DOCKER-USER - [0:0]" >&3
+    [ -n "$g_docker" ] && echo ":DOCKER - [0:0]" >&3
+    [ -n "$g_dockeringress" ] && echo ":DOCKER-INGRESS - [0:0]" >&3
+    [ -n "$g_dockeriso" ] && echo ":DOCKER-ISOLATION - [0:0]" >&3
+    [ -n "$g_dockerisostage" ] && echo ":DOCKER-ISOLATION-STAGE-1 - [0:0]" >&3
+    [ -n "$g_dockerisostage" ] && echo ":DOCKER-ISOLATION-STAGE-2 - [0:0]" >&3
+    [ -n "$g_dockeruser" ] && echo ":DOCKER-USER - [0:0]" >&3
 
     cat << __EOF__ >&3
 :dock-fw - [0:0]

@@ -43,7 +43,7 @@
 
     <para>IPv4 only.</para>
 
-    <para>This file was added in Shorewall 4.5.12 and is used to describe
+    <para>This file is used to describe
     low-level rules managed by arptables (8). These rules only affect Address
     Resolution Protocol (ARP), Reverse Address Resolution Protocol (RARP) and
     Dynamic Reverse Address Resolution Protocol (DRARP) frames.</para>

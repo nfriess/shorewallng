@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.NNTPS
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.NNTPS
 #
 # This macro handles encrypted NNTP traffic (Usenet).
 # For plaintext NNTP, see macro.NNTP.

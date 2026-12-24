@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! shorewallng: a Rust port of the Shorewall 5.2.9 compiler.
+// Modified for shorewallng since 2026.
+//! shorewallng: a firewall compiler for netfilter (nftables or iptables)
+//! and its command-line interface.
 
 // The test-case reader (tests/support/cases.rs) is shared by the unit tests
 // and the integration tests and names the crate as `shorewallng` in both.

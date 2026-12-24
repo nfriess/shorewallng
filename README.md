@@ -1,33 +1,44 @@
 # shorewallng
 
-A Rust port of the Shorewall 5.2.9 firewall compiler, for IPv4 and IPv6, in one
-binary. It reads a Shorewall-style configuration directory and writes the same
-kind of shell script that the Perl compiler wrote, with the 5.2 shell
-runtime. The ruleset is written for nftables, loaded with `nft` into
-shorewallng's own table (see "The nftables back end" below); with
-`BACKEND=iptables` it is an `iptables-restore` / `ip6tables-restore`
-ruleset, as Shorewall's.
+shorewallng is a firewall for Linux hosts and routers, for IPv4 and IPv6,
+in one binary. You describe the network in a configuration directory:
+zones, the interfaces and hosts that belong to them, policies between the
+zones, rules, NAT, multiple providers, traffic shaping and the state of a
+stopped firewall. shorewallng checks that configuration and compiles it
+into a shell script that loads the whole ruleset in one step; its commands
+then start, stop, reload and inspect the firewall, and change it while it
+runs (blacklisting, temporary openings, dynamic zones). The ruleset is
+written for nftables, loaded with `nft` into shorewallng's own table (see
+"The nftables back end" below); with `BACKEND=iptables` it is an
+`iptables-restore` / `ip6tables-restore` ruleset.
+
+shorewallng started as a Rust port of Shorewall 5.2.9 and reads Shorewall
+5.2 configurations after a few changes, which
+[docs/MIGRATION.md](docs/MIGRATION.md) describes.
 
 Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Licensed under
-GPL-2.0-or-later (see COPYING).
+GPL-2.0-or-later (see COPYING); the sample configurations are under
+LGPL-2.1-or-later, and 25 action files allow only version 2 of the GPL.
+AUTHORS lists the authors and credits.
 
 Documentation:
 
 * this README: a quick start, what happens when a start fails, upgrading,
-  the nftables back end, and reference material (commands, paths, dropped features, exit
+  versioning, the nftables back end, and reference material (commands, paths, dropped features, exit
   statuses, building and packaging);
 * [docs/MIGRATION.md](docs/MIGRATION.md): moving a Shorewall configuration
   to shorewallng;
 * [docs/DIFFERENCES.md](docs/DIFFERENCES.md): every difference from
-  Shorewall 5.2.9, and the changes from earlier shorewallng versions;
+  Shorewall 5.2.9;
+* [CHANGELOG.md](CHANGELOG.md): the changes of each shorewallng version;
 * the man pages in `docs/man` (`make man` renders them): shorewallng(8)
   for the commands, shorewallng.conf(5) for the options, and
   shorewallng-files(5) for the list of configuration files;
 * for developers: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (the code)
   and [docs/TESTING.md](docs/TESTING.md) (the tests).
 
-The Debian package installs this README, MIGRATION.md and DIFFERENCES.md
-(compressed) in `/usr/share/doc/shorewallng/`.
+The Debian package installs this README, MIGRATION.md, DIFFERENCES.md and
+CHANGELOG.md (compressed) in `/usr/share/doc/shorewallng/`.
 
 ## Quick start
 
@@ -135,13 +146,13 @@ it. After every package upgrade, and before the next reboot or restart:
 2. Fix what it reports. A removed option's message says what replaces it;
    delete the line. An unknown option's message suggests the option you
    probably meant.
-3. Read the changes in [docs/DIFFERENCES.md](docs/DIFFERENCES.md) that
-   concern your configuration.
+3. Read the changes in [CHANGELOG.md](CHANGELOG.md) that concern your
+   configuration.
 4. If the firewall is running, load it with the new version:
    `shorewallng restart` (and `shorewallng6 restart`).
 
-nftables is the default back end since the version that changed it (see
-[docs/DIFFERENCES.md](docs/DIFFERENCES.md)): a configuration without a
+nftables is the default back end since 1.0.0 (see
+[CHANGELOG.md](CHANGELOG.md)): a configuration without a
 BACKEND setting that used to start an iptables firewall now compiles for
 nftables, and `restart` refuses to run while the iptables rules are loaded.
 To keep iptables, set `BACKEND=iptables` before step 1; to change to
@@ -150,6 +161,59 @@ nftables, follow section 15 of [docs/MIGRATION.md](docs/MIGRATION.md).
 Commands that do not compile (`stop`, `clear`, `status`, `show`, ...)
 only warn about removed and unknown options, so a removed or misspelled
 option does not keep you from stopping or clearing the firewall.
+
+**Upgrading from a version that used Shorewall's names.** The chain that
+marks a started firewall is now `shorewallng` (`.kshorewallng` in the
+nftables table; it was `shorewall` and `.kshorewall`), and other names in
+the compiled script changed with it (see 1.0.0 in
+[CHANGELOG.md](CHANGELOG.md)). The new version does not see
+a firewall that the old version started: `status` reports it as not
+started. Neither package stops the firewall on an upgrade, and on OpenWrt the upgrade runs
+`start` by itself. So upgrade in this order:
+
+1. With the old version, stop the firewall: `shorewallng stop` (and
+   `shorewallng6 stop`). The stopped state (`stoppedrules`) applies until
+   step 4.
+2. If `shorewallng.conf` (`shorewallng6.conf`) sets SHOREWALL_SHELL, delete
+   the line. It is renamed SHOREWALLNG_SHELL, which the old version does
+   not know; add it back under the new name after step 3.
+3. Install the new version. On OpenWrt, the upgrade starts the firewall
+   with the new version.
+4. Run `shorewallng check`, fix what it reports (a log tool that searches
+   for "Shorewall:" needs a LOGFORMAT setting, see section 7 of
+   [docs/MIGRATION.md](docs/MIGRATION.md)), then `shorewallng start` (and
+   `shorewallng6 start`) where the firewall is not running yet.
+
+If the new version was installed while the old firewall was running, run
+`shorewallng start` (and `shorewallng6 start`): it loads the new rules in
+place of the old ones.
+
+## Versioning
+
+shorewallng uses [Semantic Versioning](https://semver.org/): a version is
+MAJOR.MINOR.PATCH, and [CHANGELOG.md](CHANGELOG.md) lists the changes of
+each one.
+
+* **A major version** (2.0.0) may make breaking changes. A breaking change
+  is one that can make a working configuration, script or tool fail or
+  behave differently after an upgrade: what a configuration file accepts or
+  what it means; a removed or renamed option, command or command-line
+  option; the exit statuses; the commands and state files of the compiled
+  script (what user exits and other tools may call or read); and the
+  format of the capabilities file.
+* **A minor version** (1.1.0) adds features and may deprecate an option or
+  a command. A deprecated option or command still works and warns; it is
+  removed only in the next major version, never without a minor version
+  that warned first.
+* **A patch version** (1.0.1) fixes bugs and changes nothing else.
+
+The configuration format of 1.0.0 is stable throughout 1.x: a
+configuration that 1.0.0 accepts is accepted, and means the same, in every
+1.x version. Moving from Shorewall is a one-time migration
+([docs/MIGRATION.md](docs/MIGRATION.md)); after it, upgrades within a
+major version need no change to the configuration. Messages, the
+formatting of `show` and `dump` output and the text of the compiled script
+are not part of this promise.
 
 ## The nftables back end
 
@@ -208,10 +272,7 @@ The man pages (`docs/man`, built with `make man`) describe the commands
 (shorewallng.conf(5)) and each configuration file (shorewallng-<file>(5),
 for example shorewallng-rules(5)); shorewallng-files(5) lists them all.
 
-The commands are those of the Shorewall 5.2 command-line front end
-(`shorewall help`), except for the dropped forms listed under "Dropped
-features" below and the changed ones in "Command-line changes" of
-[docs/DIFFERENCES.md](docs/DIFFERENCES.md):
+The commands:
 
 | Command | What it does |
 |---------|--------------|
@@ -260,11 +321,10 @@ features" below and the changed ones in "Command-line changes" of
 | `iptrace`, `noiptrace` `iptables-match` | Add or remove raw-table TRACE rules (PREROUTING and OUTPUT) |
 
 The lifecycle commands need root. They compile in-process to `$VARDIR/.start`,
-`.restart` or `.reload` and run that script with the same options and
-environment as Shorewall's `run_it` (`$SHOREWALL_SHELL <script> -[ntpc]V
-<VERBOSITY> -R <RESTOREFILE> <command>`, VARDIR exported, the configuration's
-PATH); a script that has started the firewall copies itself to
-`$VARDIR/firewall`, as in Shorewall. AUTOMAKE (Yes, a depth 1-99 or Recursive)
+`.restart` or `.reload` and run that script (`$SHOREWALLNG_SHELL <script>
+-[ntpc]V <VERBOSITY> -R <RESTOREFILE> <command>`, VARDIR exported, the
+configuration's PATH); a script that has started the firewall copies itself
+to `$VARDIR/firewall`. AUTOMAKE (Yes, a depth 1-99 or Recursive)
 skips the compile when no file in the configuration directories is newer than
 `$VARDIR/firewall` and every environment variable that its compile read still
 has the same value (never when the configuration runs shell code at compile
@@ -276,12 +336,12 @@ option.
 `-p` (purge the conntrack table) needs the `conntrack` utility. For the exit
 statuses see "Exit statuses" below.
 
-The reporting commands run the same system tools as Shorewall (iptables,
+The reporting commands run the system tools (iptables,
 `ip`, `tc`, `ipset`, `conntrack`, `arptables`, `nfacct`, `iptaccount`, `ss`
 or `netstat`, `lsmod`, ...), found in the configuration's PATH; a form whose
 tool is missing says so and shows nothing else. With BACKEND=nftables they
 read shorewallng's table with `nft` instead of iptables, ipset and
-arptables. As in Shorewall, they need
+arptables. They need
 root except `show` ip, routing, saves, actions, action, macros, macro, vardir,
 rc and config.
 The log commands (`show log`, `dump`, `hits`, `logwatch`) find the packet
@@ -295,7 +355,7 @@ reads another file instead, such as ulogd's with NFLOG; when nothing is
 found, the error names that option.
 Output goes through the pager named by the PAGER environment variable only
 when PAGER is set, standard output is a terminal and `-p` is not given, for
-the forms Shorewall pages (tables, chains, log, connections, dump, ...).
+the long listings (tables, chains, log, connections, dump, ...).
 PAGER is split on whitespace (`PAGER="less -R"`; quotes are not
 interpreted) and the program is looked up in PATH. Without PAGER there is no
 pager. shorewallng.conf has no PAGER option, and DEFAULT_PAGER in an `--rc`
@@ -315,8 +375,7 @@ added (the tool's message is shown), and so do open and close on failure;
 allow exits 0 when an address was not blacklisted (a warning);
 iptrace/noiptrace exit with the status of the first ip[6]tables run that
 fails (see "Exit statuses").
-`ipcalc`, `iprange` and `ipdecimal` are IPv4 only, as in Shorewall; they
-produce the same output as the shell versions (tests/addr_golden.rs).
+`ipcalc`, `iprange` and `ipdecimal` are IPv4 only.
 
 Global options come before the command, single-letter ones may be clustered
 (`-vvT`), and an option's value may be attached (`-c/etc/fw`, `-c=/etc/fw`,
@@ -326,27 +385,21 @@ or 2), `-t` (timestamps), `-T` (trace the generated script), `-D` (debug
 iptables commands), `-N`/`--nolock` (don't take the lock), `-x` (exact
 counters), `-n` (no routing changes), `-f` (fast restore), `-p` (no pager),
 `-c <directory>` (configuration directory), `--rc=FILE` and
-`--share-dir=DIR`. `-h`/`--help` and `-V`/`--version` are kept from the
-first version (in Shorewall, `-V` was another spelling of `-v`); `-V` and
+`--share-dir=DIR`, `-h`/`--help` and `-V`/`--version`; `-V` and
 `--version` print the bare version, as the `version` command does.
 `-t`, `-T`, `-D`, `-N`, `-x`, `-n`, `-f` and `-p` do nothing for `compile`
-and `check` and are usage errors with them. Several forms that Shorewall
-accepted were replaced; see "Command-line changes" in
-[docs/DIFFERENCES.md](docs/DIFFERENCES.md).
+and `check` and are usage errors with them.
 
 `compile` and `check` options: `-4`/`-6`/`--family=4|6`, `-c DIR`,
 `-v`/`--verbose`, `-q`/`--quiet`, `--config-path=PATH`, `--test`
 (deterministic output, no timestamps or versions), `--rc=FILE`,
 `--share-dir=DIR`, `--capabilities=FILE`, and (check) `-r`/`--preview`. They may also be given before the command.
-`-d DIR`/`--directory=DIR`, which earlier shorewallng versions accepted for
-`compile` and `check`, are removed: use `-c DIR` (the same option as for the
-other commands).
-Without an output file, `compile` writes `$VARDIR/firewall`, as Shorewall's
-`compile` does; `check` only verifies the configuration.
+Without an output file, `compile` writes `$VARDIR/firewall`; `check` only
+verifies the configuration.
 
 Without a capabilities file (in the configuration directory or given with
-`--capabilities`), the compiler probes the running kernel with the same
-iptables commands as Shorewall 5.2. Probing needs root (it creates and removes
+`--capabilities`), the compiler probes the running kernel with iptables
+commands. Probing needs root (it creates and removes
 scratch chains named `fooX<pid>` and `foo1X<pid>`, and a scratch ipset and
 nfacct object `fooX<pid>`); otherwise supply a capabilities file. A
 capability that a capabilities file does not list (one written by an older
@@ -375,18 +428,17 @@ basename of argv[0]); an explicit `-4`/`-6` always wins.
 | Start-up output | the journal (`journalctl -u shorewallng`) | the journal (`journalctl -u shorewallng6`) |
 
 With the cargo feature `openwrt` the state directories are
-`/lib/shorewallng` and `/lib/shorewallng6`. No shorewallrc file is installed
-or read by default; `--rc FILE` (a file in shorewallrc syntax: `CONFDIR`,
+`/lib/shorewallng` and `/lib/shorewallng6`. No rc file is installed or
+read by default; `--rc FILE` (a file of `NAME=value` lines: `CONFDIR`,
 `SHAREDIR`, `VARLIB` or `VARDIR`; other settings are ignored) overrides
 these paths. A
 `vardir` file in the configuration directory (`VARDIR=/tmp/state/shorewallng`,
-as the OpenWrt package installs) moves the state directory; as in Shorewall,
-it wins over VARLIB or VARDIR in an `--rc` file (it may refer to them as
+as the OpenWrt package installs) moves the state directory; it wins
+over VARLIB or VARDIR in an `--rc` file (it may refer to them as
 `$VARLIB`/`$VARDIR`). The lifecycle commands create VARDIR if it is missing.
 
 The CLI and the generated script share a lock, `$VARDIR/lock` (LOCKFILE,
-MUTEX_TIMEOUT), with the same protocol as Shorewall 5.2's lib.common: a PID
-file, or flock(2) where `lock` in PATH is a busybox symbolic link (OpenWrt).
+MUTEX_TIMEOUT): a PID file, or flock(2) where `lock` in PATH is a busybox symbolic link (OpenWrt).
 `start`, `restart`, `reload`, `try` and `safe-*` take it before they compile
 into `$VARDIR` and hold it until the script has run. If the lock cannot be
 taken within MUTEX_TIMEOUT seconds, the command fails with "Can't lock
@@ -445,12 +497,7 @@ shorewallng.conf are errors" in [docs/DIFFERENCES.md](docs/DIFFERENCES.md)).
 
 ## Exit statuses
 
-The CLI's exit statuses follow the GNU convention. **They differ from
-Shorewall's**, which used 2 for most errors (also run-time failures) and 1
-when no command was given. A script that tests for a specific status may
-need a change; one that only tests for success (0) does not. The changes
-are listed under "Exit statuses" in
-[docs/DIFFERENCES.md](docs/DIFFERENCES.md).
+The CLI's exit statuses follow the GNU convention.
 
 | Status | Meaning |
 |--------|---------|
@@ -495,9 +542,7 @@ Use `make CARGO=cargo` to build with another toolchain (MSRV 1.85).
                     # below)
 
 The tests, their tiers and the opt-in targets (`make test-kernel`, `make
-test-packets`, `make test-nft`, `make test-cli`, `make golden-update`,
-`make perl-ref`) are
-described in
+test-packets`, `make test-nft`, `make golden-update`) are described in
 [docs/TESTING.md](docs/TESTING.md); the code in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
@@ -532,15 +577,15 @@ LOGROTATEDIR, the logrotate file that earlier versions installed).
 It keeps the configuration directories, the defaults files and
 /var/lib/shorewallng[6]. Stop and disable the services first.
 
-The systemd units follow Shorewall 5.2.9's: `Type=oneshot`,
+The systemd units are `Type=oneshot`,
 `RemainAfterExit=yes`, `EnvironmentFile=-/etc/default/shorewallng[6]`, started
 after network-online.target and nftables.service (whose `flush ruleset`
 would otherwise delete shorewallng's table at boot; shorewallng6 also after
 shorewallng), and conflicting with iptables.service/ip6tables.service and
 firewalld.service.
 `systemctl stop` runs `shorewallng stop` (the stopped state, from
-stoppedrules), not `clear`. They are wanted by multi-user.target (Shorewall
-used basic.target). The init script reads the same defaults file and, on
+stoppedrules), not `clear`. They are wanted by multi-user.target. The init
+script reads the same defaults file and, on
 Debian and Ubuntu, hands the command to systemctl when systemd is running.
 
 `systemd-analyze verify` needs the programs at their installed paths. To
@@ -608,12 +653,11 @@ OpenWrt 25.12 uses apk v3 packages, which are not tar files: list one with
 | shorewallng | /usr/sbin/shorewallng; /usr/share/shorewallng (the share tree without Samples, plus wait4ifup); /etc/shorewallng (templates, `vardir`); /etc/init.d/shorewallng (procd, START=50); /etc/hotplug.d/iface/05-shorewallng. Depends on ip and the core of nftables: nftables-json, kmod-nft-core, kmod-nft-nat, kmod-nft-fib and kmod-nf-log. The modules of the other features are optional; the package description lists them, and a compile that needs a missing one fails with an error that names the package. The iptables back end's packages are optional too (listed in the description). |
 | shorewallng6 | the /usr/sbin/shorewallng6 link; /etc/shorewallng6; /etc/init.d/shorewallng6; /etc/hotplug.d/iface/05-shorewallng6. Depends on shorewallng, IPv6 support and kmod-nf-log6. |
 
-Differences from the feed's shorewall/shorewall6 packages:
+About the packages:
 
-* No Perl, no shorewall-core package, no `shorewallrc` and no `hostname`
-  helper. No man pages or other documentation, to save space.
+* No man pages or other documentation, to save space.
 * `/etc/shorewallng[6]` are conffiles. Their `shorewallng[6].conf` has the
-  feed's changes: `LOG_LEVEL="warn"`, `SUBSYSLOCK=/var/lock/shorewallng[6]`
+  OpenWrt settings: `LOG_LEVEL="warn"`, `SUBSYSLOCK=/var/lock/shorewallng[6]`
   and `PATH="/usr/sbin:/usr/bin:/sbin:/bin"`. They are applied at package
   time with sed (`files/openwrt-conf.sed`, and the SUBSYSLOCK edit in the
   package Makefile), not as patches.
@@ -626,7 +670,7 @@ Differences from the feed's shorewall/shorewall6 packages:
 * The packages have no install scripts of their own; OpenWrt's standard
   post-install script applies (see below).
 * The init scripts accept OPTIONS, STARTOPTIONS, STOPOPTIONS and
-  RESTARTOPTIONS like the feed's.
+  RESTARTOPTIONS.
 * The firewall uses nftables (the default back end), so the iptables
   packages are not needed. firewall4's `table inet fw4` is never deleted
   and would filter the traffic as well: disable firewall4

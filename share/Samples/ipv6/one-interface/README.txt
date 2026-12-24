@@ -33,7 +33,7 @@ shorewallng-stoppedrules").
     License along with this library; if not, write to the Free Software
     Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
     02110-1301  USA
-
+    Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 
 Sample files are licensed under the LGPL, please see the LICENSE file or
 http://www.gnu.org/licenses/lgpl.html for more details.

@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.L2TP
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.L2TP
 #
 # This macro (bidirectional) handles Layer 2 Tunneling Protocol traffic.
 # (RFC 2661)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The CLI's view of the installation and configuration:
 //! product names, paths, VARDIR (with the `vardir` file), the host name, and
 //! the subset of shorewallng.conf the CLI itself uses, read in "CLI mode"
@@ -7,7 +8,7 @@
 
 use super::{CliError, Globals};
 use crate::config::conf::Opt;
-use crate::config::shorewallrc::{self, Paths};
+use crate::config::install_paths::{self, Paths};
 pub use crate::config::values::{Automake, Backend};
 use crate::config::values::{self, is_executable, DynamicBlacklist};
 use crate::config::{read_conf_file, ConfigInput};
@@ -17,16 +18,13 @@ use crate::system::System;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Display name of the product (the shell's `g_product`).
+/// Display name of the product (the shell's `g_product`): the program
+/// name, `shorewallng` or `shorewallng6`.
 pub fn display_product(family: Family) -> &'static str {
-    match family {
-        Family::Ipv4 => "Shorewallng",
-        Family::Ipv6 => "Shorewallng6",
-    }
+    family.product()
 }
 
-/// The host name, from gethostname(2) only (the shell CLI runs `hostname`,
-/// then `uname -n`, then uses `localhost`). Empty if the call fails.
+/// The host name, from gethostname(2) only. Empty if the call fails.
 pub fn hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: buf is valid for buf.len() bytes; gethostname NUL-terminates
@@ -43,7 +41,6 @@ pub fn hostname() -> String {
 /// counts. `$NAME`/`${NAME}` expand from `vars` and earlier assignments.
 /// Returns the VARDIR it sets, if any (an empty value counts as unset, as with
 /// the shell's `${VARDIR:=...}`).
-// Perl/shell: lib.cli shorewall_cli (`. ${g_confdir}/vardir`)
 pub fn parse_vardir_file(text: &str, file: &str, vars: &BTreeMap<String, String>) -> Result<Option<String>, CliError> {
     let mut vars = vars.clone();
     let mut vardir = None;
@@ -67,7 +64,7 @@ pub fn parse_vardir_file(text: &str, file: &str, vars: &BTreeMap<String, String>
             value[1..value.len() - 1].to_string()
         } else {
             let v = if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') { &value[1..value.len() - 1] } else { value };
-            shorewallrc::expand_rc_vars(v, &vars).map_err(|m| CliError::fatal(format!("{}:{}: {}", file, i + 1, m)))?
+            install_paths::expand_rc_vars(v, &vars).map_err(|m| CliError::fatal(format!("{}:{}: {}", file, i + 1, m)))?
         };
         if name == "VARDIR" {
             vardir = Some(value.clone()).filter(|v| !v.is_empty());
@@ -97,8 +94,8 @@ pub struct CliEnv {
     pub rc_file: Option<PathBuf>,
     /// Product configuration directory (`g_confdir`), `<CONFDIR>/<product>`.
     pub confdir: PathBuf,
-    /// `-c <directory>` (`g_shorewalldir`).
-    pub shorewalldir: Option<PathBuf>,
+    /// `-c <directory>` (`g_shorewallngdir`).
+    pub shorewallngdir: Option<PathBuf>,
     pub vardir: PathBuf,
     pub vardir_source: VardirSource,
     pub hostname: String,
@@ -107,10 +104,10 @@ pub struct CliEnv {
 impl CliEnv {
     /// Resolve the paths and VARDIR: the compiled-in default, then `--rc`
     /// (when it sets VARLIB or VARDIR), then the `vardir` file in the product
-    /// configuration directory, which wins as in the shell CLI (it is sourced
-    /// after the shorewallrc file).
+    /// configuration directory, which wins (it is read after the
+    /// shorewallngrc file).
     pub fn new(family: Family, g: &Globals) -> Result<CliEnv, CliError> {
-        let paths = shorewallrc::resolve_paths(family, g.rc.as_deref(), None, g.share_dir.as_deref())?;
+        let paths = install_paths::resolve_paths(family, g.rc.as_deref(), None, g.share_dir.as_deref())?;
         let confdir = paths.confdir();
         let mut vardir = paths.vardir();
         let mut source = VardirSource::Default;
@@ -131,7 +128,7 @@ impl CliEnv {
                 source = VardirSource::VardirFile;
             }
         }
-        Ok(CliEnv { family, paths, rc_file: g.rc.clone(), confdir, shorewalldir: g.shorewalldir.clone(), vardir, vardir_source: source, hostname: hostname() })
+        Ok(CliEnv { family, paths, rc_file: g.rc.clone(), confdir, shorewallngdir: g.shorewallngdir.clone(), vardir, vardir_source: source, hostname: hostname() })
     }
 
     pub fn product(&self) -> &'static str {
@@ -150,7 +147,7 @@ impl CliEnv {
 
     /// The configuration directory in use: `-c <directory>` or the product's.
     pub fn config_dir(&self) -> &Path {
-        self.shorewalldir.as_deref().unwrap_or(&self.confdir)
+        self.shorewallngdir.as_deref().unwrap_or(&self.confdir)
     }
 }
 
@@ -173,9 +170,9 @@ pub struct CliConf {
     pub lockfile: PathBuf,
     /// MUTEX_TIMEOUT in seconds; 0 (written `00`) takes no lock.
     pub mutex_timeout: i64,
-    /// SHOREWALL_SHELL (default /bin/sh).
+    /// SHOREWALLNG_SHELL (default /bin/sh).
     pub shell: String,
-    /// IPTABLES or IP6TABLES, resolved (root only, as in the shell); empty
+    /// IPTABLES or IP6TABLES, resolved (root only); empty
     /// when there is none, for `show capabilities`
     /// ([`get_config_without_iptables`]) and with BACKEND=nftables.
     pub iptables: String,
@@ -249,7 +246,6 @@ pub fn read_dynamic_blacklist(v: &str, family: Family) -> Result<DynamicBlacklis
 /// reload, try, safe-*), so a removed option is an error, as for the
 /// compiler; the other commands show it as a warning and go on. As root,
 /// an iptables program must exist unless BACKEND=nftables.
-// Perl/shell: lib.cli-std std_get_config
 pub fn get_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool) -> Result<CliConf, CliError> {
     read_config(env, g, sys, compiling, true)
 }
@@ -264,7 +260,7 @@ pub fn get_config_without_iptables(env: &CliEnv, g: &Globals, sys: &dyn System) 
 fn read_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool, need_iptables: bool) -> Result<CliConf, CliError> {
     let family = env.family;
     let is_root = sys.euid() == 0;
-    if let Some(d) = &env.shorewalldir {
+    if let Some(d) = &env.shorewallngdir {
         // with -c the file must be in that directory
         let f = d.join(family.conf_name());
         if !f.is_file() {
@@ -274,7 +270,7 @@ fn read_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool, nee
     let inp = ConfigInput {
         family,
         paths: env.paths.clone(),
-        config_dir: env.shorewalldir.clone(),
+        config_dir: env.shorewallngdir.clone(),
         capabilities: None,
         env: sys.environment().into_iter().collect(),
         // the CLI reads the product's configuration directory as any user
@@ -323,11 +319,11 @@ fn read_config(env: &CliEnv, g: &Globals, sys: &dyn System, compiling: bool, nee
     };
     let root = if is_root { root_settings(env, sys, &get_program, &restorefile, need_iptables)? } else { RootSettings::default() };
 
-    let mut shell = get(Opt::ShorewallShell);
+    let mut shell = get(Opt::ShorewallngShell);
     if shell.is_empty() {
         shell = "/bin/sh".into();
     } else if !is_executable(Path::new(&shell)) {
-        eprintln!("   WARNING: The program specified in SHOREWALL_SHELL does not exist or is not executable; falling back to /bin/sh");
+        eprintln!("   WARNING: The program specified in SHOREWALLNG_SHELL does not exist or is not executable; falling back to /bin/sh");
         shell = "/bin/sh".into();
     }
     let ip = match get(Opt::Ip).as_str() {
@@ -402,7 +398,7 @@ impl Default for RootSettings {
     }
 }
 
-// Perl/shell: lib.cli-std std_get_config (the root part)
+// The settings checked only for root: the programs the commands run.
 fn root_settings(env: &CliEnv, sys: &dyn System, get: &dyn Fn(Opt) -> String, restorefile: &str, need_iptables: bool) -> Result<RootSettings, CliError> {
     let family = env.family;
     let (opt, tool) = if family == Family::Ipv4 { (Opt::Iptables, "iptables") } else { (Opt::Ip6tables, "ip6tables") };
@@ -460,7 +456,6 @@ pub fn resolve_pager(nopager: bool, tty: bool, pager: Option<&str>, sys: &dyn Sy
 /// RESTOREFILE (or a file name argument) must be a simple, unreserved name.
 /// Returns the message; the caller decides whether it is a failure (the
 /// setting) or a usage error (the argument).
-// Perl/shell: lib.cli validate_restorefile
 pub fn validate_restorefile(name: &str, label: &str) -> Result<(), String> {
     if name.contains('/') {
         return Err(format!("{} must specify a simple file name: {}", label, name));
@@ -683,7 +678,7 @@ mod tests {
     fn vardir_resolution() {
         let (d, env, g) = setup("");
         assert_eq!(env.vardir_source, VardirSource::Default);
-        assert_eq!(env.vardir, PathBuf::from(crate::config::shorewallrc::DEFAULT_VARLIB).join("shorewallng"));
+        assert_eq!(env.vardir, PathBuf::from(crate::config::install_paths::DEFAULT_VARLIB).join("shorewallng"));
         std::fs::write(d.path().join("etc/shorewallng/vardir"), "VARDIR=/tmp/state/shorewallng\n").unwrap();
         let env = CliEnv::new(Family::Ipv4, &g).unwrap();
         assert_eq!(env.vardir, PathBuf::from("/tmp/state/shorewallng"));
@@ -710,7 +705,7 @@ mod tests {
 
     #[test]
     fn conf_subset_defaults() {
-        // a comment only: an empty file cannot be read, as in Shorewall
+        // a comment only: an empty file cannot be read
         let (_d, env, g) = setup("# defaults\n");
         let mut sys = FakeSystem::new();
         sys.uid = 1000;
@@ -951,7 +946,7 @@ mod tests {
     fn removed_options_fail_compiling_commands_only() {
         let mut sys = FakeSystem::new();
         sys.uid = 0;
-        for r in crate::config::conf::REMOVED_OPTIONS {
+        for r in crate::config::migration::REMOVED_OPTIONS {
             let (_d, env, g) = setup(&format!("IPTABLES=/bin/true\n{}=x\nVERBOSITY=1\n", r.name));
             let e = get_config(&env, &g, &sys, true).unwrap_err();
             assert_eq!(e.status(), 1, "{}", r.name);
@@ -964,7 +959,7 @@ mod tests {
     fn missing_conf_and_c_directory() {
         let (d, env, g) = setup("");
         let mut g2 = g.clone();
-        g2.shorewalldir = Some(d.path().join("other"));
+        g2.shorewallngdir = Some(d.path().join("other"));
         let env2 = CliEnv::new(Family::Ipv4, &g2).unwrap();
         let mut sys = FakeSystem::new();
         sys.uid = 1000;

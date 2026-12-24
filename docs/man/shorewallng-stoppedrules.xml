@@ -56,8 +56,7 @@
     IP_FORWARDING=Keep and turn forwarding on by other means (for example
     <literal>net.ipv4.ip_forward=1</literal> or
     <literal>net.ipv6.conf.all.forwarding=1</literal> in
-    <filename>/etc/sysctl.conf</filename>). Shorewall 5.2.9 turned
-    forwarding on at <command>stop</command> with On.</para>
+    <filename>/etc/sysctl.conf</filename>).</para>
 
     <warning>
       <para>Changes to this file do not take effect until after the next
@@ -85,7 +84,7 @@
           should be created for the packet. <option>NOTRACK</option> does not
           imply <option>ACCEPT</option>.</para>
 
-          <para><option>DROP</option> was added in Shorewall 4.6.0 and causes
+          <para><option>DROP</option> causes
           the packet to be dropped in the raw table's PREROUTING chain.</para>
         </listitem>
       </varlistentry>
@@ -145,7 +144,7 @@
           role="bold">udp</emphasis>|<emphasis role="bold">all</emphasis>}]
           takes ipp2p options in the DPORT column.</para>
 
-          <para>Beginning with Shorewall 4.5.12, this column can accept a
+          <para>This column can accept a
           comma-separated list of protocols.</para>
         </listitem>
       </varlistentry>
@@ -189,8 +188,6 @@
           <para>An <replaceable>ipset</replaceable> name can also be given;
           this is intended to be used with <firstterm>bitmap:port</firstterm>
           ipsets.</para>
-
-          <para>This column was formerly labelled DEST PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -203,13 +200,11 @@
         <listitem>
           <para>Optional. Source ports, written as in the DPORT column.</para>
 
-          <para>Beginning with Shorewall 4.5.15, you may place '=' in this
+          <para>You may place '=' in this
           column, provided that the DPORT column is non-empty. This causes the
           rule to match when either the source port or the destination port in
           a packet matches one of the ports specified in DEST PORTS(S). Use of
           '=' requires multi-port match in your iptables and kernel.</para>
-
-          <para>This column was formerly labelled SOURCE PORT(S).</para>
         </listitem>
       </varlistentry>
     </variablelist>

@@ -581,8 +581,6 @@ const WARNINGS: &[(&str, Runs, &str)] = &[
     ("v4-arprules", Both, "@CFG@/arprules:4: arptables versions through 0.3.4 ignore '!' after '--opcode'"),
     ("v4-builtins", Both, "@ROOT@/target/test-share/shorewallng/Actions/action.Limit:29 (action Limit used at @CFG@/rules:3): The Limit action is deprecated in favor of per-IP rate limiting using the RATE LIMIT column"),
     ("v4-builtins", Both, "@ROOT@/target/test-share/shorewallng/Actions/action.Limit:29 (action Limit used at @CFG@/rules:4): The Limit action is deprecated in favor of per-IP rate limiting using the RATE LIMIT column"),
-    ("v4-nat", Both, "@CFG@/netmap:4: PROTO, DPORT and SPORT in the netmap file are ignored (as in Shorewall 5.2)"),
-    ("v4-nat", Both, "@CFG@/netmap:5: PROTO, DPORT and SPORT in the netmap file are ignored (as in Shorewall 5.2)"),
     ("v4-providers", Both, "@CFG@/providers:4: When RESTORE_DEFAULT_ROUTE=Yes, the 'persistent' option may not work as expected"),
     ("v4-rules", Both, "@CFG@/rules:38: The destination zone (loc) is ignored in DNAT rules"),
     ("v4-rules", Both, "@CFG@/rules:40: The destination zone (loc) is ignored in NONAT rules"),
@@ -592,7 +590,7 @@ const WARNINGS: &[(&str, Runs, &str)] = &[
     ("extra/accounting-legacy-ipsec", Both, "@CFG@/accounting:5: Adding rule to unreferenced accounting chain newchain"),
     ("extra/accounting-legacy-ipsec", Both, "Accounting chain newchain has no references"),
     ("extra/broken", Both, "a warning before the error"),
-    ("extra/comments", Both, "@CFG@/snat:26: Using an interface as the masq SOURCE requires the interface to be up and configured when Shorewallng starts/restarts/reloads"),
+    ("extra/comments", Both, "@CFG@/snat:26: Using an interface as the masq SOURCE requires the interface to be up and configured when shorewallng starts/restarts/reloads"),
     ("extra/icmp-v6", Both, "@CFG@/shorewallng6.conf:70: CONFIG_PATH does not list @ROOT@/target/test-share/shorewallng/ipv6/ before @ROOT@/target/test-share/shorewallng/, so the IPv4 versions of the shipped macros (such as Ping and Trcrt) will be used"),
     ("extra/icmp-v6", Both, "@ROOT@/target/test-share/shorewallng/Macros/macro.Ping:9 (macro Ping used at @CFG@/rules:37): PROTO icmp means ipv6-icmp in an IPv6 configuration, so ICMP type 8 is interpreted as an ICMPv6 type"),
     ("extra/icmp-v6", Both, "@ROOT@/target/test-share/shorewallng/Macros/macro.Ping:9 (macro Ping used at @CFG@/rules:43): PROTO icmp means ipv6-icmp in an IPv6 configuration, so ICMP type 8 is interpreted as an ICMPv6 type"),
@@ -637,8 +635,8 @@ const WARNINGS: &[(&str, Runs, &str)] = &[
     ("extra/zones-branches", Both, "@CFG@/zones:6: The 'blacklist' option is no longer supported"),
     ("extra/zones-branches", Both, "@CFG@/zones:6: Redundant 'blacklist' in IN_OPTIONS"),
     ("extra/zones-branches", Both, "@CFG@/zones:7: The 'blacklist' option is no longer supported"),
-    ("extra/zones-branches", Both, "@CFG@/interfaces:2: Support for the detectnets interface option has been removed from Shorewall"),
-    ("extra/zones-branches", Both, "@CFG@/interfaces:3: Shorewall no longer uses broadcast addresses in rule generation when Address Type Match is available"),
+    ("extra/zones-branches", Both, "@CFG@/interfaces:2: The detectnets interface option is obsolete and ignored"),
+    ("extra/zones-branches", Both, "@CFG@/interfaces:3: The BROADCAST column is ignored when Address Type Match is available"),
     ("extra/zones-branches", Both, "@CFG@/interfaces:3: The 'blacklist' interface option is no longer supported"),
     ("extra/zones-branches", Both, "@CFG@/interfaces:6: The 'blacklist' interface option is no longer supported"),
     ("extra/zones-branches", Both, "@CFG@/interfaces:6: The 'blacklist' option is ignored on multi-zone interfaces"),
@@ -689,8 +687,6 @@ fn golden_cases() {
         .map(|c| (c, golden_dir().join(&c.name), c.name.clone()))
         .chain(extra.iter().map(|c| (c, c.dir.join("expected"), format!("extra/{}", c.name))))
     {
-        // a copy: the cases of tests/cases keep the removed options for
-        // Perl, and every case gets BACKEND=iptables (cases::with_backend)
         let copy = case.config_copy();
         let mut diags = Vec::new();
         let (files, raw) = run_case(case, copy.path(), &mut diags);
@@ -866,7 +862,7 @@ fn nftables_capabilities_do_not_change_iptables_output() {
 /// A scratch installation under `target/golden-cli` (inside the repository,
 /// so its paths normalize to `@ROOT@`): an rc file that puts CONFDIR and
 /// VARLIB there, a shorewallng.conf copied from a case, and the case's
-/// configuration in `cfg` (`@CFG@`), both without the removed options.
+/// configuration in `cfg` (`@CFG@`).
 fn cli_scratch() -> PathBuf {
     let dir = root().join("target/golden-cli");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1108,7 +1104,7 @@ fn golden_nftables_reports() {
     sys.commands.insert("/usr/sbin/nft -j list chains ip".into(), ok(&chains));
     sys.commands.insert("/usr/sbin/nft list chain ip shorewallng .knosuch".into(), CmdOutput { status: 1, stdout: String::new(), stderr: "Error: No such file or directory\n".into() });
     sys.commands.insert("/usr/sbin/nft list counters table ip shorewallng".into(), ok("table ip shorewallng {\n\tcounter nfacct.web {\n\t\tpackets 3 bytes 180\n\t}\n}\n"));
-    sys.commands.insert("/usr/sbin/nft list chain ip shorewallng .kshorewall".into(), ok(""));
+    sys.commands.insert("/usr/sbin/nft list chain ip shorewallng .kshorewallng".into(), ok(""));
     sys.contents.insert(var.join("restarted"), "RESTARTED\n".into());
     sys.contents.insert(var.join("restore-nft"), String::new());
     sys.contents.insert(var.join("old-iptables"), String::new());
@@ -1193,7 +1189,7 @@ const REJECT_SFILTER_TCPFLAGS: &str = "\
 -A reject -p 17 -j REJECT
 -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
 -A reject -j REJECT --reject-with icmp-host-prohibited
--A sfilter -j LOG --log-level 6 --log-prefix \"Shorewall:sfilter:DROP:\"
+-A sfilter -j LOG --log-level 6 --log-prefix \"sfilter DROP \"
 -A sfilter -j DROP
 -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
 -A tcpflags -p tcp --tcp-flags ALL NONE -j DROP
@@ -1235,12 +1231,12 @@ fn level8_chains_rule_set() {
 -A INPUT -i eth1 -j ~comb1
 -A INPUT -i eth2 -j ~comb1
 -A INPUT -m iface --dev-in --loopback -j ACCEPT
--A INPUT -j LOG --log-level 6 --log-prefix \"Shorewall:INPUT:DROP:\"
+-A INPUT -j LOG --log-level 6 --log-prefix \"INPUT DROP \"
 -A INPUT -j DROP
 -A FORWARD -i eth0 -j net_frwd
 -A FORWARD -i eth1 -j loc_frwd
 -A FORWARD -i eth2 -j dmz_frwd
--A FORWARD -j LOG --log-level 6 --log-prefix \"Shorewall:FORWARD:REJECT:\"
+-A FORWARD -j LOG --log-level 6 --log-prefix \"FORWARD REJECT \"
 -A FORWARD -g reject
 -A OUTPUT -o eth0 -j fw-all
 -A OUTPUT -o eth1 -j fw-all
@@ -1477,15 +1473,15 @@ mod case_toml_tests {
     #[test]
     fn values_comments_and_repeated_keys() {
         let t = CaseToml::parse(
-            "# comment\n\nfamily = 4\ncapabilities = \"full\"  # trailing\nexpect=script # x\n\
-             accepted_command = 'a \"b\" ==> c'\naccepted_command = 'd ==> e'\nk = ''\n",
+            "# comment\n\nfamily = 4\ncapabilities = \"full\"  # trailing\nmode=fast # x\n\
+             environment = 'a \"b\" c'\nenvironment = 'd e'\nk = ''\n",
         )
         .unwrap();
         assert_eq!(t.get("family"), Some("4"));
         assert_eq!(t.get("capabilities"), Some("full"));
-        assert_eq!(t.get("expect"), Some("script"));
-        assert_eq!(t.get_all("accepted_command"), vec!["a \"b\" ==> c", "d ==> e"]);
-        assert_eq!(t.get("accepted_command"), Some("d ==> e"));
+        assert_eq!(t.get("mode"), Some("fast"));
+        assert_eq!(t.get_all("environment"), vec!["a \"b\" c", "d e"]);
+        assert_eq!(t.get("environment"), Some("d e"));
         assert_eq!(t.get("k"), Some(""));
         assert_eq!(t.get("missing"), None);
         assert!(CaseToml::parse("x = \"open\n").is_err());
@@ -1493,65 +1489,61 @@ mod case_toml_tests {
         assert!(CaseToml::parse("novalue\n").is_err());
     }
 
-    /// The copies compile for iptables unless they say otherwise:
-    /// `BACKEND=iptables` is added when the main configuration file sets no
-    /// BACKEND; `set_backend` replaces it in place and `use_default_backend`
-    /// blanks it out, so that the other lines keep their numbers.
+    /// Every case compiles for iptables unless a test says otherwise: its
+    /// main configuration file sets `BACKEND=iptables` once, and no option
+    /// that shorewallng has removed. `set_backend` replaces that line in
+    /// a copy and `use_default_backend` blanks it out, so that the other
+    /// lines keep their numbers; a copy is the case's files, and goes away.
     #[test]
-    fn copies_set_the_back_end() {
-        assert_eq!(with_backend("A=1\n"), "A=1\nBACKEND=iptables\n");
-        assert_eq!(with_backend("A=1"), "A=1\nBACKEND=iptables\n");
-        assert_eq!(with_backend(""), "BACKEND=iptables\n");
-        assert_eq!(with_backend("BACKEND=\nA=1\n"), "BACKEND=\nA=1\nBACKEND=iptables\n");
-        for set in ["BACKEND=nftables\n", "BACKEND=\"iptables\"\n", "  BACKEND=nft\n"] {
-            assert_eq!(with_backend(set), set);
-        }
-        let case = Case::load(&cases_dir(), "v4-two-interfaces");
-        let original = drop_removed_options(&std::fs::read_to_string(case.config_dir().join("shorewallng.conf")).unwrap());
-        let copy = case.config_copy();
-        let read = || std::fs::read_to_string(copy.path().join("shorewallng.conf")).unwrap();
-        assert_eq!(read(), format!("{}BACKEND=iptables\n", original));
-        copy.set_backend("nftables");
-        assert_eq!(read(), format!("{}BACKEND=nftables\n", original));
-        copy.use_default_backend();
-        assert_eq!(read(), format!("{}\n", original));
-        copy.set_backend("iptables");
-        assert_eq!(read(), format!("{}\nBACKEND=iptables\n", original));
-    }
-
-    #[test]
-    fn removed_options_are_dropped_from_copies() {
-        let text = "# STARTUP_ENABLED=Yes\nSTARTUP_ENABLED=No\n  PERL=/usr/bin/perl\nLOG_LEVEL=info\nPAGER=\nPAGERX=1\nFIREWALL";
-        assert_eq!(drop_removed_options(text), "# STARTUP_ENABLED=Yes\n\n\nLOG_LEVEL=info\n\nPAGERX=1\nFIREWALL");
-        // every case sets at least one removed option; the copy sets none,
-        // keeps its line numbers and every other file, and goes away
-        for c in Case::all(&cases_dir()) {
+    fn cases_set_the_back_end() {
+        for c in Case::all(&cases_dir()).iter().chain(&Case::all(&root().join("tests/golden/extra"))) {
             let conf = if c.family() == CaseFamily::V6 { "shorewallng6.conf" } else { "shorewallng.conf" };
-            let original = std::fs::read_to_string(c.config_dir().join(conf)).unwrap();
-            assert_ne!(drop_removed_options(&original), original, "{}", c.name);
+            let original = std::fs::read_to_string(c.config_dir().join(conf)).unwrap_or_else(|e| panic!("{}: {}", c.name, e));
+            let backend: Vec<&str> = original.lines().filter(|l| l.trim_start().starts_with("BACKEND=")).collect();
+            assert_eq!(backend, ["BACKEND=iptables"], "{}", c.name);
+            for l in original.lines() {
+                let t = l.trim_start();
+                let name: String = t.chars().take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_').collect();
+                assert!(!(t[name.len()..].starts_with('=') && shorewallng::config::migration::RemovedOption::find(&name).is_some()), "{}: sets the removed option {}", c.name, name);
+            }
             let copy = c.config_copy();
-            let copied = std::fs::read_to_string(copy.path().join(conf)).unwrap();
-            // and BACKEND=iptables as an extra last line
-            assert_eq!(copied, format!("{}BACKEND=iptables\n", drop_removed_options(&original)), "{}", c.name);
-            assert_eq!(copied.lines().count(), original.lines().count() + 1, "{}", c.name);
             let names = |d: &std::path::Path| {
                 let mut v: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name()).collect();
                 v.sort();
                 v
             };
             assert_eq!(names(copy.path()), names(&c.config_dir()), "{}", c.name);
+            assert_eq!(std::fs::read_to_string(copy.path().join(conf)).unwrap(), original, "{}", c.name);
             let path = copy.path().to_path_buf();
             drop(copy);
             assert!(!path.exists(), "{}", c.name);
         }
+        let case = Case::load(&cases_dir(), "v4-two-interfaces");
+        let original = std::fs::read_to_string(case.config_dir().join("shorewallng.conf")).unwrap();
+        let before = original.strip_suffix("BACKEND=iptables\n").unwrap();
+        let copy = case.config_copy();
+        let read = || std::fs::read_to_string(copy.path().join("shorewallng.conf")).unwrap();
+        copy.set_backend("nftables");
+        assert_eq!(read(), format!("{}BACKEND=nftables\n", before));
+        copy.use_default_backend();
+        assert_eq!(read(), format!("{}\n", before));
+        copy.set_backend("iptables");
+        assert_eq!(read(), format!("{}\nBACKEND=iptables\n", before));
+        let nft = case.config_copy_nftables();
+        assert_eq!(std::fs::read_to_string(nft.path().join("shorewallng.conf")).unwrap(), format!("{}BACKEND=nftables\n", before));
     }
 
     #[test]
     fn every_case_toml_parses() {
         for c in Case::all(&cases_dir()) {
-            assert!(matches!(c.toml.get("expect"), Some("pending" | "preview" | "script")), "{}", c.name);
             assert!(c.capabilities_file().is_file(), "{}", c.name);
             assert_eq!(c.family() == CaseFamily::V6, c.name.starts_with("v6-"), "{}", c.name);
+        }
+        // only the keys that the tests read
+        for c in Case::all(&cases_dir()).iter().chain(&Case::all(&root().join("tests/golden/extra"))) {
+            for k in c.toml.keys() {
+                assert!(["family", "capabilities", "environment", "topology"].contains(&k), "{}: unknown key {} in case.toml", c.name, k);
+            }
         }
     }
 

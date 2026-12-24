@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The PROTO, DEST PORT(S) and SOURCE PORT(S) columns: one parser and two
-//! renderers (Perl: Chains.pm `do_proto`, `do_iproto`, `validate_port`,
-//! `validate_portpair`, `validate_port_list`).
+//! renderers.
 //!
 //! [`RuleBuilder::parse_proto_ports`] checks the columns and returns a [`ProtoSpec`].
 //! [`ProtoSpec::to_rule_matches`] gives its matches for the rules files
 //! ([`RuleBuilder::do_proto`]); [`ProtoSpec::to_matches`] gives those of
-//! `stoppedrules` ([`RuleBuilder::do_iproto`]), which differ only for ipp2p
-//! (as in Perl). Both files accept the same syntax,
-//! Shorewall 5.2.9's: `lo:hi`, `lo-hi`, `:hi`, `lo:`, hex ports, `%{var}`
+//! `stoppedrules` ([`RuleBuilder::do_iproto`]), which differ only for
+//! ipp2p. Both files accept the same syntax: `lo:hi`, `lo-hi`, `:hi`,
+//! `lo:`, hex ports, `%{var}`
 //! run-time ports, `+ipset`, and the MULTIPORT, XMULTIPORT and EMULTIPORT
 //! checks.
 //!
@@ -17,12 +17,11 @@
 //! [`Port`], [`PortRange`], [`PortSpec`] (one port or range, or a run-time
 //! variable), [`PortList`] and [`IcmpType`]. A service name is resolved to a
 //! [`Port`] once, when the column is checked. Each type's `Display` gives the
-//! text Perl writes, so the output is unchanged.
+//! text of the match.
 //!
-//! Differences from Perl: ipp2p never emits the old `--ipp2p` syntax
-//! (OLD_IPP2P_MATCH is ignored, see the README), and `stoppedrules` gets the
-//! same checks as the rules files (Perl's `do_iproto` lacked the EMULTIPORT
-//! check and the `:!syn` suffix).
+//! ipp2p never emits the old `--ipp2p` syntax (OLD_IPP2P_MATCH is
+//! ignored), and `stoppedrules` gets the same checks as the rules files
+//! (the EMULTIPORT check and the `:!syn` suffix included).
 
 use std::fmt;
 
@@ -76,7 +75,7 @@ pub enum PortSpec {
     /// `${var}`), or a DEST PORT(S) beginning with `$`, which passes
     /// unchecked. The text is what the script gets.
     RuntimeVar(String),
-    /// Nothing: the column held only `!`. Perl renders the match with an
+    /// Nothing: the column held only `!`. The match is rendered with an
     /// empty port.
     Empty,
 }
@@ -126,10 +125,9 @@ pub struct Ports {
     pub sel: PortSel,
 }
 
-/// A validated ICMP or ICMPv6 type (Perl: IPAddrs.pm `validate_icmp`,
-/// `validate_icmp6`): `any`, a type, or `type/code`. The text is what the
-/// script gets: the table's numbers for a name, the numbers as written
-/// otherwise (`08` stays `08`, as in Perl).
+/// A validated ICMP or ICMPv6 type: `any`, a type, or `type/code`. The
+/// text is what the script gets: the table's numbers for a name, the
+/// numbers as written otherwise (`08` stays `08`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IcmpType {
     /// `None` for `any`.
@@ -229,7 +227,7 @@ fn port_count(s: &str) -> usize {
 }
 
 impl ProtoSpec {
-    /// The matches of the rules files, as Perl's `do_proto` writes them
+    /// The matches of the rules files
     /// (`-p tcp -m ipp2p ...` for ipp2p).
     pub fn to_rule_matches(&self) -> Vec<Match> {
         match self {
@@ -238,11 +236,11 @@ impl ProtoSpec {
         }
     }
 
-    /// Typed matches, as Perl's `do_iproto` builds them.
+    /// Typed matches.
     pub fn to_matches(&self) -> Vec<Match> {
         match self {
             ProtoSpec::Any => Vec::new(),
-            // Perl: `ipp2p => "-p $name $options"`, and $options starts with " --"
+            // ipp2p: `-p <proto>` and the options, which start with " --"
             ProtoSpec::Ipp2p { proto, options } => vec![Match::module("ipp2p", format!("-p {} {}", proto, options))],
             ProtoSpec::Proto { num, invert, syn, dports, both, sports, icmp } => {
                 let mut out = vec![match syn {
@@ -283,7 +281,6 @@ impl RuleBuilder<'_> {
         self.err(ErrorKind::InvalidValue, msg)
     }
 
-    // Perl: Chains.pm::record_runtime_port
     pub(crate) fn record_runtime_port(&mut self, variable: &str) -> Result<String> {
         let r = static_re!(r"^\{([a-zA-Z_]\w*)\}$");
         match r.captures(variable) {
@@ -301,7 +298,6 @@ impl RuleBuilder<'_> {
 
     /// One port: a number (decimal or `0x` hex, 1-65535), `%{var}` or a
     /// service name. Gives [`PortSpec::Single`] or [`PortSpec::RuntimeVar`].
-    // Perl: Chains.pm::validate_port
     pub fn validate_port(&mut self, proto: &str, port: &str) -> Result<PortSpec> {
         if port.bytes().all(|c| c.is_ascii_digit()) && !port.is_empty() || port.starts_with("0x") {
             if let Some(v) = numeric_value(port).filter(|v| *v != 0).and_then(|v| u16::try_from(v).ok()) {
@@ -319,13 +315,12 @@ impl RuleBuilder<'_> {
         if static_re!(r"^\d+-\d+$").is_match(port) {
             return Err(self.bad_port(format!("The separator for a port range is ':', not '-' ({})", port)));
         }
-        // the protocol as the user knows it (Perl names its number)
+        // the protocol as the user knows it (not its number)
         Err(self.bad_port(format!("Invalid/Unknown {} port/service ({})", ipaddrs::proto_name(proto), port)))
     }
 
     /// A port or a range `lo:hi` (also `lo-hi`, `:hi` and `lo:`). A bare `0`
     /// is accepted as port 0, and an empty port as [`PortSpec::Empty`].
-    // Perl: Chains.pm::validate_portpair
     pub fn validate_portpair(&mut self, proto: &str, portpair: &str) -> Result<PortSpec> {
         let mut pair = portpair.to_string();
         if static_re!(r"^[-0-9]+$").is_match(&pair) {
@@ -341,7 +336,7 @@ impl RuleBuilder<'_> {
             pair = format!("{}65535", pair);
         }
         let protonum = ipaddrs::resolve_proto(self.cx.family, proto).ok().flatten().unwrap_or(0);
-        // Perl validates each end that is neither empty nor `0`. Only a
+        // each end that is neither empty nor `0` is validated. Only a
         // single port can be empty: the ends of a range were filled in above.
         let mut end = |p: &str| -> Result<PortSpec> {
             match p {
@@ -368,7 +363,6 @@ impl RuleBuilder<'_> {
     }
 
     /// A comma-separated list of ports and ranges.
-    // Perl: Chains.pm::validate_port_list
     pub fn validate_port_list(&mut self, proto: &str, list: &str) -> Result<PortList> {
         let l = split_list(list, "port")?;
         if l.len() > 1 && list.contains([':', '-']) {
@@ -395,7 +389,6 @@ impl RuleBuilder<'_> {
     /// Check the PROTO, DEST PORT(S) and SOURCE PORT(S) columns (`None`
     /// when not given; an empty value is the same). `restricted` limits port
     /// lists to 15 ports and forbids ICMP type lists.
-    // Perl: Chains.pm::do_proto
     pub fn parse_proto_ports(&mut self, proto: Option<&str>, ports: Option<&str>, sports: Option<&str>, restricted: bool) -> Result<ProtoSpec> {
         let mut proto = proto.unwrap_or_default().to_string();
         let ports = ports.unwrap_or_default().to_string();
@@ -535,7 +528,7 @@ impl RuleBuilder<'_> {
                     let mut types = Vec::new();
                     for t in split_list(&ports, "ICMP type list")? {
                         let v = val(&t)?;
-                        // Perl keeps the first type as written
+                        // the first type is kept as written
                         types.push(if types.is_empty() { v.written_as(&t) } else { v });
                     }
                     IcmpList(types)
@@ -553,8 +546,8 @@ impl RuleBuilder<'_> {
         Ok(ProtoSpec::Proto { num, invert, syn, dports, both, sports: sports_spec, icmp })
     }
 
-    /// `icmp` is Shorewall's name for `ipv6-icmp` in an IPv6 configuration
-    /// (Perl: IPAddrs.pm `resolve_proto`), so an ICMP type given by number
+    /// `icmp` stands for `ipv6-icmp` in an IPv6 configuration,
+    /// so an ICMP type given by number
     /// is an ICMPv6 type: `icmp 8` (an ICMPv4 echo request) matches ICMPv6
     /// type 8, which does not exist. Warn about the numbers; names are
     /// looked up in the ICMPv6 table.
@@ -571,14 +564,12 @@ impl RuleBuilder<'_> {
     }
 
     /// Protocol and port matches (the rules files).
-    // Perl: Chains.pm::do_proto
     pub fn do_proto(&mut self, proto: Option<&str>, ports: Option<&str>, sports: Option<&str>, restricted: bool) -> Result<Vec<Match>> {
         Ok(self.parse_proto_ports(proto, ports, sports, restricted)?.to_rule_matches())
     }
 
     /// Protocol and port matches as typed matches (`stoppedrules`). The same
     /// checks as [`RuleBuilder::do_proto`] with `restricted`.
-    // Perl: Chains.pm::do_iproto
     pub fn do_iproto(&mut self, proto: Option<&str>, ports: Option<&str>, sports: Option<&str>) -> Result<Vec<Match>> {
         Ok(self.parse_proto_ports(proto, ports, sports, true)?.to_matches())
     }
@@ -643,7 +634,7 @@ mod tests {
         err(&mut c, ("icmp", "8", "5"), "SOURCE PORT(S) not permitted with ICMP");
         err(&mut c, ("tcp", "70000", "-"), "Invalid/Unknown tcp port/service (70000)");
         err(&mut c, ("tcp", "nosuch", "-"), "Invalid/Unknown tcp port/service (nosuch)");
-        err(&mut c, ("udp", "+set", "-"), "ipset names in Shorewall configuration files require Ipset Match in your kernel and iptables");
+        err(&mut c, ("udp", "+set", "-"), "ipset names in configuration files require Ipset Match in your kernel and iptables");
         let mut c6x = ctx("v6-one-interface");
         let mut c6 = RuleBuilder::new(&mut c6x);
         ok(&mut c6, ("ipv6-icmp", "128", "-"), "-p 58 --icmpv6-type 128 ", &["p=58", "icmpv6-type=128"]);
@@ -849,8 +840,8 @@ iproto tcp ssh,http 1024: p=6 multiport=--dports 22,80 multiport=--sports 1024:6
         assert_eq!(IcmpType::parse("3/256"), None);
     }
 
-    /// The forms on which the two files used to differ. stoppedrules had its
-    /// own validator; it now follows the rules files (Shorewall 5.2.9's syntax).
+    /// The forms on which the two files once differed: stoppedrules follows
+    /// the rules files' syntax.
     #[test]
     fn stoppedrules_follows_the_rules_syntax() {
         let mut cx = ctx("v4-one-interface");

@@ -633,7 +633,7 @@ fn a_dont_delete_chain_may_absorb_later_chains() {
     // z9 (DONT_DELETE), y1 and x1 are identical (`-p tcp -j t`, `-j DROP`).
     // Order z9, y1, x1. DONT_DELETE only keeps z9 from being absorbed; it
     // comes first, so it absorbs y1 and x1 and, as an absorbing chain, is
-    // renamed ~comb0 (as in Shorewall 5.2.9). It stays DONT_DELETE.
+    // renamed ~comb0. It stays DONT_DELETE.
     // INPUT jumps three times to ~comb0; z9 = {INPUT: 3}, t = {z9: 1};
     // record z9, y1, x1 -> ~comb0.
     let mut c = chains();
@@ -665,14 +665,14 @@ fn a_dont_delete_chain_may_absorb_later_chains() {
 
 /// One name of each kind that `is_kept_chain` keeps: every name of
 /// `KEPT_CHAINS`, and Docker's chains by their prefix.
-const KEPT_NAMES: &[&str] = &["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALL", "DOCKER", "DOCKER-USER", "DOCKER-INGRESS", "DOCKER-ISOLATION-STAGE-1"];
+const KEPT_NAMES: &[&str] = &["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALLNG", "DOCKER", "DOCKER-USER", "DOCKER-INGRESS", "DOCKER-ISOLATION-STAGE-1"];
 
 #[test]
 fn kept_chain_names() {
     for name in KEPT_NAMES {
         assert!(is_kept_chain(name), "{}", name);
     }
-    for name in ["logdrop2", "Reject", "dynamic-x", "upnp", "shorewall", "~comb0", "net-all", "%forwardUPnP1", "DOCKE"] {
+    for name in ["logdrop2", "Reject", "dynamic-x", "upnp", "shorewallng", "~comb0", "net-all", "%forwardUPnP1", "DOCKE"] {
         assert!(!is_kept_chain(name), "{}", name);
     }
 }

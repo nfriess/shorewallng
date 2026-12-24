@@ -30,8 +30,8 @@
 //! and those of the sets that SAVE_IPSETS names (`Yes`: every set of the
 //! file) ([`SetDecl::carried`]).
 //!
-//! With BACKEND=iptables the file is not read: `+name` refers to an ipset,
-//! as in Shorewall.
+//! With BACKEND=iptables the file is not read: `+name` refers to an existing
+//! ipset.
 
 use crate::chains::{Table, Target};
 use crate::config::columns::{split_line, split_list, SplitOpts};

@@ -44,7 +44,7 @@ COMMIT
 -A OUTPUT -j DROP
 -A fw-net -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A fw-net -j ACCEPT -m comment --comment "from the firewall: $HOME `id` back\\slash it's"
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 COMMIT
 __EOF__
@@ -65,4 +65,5 @@ __EOF__
 -A -o eth0 -j mangle --mangle-ip-d 10.0.0.8 --mangle-target CONTINUE
 -A -o eth0 --h-length 6 -j mangle --mangle-mac-d 00:11:22:33:44:77 --mangle-target CONTINUE
 -A -o eth0 -d 10.1.0.0/16 --destination-mac 00:11:22:33:44:66 --opcode 8 -j DROP
+-A -o eth0 -d 10.2.0.0/16 --destination-mac 00:11:22:33:44:88/ff:ff:ff:00:00:00 -j DROP
 

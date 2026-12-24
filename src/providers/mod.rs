@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Multi-ISP support: the providers, rtrules (route_rules) and routes files,
-//! optional interfaces as pseudo-providers, route marking and SAME stickiness
-//! (Perl: Providers.pm).
+//! optional interfaces as pseudo-providers, route marking and SAME
+//! stickiness.
 //!
 //! * `parse.rs` reads the files into the typed `ProvState`: the providers,
 //!   their rtrules and routes, and what their functions need from the reading
@@ -12,11 +13,10 @@
 //!   `setup_routing_and_traffic_shaping()` and the optional-interface code of
 //!   the script from that data, in the script stage.
 //!
-//! Perl writes the provider functions while it reads the providers file, and
-//! records run-time variables (addresses, gateways, MAC addresses) and
-//! variable names as it goes. The reading stage does that recording, at the
-//! same point and in the same order, and keeps the results; the text comes
-//! later and is the same.
+//! The reading stage records the run-time variables (addresses, gateways,
+//! MAC addresses) and variable names that the provider functions use, at
+//! the point where each provider is read and in the same order, and keeps
+//! the results; the functions' text is written later from them.
 
 pub mod emit;
 mod parse;
@@ -35,7 +35,7 @@ pub const DEFAULT_TABLE: i64 = 253;
 pub const BALANCE_TABLE: i64 = 250;
 pub const UNSPEC_TABLE: i64 = 0;
 
-/// How a tracked interface is routemarked (Perl: `ROUTEMARKED_SHARED`,
+/// How a tracked interface is routemarked:
 /// `ROUTEMARKED_UNSHARED`): by providers sharing the interface, or by one
 /// provider alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +59,7 @@ pub enum RuleSource {
     Runtime(String),
 }
 
-/// One rtrules entry, kept with the provider it names (Perl:
-/// Providers.pm::add_an_rtrule1).
+/// One rtrules entry, kept with the provider it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RtRule {
     pub source: RuleSource,
@@ -86,8 +85,7 @@ pub enum RouteVia {
     Device(String),
 }
 
-/// One routes entry, kept with the provider it names (Perl:
-/// Providers.pm::add_a_route).
+/// One routes entry, kept with the provider it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     /// The DEST network, with a prefix length.
@@ -98,7 +96,7 @@ pub struct Route {
 }
 
 /// The routes a provider with DUPLICATE and COPY copies from the duplicated
-/// table (Perl: Providers.pm::copy_and_edit_table).
+/// table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyRoutes {
     /// The physical interfaces (the provider's own first) whose routes are copied.
@@ -107,10 +105,10 @@ pub struct CopyRoutes {
     pub null_routes: Vec<String>,
 }
 
-/// What the functions of a provider need from the reading stage. Perl
-/// computes these while it writes the functions; computing them records
-/// run-time variables and variable names, and checks a capability, so the
-/// reading stage does it at that point and keeps the results.
+/// What the functions of a provider need from the reading stage.
+/// Computing these records run-time variables and variable names, and
+/// checks a capability, so the reading stage does it at that point and
+/// keeps the results.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderScript {
     /// The variable base of the physical interface (`setup_<dev>_tc`,
@@ -134,7 +132,7 @@ pub struct ProviderScript {
     pub used_gateway: Option<String>,
 }
 
-/// One entry of the provider table (Perl: `%providers`).
+/// One entry of the provider table.
 #[derive(Debug, Clone, Default)]
 pub struct Provider {
     pub name: String,
@@ -185,22 +183,22 @@ pub struct Provider {
     pub script: ProviderScript,
 }
 
-/// Providers.pm package state.
+/// The state of the providers.
 #[derive(Debug, Default, Clone)]
 pub struct ProvState {
     /// All providers, including the builtin tables (local, main, default, balance, unspec).
     pub table: IndexMap<String, Provider>,
-    /// Declared providers and pseudo-providers, in order (Perl: `@providers`).
+    /// Declared providers and pseudo-providers, in order.
     pub order: Vec<String>,
     pub routemarked_providers: Vec<String>,
     pub routemarked_interfaces: Vec<String>,
     routemarked_map: HashMap<String, RouteMarked>,
-    /// Interface -> non-shared provider (Perl: `%provider_interfaces`).
+    /// Interface -> non-shared provider.
     pub provider_interfaces: IndexMap<String, String>,
     pub load_providers: Vec<String>,
-    /// There is a balance provider (Perl: `$balancing`).
+    /// There is a balance provider.
     balancing: bool,
-    /// There is a provider with a `fallback=` weight (Perl: `$fallback`).
+    /// There is a provider with a `fallback=` weight.
     fallback: bool,
     balanced_providers: u32,
     fallback_providers: u32,
@@ -208,17 +206,17 @@ pub struct ProvState {
     maxload: f64,
     tproxies: u32,
     lastmark: u64,
-    /// Number of real providers (Perl: `$providers`).
+    /// Number of real providers.
     pub providers: u32,
     pub pseudoproviders: u32,
     /// The `gateway` interface option set by the providers file, keyed by the
     /// interfaces-table name it was set on.
     pub iface_gateway: HashMap<String, String>,
     /// Interfaces made optional by the deprecated `optional` provider option
-    /// (Perl: set_interface_option($interface, 'optional', 1)), by
+    /// (the providers file sets it on the interface), by
     /// interfaces-table name. See [`ProvState::iface_optional()`].
     pub iface_optional: IndexSet<String>,
-    /// Perl writes a blank line before the provider functions when the
+    /// A blank line goes before the provider functions when the
     /// rtrules or the routes file has an entry.
     pub blank_line: bool,
 }
@@ -255,7 +253,7 @@ impl ProvState {
         s
     }
 
-    /// The `gateway` option of an interface given by any name (Perl: get_interface_option($i, 'gateway')).
+    /// The `gateway` option of an interface given by any name.
     pub fn interface_gateway_option(&self, zm: &ZoneModel, interface: &str) -> Option<String> {
         let key = match zm.lookup(interface) {
             Some(i) => i.name.clone(),
@@ -267,24 +265,23 @@ impl ProvState {
 
     /// Whether an interface (as found in the zone model) is optional: by its
     /// `optional` option, or because the providers file made it optional
-    /// (Perl: Zones.pm::interface_is_optional).
+    /// (the providers file's `optional` option).
     pub fn iface_optional(&self, i: &crate::zones::Interface) -> bool {
         i.opt("optional") != 0 || self.iface_optional.contains(&i.name)
     }
 
     /// The optional interfaces, in the order of the interfaces file
-    /// (Perl: find_interfaces_by_option('optional')).
+    /// (the interfaces with the `optional` option).
     pub fn optional_interfaces(&self, zm: &ZoneModel) -> Vec<String> {
         zm.order_if.iter().filter(|n| zm.interfaces.get(n.as_str()).is_some_and(|i| !i.root.is_empty() && (i.options.contains_key("optional") || self.iface_optional.contains(n.as_str())))).cloned().collect()
     }
 
-    // Perl: Providers.pm::have_providers
     pub fn have_providers(&self) -> bool {
         self.providers > 0
     }
 }
 
-/// Perl's `in_hex` on a string: kept when it already starts with `0x`,
+/// A string as hex: kept when it already starts with `0x`,
 /// otherwise the (decimal) numeric value of the string in hex.
 pub fn in_hex_str(s: &str) -> String {
     if s.starts_with("0x") {
@@ -294,8 +291,9 @@ pub fn in_hex_str(s: &str) -> String {
     in_hex(digits.parse::<u64>().unwrap_or(0))
 }
 
-/// Perl's default number formatting (`%.15g`).
-pub fn perl_num(f: f64) -> String {
+/// A number as `%.15g` formats it, without trailing zeros (an integer has
+/// no fraction).
+pub fn format_number(f: f64) -> String {
     if f == f.trunc() && f.abs() < 1e15 {
         return format!("{}", f as i64);
     }
@@ -316,26 +314,25 @@ fn allip(family: Family) -> &'static str {
 }
 
 impl RuleBuilder<'_> {
-    /// The `gateway` option of an interface given by any name (Perl: get_interface_option($i, 'gateway')).
+    /// The `gateway` option of an interface given by any name.
     pub fn interface_gateway_option(&self, interface: &str) -> Option<String> {
         self.prov.interface_gateway_option(&self.cx.zones, interface)
     }
 
     /// Whether an interface (as found in the zone model) is optional: by its
     /// `optional` option, or because the providers file made it optional
-    /// (Perl: Zones.pm::interface_is_optional).
+    /// (the providers file's `optional` option).
     pub fn iface_optional(&self, i: &crate::zones::Interface) -> bool {
         self.prov.iface_optional(i)
     }
 
     /// The optional interfaces, in the order of the interfaces file
-    /// (Perl: find_interfaces_by_option('optional')).
+    /// (the interfaces with the `optional` option).
     pub fn optional_interfaces(&self) -> Vec<String> {
         self.prov.optional_interfaces(&self.cx.zones)
     }
 
     /// Look up a provider; returns its realm (its number) if it is a shared provider, else 0.
-    // Perl: Providers.pm::provider_realm
     pub fn provider_realm(&self, provider: &str) -> Result<i64> {
         let p = match self.prov.table.get(provider) {
             Some(p) => p,
@@ -373,9 +370,9 @@ impl RuleBuilder<'_> {
 mod tests {
     use super::*;
 
-    /// Errors (message text checked against Perl 5.2.9).
+    /// Errors and their message texts.
     #[test]
-    fn provider_errors_like_perl() {
+    fn provider_errors() {
         use crate::compiler::tests_support::case_error;
         let one = "ISP1 1 1 - eth0 1.2.3.4 -\n";
         for (files, msg) in [
@@ -399,9 +396,7 @@ mod tests {
         }
     }
 
-    /// Perl 5.2.9 dies in handle_stickiness ("Can't use an undefined value as an
-    /// ARRAY reference") when there are load= providers but no tracked ones;
-    /// the port compiles such a configuration.
+    /// load= providers without tracked ones compile.
     #[test]
     fn load_providers_without_track_compile() {
         let (mut c, _d) = crate::compiler::tests_support::case_ctx_with(
@@ -413,6 +408,22 @@ mod tests {
         assert!(!text.contains("setsticky"));
     }
 
+    /// With BALANCE_PROVIDERS=Yes a `tproxy` (or `local`) provider takes no
+    /// part in the balanced default route: v4-tc-script's route is that of
+    /// its one balanced provider.
+    #[test]
+    fn tproxy_provider_is_not_balanced() {
+        for option in ["tproxy", "local"] {
+            let providers = format!("ISP1\t1\t1\t-\teth0\t206.124.146.254\ttrack,primary,hostroute,noautosrc\nISP2\t2\t2\t-\teth1\tnone\ttrack\nTPX\t3\t-\t-\tlo\t-\t{option}\n");
+            let (mut c, _d) = crate::compiler::tests_support::case_ctx_with("v4-tc-script", &[("providers", providers.as_str())]);
+            let text = crate::compiler::compile_to_script(&mut c).unwrap();
+            assert!(c.cfg.conf.balance_providers);
+            let routes: Vec<&str> = text.lines().map(str::trim).filter(|l| l.starts_with("DEFAULT_ROUTE=\"")).collect();
+            assert_eq!(routes, ["DEFAULT_ROUTE=\"via 206.124.146.254 dev eth0 \""], "{option}");
+            assert!(!text.contains("dev lo weight"), "{option}");
+        }
+    }
+
     /// The provider rule lines (`ip rule` add/del and the undo echo) of a
     /// modified case compiled to a script.
     fn rule_lines(case: &str, files: &[(&str, &str)]) -> Vec<String> {
@@ -421,8 +432,8 @@ mod tests {
         text.lines().map(str::trim).filter(|l| l.contains(" rule add ") || l.contains(" rule del ")).map(String::from).collect()
     }
 
-    /// IPv6 rtrules `iface:net` SOURCE: deliberate divergence from Perl 5.2.9,
-    /// which emits the raw column. We emit `iif <physical> from <net>` in the
+    /// IPv6 rtrules `iface:net` SOURCE: emitted as `iif <physical> from <net>`,
+    /// as for IPv4 (not the raw column). The test covers the
     /// add, del (persistent/DELETE_THEN_ADD) and undo lines, with the
     /// bracketed form with and without a prefix length, the `<net>` form, and a
     /// logical interface name mapped to its physical name.
@@ -446,8 +457,8 @@ mod tests {
         assert!(!lines.iter().any(|l| l.contains("eth2:") || l.contains("lan5") || l.contains('[')), "{}", lines.join("\n"));
     }
 
-    /// The IPv4 `iface:net` SOURCE is unchanged (as Perl: physical name, `iif
-    /// <dev> from <net>`).
+    /// The IPv4 `iface:net` SOURCE: the physical name, `iif
+    /// <dev> from <net>`.
     #[test]
     fn v4_rtrules_interface_network_source_unchanged() {
         let interfaces = "?FORMAT 2\nnet\teth0\t\ttcpflags\nnet\teth1\t\ttcpflags\nnet\teth4\t\toptional\nloc\teth2\t\trouteback\ndmz\teth3\t\toptional\nloc\tlan5\t\tphysical=eth5\n";
@@ -514,7 +525,7 @@ mod tests {
         }
     }
 
-    /// An unknown interface in COPY is reported where Perl reports it: after
+    /// An unknown interface in COPY is reported after
     /// the rtrules and routes files.
     #[test]
     fn unknown_copy_interface() {
@@ -523,11 +534,11 @@ mod tests {
     }
 
     #[test]
-    fn perl_number_formatting() {
-        assert_eq!(perl_num(1.0), "1");
-        assert_eq!(perl_num(0.5), "0.5");
-        assert_eq!(perl_num(0.25 + 0.5), "0.75");
-        assert_eq!(perl_num(0.1 + 0.2), "0.3");
+    fn number_formatting() {
+        assert_eq!(format_number(1.0), "1");
+        assert_eq!(format_number(0.5), "0.5");
+        assert_eq!(format_number(0.25 + 0.5), "0.75");
+        assert_eq!(format_number(0.1 + 0.2), "0.3");
     }
 
     #[test]

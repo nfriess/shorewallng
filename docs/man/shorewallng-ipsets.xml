@@ -97,14 +97,14 @@
       </listitem>
     </itemizedlist>
 
-    <para>Beginning with Shorewall 4.4.14, multiple source or destination
+    <para>Multiple source or destination
     matches may be specified by enclosing the set names within +[...]. The set
     names need not be prefixed with '+'. When such a list of sets is
     specified, matching packets must match all of the listed sets.</para>
 
     <para>For information about set lists and exclusion, see <citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
-    <para>Beginning with Shorewall 4.5.16, you can increment one or more
+    <para>You can increment one or more
     nfacct objects each time a packet matches an ipset. You do that by listing
     the objects separated by commas within parentheses.</para>
 
@@ -118,7 +118,7 @@
     <emphasis role="bold">myset</emphasis> ipset, the <emphasis
     role="bold">myobject</emphasis> nfacct counter will be incremented.</para>
 
-    <para>Beginning with Shorewall 4.6.0, an ipset name (and src/dst list, if
+    <para>An ipset name (and src/dst list, if
     any) can be immediately be followed by a list of match options.</para>
 
     <important>

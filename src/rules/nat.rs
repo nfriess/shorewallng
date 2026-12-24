@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The nat-table part of DNAT and REDIRECT rules (Perl: Nat.pm::handle_nat_rule).
+// Modified for shorewallng since 2026.
+//! The nat-table part of DNAT and REDIRECT rules.
 //!
 //! DNAT, DNAT-, REDIRECT and REDIRECT- rules, and actions that contain them.
 
@@ -24,7 +25,7 @@ pub struct NatResult {
     pub server: Option<String>,
 }
 
-/// Number of ports in a port list (Perl: Chains.pm::port_count).
+/// Number of ports in a port list.
 fn port_count(ports: &str) -> usize {
     ports.matches([',', ':']).count() + 1
 }
@@ -74,7 +75,6 @@ pub struct NatArgs<'a> {
 
 impl RuleBuilder<'_> {
     /// Add the nat-table rule of a DNAT/REDIRECT rule.
-    // Perl: Nat.pm::handle_nat_rule
     pub fn handle_nat_rule(&mut self, a: NatArgs) -> Result<NatResult> {
         let family = self.cx.family;
         // A DEST that is not given is taken as written (`-`): a server that
@@ -246,7 +246,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Warn (once per chain) and return true when the chain is already complete.
-    // Perl: Chains.pm::unreachable_warning
     pub fn unreachable_warning(&mut self, ignore: bool, chain: crate::chains::ChainId) -> bool {
         if !ignore && self.chains.get(chain).complete {
             if !self.chains.get(chain).unreachable_warned {

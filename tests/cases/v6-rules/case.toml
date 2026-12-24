@@ -1,4 +1,3 @@
 # Feature case: IPv6 rules columns (HEADERS etc.), targets, blrules, conntrack
 family = 6
 capabilities = "full6"
-expect = "script"

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The dynamic commands: drop, logdrop, reject,
 //! logreject, blacklist[!] and allow (DYNAMIC_BLACKLIST in its chain form,
 //! the `dynamic` chain, and its ipset form, an ipset with a timeout),
@@ -8,18 +9,11 @@
 //! With BACKEND=nftables the commands of the child module `nft`
 //! (`dynamic_nft.rs`) change shorewallng's table instead.
 //!
-//! Perl/shell: lib.cli shorewall_cli (the per-command preambles), block,
-//! drop_command, logdrop_command, reject_command, blacklist_command,
-//! allow_command, open_close_command, add_command, delete_command,
-//! separate_list, determine_ipset_version, iptrace_command,
-//! noiptrace_command, setup_dbl, and lib.cli-std std_get_config (which calls
-//! setup_dbl for blacklist, allow, drop, logdrop and reject).
-//!
 //! Every tool runs through [`System`] (via [`Rep`]), so the unit tests use
 //! [`crate::system::FakeSystem`]. Exit statuses follow the CLI's table
 //! ([`super::status`]): drop, logdrop, reject, logreject and blacklist exit
-//! 1 when a rule or set member could not be added (the shell CLI exited 0,
-//! its last command being mutex_off); allow exits 0 when an address was not
+//! 1 when a rule or set member could not be added; allow exits 0 when an
+//! address was not
 //! blacklisted (a warning); iptrace/noiptrace exit with the status of the
 //! first iptables run that failed. The command line is checked
 //! ([`check_arguments`]) before the root check.
@@ -37,7 +31,7 @@ use std::cell::RefCell;
 /// The commands of this module.
 pub const COMMANDS: &[&str] = &["drop", "logdrop", "reject", "logreject", "blacklist", "blacklist!", "allow", "open", "close", "add", "delete", "iptrace", "noiptrace"];
 
-/// DYNAMIC_BLACKLIST as the CLI sees it (lib.cli setup_dbl).
+/// DYNAMIC_BLACKLIST as the CLI sees it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dbl {
     /// `g_blacklistipset`: the ipset of the ipset form.
@@ -50,13 +44,12 @@ pub struct Dbl {
     pub disconnect: Option<&'static str>,
 }
 
-/// DYNAMIC_BLACKLIST for the dynamic commands (lib.cli setup_dbl), from
+/// DYNAMIC_BLACKLIST for the dynamic commands, from
 /// the setting as the compiler parses it ([`CliConf::dynamic_blacklist`]).
 /// An invalid setting is an error here. `have_conntrack` says whether
 /// conntrack is in PATH (needed by `disconnect`).
 ///
 /// [`CliConf::dynamic_blacklist`]: super::env::CliConf::dynamic_blacklist
-// Perl/shell: lib.cli setup_dbl
 pub fn parse_dbl(setting: &Result<DynamicBlacklist, String>, have_conntrack: bool) -> Result<Dbl, CliError> {
     let setting = setting.as_ref().map_err(|v| CliError::fatal(format!("Invalid value ({}) for DYNAMIC_BLACKLIST", v)))?;
     let DynamicBlacklist::Ipset(d) = setting else {
@@ -73,14 +66,13 @@ pub fn parse_dbl(setting: &Result<DynamicBlacklist, String>, have_conntrack: boo
     })
 }
 
-/// lib.cli separate_list: a comma-separated list as words (square
+/// A comma-separated list as words (square
 /// brackets enclose lists that stay together). Warnings go to `warn`.
-// Perl/shell: lib.cli separate_list
 pub fn separate_list(list: &str, warn: &mut dyn FnMut(String)) -> Vec<String> {
-    separate_list1(list, warn).split_whitespace().map(str::to_string).collect()
+    separate_list_joined(list, warn).split_whitespace().map(str::to_string).collect()
 }
 
-fn separate_list1(list: &str, warn: &mut dyn FnMut(String)) -> String {
+fn separate_list_joined(list: &str, warn: &mut dyn FnMut(String)) -> String {
     let bad = list.ends_with(',') || list.starts_with(',') || list.contains(",,") || list.contains(char::is_whitespace);
     if bad {
         warn(format!("WARNING -- invalid comma-separated list \"{}\"", list));
@@ -92,7 +84,7 @@ fn separate_list1(list: &str, warn: &mut dyn FnMut(String)) -> String {
             let enclosure = &after[..close];
             let lastpart = &after[(close + 1).min(after.len())..];
             // `separate_list ${x}`: the unquoted words, joined again by "$@"
-            let mut sep = |s: &str| separate_list1(&s.split_whitespace().collect::<Vec<_>>().join(" "), warn);
+            let mut sep = |s: &str| separate_list_joined(&s.split_whitespace().collect::<Vec<_>>().join(" "), warn);
             return match (lastpart.strip_prefix(','), firstpart.strip_suffix(',')) {
                 (Some(l), Some(f)) => format!("{} [{}] {}", sep(f), enclosure, sep(l)),
                 (Some(l), None) => format!("{}[{}] {}", sep(firstpart), enclosure, sep(l)),
@@ -115,6 +107,11 @@ fn starts_with_digit(s: &str) -> bool {
 /// an address reaches iptables, ipset or nft (which reads its arguments as
 /// command text, where `;` starts a command of its own).
 pub fn check_address(family: Family, a: &str, range: bool) -> Result<(), CliError> {
+    // iptables, ipset and nft read a prefix length with a leading zero as
+    // octal (`/010` is 8), so it is refused rather than passed on
+    if let Some((_, length)) = a.split_once('/').filter(|(_, l)| l.len() > 1 && l.starts_with('0')) {
+        return Err(CliError::fatal(format!("{}: the prefix length /{} has a leading zero", super::shown(a), super::shown(length))));
+    }
     let ok = match a.split_once('-') {
         Some((low, high)) if range => matches!((parse_addr(family, low), parse_addr(family, high)), (Ok(l), Ok(h)) if l <= h),
         _ => parse_tunnel_net(family, a).is_ok(),
@@ -122,7 +119,7 @@ pub fn check_address(family: Family, a: &str, range: bool) -> Result<(), CliErro
     if ok {
         return Ok(());
     }
-    Err(CliError::fatal(format!("{} is not an {} address, network{}", a, family, if range { " or range" } else { "" })))
+    Err(CliError::fatal(format!("{} is not an {} address, network{}", super::shown(a), family, if range { " or range" } else { "" })))
 }
 
 /// Check the protocol and the port arguments of open and close: a name or
@@ -132,7 +129,7 @@ fn check_open_word(what: &str, w: &str, extra: &[char]) -> Result<(), CliError> 
     if !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') || extra.contains(&c)) {
         return Ok(());
     }
-    Err(CliError::usage(format!("Invalid {} ({})", what, w)))
+    Err(CliError::usage(format!("Invalid {} ({})", what, super::shown(w))))
 }
 
 /// The state of one dynamic command.
@@ -167,7 +164,7 @@ impl<'a> Dyn<'a> {
         self.err(&format!("   {}", msg));
     }
 
-    /// lib.core progress_message2.
+    /// As `progress_message2` of the runtime library: shown at VERBOSITY 1 and more.
     fn progress2(&self, out: &mut Output, msg: &str) {
         if self.rep.cc.verbosity > 0 {
             let ts = if self.rep.g.timestamp { timestamp(self.sys()) } else { String::new() };
@@ -268,14 +265,13 @@ impl<'a> Dyn<'a> {
 
 /// Run a dynamic command; `args` excludes the command word. Returns the
 /// exit status.
-// Perl/shell: lib.cli shorewall_cli (drop ... noiptrace)
 pub fn run(family: Family, g: &Globals, command: &str, args: &[String], sys: &dyn System, out: &mut Output) -> Result<u8, CliError> {
     check_arguments(command, args, family)?;
     only_root(sys, command)?;
     let env = CliEnv::new(family, g)?;
     let cc = get_config(&env, g, sys, false)?;
     let rep = Rep::new(&env, &cc, g, sys);
-    // lib.cli-std std_get_config: setup_dbl for these commands only
+    // only these commands need the DYNAMIC_BLACKLIST setting
     let dbl = if matches!(command, "blacklist" | "blacklist!" | "allow" | "drop" | "logdrop" | "reject") {
         parse_dbl(&cc.dynamic_blacklist, rep.which("conntrack").is_some())?
     } else {
@@ -288,7 +284,6 @@ pub fn run(family: Family, g: &Globals, command: &str, args: &[String], sys: &dy
 /// The checks that need nothing but the command line: missing and extra
 /// arguments, a malformed temporary open number, more than one ICMP type.
 /// [`run`] makes them before the root check.
-// Perl/shell: lib.cli shorewall_cli, blacklist_command, open_close_command
 pub fn check_arguments(command: &str, args: &[String], family: Family) -> Result<(), CliError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match command {
@@ -302,7 +297,7 @@ pub fn check_arguments(command: &str, args: &[String], family: Family) -> Result
                 return Err(CliError::usage("Too few parameters"));
             }
             match args.as_slice() {
-                [n] if !is_open_number(n) => Err(CliError::usage(format!("{} is not a valid temporary open number", n))),
+                [n] if !is_open_number(n) => Err(CliError::usage(format!("{} is not a valid temporary open number", super::shown(n)))),
                 [_] => Ok(()),
                 _ => open_rule(&args, family).map(|_| ()),
             }
@@ -328,8 +323,7 @@ fn dispatch(d: &Dyn, command: &str, args: &[String], out: &mut Output) -> Result
     }
 }
 
-/// drop_command, logdrop_command, reject_command (also logreject).
-// Perl/shell: lib.cli drop_command, logdrop_command, reject_command
+/// `drop`, `logdrop`, `reject` and `logreject`.
 fn block_command(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     if !d.started() {
         return Err(CliError::fatal(format!("{} is not started", d.product())));
@@ -348,9 +342,8 @@ fn block_command(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Res
     block(d, chain, finished, args, out)
 }
 
-/// lib.cli block: replace any dynamic rule for each address with one that
+/// Replace any dynamic rule for each address with one that
 /// jumps to `chain`.
-// Perl/shell: lib.cli block
 fn block(d: &Dyn, chain: &str, finished: &str, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     if !d.chain_exists("dynamic") {
         d.err(&format!("Dynamic blacklisting is not enabled in the current {} configuration", d.product()));
@@ -390,7 +383,6 @@ fn block(d: &Dyn, chain: &str, finished: &str, args: &[&str], out: &mut Output) 
 
 /// `blacklist[!] <address> [option ...]`: add to the DYNAMIC_BLACKLIST
 /// ipset (with the configured timeout; `blacklist!` with none).
-// Perl/shell: lib.cli blacklist_command
 fn blacklist(d: &Dyn, permanent: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let _m = d.lock()?;
     // check_arguments: there is one
@@ -402,9 +394,9 @@ fn blacklist(d: &Dyn, permanent: bool, args: &[&str], out: &mut Output) -> Resul
     let ipset = d.ipset()?;
     let mut v = vec!["-A", set.as_str()];
     v.extend(args);
-    // `timeout $g_dbltimeout` unless the arguments give one; 5.2.9 passes
-    // a bare `timeout` when DYNAMIC_BLACKLIST has no timeout= option (an
-    // ipset syntax error); shorewallng then leaves the set's default
+    // `timeout $g_dbltimeout` unless the arguments give one; without a
+    // timeout= option in DYNAMIC_BLACKLIST no timeout is given, and the set's
+    // default applies
     if permanent {
         v.extend(["timeout", "0"]);
     } else if !format!("{}\n", args.join(" ")).contains(" timeout ") && !d.dbl.timeout.is_empty() {
@@ -458,7 +450,6 @@ fn disconnect(d: &Dyn, flag: &str, word: &str, addr: &str, out: &mut Output) {
 
 /// `allow <address> ...`: remove dynamic blacklist entries (chain and
 /// ipset forms).
-// Perl/shell: lib.cli allow_command
 fn allow(d: &Dyn, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     let ipset = match &d.dbl.ipset {
         Some(_) => Some(d.ipset()?),
@@ -528,7 +519,6 @@ fn is_open_number(s: &str) -> bool {
 
 /// The rule of `open`/`close <source> <dest> [proto [port]]` (the
 /// arguments after `-I`/`-D`) and its description.
-// Perl/shell: lib.cli open_close_command
 pub fn open_rule(args: &[&str], family: Family) -> Result<(Vec<String>, String), CliError> {
     for a in &args[..2] {
         if *a != "all" {
@@ -554,7 +544,7 @@ pub fn open_rule(args: &[&str], family: Family) -> Result<(Vec<String>, String),
         let proto = if p == "icmp" && family == Family::Ipv6 { "58" } else { p };
         cmd.extend(["-p".into(), proto.into()]);
         desc.push_str(&if starts_with_digit(p) { format!(" protocol {}", p) } else { format!(" {}", p) });
-        // 5.2.9 tests IPv4 `$proto = 6` (TCP) here; protocol 1 is ICMP
+        // protocol 1 is ICMP
         icmptype = match family {
             Family::Ipv4 if proto == "1" || proto == "icmp" => Some("--icmp-type"),
             Family::Ipv6 if proto == "58" || proto == "ipv6-icmp" => Some("--icmpv6-type"),
@@ -589,7 +579,6 @@ pub fn open_rule(args: &[&str], family: Family) -> Result<(Vec<String>, String),
 
 /// `open <source> <dest> [proto [port]]`, `close` with the same arguments
 /// or `close <number>`.
-// Perl/shell: lib.cli open_close_command
 fn open_close(d: &Dyn, command: &str, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     // check_arguments has checked the number of arguments
     // open_close_setup: the lock, then the checks
@@ -657,22 +646,38 @@ enum ZoneHosts {
 
 impl ZoneHosts {
     /// Check every host: an address, a network or a range of `family`.
+    /// There must be at least one.
     fn check(&self, family: Family) -> Result<(), CliError> {
         match self {
+            ZoneHosts::Zone { entries, .. } if entries.is_empty() => Err(CliError::fatal("Missing host list")),
+            ZoneHosts::Set { hosts, .. } if hosts.is_empty() => Err(CliError::fatal("Missing host list")),
             ZoneHosts::Zone { entries, .. } => entries.iter().try_for_each(|(_, e)| check_address(family, &e.host, true)),
-            ZoneHosts::Set { hosts, .. } => hosts.iter().try_for_each(|h| check_address(family, h, true)),
+            // IPv6 `<interface>|<hosts> <zone>` whose hosts have no colon
+            // reads as `<set> <hosts>`: the error names the hosts after the
+            // `|`, which are the ones that are wrong
+            ZoneHosts::Set { set, hosts } => hosts.iter().try_for_each(|h| check_address(family, h, true)).map_err(|e| match set.split_once('|') {
+                Some((_, written)) if family == Family::Ipv6 => written.split(',').filter(|h| !h.is_empty()).find_map(|h| check_address(family, h, true).err()).unwrap_or(e),
+                _ => e,
+            }),
         }
     }
 }
 
-/// Read the arguments of add/delete.
-// Perl/shell: lib.cli add_command, delete_command
-fn zone_hosts(d: &Dyn, args: &[&str]) -> ZoneHosts {
+/// Read the arguments of add/delete. A host list with white space in it
+/// is refused.
+fn zone_hosts(d: &Dyn, args: &[&str]) -> Result<ZoneHosts, CliError> {
     let v4 = d.v4();
     let mut warn = |w: String| d.err(&w);
     let mut hostlist: Vec<String> = Vec::new();
+    let n = args.len();
+    let lists = if args.first().is_some_and(|a| a.contains(':')) { &args[..n - 1] } else { args.get(1..).unwrap_or_default() };
+    if let Some(a) = lists.iter().find(|a| a.contains(char::is_whitespace)) {
+        return Err(CliError::fatal(format!("Invalid host list \"{}\": white space is not allowed", super::shown(a))));
+    }
     if args.first().is_some_and(|a| a.contains(':')) {
-        let n = args.len();
+        if n == 1 {
+            return Err(CliError::fatal("Missing zone"));
+        }
         for a in &args[..n - 1] {
             let sep = if v4 { ':' } else { '|' };
             let (interface, host) = match a.split_once(sep) {
@@ -700,27 +705,26 @@ fn zone_hosts(d: &Dyn, args: &[&str]) -> ZoneHosts {
                     (set, HostEntry { interface, host })
                 })
                 .collect();
-            return ZoneHosts::Zone { zone: zone.to_string(), entries };
+            return Ok(ZoneHosts::Zone { zone: zone.to_string(), entries });
         }
-        return ZoneHosts::Set { set: String::new(), hosts: hostlist };
+        return Ok(ZoneHosts::Set { set: String::new(), hosts: hostlist });
     }
     let set = args.first().map(|s| s.to_string()).unwrap_or_default();
     for a in args.iter().skip(1) {
         hostlist.extend(separate_list(a, &mut warn));
     }
-    ZoneHosts::Set { set, hosts: hostlist }
+    Ok(ZoneHosts::Set { set, hosts: hostlist })
 }
 
 /// `add`/`delete <iface>[:<hosts>] ... <zone>` or `<ipset> <hosts> ...`:
 /// change the members of a dynamic zone's ipset.
-// Perl/shell: lib.cli add_command, delete_command
 fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     if !d.started() {
         return Err(CliError::fatal(format!("{} Not Started", d.product())));
     }
     // determine_ipset_version: only the IPSET lookup matters here
     let ipset_prog = d.ipset()?;
-    let hosts = zone_hosts(d, args);
+    let hosts = zone_hosts(d, args)?;
     hosts.check(d.rep.family())?;
     let (verb, prep) = if add { ("-A", "added to") } else { ("-D", "deleted from") };
     match hosts {
@@ -771,7 +775,6 @@ fn add_delete(d: &Dyn, add: bool, args: &[&str], out: &mut Output) -> Result<u8,
 
 /// `iptrace`/`noiptrace <iptables match>`: TRACE rules in the raw table's
 /// PREROUTING and OUTPUT chains.
-// Perl/shell: lib.cli iptrace_command, noiptrace_command
 fn iptrace(d: &Dyn, on: bool, args: &[&str], out: &mut Output) -> Result<u8, CliError> {
     if !d.started() {
         return Err(CliError::fatal(format!("{} is not started", d.product())));

@@ -51,10 +51,9 @@
     modules.</para>
 
     <note>
-      <para>Shorewall 5.2.3 removed the LOAD_HELPERS_ONLY option and with
-      it the <filename>modules</filename> file; shorewallng behaves as if
-      LOAD_HELPERS_ONLY=Yes and does not ship or read a
-      <filename>modules</filename> file. LOAD_HELPERS_ONLY in
+      <para>shorewallng does not ship or read a
+      <filename>modules</filename> file: only the modules listed in the
+      <filename>helpers</filename> file are loaded. LOAD_HELPERS_ONLY in
       <filename>shorewallng.conf</filename> is an error.</para>
     </note>
 

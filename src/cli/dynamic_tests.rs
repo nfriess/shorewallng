@@ -2,7 +2,7 @@
 //! Unit tests of the dynamic commands against [`FakeSystem`]:
 //! every iptables, ipset, conntrack and logger run is recorded, no tool
 //! runs. These are the only tests of the ipset forms (ipset and conntrack
-//! are not installed where the side-by-side tests run).
+//! need not be installed).
 
 use crate::cli::env::read_dynamic_blacklist;
 use super::*;
@@ -64,7 +64,7 @@ impl Inst {
 
     /// A started firewall with (or without) the dynamic chain.
     fn started(mut self, dynamic: bool) -> Inst {
-        self.cmd("$T -L shorewall -n", ok(""));
+        self.cmd("$T -L shorewallng -n", ok(""));
         if dynamic {
             self.cmd("$T -t filter -L dynamic -n", ok(""));
         }
@@ -101,7 +101,7 @@ impl Inst {
             Err(e) => (e.status(), vec![format!("ERROR: {}", e.msg)]),
         };
         stderr.retain(|l| !l.is_empty());
-        let probes = [format!("{} -L shorewall -n", T), format!("{} -t filter -L dynamic -n", T)];
+        let probes = [format!("{} -L shorewallng -n", T), format!("{} -t filter -L dynamic -n", T)];
         let log = self.sys.log.borrow().iter().filter(|l| !probes.contains(l) && !l.starts_with("date")).cloned().collect();
         Res { status, stdout: out.contents().to_string(), stderr, log }
     }
@@ -204,22 +204,22 @@ fn drop_reject_and_ranges() {
 fn block_without_the_dynamic_chain_or_firewall() {
     let i = Inst::new(Family::Ipv4, "DYNAMIC_BLACKLIST=No\n").started(false);
     let r = i.run("drop", &["1.2.3.4"]);
-    assert_eq!((r.status, r.stdout.as_str()), (1, "Dynamic blacklisting is not supported in the current Shorewallng configuration\n"));
+    assert_eq!((r.status, r.stdout.as_str()), (1, "Dynamic blacklisting is not supported in the current shorewallng configuration\n"));
     let r = i.run("reject", &["1.2.3.4"]);
     assert_eq!((r.status, r.stdout.as_str()), (1, ""));
-    assert_eq!(r.stderr, ["Dynamic blacklisting is not enabled in the current Shorewallng configuration"]);
+    assert_eq!(r.stderr, ["Dynamic blacklisting is not enabled in the current shorewallng configuration"]);
     let r = i.run("allow", &["1.2.3.4"]);
-    assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: Dynamic blacklisting is not enabled in the current Shorewallng configuration".to_string()][..]));
+    assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: Dynamic blacklisting is not enabled in the current shorewallng configuration".to_string()][..]));
     let r = i.run("open", &["all", "all"]);
     assert_eq!(r.stderr, ["ERROR: The open command requires DYNAMIC_BLACKLIST=Yes in the running configuration"]);
     let stopped = Inst::new(Family::Ipv6, "");
     for c in ["drop", "logdrop", "reject", "logreject", "iptrace", "noiptrace"] {
         let r = stopped.run(c, &["2001:db8::1"]);
-        assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: Shorewallng6 is not started".to_string()][..]), "{}", c);
+        assert_eq!((r.status, r.stderr.as_slice()), (1, &["ERROR: shorewallng6 is not started".to_string()][..]), "{}", c);
     }
-    assert_eq!(stopped.run("allow", &["2001:db8::1"]).stderr, ["   ERROR: Shorewallng6 is not started"]);
+    assert_eq!(stopped.run("allow", &["2001:db8::1"]).stderr, ["   ERROR: shorewallng6 is not started"]);
     assert_eq!(stopped.run("close", &["1"]).stderr, ["ERROR: The close command requires the firewall to be running"]);
-    assert_eq!(stopped.run("add", &["eth0:2001:db8::1", "net"]).stderr, ["ERROR: Shorewallng6 Not Started"]);
+    assert_eq!(stopped.run("add", &["eth0:2001:db8::1", "net"]).stderr, ["ERROR: shorewallng6 Not Started"]);
     // an invalid DYNAMIC_BLACKLIST stops the commands that read it, not logreject
     let bad = Inst::new(Family::Ipv4, "DYNAMIC_BLACKLIST=bogus\n").started(true);
     assert_eq!(bad.run("drop", &["1.2.3.4"]).stderr, ["ERROR: Invalid value (bogus) for DYNAMIC_BLACKLIST"]);
@@ -266,13 +266,13 @@ fn blacklist_ipset_form() {
     let r = i.run("blacklist", &["bogus"]);
     assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice(), r.log.as_slice()), (1, "", &["ERROR: bogus is not an IPv4 address, network or range".to_string()][..], &[][..]));
     assert_eq!(i.run("blacklist", &[]).stderr, ["ERROR: Missing address"]);
-    // without timeout=: the set's default timeout (5.2.9 passes a bare `timeout`)
+    // without timeout=: the set's default timeout (no bare `timeout` argument)
     let mut n = Inst::new(Family::Ipv6, "DYNAMIC_BLACKLIST=ipset:blk\n").with_ipset();
     n.cmd("/usr/sbin/ipset -A blk 2001:db8::1 -exist", ok(""));
     assert_eq!(n.run("blacklist", &["2001:db8::1"]).stdout, "2001:db8::1 Blacklisted\n");
     // chain form: not supported; ipset form without ipset: a clear error
     let c = Inst::new(Family::Ipv4, "DYNAMIC_BLACKLIST=Yes\n").with_ipset();
-    assert_eq!(c.run("blacklist", &["1.2.3.4"]).stderr, ["ERROR: The blacklist command is not supported in the current Shorewallng configuration"]);
+    assert_eq!(c.run("blacklist", &["1.2.3.4"]).stderr, ["ERROR: The blacklist command is not supported in the current shorewallng configuration"]);
     let m = Inst::new(Family::Ipv4, "DYNAMIC_BLACKLIST=ipset\n");
     assert_eq!(m.run("blacklist", &["1.2.3.4"]).stderr, ["ERROR: The ipset utility cannot be located"]);
     assert_eq!(m.started(true).run("allow", &["1.2.3.4"]).stderr, ["ERROR: The ipset utility cannot be located"]);
@@ -284,7 +284,7 @@ fn blacklist_log_and_disconnect() {
     i.sys.programs.push("conntrack".into());
     i.sys.environment.insert("SW_LOGGERTAG".into(), "fw".into());
     i.cmd("/usr/sbin/ipset -A SW_DBL4 203.0.113.1 timeout 60 -exist", ok(""));
-    i.cmd("/usr/sbin/logger -p daemon.info -t fw Shorewallng: 203.0.113.1 Blacklisted", ok(""));
+    i.cmd("/usr/sbin/logger -p daemon.info -t fw shorewallng: 203.0.113.1 Blacklisted", ok(""));
     i.cmd(
         "/usr/sbin/conntrack -D -s 203.0.113.1",
         CmdOutput { status: 0, stdout: "tcp      6 431999 ESTABLISHED src=203.0.113.1 dst=10.1.0.2\n".into(), stderr: "conntrack v1.4.8 (conntrack-tools): 1 flow entries have been deleted.\n".into() },
@@ -292,7 +292,7 @@ fn blacklist_log_and_disconnect() {
     i.cmd("/usr/sbin/conntrack -D -d 203.0.113.1", failed(1, "conntrack v1.4.8 (conntrack-tools): 0 flow entries have been deleted.\n"));
     let r = i.run("blacklist", &["203.0.113.1"]);
     assert_eq!(r.stdout, "203.0.113.1 Blacklisted\ntcp      6 431999 ESTABLISHED src=203.0.113.1 dst=10.1.0.2\n1 src flow entries have been deleted.\n0 dst flow entries have been deleted.\n");
-    assert!(r.log.contains(&"/usr/sbin/logger -p daemon.info -t fw Shorewallng: 203.0.113.1 Blacklisted".to_string()));
+    assert!(r.log.contains(&"/usr/sbin/logger -p daemon.info -t fw shorewallng: 203.0.113.1 Blacklisted".to_string()));
     // VERBOSITY 1: the first line only
     let q = Inst { g: Globals { verbose_offset: -1, ..i.g.clone() }, ..i };
     assert_eq!(q.run("blacklist", &["203.0.113.1"]).stdout, "203.0.113.1 Blacklisted\ntcp src      6 431999 ESTABLISHED src=203.0.113.1 dst=10.1.0.2\n0 dst flow entries have been deleted.\n");
@@ -302,12 +302,12 @@ fn blacklist_log_and_disconnect() {
 fn allow_ipset_and_chain_forms() {
     let mut i = Inst::new(Family::Ipv4, "DYNAMIC_BLACKLIST=ipset,log:blk\n").with_ipset().started(true);
     i.cmd("/usr/sbin/ipset -D blk 203.0.113.1", ok(""));
-    i.cmd("/usr/sbin/logger -p daemon.info Shorewallng: 203.0.113.1 Allowed", ok(""));
+    i.cmd("/usr/sbin/logger -p daemon.info shorewallng: 203.0.113.1 Allowed", ok(""));
     i.cmd("$T -D dynamic -s 203.0.113.2 -j logdrop", ok(""));
     let r = i.run("allow", &["203.0.113.1", "203.0.113.2", "203.0.113.3"]);
     assert_eq!(r.stdout, "203.0.113.1 Allowed\n203.0.113.2 Allowed\n");
     assert_eq!(r.stderr, ["   WARNING: 203.0.113.3 already allowed (not dynamically blacklisted)"]);
-    assert!(r.log.contains(&"/usr/sbin/logger -p daemon.info Shorewallng: 203.0.113.1 Allowed".to_string()));
+    assert!(r.log.contains(&"/usr/sbin/logger -p daemon.info shorewallng: 203.0.113.1 Allowed".to_string()));
     // ipset-only, nothing started: the set alone
     let mut o = Inst::new(Family::Ipv4, "DYNAMIC_BLACKLIST=ipset-only\n").with_ipset();
     o.cmd("/usr/sbin/ipset -D SW_DBL4 203.0.113.9", ok(""));
@@ -407,7 +407,7 @@ fn add_and_delete_dynamic_zones() {
     s.cmd("/usr/sbin/ipset -A 6_loc_eth1 2001:db8:2::5", ok(""));
     s.cmd("/usr/sbin/ipset -A 6_loc_eth1 ::/0", ok(""));
     assert_eq!(s.run("add", &["eth1|2001:db8:2::5", "loc"]).stdout, "Host eth1:2001:db8:2::5 added to zone loc\n");
-    // as in 5.2.9, `eth1:` is not split on IPv6: the whole word is the
+    // `eth1:` is not split on IPv6: the whole word is the
     // interface, the host `::/0` follows its colon; `:::/0` is no network
     let r = s.run("add", &["eth1:", "loc"]);
     assert_eq!((r.stderr.last().unwrap().as_str(), r.log.len()), ("ERROR: :::/0 is not an IPv6 address, network or range", 0), "{:?}", r.log);
@@ -452,7 +452,7 @@ const COUNTER: &str = r#"{"counter": {"packets": 0, "bytes": 0}}"#;
 impl Inst {
     /// BACKEND=nftables, started; with (or without) the dynamic chain.
     fn nft_started(mut self, dynamic: bool) -> Inst {
-        self.cmd(&format!("{} list chain ip shorewallng .kshorewall", N), ok(""));
+        self.cmd(&format!("{} list chain ip shorewallng .kshorewallng", N), ok(""));
         if dynamic {
             self.cmd(&format!("{} list chain ip shorewallng .kdynamic", N), ok(""));
         }
@@ -518,9 +518,9 @@ fn nftables_drop_reject_and_allow() {
     nothing_ran_with(&r, "999");
     // without the dynamic chain
     let n = nft_inst("DYNAMIC_BLACKLIST=No\n").nft_started(false);
-    assert_eq!(n.run("drop", &["1.2.3.4"]).stdout, "Dynamic blacklisting is not supported in the current Shorewallng configuration\n");
-    assert_eq!(n.run("reject", &["1.2.3.4"]).stderr, ["Dynamic blacklisting is not enabled in the current Shorewallng configuration"]);
-    assert_eq!(n.run("allow", &["1.2.3.4"]).stderr, ["ERROR: Dynamic blacklisting is not enabled in the current Shorewallng configuration"]);
+    assert_eq!(n.run("drop", &["1.2.3.4"]).stdout, "Dynamic blacklisting is not supported in the current shorewallng configuration\n");
+    assert_eq!(n.run("reject", &["1.2.3.4"]).stderr, ["Dynamic blacklisting is not enabled in the current shorewallng configuration"]);
+    assert_eq!(n.run("allow", &["1.2.3.4"]).stderr, ["ERROR: Dynamic blacklisting is not enabled in the current shorewallng configuration"]);
     // no iptables ran
     assert!(!r.log.iter().any(|l| l.starts_with(T)), "{:?}", r.log);
 }
@@ -558,7 +558,7 @@ fn nftables_blacklist_set() {
     assert_eq!((r.status, r.stdout.as_str(), r.stderr.as_slice()), (0, "203.0.113.1 Allowed\n", &["   WARNING: 203.0.113.9 already allowed (not dynamically blacklisted)".to_string()][..]));
     // the chain form only: blacklist has no set
     let n = nft_inst("").nft_started(true);
-    assert_eq!(n.run("blacklist", &["1.2.3.4"]).stderr, ["ERROR: The blacklist command is not supported in the current Shorewallng configuration"]);
+    assert_eq!(n.run("blacklist", &["1.2.3.4"]).stderr, ["ERROR: The blacklist command is not supported in the current shorewallng configuration"]);
 }
 
 /// open inserts an accepting rule; close deletes it by its arguments (nft's
@@ -587,7 +587,7 @@ fn nftables_open_and_close() {
     assert_eq!(i.run("close", &["all", "192.168.1.1", "tcp", "23"]).stderr, ["ERROR: Connections from all to 192.168.1.1 tcp port 23 are not currently opened"]);
     // IPv6 ICMP
     let mut s = Inst::new(Family::Ipv6, &format!("BACKEND=nftables\nNFT={}\n", N));
-    s.cmd(&format!("{} list chain ip6 shorewallng .kshorewall", N), ok(""));
+    s.cmd(&format!("{} list chain ip6 shorewallng .kshorewallng", N), ok(""));
     s.cmd(&format!("{} list chain ip6 shorewallng .kdynamic", N), ok(""));
     s.nft_ok("insert rule ip6 shorewallng .kdynamic icmpv6 type 128 counter accept");
     assert_eq!(s.run("open", &["all", "all", "icmp", "128"]).stdout, "Firewall dynamically opened for connections from all to all icmp type 128\n");
@@ -616,7 +616,7 @@ fn nftables_dynamic_zones() {
     assert_eq!(i.run("add", &["nosuch", "10.9.0.1"]).stderr, ["ERROR: Zone nosuch is not dynamic"]);
     assert_eq!(i.run("add", &["eth2:10.0.0.1", "loc"]).stderr, ["ERROR: Zone loc, interface eth2 does not have a dynamic host list"]);
     let n = nft_inst("");
-    assert_eq!(n.run("add", &["eth1:192.168.1.5", "loc"]).stderr, ["ERROR: Shorewallng Not Started"]);
+    assert_eq!(n.run("add", &["eth1:192.168.1.5", "loc"]).stderr, ["ERROR: shorewallng Not Started"]);
 }
 
 /// iptrace adds a rule that sets nftrace to the raw base chains (made if
@@ -713,3 +713,220 @@ fn arguments_with_command_text_are_refused() {
     }
 }
 
+
+/// Malformed addresses given to IPv4 firewalls.
+const BAD_V4: &[&str] = &[
+    "1.2.3.4.5", "1.2.3", "1..3.4", ".1.2.3", "1.2.3.4.", "256.1.1.1", "1.2.3.999", "1.2.3.99999999999999999999", "1.2.3.-1", "1.2.3.+1",
+    "0x01020304", "16909060", "1.2.3.4/33", "1.2.3.4/-1", "1.2.3.4/", "1.2.3.4/x", "1.2.3.4/255.255.255.0.0", "/24", "1.2.3.4-", "-1.2.3.4",
+    "1.2.3.4-1.2.3.4.5", "1.2.3.4 ", " 1.2.3.4", "1.2.3.4\n", "\u{661}.\u{662}.\u{663}.\u{664}", "\u{ff11}.2.3.4", "::1", "2001:db8::/32", "",
+    "a.b.c.d", "1.2.3.4,1.2.3.5",
+];
+
+/// Malformed addresses given to IPv6 firewalls.
+const BAD_V6: &[&str] = &[
+    "2001:db8::1::2", "2001:db8::g", "2001:db8:1:2:3:4:5:6:7", "2001:db8::/129", "2001:db8::/-1", "2001:db8::/", "2001:db8::1-", "-2001:db8::1",
+    "::ffff:1.2.3.4.5", "1.2.3.4", "10.0.0.0/8", "2001:db8::1 ", "2001:db8::1\n", "", "2001:db8::1,2001:db8::2", ":::", "[2001:db8::1]",
+];
+
+/// Each dynamic command that takes an address, with `X` where it goes.
+fn address_commands(family: Family) -> Vec<(&'static str, Vec<String>)> {
+    let host = if family == Family::Ipv4 { "eth1:X" } else { "eth1|X" };
+    let t: &[(&str, &[&str])] = &[
+        ("drop", &["X"]),
+        ("logdrop", &["to", "X"]),
+        ("reject", &["X"]),
+        ("logreject", &["from", "X"]),
+        ("allow", &["X"]),
+        ("allow", &["to", "X"]),
+        ("blacklist", &["X"]),
+        ("blacklist!", &["X"]),
+        ("open", &["X", "all"]),
+        ("open", &["all", "X", "tcp", "22"]),
+        ("close", &["X", "all"]),
+        ("close", &["all", "X", "udp", "53"]),
+        ("add", &[host, "loc"]),
+        ("add", &["dmz", "X"]),
+        ("delete", &[host, "loc"]),
+        ("delete", &["dmz", "X"]),
+    ];
+    t.iter().map(|(c, a)| (*c, a.iter().map(|s| s.to_string()).collect())).collect()
+}
+
+/// An instance of `family` and back end where every tool run succeeds, so
+/// that only the commands' own checks can refuse an argument.
+fn permissive(family: Family, nftables: bool) -> Inst {
+    let conf = format!("DYNAMIC_BLACKLIST=\"ipset,timeout=60\"\n{}", if nftables { format!("BACKEND=nftables\nNFT={}\n", N) } else { String::new() });
+    let mut i = Inst::new(family, &conf).with_ipset();
+    for p in [N, T, "/usr/sbin/ipset"] {
+        i.sys.program_output.insert(p.to_string(), ok(""));
+    }
+    i
+}
+
+/// No command that ran changed anything (added, inserted or deleted).
+fn nothing_changed(r: &Res) -> bool {
+    !r.log.iter().any(|l| [" -A ", " -I ", " -D ", "add ", "insert ", "delete ", " -exist"].iter().any(|w| l.contains(w)))
+}
+
+/// Every dynamic command refuses a malformed address of its family, with
+/// both back ends, before any tool changes anything; the error names it.
+#[test]
+fn malformed_addresses_are_refused_by_every_dynamic_command() {
+    let mut problems = Vec::new();
+    for (family, bad) in [(Family::Ipv4, BAD_V4), (Family::Ipv6, BAD_V6)] {
+        for nftables in [false, true] {
+            let i = permissive(family, nftables);
+            for (c, template) in address_commands(family) {
+                let host_list = matches!(c, "add" | "delete");
+                for x in bad {
+                    // a host list is a list, `<interface>:` alone is the
+                    // whole family; blanks and empty lists: see the tests below
+                    if host_list && (x.contains(',') || x.is_empty() || x.contains(char::is_whitespace)) {
+                        continue;
+                    }
+                    let args: Vec<String> = template.iter().map(|a| a.replace('X', x)).collect();
+                    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+                    let r = i.run(c, &argv);
+                    // `<interface>|<IPv4 host>` has no colon: read as `<set> <hosts>`
+                    let ipv4_after_bar = template[0].contains('|') && !x.contains(':');
+                    let named = x.trim().is_empty() || ipv4_after_bar || r.stderr.last().is_some_and(|e| e.contains(x.trim()));
+                    if r.status == 0 || !r.stderr.last().is_some_and(|e| e.starts_with("ERROR: ")) || !named || !nothing_changed(&r) {
+                        problems.push(format!("{} {} (nftables: {}) {:?}: status {} stdout {:?} stderr {:?} ran {:?}", family, c, nftables, argv, r.status, r.stdout, r.stderr, r.log));
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{} accepted or badly refused:\n{}", problems.len(), problems.join("\n"));
+}
+
+/// The valid forms of each family pass the address check of every
+/// command (the tools may still fail on the fake system; the address is
+/// not what is refused). open and close take no ranges.
+#[test]
+fn valid_addresses_pass_every_dynamic_command() {
+    let good: &[(Family, &[&str], &[&str])] = &[
+        (Family::Ipv4, &["0.0.0.0", "255.255.255.255", "203.0.113.1", "10.0.0.0/8", "0.0.0.0/0", "203.0.113.1/32"], &["10.0.0.1-10.0.0.9", "10.0.0.1-10.0.0.1"]),
+        (Family::Ipv6, &["::", "::1", "2001:db8::1", "2001:db8::/32", "::/0", "::ffff:192.0.2.1", "2001:db8::1/128"], &["2001:db8::1-2001:db8::9"]),
+    ];
+    let mut problems = Vec::new();
+    for (family, addrs, ranges) in good {
+        for nftables in [false, true] {
+            let i = permissive(*family, nftables);
+            for (c, template) in address_commands(*family) {
+                let takes_ranges = !matches!(c, "open" | "close");
+                for x in addrs.iter().chain(ranges.iter().filter(|_| takes_ranges)) {
+                    let args: Vec<String> = template.iter().map(|a| a.replace('X', x)).collect();
+                    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+                    let r = i.run(c, &argv);
+                    if r.stderr.iter().any(|e| e.contains("is not an")) {
+                        problems.push(format!("{} {} (nftables: {}) {:?}: {:?}", family, c, nftables, argv, r.stderr));
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{} refused:\n{}", problems.len(), problems.join("\n"));
+}
+
+/// open and close take an address or a network, not a range; the range
+/// forms of the others need the low end first.
+#[test]
+fn ranges_where_they_do_not_belong() {
+    for (family, bad) in [(Family::Ipv4, ["10.0.0.1-10.0.0.9", "10.0.0.9-10.0.0.1"]), (Family::Ipv6, ["2001:db8::1-2001:db8::9", "2001:db8::9-2001:db8::1"])] {
+        let i = permissive(family, false);
+        for (c, args) in [("open", vec![bad[0], "all"]), ("close", vec!["all", bad[0]]), ("drop", vec![bad[1]]), ("allow", vec![bad[1]]), ("blacklist", vec![bad[1]])] {
+            let r = i.run(c, &args);
+            assert!(r.status != 0 && nothing_changed(&r), "{} {} {:?}: {:?} {:?}", family, c, args, r.stderr, r.log);
+        }
+    }
+}
+
+/// The address check itself: addresses, networks and (where allowed)
+/// ranges of the family, nothing else.
+#[test]
+fn check_address_accepts_exactly_the_documented_forms() {
+    for a in ["0.0.0.0", "255.255.255.255", "10.0.0.0/8", "0.0.0.0/0", "1.2.3.4/32"] {
+        assert!(check_address(Family::Ipv4, a, false).is_ok(), "{}", a);
+        assert!(check_address(Family::Ipv4, a, true).is_ok(), "{}", a);
+        assert!(check_address(Family::Ipv6, a, true).is_err(), "{}", a);
+    }
+    for a in ["10.0.0.1-10.0.0.2", "0.0.0.0-255.255.255.255", "10.0.0.5-10.0.0.5"] {
+        assert!(check_address(Family::Ipv4, a, true).is_ok(), "{}", a);
+        assert!(check_address(Family::Ipv4, a, false).is_err(), "{}", a);
+    }
+    // octets with a leading zero: iptables and nft would not all read them as decimal
+    for a in BAD_V4.iter().chain(["10.0.0.2-10.0.0.1", "10.0.0.0/8-10.0.0.9", "1.2.3.08", "1.2.3.010", "01.2.3.4/8", "10.0.0.0/010", "10.0.0.0/00", "1.2.3.4/032", "10.0.0.0/08"].iter()) {
+        assert!(check_address(Family::Ipv4, a, true).is_err(), "{:?}", a);
+    }
+    for a in ["::", "2001:db8::/32", "::/0", "2001:db8::1-2001:db8::2"] {
+        assert!(check_address(Family::Ipv6, a, true).is_ok(), "{}", a);
+        assert!(check_address(Family::Ipv4, a, true).is_err(), "{}", a);
+    }
+    for a in BAD_V6.iter().chain(["2001:db8::2-2001:db8::1", "2001:db8::/064", "::/00"].iter()) {
+        assert!(check_address(Family::Ipv6, a, true).is_err(), "{:?}", a);
+    }
+}
+
+/// A host list with a blank or a newline in it is refused, as the other
+/// commands refuse such an address.
+#[test]
+fn host_lists_with_blanks_are_refused() {
+    let i = permissive(Family::Ipv4, false);
+    for c in ["add", "delete"] {
+        for args in [["eth1:1.2.3.4 ", "loc"], ["eth1: 1.2.3.4", "loc"], ["eth1:1.2.3.4\n", "loc"], ["dmz", "1.2.3.4 "], ["dmz", "1.2.3.4\n"]] {
+            let r = i.run(c, &args);
+            assert!(r.status != 0 && nothing_changed(&r), "{} {:?}: {:?} {:?}", c, args, r.stderr, r.log);
+            assert!(r.stderr.last().is_some_and(|e| e.contains("Invalid host list") && e.contains("white space") && !e.contains('\n')), "{} {:?}: {:?}", c, args, r.stderr);
+        }
+        let r = i.run(c, &["dmz", "1.2.3.4\n"]);
+        assert!(r.stderr.last().is_some_and(|e| e.contains("\"1.2.3.4\\n\"")), "{}: {:?}", c, r.stderr);
+    }
+}
+
+/// `add <set>` and `delete <set>` with an empty host list is an error, as
+/// a missing argument is, and so is `<interface>:<hosts>` without a zone.
+#[test]
+fn empty_host_list_is_refused() {
+    let i = permissive(Family::Ipv4, false);
+    for c in ["add", "delete"] {
+        for args in [["dmz", ""], ["dmz", ","], ["eth1:,", "loc"]] {
+            let r = i.run(c, &args);
+            assert_ne!(r.status, 0, "{} {:?}: {:?}", c, args, r.stdout);
+            assert!(nothing_changed(&r) && r.stderr.last().is_some_and(|e| e.contains("Missing host list")), "{} {:?}: {:?} {:?}", c, args, r.stderr, r.log);
+        }
+        let r = i.run(c, &["eth1:1.2.3.4"]);
+        assert!(r.status != 0 && nothing_changed(&r) && r.stderr.last().is_some_and(|e| e.contains("Missing zone")), "{}: {:?} {:?}", c, r.stderr, r.log);
+    }
+}
+
+/// IPv6 `add <interface>|<IPv4 host> <zone>` names the host it refuses.
+#[test]
+fn ipv6_host_list_error_names_the_host() {
+    let i = permissive(Family::Ipv6, false);
+    for c in ["add", "delete"] {
+        let r = i.run(c, &["eth1|192.0.2.1", "loc"]);
+        assert!(r.stderr.last().is_some_and(|e| e.contains("192.0.2.1 is not an IPv6 address")), "{}: {:?}", c, r.stderr);
+        assert!(r.status != 0 && nothing_changed(&r), "{}: {:?}", c, r.log);
+    }
+}
+
+/// A prefix length with a leading zero: iptables and nft read `/010` as
+/// octal (8), so it never reaches them as written; it is refused, or
+/// passed on in plain decimal.
+#[test]
+fn prefix_lengths_with_a_leading_zero() {
+    for (family, net, canonical) in [(Family::Ipv4, "10.0.0.0/010", "10.0.0.0/10"), (Family::Ipv6, "2001:db8::/064", "2001:db8::/64")] {
+        for nftables in [false, true] {
+            let i = permissive(family, nftables);
+            for (c, template) in address_commands(family) {
+                let args: Vec<String> = template.iter().map(|a| a.replace('X', net)).collect();
+                let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+                let r = i.run(c, &argv);
+                let as_written = r.log.iter().any(|l| l.contains(net));
+                assert!(!as_written && (r.status != 0 || r.log.iter().any(|l| l.contains(canonical)) || nothing_changed(&r)), "{} {} (nftables: {}) {:?}: {:?} {:?}", family, c, nftables, argv, r.stderr, r.log);
+                assert!(r.stderr.last().is_some_and(|e| e.contains(net) && e.contains("leading zero")), "{} {} {:?}: {:?}", family, c, argv, r.stderr);
+            }
+        }
+    }
+}

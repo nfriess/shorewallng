@@ -1,6 +1,6 @@
 //! Tests that run the real `shorewallng` binary, the way a user would.
 //!
-//! The semantic tests call the library with a test-only share location, so
+//! The snapshot tests call the library with a test-only share location, so
 //! they cannot catch bugs in how the binary itself finds its shared files.
 
 #[path = "support/cases.rs"]
@@ -14,7 +14,7 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// A copy of a case's configuration without the removed options.
+/// A temporary copy of a case's configuration.
 fn case_config(case: &str) -> ConfigCopy {
     ConfigCopy::new(&repo().join("tests/cases").join(case).join("config"))
 }
@@ -61,7 +61,7 @@ fn ipv6_uses_ipv6_macros_with_share_dir_and_fallback() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// Export (`-e`, Shorewall-lite) is a dropped feature: the binary must refuse it
+/// Export (`-e`) is a dropped feature: the binary must refuse it
 /// with a clear message and a non-zero exit status, and write no script.
 #[test]
 fn export_is_refused() {
@@ -90,15 +90,14 @@ fn ng(args: &[&str]) -> (i32, String, String) {
 }
 
 /// A scratch installation: `<tmp>/etc/shorewallng/shorewallng.conf` (copied
-/// from a sample, without the removed options, and with the stand-in
-/// logger first in its PATH, which the CLI and the generated script use)
-/// and an rc file pointing CONFDIR and VARLIB into `<tmp>`.
+/// from a case, with the stand-in logger first in its PATH, which the CLI
+/// and the generated script use) and an rc file pointing CONFDIR and VARLIB
+/// into `<tmp>`.
 fn scratch_install() -> (tempfile::TempDir, String) {
     let tmp = tempfile::tempdir().unwrap();
     let etc = tmp.path().join("etc/shorewallng");
     std::fs::create_dir_all(&etc).unwrap();
     let conf = std::fs::read_to_string(repo().join("tests/cases/v4-two-interfaces/config/shorewallng.conf")).unwrap();
-    let conf = cases::with_backend(&cases::drop_removed_options(&conf));
     let path = "\nPATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin:/usr/local/sbin\n";
     assert!(conf.contains(path));
     let conf = conf.replace(path, &format!("\nPATH={}:/sbin:/bin:/usr/sbin:/usr/bin\n", cases::stub_bin().display()));
@@ -340,7 +339,7 @@ fn init_script_statuses() {
 /// compile, shows it as a warning and goes on.
 #[test]
 fn removed_options_fail_check_and_warn_in_stop() {
-    use shorewallng::config::conf::REMOVED_OPTIONS;
+    use shorewallng::config::migration::REMOVED_OPTIONS;
     use shorewallng::family::Family;
     let copy = case_config("v4-two-interfaces");
     let cfg = copy.path().to_str().unwrap();
@@ -370,7 +369,7 @@ fn removed_options_fail_check_and_warn_in_stop() {
     let (tmp, rc) = scratch_install();
     let conf = tmp.path().join("etc/shorewallng/shorewallng.conf");
     let text = std::fs::read_to_string(&conf).unwrap();
-    std::fs::write(&conf, format!("{text}PAGER=less\nPERL=/usr/bin/perl\n")).unwrap();
+    std::fs::write(&conf, format!("{text}PAGER=less\nRCP_COMMAND=scp\n")).unwrap();
     if !Command::new("unshare").args(["-rn", "true"]).status().is_ok_and(|s| s.success()) {
         eprintln!("unshare -rn is not usable here; stop is not checked");
         return;
@@ -378,7 +377,7 @@ fn removed_options_fail_check_and_warn_in_stop() {
     let o = cases::hermetic(&mut Command::new("unshare")).args(["-rn"]).arg(env!("CARGO_BIN_EXE_shorewallng")).args([rc.as_str(), "stop"]).output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     let warning = |n: usize, name: &str| format!("   WARNING: {}:{}: the {} option has been removed: ", conf.display(), n, name);
-    assert!(err.contains(&warning(lines + 1, "PAGER")) && err.contains(&warning(lines + 2, "PERL")), "{err}");
+    assert!(err.contains(&warning(lines + 1, "PAGER")) && err.contains(&warning(lines + 2, "RCP_COMMAND")), "{err}");
     // stop goes on: the firewall was never started here
     assert!(err.contains("has never been started"), "{err}");
 }

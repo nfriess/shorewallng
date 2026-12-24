@@ -1,11 +1,11 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng6 -- /etc/shorewallng6/params
 #
 # Assign any variables that you need here.
 #
 # It is suggested that variable names begin with an upper case letter
 # to distinguish them from variables used internally within the
-# Shorewall6 programs
+# shorewallng program and the scripts it generates.
 #
 # Example:
 #

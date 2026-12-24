@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Writing the provider parts of the script from the data that `parse.rs`
-//! left in `ProvState` (Perl: Providers.pm, the `emit` calls).
+//! left in `ProvState`.
 
 use super::*;
 use crate::config::conf::Opt;
@@ -19,7 +20,6 @@ struct FirstRoutes {
 
 /// The provider functions and `enable_provider()`/`disable_provider()`; the
 /// script has them after the tc device functions.
-// Perl: Providers.pm::process_providers
 pub fn functions(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     if rs.prov.blank_line {
         w.emit("");
@@ -33,14 +33,13 @@ pub fn functions(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
 
 /// The provider part of `setup_routing_and_traffic_shaping()`, before the
 /// traffic-shaping part (`w` is at the function's level).
-// Perl: Providers.pm::setup_providers
 pub fn routing(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     w.push_indent();
-    routing1(ctx, rs, w);
+    setup_routing(ctx, rs, w);
     w.pop_indent();
 }
 
-fn routing1(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
+fn setup_routing(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let prov = &rs.prov;
     if prov.providers > 0 {
         w.emit("\nif [ -z \"$g_noroutes\" ]; then");
@@ -92,14 +91,13 @@ fn routing1(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
 
 /// The selector of an rtrules entry in `ip rule`: source, destination, mark
 /// and priority.
-// Perl: Providers.pm::add_an_rtrule1
 fn rule_selector(ctx: &Ctx, r: &RtRule) -> String {
     let source = match &r.source {
         RuleSource::All => format!("from {}", allip(ctx.family)),
         RuleSource::From(net) => format!("from {}", net),
         RuleSource::Iif(dev) => format!("iif {}", dev),
         RuleSource::IifFrom(dev, net) => format!("iif {} from {}", dev, net),
-        // Perl: record_runtime_address returns the variable followed by a space
+        // a run-time address is the variable followed by a space
         RuleSource::Runtime(var) => format!("from {} ", var),
     };
     let dest = r.dest.as_deref().unwrap_or(allip(ctx.family));
@@ -121,7 +119,6 @@ fn rules(ctx: &Ctx, w: &mut Writer, p: &Provider) {
 }
 
 /// A routes entry in `ip route`, after `replace` or `del`.
-// Perl: Providers.pm::add_a_route
 fn route_spec(p: &Provider, r: &Route) -> String {
     match &r.via {
         RouteVia::Gateway { gateway, device: Some(dev) } => format!("{} via {} dev {} table {}", r.dest, gateway, dev, p.id),
@@ -147,7 +144,6 @@ fn routes(ctx: &Ctx, w: &mut Writer, p: &Provider) {
 }
 
 /// One balance provider's part of `DEFAULT_ROUTE`; `first` until the first one.
-// Perl: Providers.pm::balance_default_route
 fn balance_default_route(rs: &RuleSet, w: &mut Writer, first: &mut bool, weight: u64, gateway: &str, interface: &str, realm: &str) {
     w.emit("");
     if *first {
@@ -171,7 +167,6 @@ fn balance_default_route(rs: &RuleSet, w: &mut Writer, first: &mut bool, weight:
 }
 
 /// One weighted fallback provider's part of `FALLBACK_ROUTE`; `first` until the first one.
-// Perl: Providers.pm::balance_fallback_route
 fn balance_fallback_route(rs: &RuleSet, w: &mut Writer, first: &mut bool, weight: i64, gateway: &str, interface: &str, realm: &str) {
     w.emit("");
     if *first {
@@ -194,7 +189,6 @@ fn balance_fallback_route(rs: &RuleSet, w: &mut Writer, first: &mut bool, weight
     }
 }
 
-// Perl: Providers.pm::start_provider
 fn start_provider(ctx: &Ctx, w: &mut Writer, what: &str, table: &str, number: i64, id: &str, test: &str) {
     w.emit(&format!("\n#\n# Add {} {} ({})\n#", what, table, number));
     if number >= 0 {
@@ -213,7 +207,6 @@ fn start_provider(ctx: &Ctx, w: &mut Writer, what: &str, table: &str, number: i6
     }
 }
 
-// Perl: Providers.pm::copy_table
 fn copy_table(ctx: &Ctx, w: &mut Writer, duplicate: &str, number: i64, realm: &str) {
     let f = ctx.family.number();
     let filter = if ctx.family == Family::Ipv6 { "grep -vF ' cache ' | sed 's/ via :: / /' | " } else { "" };
@@ -237,7 +230,6 @@ fn copy_table(ctx: &Ctx, w: &mut Writer, duplicate: &str, number: i64, realm: &s
     w.emit_all(&["            ;;", "    esac", "done\n"]);
 }
 
-// Perl: Providers.pm::copy_and_edit_table
 fn copy_and_edit_table(ctx: &Ctx, w: &mut Writer, duplicate: &str, id: &str, copy: &CopyRoutes, realm: &str) {
     let f = ctx.family.number();
     let filter = if ctx.family == Family::Ipv6 { "grep -vF ' cache ' | sed 's/ via :: / /' | " } else { "" };
@@ -268,7 +260,6 @@ fn copy_and_edit_table(ctx: &Ctx, w: &mut Writer, duplicate: &str, id: &str, cop
 }
 
 /// The `/proc` settings of an interface, applied when it is enabled.
-// Perl: Proc.pm::setup_interface_proc
 fn setup_interface_proc(ctx: &Ctx, w: &mut Writer, interface: &str) {
     let Some(i) = ctx.zones.known_interface(interface) else { return };
     let physical = i.physical.clone();
@@ -311,7 +302,7 @@ fn emit_started_message(w: &mut Writer, spaces: &str, level: &str, pseudo: bool,
 
 /// What the parts of a provider's functions share: the provider, its undo
 /// file, and its realm (set for a shared provider once the persistent
-/// function is written, as in Perl).
+/// function is written).
 struct ProvFns<'a> {
     ctx: &'a Ctx,
     rs: &'a RuleSet,
@@ -341,7 +332,6 @@ impl ProvFns<'_> {
 }
 
 /// The `start_provider_X()` (and `stop_provider_X()`) functions of a provider.
-// Perl: Providers.pm::add_a_provider
 fn add_a_provider(ctx: &Ctx, rs: &RuleSet, w: &mut Writer, p: &Provider, first: &mut FirstRoutes) {
     let mut a = ProvFns {
         ctx,
@@ -631,7 +621,7 @@ fn emit_provider_started(w: &mut Writer, a: &ProvFns) {
             weight = 1;
         }
         if load.is_some() {
-            w.emit(&format!("distribute_load {} {}", perl_num(rs.prov.maxload), rs.prov.load_providers.join(" ")));
+            w.emit(&format!("distribute_load {} {}", format_number(rs.prov.maxload), rs.prov.load_providers.join(" ")));
         }
         if p.script.tc {
             w.emit(&format!("setup_{}_tc", dev));
@@ -708,12 +698,12 @@ fn emit_provider_unusable(w: &mut Writer, a: &ProvFns) {
             w.emit(&format!("error_message \"WARNING: Interface {} is not usable -- Provider {} ({}) not Started\"", physical, table, number));
         }
         if p.script.used_address.is_some() {
-            // Perl: interface_address( $interface ) -- the logical name
+            // the variable of the interface's logical name
             let variable = format!("sw_{}_address", crate::rtvars::rt_base(&ctx.zones, interface)).to_ascii_uppercase();
             w.emit(&format!("\necho ${} > ${{VARDIR}}/{}.address", variable, physical));
         }
         if p.script.used_gateway.is_some() {
-            // Perl: interface_gateway( $interface ) -- the logical name
+            // the variable of the interface's logical name
             let variable = format!("sw_{}_gateway", crate::rtvars::rt_base(&ctx.zones, interface)).to_ascii_uppercase();
             w.emit(&format!("\necho \"${}\" > ${{VARDIR}}/{}.gateway", variable, physical));
         }
@@ -756,7 +746,7 @@ fn emit_stop_provider(w: &mut Writer, a: &ProvFns) {
         w.emit(&format!("> {}", undo));
     }
     if load.is_some() {
-        w.emit_all(&["", &format!("distribute_load {} {}", perl_num(rs.prov.maxload), rs.prov.load_providers.join(" "))]);
+        w.emit_all(&["", &format!("distribute_load {} {}", format_number(rs.prov.maxload), rs.prov.load_providers.join(" "))]);
     }
     if persistent {
         w.emit_all(&[
@@ -785,7 +775,6 @@ fn emit_stop_provider(w: &mut Writer, a: &ProvFns) {
     w.emit("}");
 }
 
-// Perl: Providers.pm::process_providers (enable_provider / disable_provider)
 fn enable_disable_provider(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let f = ctx.family.number();
     w.emit("\n#\n# Enable an optional provider\n#\nenable_provider() {\n    g_interface=$1;\n\n    case $g_interface in");
@@ -848,7 +837,6 @@ fn enable_disable_provider(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
 }
 
 /// `case $interface in <provider>) interface=<physical>` in detect_configuration.
-// Perl: Providers.pm::map_provider_to_interface
 pub fn map_provider_to_interface(rs: &RuleSet, w: &mut Writer) {
     let mut have = false;
     for name in &rs.prov.order {
@@ -871,7 +859,6 @@ pub fn map_provider_to_interface(rs: &RuleSet, w: &mut Writer) {
     }
 }
 
-// Perl: Providers.pm::setup_null_routing
 /// The null routes of NULL_ROUTE_RFC1918; the routes file warned about
 /// the networks it routes in the main table.
 fn setup_null_routing(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
@@ -890,7 +877,6 @@ fn setup_null_routing(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     }
 }
 
-// Perl: Providers.pm::start_providers
 fn start_providers(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     w.emit_all(&["#", "# Undo any changes made since the last time that we [re]started -- this will not restore the default route", "#", "undo_routing"]);
     if !ctx.cfg.conf.keep_rt_tables {
@@ -941,7 +927,6 @@ fn standard_routes(ctx: &Ctx, rs: &RuleSet, w: &mut Writer, p: &str) {
     rules(ctx, w, &rs.prov.table[p]);
 }
 
-// Perl: Providers.pm::finish_providers
 fn finish_providers(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let f = ctx.family.number();
     let main = rs.prov.table["main"].id.clone();
@@ -1028,10 +1013,9 @@ fn finish_providers(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     }
 }
 /// `distribute_load` call for `load=` providers.
-// Perl: Providers.pm::setup_load_distribution
 pub fn setup_load_distribution(rs: &RuleSet, w: &mut Writer) {
     if !rs.prov.load_providers.is_empty() {
-        w.emit_all(&["", &format!("distribute_load {} {}", perl_num(rs.prov.maxload), rs.prov.load_providers.join(" ")), ""]);
+        w.emit_all(&["", &format!("distribute_load {} {}", format_number(rs.prov.maxload), rs.prov.load_providers.join(" ")), ""]);
     }
 }
 
@@ -1051,7 +1035,6 @@ struct UsableIface<'a> {
 
 /// Set the `SW_<IF>_IS_USABLE` variables of the optional interfaces. Returns true
 /// if anything was emitted.
-// Perl: Providers.pm::handle_optional_interfaces
 pub fn handle_optional_interfaces(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -> Result<bool> {
     let (interfaces, wildcards) = optional_interfaces(ctx, rs);
     if interfaces.is_empty() {
@@ -1093,7 +1076,7 @@ pub fn handle_optional_interfaces(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer) -
     }
     if require {
         w.emit_all(&["", "if [ -z \"$HAVE_INTERFACE\" ]; then", "    case \"$COMMAND\" in", "        start|reload|restore)"]);
-        w.emit(if ctx.family == Family::Ipv4 { "            if shorewall_is_started; then" } else { "            if shorewall6_is_started; then" });
+        w.emit(if ctx.family == Family::Ipv4 { "            if shorewallng_is_started; then" } else { "            if shorewallng6_is_started; then" });
         w.emit_all(&[
             "                fatal_error \"No network interface available\"",
             "            else",
@@ -1155,7 +1138,7 @@ fn emit_provider_usable(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer, u: &UsableI
     }
     w.emit("fi");
     if rs.rt.used_address_variable(&ctx.zones, interface) {
-        // the ruleset recorded it (Perl: get_interface_address)
+        // the ruleset recorded it
         let variable = crate::rtvars::interface_address_ref(&ctx.zones, interface);
         w.emit_all(&[
             "",
@@ -1167,7 +1150,7 @@ fn emit_provider_usable(ctx: &mut Ctx, rs: &RuleSet, w: &mut Writer, u: &UsableI
         ]);
     }
     if rs.rt.used_gateway_variable(&ctx.zones, interface) {
-        // the ruleset recorded it (Perl: get_interface_gateway)
+        // the ruleset recorded it
         let variable = crate::rtvars::interface_gateway(&ctx.zones, &rs.prov, ctx.family, interface, false).map_err(|m| ctx.err(crate::diag::ErrorKind::InvalidValue, m))?;
         w.emit_all(&[
             "",
@@ -1196,7 +1179,7 @@ fn emit_interface_usable(ctx: &Ctx, rs: &RuleSet, w: &mut Writer, u: &UsableIfac
         case.pop();
         case.push('*');
     }
-    // Perl: interface_address( $interface ) -- by the name in the list
+    // the variable of the name in the list
     let variable = format!("sw_{}_address", crate::rtvars::rt_base(&ctx.zones, interface)).to_ascii_uppercase();
     if wildcards {
         w.emit(&format!("{})", case));
@@ -1236,7 +1219,6 @@ fn emit_interface_usable(ctx: &Ctx, rs: &RuleSet, w: &mut Writer, u: &UsableIfac
 }
 
 /// The `updown` case for optional non-shared providers (and pseudo-providers).
-// Perl: Providers.pm::compile_updown (nonshared providers)
 pub fn updown_providers(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
     let mut tables: Vec<&String> = rs.prov.provider_interfaces.values().collect();
     if ctx.cfg.opts.test {
@@ -1277,7 +1259,6 @@ pub fn updown_providers(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) {
 }
 
 /// The `updown` case for optional interfaces that are not provider interfaces.
-// Perl: Providers.pm::compile_updown (optional interfaces)
 pub fn updown_optional_plain(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     let optional = rs.prov.optional_interfaces(&ctx.zones);
     let mut ifs = Vec::new();

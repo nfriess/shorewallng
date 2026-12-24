@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Address, network, range, protocol and ICMP-type validation (Perl: IPAddrs.pm).
+// Modified for shorewallng since 2026.
+//! Address, network, range, protocol and ICMP-type validation.
 //!
 //! Addresses are parsed with `std::net`'s rules: an IPv4 octet may not have
-//! a leading zero (`010` is rejected, where Shorewall 5.2.9 passed it on as
-//! written), and an IPv6 address must be one that `std::net` accepts. An
-//! input Shorewall 5.2.9 accepted and `std::net` does not is rejected with
-//! the reason ([`AddrError::Strict`]). Valid IPv6 texts that Shorewall 5.2.9
-//! rejected (`::` standing for a single group at the start, as in
-//! `::2:3:4:5:6:7:8`, and `::` directly before an embedded IPv4 address
-//! after other groups, as in the NAT64 form `64:ff9b::192.0.2.1`) are
-//! accepted. The corpus in `tests/fixtures/addresses/corpus.txt` records
-//! every case.
+//! a leading zero (`010` is rejected), and an IPv6 address must be one that
+//! `std::net` accepts. An input that the looser hand-written checks accept
+//! and `std::net` does not is rejected with the reason
+//! ([`AddrError::Strict`]). Valid IPv6 texts such as `::` standing for a
+//! single group at the start (`::2:3:4:5:6:7:8`) and `::` directly before an
+//! embedded IPv4 address after other groups (the NAT64 form
+//! `64:ff9b::192.0.2.1`) are accepted. The corpus in
+//! `tests/fixtures/addresses/corpus.txt` records every case.
 //!
 //! The validators return typed values ([`Address`], [`Network`], [`Range`],
 //! [`Host`]) that keep the address text as written: the generated script
@@ -47,7 +47,7 @@ fn bad(msg: impl Into<String>) -> Error {
 // Address and network types
 // ---------------------------------------------------------------------------
 
-/// An IPv4 network: an address and a prefix length (Shorewall's VLSM).
+/// An IPv4 network: an address and a prefix length (VLSM).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ipv4Net {
     addr: Ipv4Addr,
@@ -237,7 +237,7 @@ impl fmt::Display for Host {
 pub enum AddrError {
     /// Not an address of the family.
     Invalid,
-    /// A form Shorewall 5.2.9 accepted but `std::net` does not; the reason.
+    /// A form the looser hand-written checks accept but `std::net` does not; the reason.
     Strict(&'static str),
 }
 
@@ -263,7 +263,7 @@ impl AddrError {
 pub fn parse_ipv4(a: &str) -> std::result::Result<Ipv4Addr, AddrError> {
     match a.parse::<Ipv4Addr>() {
         Ok(ip) => Ok(ip),
-        Err(_) if shorewall::valid_4address(a) => Err(AddrError::Strict("leading zeros are not allowed in an IPv4 address")),
+        Err(_) if loose::valid_4address(a) => Err(AddrError::Strict("leading zeros are not allowed in an IPv4 address")),
         Err(_) => Err(AddrError::Invalid),
     }
 }
@@ -272,7 +272,7 @@ pub fn parse_ipv4(a: &str) -> std::result::Result<Ipv4Addr, AddrError> {
 pub fn parse_ipv6(a: &str) -> std::result::Result<Ipv6Addr, AddrError> {
     match a.parse::<Ipv6Addr>() {
         Ok(ip) => Ok(ip),
-        Err(_) if shorewall::valid_6address(a) => Err(AddrError::Strict(v6_reason(a))),
+        Err(_) if loose::valid_6address(a) => Err(AddrError::Strict(v6_reason(a))),
         Err(_) => Err(AddrError::Invalid),
     }
 }
@@ -288,8 +288,7 @@ pub fn parse_addr(family: Family, a: &str) -> std::result::Result<IpAddr, AddrEr
 /// The value of an IPsec `tunnel-src` or `tunnel-dst` option (zones, snat
 /// and accounting files): an address of `family`, or a network written as
 /// `address/prefix`, with no brackets and no names. The text is passed on
-/// as written. Shorewall 5.2.9 checked it only with a regular expression
-/// (Perl: Zones.pm::NETWORK), which let `999.999.999.999` through.
+/// as written, once it has been checked (`999.999.999.999` is refused).
 pub fn parse_tunnel_net(family: Family, v: &str) -> std::result::Result<Net, AddrError> {
     let (a, prefix) = match v.split_once('/') {
         Some((a, p)) => (a, Some(p)),
@@ -303,7 +302,7 @@ pub fn parse_tunnel_net(family: Family, v: &str) -> std::result::Result<Net, Add
     }
 }
 
-/// Why `std::net` rejects an IPv6 text that Shorewall 5.2.9's check accepted.
+/// Why `std::net` rejects an IPv6 text that the looser check accepts.
 fn v6_reason(a: &str) -> &'static str {
     let embedded = a.split(':').find(|p| p.contains('.'));
     if embedded.is_some_and(|v4| v4.split('.').any(|o| o.len() > 1 && o.starts_with('0'))) {
@@ -317,19 +316,19 @@ fn v6_reason(a: &str) -> &'static str {
     }
 }
 
-/// Shorewall 5.2.9's own checks (Perl: IPAddrs.pm). They decide which
-/// rejected inputs get a reason: the ones Shorewall accepted.
-mod shorewall {
-    /// Perl: IPAddrs.pm::valid_4address
+/// The looser hand-written checks of addresses. They decide which
+/// rejected inputs get a reason: the ones these checks accept.
+mod loose {
+    /// The looser IPv4 check: four dotted decimal fields below 256.
     pub(super) fn valid_4address(a: &str) -> bool {
         let p: Vec<&str> = a.split('.').collect();
         p.len() == 4 && p.iter().all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()) && x.parse::<u32>().is_ok_and(|n| n < 256))
     }
 
-    /// Perl: IPAddrs.pm::valid_6address
+    /// The looser IPv6 check.
     pub(super) fn valid_6address(address: &str) -> bool {
         let mut parts: Vec<&str> = address.split(':').collect();
-        // Perl's split drops trailing empty fields
+        // trailing empty fields are dropped
         while parts.last().is_some_and(|p| p.is_empty()) {
             parts.pop();
         }
@@ -393,7 +392,7 @@ impl<'a> IpCtx<'a> {
         IpCtx { family, defer_dns, sys }
     }
 
-    /// Perl: IPAddrs.pm::VLSM
+    /// The width of an address in bits (the largest VLSM).
     pub fn vlsm_width(&self) -> u32 {
         self.family.addr_bits()
     }
@@ -406,7 +405,7 @@ impl<'a> IpCtx<'a> {
         }
     }
 
-    /// Perl: IPAddrs.pm::validate_address. Returns every resolved address.
+    /// Validate an address. Returns every resolved address.
     /// A form rejected only by the stricter parsing is an error, never a
     /// name to resolve.
     pub fn validate_address(&self, addr: &str, allow_name: bool) -> Result<Vec<Address>> {
@@ -424,7 +423,7 @@ impl<'a> IpCtx<'a> {
         Ok(v.into_iter().map(Address::resolved).collect())
     }
 
-    /// Perl: IPAddrs.pm::validate_net (list context): the network, with no names.
+    /// A network, with no names.
     pub fn validate_net_pair(&self, net: &str) -> Result<Network> {
         match self.validate_net_impl(net, false)? {
             Host::Net(n) => Ok(n),
@@ -432,7 +431,7 @@ impl<'a> IpCtx<'a> {
         }
     }
 
-    /// Perl: IPAddrs.pm::validate_net (scalar context): a [`Host::Net`], or
+    /// A [`Host::Net`], or
     /// with `allow_name` and DEFER_DNS_RESOLUTION a [`Host::Name`].
     pub fn validate_net(&self, net: &str, allow_name: bool) -> Result<Host> {
         self.validate_net_impl(net, allow_name)
@@ -513,10 +512,10 @@ impl<'a> IpCtx<'a> {
         }
     }
 
-    /// Perl: IPAddrs.pm::validate_range. IPv4 bounds may be equal; IPv6
+    /// Validate a range. IPv4 bounds may be equal; IPv6
     /// bounds must be in increasing order. The order is that of the
     /// addresses' values, also for an IPv6 bound written with an embedded
-    /// IPv4 part (Shorewall 5.2.9 read that part as one group of value 0).
+    /// IPv4 part.
     pub fn validate_range(&self, low: &str, high: &str) -> Result<Range> {
         let (low, high) = match self.family {
             Family::Ipv4 => (low, high),
@@ -538,7 +537,7 @@ impl<'a> IpCtx<'a> {
         Ok(Range { range: IpRange { low: l.ip, high: h.ip }, low_text: l.text, high_text: h.text })
     }
 
-    /// Perl: IPAddrs.pm::validate_host
+    /// Validate a host: an address, a network or a range.
     pub fn validate_host(&self, host: &str, allow_name: bool) -> Result<Host> {
         match self.family {
             Family::Ipv4 => {
@@ -569,12 +568,10 @@ fn split_4range(h: &str) -> Option<(&str, &str)> {
     (ok(a) && ok(b)).then_some((a, b))
 }
 
-/// Perl: IPAddrs.pm::normalize_6addr: the eight groups of a valid address
+/// The eight groups of a valid IPv6 address
 /// without leading zeros, in the case written (`2001:DB8::1` gives
 /// `2001:DB8:0:0:0:0:0:1`). An embedded IPv4 part becomes the two groups
-/// of its value (`::ffff:192.0.2.1` gives `0:0:0:0:0:ffff:c000:201`), where
-/// Shorewall 5.2.9 kept it as one field and padded the address to eight
-/// fields with it.
+/// of its value (`::ffff:192.0.2.1` gives `0:0:0:0:0:ffff:c000:201`).
 pub fn normalize_6addr(addr: &str) -> String {
     if addr == "::" {
         return "0:0:0:0:0:0:0:0".into();
@@ -609,7 +606,7 @@ pub fn normalize_6addr(addr: &str) -> String {
     h.join(":")
 }
 
-/// Perl: IPAddrs.pm::ip_range_explicit (IPv4): every address of `low[-high]`,
+/// Every address of the IPv4 range `low[-high]`,
 /// at most 257, the first as written.
 pub fn ip_range_explicit(range: &str) -> Result<Vec<String>> {
     let (low, high) = match range.split_once('-') {
@@ -665,7 +662,7 @@ const PROTOCOLS: &[(&str, u32)] = &[
     ("dccp", 33),
 ];
 
-/// `/etc/protocols`, read once per process (Perl: the getprotoby* calls).
+/// `/etc/protocols`, read once per process.
 /// For a name or a number the first entry in the file wins.
 #[derive(Default)]
 struct ProtocolsFile {
@@ -695,7 +692,7 @@ fn parse_protocols(text: &str) -> ProtocolsFile {
     f
 }
 
-/// Perl: getprotobyname. The built-in table first, then `/etc/protocols`.
+/// A protocol by name: the built-in table first, then `/etc/protocols`.
 pub fn protocol_by_name(name: &str) -> Option<u32> {
     if let Some((_, n)) = PROTOCOLS.iter().find(|(k, _)| *k == name) {
         return Some(*n);
@@ -703,7 +700,7 @@ pub fn protocol_by_name(name: &str) -> Option<u32> {
     protocols_file().by_name.get(name).copied()
 }
 
-/// Perl: getprotobynumber. The built-in table first, then `/etc/protocols`.
+/// A protocol name by number: the built-in table first, then `/etc/protocols`.
 pub fn protocol_by_number(n: u32) -> Option<String> {
     if let Some((k, _)) = PROTOCOLS.iter().find(|(_, v)| *v == n) {
         return Some((*k).to_string());
@@ -761,7 +758,7 @@ fn parse_services(text: &str) -> ServicesFile {
     f
 }
 
-/// Perl: getservbyname. The first entry for the name in `/etc/services`
+/// A port by service name: the first entry for the name in `/etc/services`
 /// decides, then the built-in table; an entry whose port is not a number
 /// from 0 to 65535 counts as unknown.
 pub fn service_by_name(name: &str, proto: &str) -> Option<u16> {
@@ -771,7 +768,7 @@ pub fn service_by_name(name: &str, proto: &str) -> Option<u16> {
     SERVICES.iter().find(|(n, p, _)| *n == name && *p == proto).map(|(_, _, v)| *v)
 }
 
-/// Perl: IPAddrs.pm::resolve_proto. `None` when the protocol is unknown.
+/// A protocol name or number as a number. `None` when the protocol is unknown.
 pub fn resolve_proto(family: Family, proto: &str) -> Result<Option<u32>> {
     let proto = proto.split(':').next().unwrap_or("");
     if !proto.is_empty() && (proto.bytes().all(|c| c.is_ascii_digit()) || proto.starts_with("0x")) {
@@ -792,7 +789,7 @@ pub fn resolve_proto(family: Family, proto: &str) -> Result<Option<u32>> {
     Ok(upper_ok.or_else(|| protocol_by_name(proto)))
 }
 
-/// Perl: IPAddrs.pm::proto_name
+/// The name of a protocol given by number (0 is `all`); anything else as given.
 pub fn proto_name(proto: &str) -> String {
     if !proto.is_empty() && proto.bytes().all(|c| c.is_ascii_digit()) {
         let n: u32 = proto.parse().unwrap_or(0);
@@ -869,13 +866,13 @@ const ICMP6_TYPES: &[(&str, &str)] = &[
     ("redirect", "137"),
 ];
 
-/// Perl: IPAddrs.pm::validate_icmp
+/// An ICMP type: a name, a number or `type/code`.
 pub fn validate_icmp(t: &str) -> Result<IcmpType> {
     let v = ICMP_TYPES.iter().find(|(k, _)| *k == t).map_or(t, |(_, v)| *v);
     IcmpType::parse(v).ok_or_else(|| bad(format!("Invalid ICMP Type ({})", t)))
 }
 
-/// Perl: IPAddrs.pm::validate_icmp6
+/// An ICMPv6 type: a name, a number or `type/code`.
 pub fn validate_icmp6(t: &str) -> Result<IcmpType> {
     let v = ICMP6_TYPES.iter().find(|(k, _)| *k == t).map_or(t, |(_, v)| *v);
     IcmpType::parse(v).ok_or_else(|| bad(format!("Invalid IPv6 ICMP Type ({})", t)))
@@ -968,7 +965,7 @@ mod tests {
         for a in ["", ":", ":::", "1::2::3", "12345::", "1:2:3:4:5:6:7:8:9", "g::1", ":1:2:3:4:5:6:7"] {
             assert_eq!(parse_ipv6(a), Err(AddrError::Invalid), "{}", a);
         }
-        // valid forms that Shorewall 5.2.9 rejected
+        // valid forms that the looser checks reject
         for (a, ip) in [
             ("::2:3:4:5:6:7:8", Ipv6Addr::new(0, 2, 3, 4, 5, 6, 7, 8)),
             ("::a:b:c:d:e:1.2.3.4", Ipv6Addr::new(0, 0xa, 0xb, 0xc, 0xd, 0xe, 0x102, 0x304)),
@@ -1079,8 +1076,8 @@ mod tests {
     }
 
     /// The address corpus, `tests/fixtures/addresses/corpus.txt`: about 200
-    /// inputs to the validators, recorded from the hand-written checks of
-    /// Shorewall 5.2.9 before addresses were parsed with `std::net`.
+    /// inputs to the validators, with their results under the looser
+    /// hand-written checks and under `std::net` parsing.
     ///
     /// Each entry is `$ <family> <kind> <input>` followed by either
     /// - `= <result>`: the result, unchanged; or
@@ -1088,8 +1085,8 @@ mod tests {
     ///   that was accepted and is rejected by the stricter parsing; or `>
     ///   rejected earlier`: a range that was rejected for its order and now
     ///   for a bound, with the reason; or `> now accepted`: a valid IPv6
-    ///   input Shorewall rejected; or `> now out of order`: an IPv6 range
-    ///   Shorewall accepted whose bounds are not in increasing order.
+    ///   input the looser checks rejected; or `> now out of order`: an IPv6 range
+    ///   the looser checks accepted whose bounds are not in increasing order.
     ///
     /// A result is `ok <text>` or `error <message>`. The kinds are the
     /// validators: `address` (`validate_address`), `net` and `name`

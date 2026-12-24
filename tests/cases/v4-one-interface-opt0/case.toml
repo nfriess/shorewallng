@@ -1,6 +1,6 @@
-# Semantic differential test case
+# The one-interface sample (share/Samples/ipv4/one-interface), with OPTIMIZE=0
 family = 4
 capabilities = "ipv4"
-# expect = "script": the preview and the whole generated script must equal the Perl
-# reference (functions compared after normalization, rulesets structurally).
-expect = "script"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+topology = "eth0 203.0.113.1/24 203.0.113.2 198.51.100.7 default"

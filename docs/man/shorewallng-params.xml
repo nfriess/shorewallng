@@ -74,8 +74,8 @@
 
       <member><emphasis role="bold">SHAREDIR</emphasis></member>
 
-      <member><emphasis role="bold">Any name beginning with SHOREWALL_ or
-      SW_</emphasis></member>
+      <member><emphasis role="bold">Any name beginning with SHOREWALL_,
+      SHOREWALLNG_ or SW_</emphasis></member>
 
       <member><emphasis role="bold">VARDIR</emphasis></member>
 

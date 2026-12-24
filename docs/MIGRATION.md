@@ -156,7 +156,7 @@ The copied files still name Shorewall's directories. Check these settings:
 
 ## 5. Options that must be deleted
 
-These options are gone. Setting one in `shorewallng.conf` is an **error**
+These options are gone (SHOREWALL_SHELL is renamed; see below). Setting one in `shorewallng.conf` is an **error**
 for every command that compiles (`check`, `compile`, `start`, `restart`,
 `reload`, `try`, `safe-*`); the message names the option and says what
 replaces it. The other commands (`stop`, `clear`, `status`, `show`, `dump`,
@@ -171,7 +171,7 @@ Removed by shorewallng:
 | PAGER | The PAGER environment variable; `-p` turns the pager off |
 | LOGFILE | The log commands find the packet log themselves; `--log-file=PATH` names another file (section 10) |
 | STARTUP_LOG, LOG_VERBOSITY | The init system keeps the start-up output (section 10) |
-| DISABLE_IPV6 | The sysctl `net.ipv6.conf.all.disable_ipv6=1` (for example in a file under `/etc/sysctl.d`), or shorewallng6 with a configuration whose policies drop |
+| DISABLE_IPV6 | The sysctl `net.ipv6.conf.all.disable_ipv6=1` (for example in a file under `/etc/sysctl.d`), or shorewallng6 with a configuration whose policies drop (with Yes, Shorewall's IPv4 firewall set the ip6tables policies to DROP on every start) |
 | PERL, PERL_HASH_SEED, SHOREWALL_COMPILER | Nothing: shorewallng does not use Perl and has one compiler |
 | RSH_COMMAND, RCP_COMMAND, FIREWALL | Nothing: the remote commands are not supported |
 | PKTTYPE, FAST_STOP | Nothing: Shorewall 5.2.9 ignored them too |
@@ -194,6 +194,20 @@ Already removed or renamed by Shorewall, and errors in shorewallng too:
 | LOAD_HELPERS_ONLY | Only the modules in the helpers file are loaded |
 | CHAIN_SCRIPTS | Nothing: embedded Perl is not supported |
 | EXPORTPARAMS, LEGACY_FASTSTART, MODULE_SUFFIX, MAPOLDACTIONS | Nothing |
+
+Renamed by shorewallng (the old name is an error, the new one means the
+same):
+
+| Option | New name |
+|--------|----------|
+| SHOREWALL_SHELL | SHOREWALLNG_SHELL |
+
+Two options are accepted with one setting only; any other setting is an
+error. BRIDGING may only be `No` or empty (Shorewall 4.4 removed
+BRIDGING=Yes; use the `bport` zone type), and RFC1918_LOG_LEVEL may only be
+empty (the `norfc1918` interface and host option is gone). LOG_BACKEND=ULOG
+and the ULOG log level are errors too: use NFLOG. The `deprecated/`
+directory of Shorewall's sample configurations is not provided.
 
 `shorewallng check` lists each one with its line. Also check
 `/etc/default/shorewallng[6]` and the service options (section 12).
@@ -223,9 +237,9 @@ Shorewall 5.2.9".
   MASK_BITS, PROVIDER_BITS, PROVIDER_OFFSET, ZONE_BITS, OPTIMIZE) and in
   the other files: marks and masks, ports (also DNAT and REDIRECT server
   ports), provider numbers, interface option values and traffic-shaping
-  values. Earlier shorewallng versions read such numbers as decimal. Check
-  every number written with a leading 0, and drop the 0 where you meant
-  decimal.
+  values (versions before 1.0.0 read them as decimal; see
+  [CHANGELOG.md](../CHANGELOG.md)). Check every number written with a
+  leading 0, and drop the 0 where you meant decimal.
 * **AUTOMAKE** accepts `Yes`, `No`, an empty value, `Recursive` or
   `recursive`, and a depth from 1 to 99. `0`, `00`, `05` and `RECURSIVE`
   are errors: write `No`, `5` or `recursive` instead.
@@ -254,6 +268,32 @@ Shorewall 5.2.9".
   must be valid kernel names, and the text after `;;` or in
   `IPTABLES(...)` may not contain `$(`, back-quotes, unbalanced quotes or
   a trailing backslash. Such lines are errors at their line.
+* **The DSCP column of the IPv4 mangle file is named `dscp`** in the
+  column=value form (`MARK(1):P - - ; dscp=CS1`), as in the IPv6 file and
+  as the column heading and shorewallng-mangle(5) say. Shorewall 5.2.9
+  named it `scp` for IPv4 only, and refused `dscp=`. `scp=` is now an
+  error at its line ("unknown column (scp); the column is named dscp:
+  write dscp=CS1"): write `dscp=` instead, in the mangle file and in
+  mangle actions.
+* **One `=` per interface option.** An interface option whose value
+  contains another `=` (`mss=1400=9999`, or `mss=1400=routeback` where a
+  comma is missing) is an error at its line; Shorewall 5.2.9 ignored the
+  second `=` and what followed it. Correct the option.
+* **No run-time port variables in tcfilters.** `%{name}` in the DPORT or
+  SPORT column of the tcfilters file is an error at its line (Shorewall
+  5.2.9 wrote port 0, a filter that matched nothing). Write the port
+  number or service name.
+* **Five OUT-BANDWIDTH fields in tcinterfaces.** More than five fields
+  (`rate:burst:latency:peak:minburst:...`) are an error at the line;
+  Shorewall 5.2.9 ignored the extra ones. Remove them.
+* **Event names start with a letter or `_`.** An IfEvent, SetEvent,
+  ResetEvent or AutoBL event whose name starts with `[`, `]` or `^` is an
+  error ("Invalid event name"); rename it.
+* **netmap PROTO, DPORT and SPORT apply.** A netmap line with a protocol
+  or ports (`DNAT 10.20.0.0/24 eth0 192.168.2.0/24 - tcp 80`) now maps only
+  that traffic; Shorewall 5.2.9 ignored these columns and mapped every
+  protocol and port of the networks. Check each netmap line that sets
+  them: clear the columns (`-`) where the whole network must be mapped.
 
 * **IP_FORWARDING=On, `stop` and `clear`.** With On (the default), `stop`
   and `clear` now turn packet forwarding off; Shorewall 5.2.9 turned it
@@ -262,6 +302,32 @@ Shorewall 5.2.9".
   traffic is no longer routed. To keep it, set IP_FORWARDING=Keep and
   enable forwarding yourself (sysctl).
 
+* **The default LOGFORMAT is `"%s %s "`.** Shorewall 5.2's templates and
+  samples set this value already. A configuration that does not set
+  LOGFORMAT, or sets it empty, logs packets with the prefix `net-fw DROP `
+  instead of `Shorewall:net-fw:DROP:`. If you or your log tools (logcheck, fail2ban,
+  syslog filters, `grep Shorewall:`) search the log for "Shorewall:", set
+  `LOGFORMAT="Shorewall:%s:%s:"` to keep the old prefix, or change the
+  searches. With the new default, zone names may have up to 10 characters.
+  `show log`, `logwatch` and `hits` find the packets by their fields
+  whatever the prefix.
+* **Names in the running firewall and the compiled script.** shorewallng
+  names these after itself. Change your user exits (`init`, `start`,
+  `started`, ...), `lib.private` and scripts outside the configuration
+  (monitoring, cron jobs) that use the old names:
+
+  | Shorewall | shorewallng |
+  |-----------|-------------|
+  | chain `shorewall` (filter table: the firewall is started), for example `iptables -L shorewall -n` | chain `shorewallng`; with BACKEND=nftables `nft list chain ip shorewallng .kshorewallng` |
+  | nat chain `SHOREWALL` (DOCKER=Yes) | `SHOREWALLNG` |
+  | `$SHOREWALL_VERSION` | `$SHOREWALLNG_VERSION` |
+  | `shorewall_is_started`, `shorewall6_is_started` | `shorewallng_is_started`, `shorewallng6_is_started` |
+  | `$g_shorewalldir` | `$g_shorewallngdir` |
+  | `$SHOREWALL_SHELL` (used by `run_it`) | `$SHOREWALLNG_SHELL` |
+  | hashlimit tables `shorewall0`, `shorewall1`, ... | `shorewallng0`, `shorewallng1`, ... |
+
+  A variable in `params` whose name starts with `SHOREWALLNG_` is an
+  error, as one that starts with `SHOREWALL_` is.
 * **BACKEND.** A new option: `nftables` (the default) or `iptables`.
   Without it a Shorewall configuration compiles for nftables; section 15
   describes what that needs.
@@ -476,7 +542,7 @@ shorewallng writes the ruleset for nftables, which the script loads with
 `nft` into shorewallng's own table (`table ip shorewallng`, `table ip6
 shorewallng`), unless `shorewallng.conf` (`shorewallng6.conf`) sets
 `BACKEND=iptables`. This is the default (`BACKEND=nftables`, empty, or not
-set); earlier shorewallng versions used iptables by default. A
+set); versions before 1.0.0 used iptables by default. A
 configuration that works with iptables (Shorewall's, or shorewallng's
 with `BACKEND=iptables`) usually needs no change; the exceptions are
 below, and every difference is in
@@ -484,8 +550,8 @@ below, and every difference is in
 written for a firewall that runs with iptables now; for a new
 installation, steps 1 to 5 apply. Change one address family at a time.
 
-To stay with iptables, set `BACKEND=iptables` (a configuration from an
-earlier shorewallng version without a BACKEND setting must get it, or it
+To stay with iptables, set `BACKEND=iptables` (a configuration from a
+shorewallng version before 1.0.0 without a BACKEND setting must get it, or it
 compiles for nftables and `restart` refuses to run while the iptables
 rules are loaded), and install the iptables packages: Debian's
 `iptables` (recommended by the package, plus `ipset` and `arptables` for

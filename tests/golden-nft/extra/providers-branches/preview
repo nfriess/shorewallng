@@ -86,13 +86,13 @@ add rule ip shorewallng INPUT iifname "eth1" counter jump eth1_in
 add rule ip shorewallng INPUT iifname "eth3" counter jump eth3_in
 add rule ip shorewallng INPUT iifname "eth2" counter jump all-all
 add rule ip shorewallng INPUT meta iiftype loopback counter accept
-add rule ip shorewallng INPUT counter log prefix "Shorewall:INPUT:REJECT:" level info
+add rule ip shorewallng INPUT counter log prefix "INPUT REJECT " level info
 add rule ip shorewallng INPUT counter goto .kreject
 add rule ip shorewallng FORWARD iifname "wan0" counter jump eth0_fwd
 add rule ip shorewallng FORWARD iifname "eth1" counter jump eth1_fwd
 add rule ip shorewallng FORWARD iifname "eth3" counter jump eth3_fwd
 add rule ip shorewallng FORWARD iifname "eth2" counter jump loc_frwd
-add rule ip shorewallng FORWARD counter log prefix "Shorewall:FORWARD:REJECT:" level info
+add rule ip shorewallng FORWARD counter log prefix "FORWARD REJECT " level info
 add rule ip shorewallng FORWARD counter goto .kreject
 add rule ip shorewallng OUTPUT oifname "wan0" counter jump eth0_out
 add rule ip shorewallng OUTPUT oifname "eth1" counter jump eth1_out
@@ -102,7 +102,7 @@ add rule ip shorewallng OUTPUT meta oiftype loopback counter accept
 add rule ip shorewallng OUTPUT counter accept
 add rule ip shorewallng all-all ct state new,established,invalid,untracked counter jump .kdynamic
 add rule ip shorewallng all-all meta l4proto 6 counter jump .ktcpflags
-add rule ip shorewallng all-all counter log prefix "Shorewall:all-all:REJECT:" level info
+add rule ip shorewallng all-all counter log prefix "all-all REJECT " level info
 add rule ip shorewallng all-all counter goto .kreject
 __EOF__
 
@@ -144,7 +144,7 @@ add rule ip shorewallng loc_frwd oifname "eth1" counter jump loc-net
 add rule ip shorewallng loc_frwd oifname "eth3" counter jump loc-net
 add rule ip shorewallng .klogdrop counter drop
 add rule ip shorewallng .klogreject counter jump .kreject
-add rule ip shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip shorewallng net-all counter log prefix "net-all DROP " level info
 add rule ip shorewallng net-all counter drop
 add rule ip shorewallng net-loc ct state established,related counter accept
 __EOF__
@@ -171,7 +171,7 @@ add rule ip shorewallng .kreject meta l4proto 6 counter reject with tcp reset
 add rule ip shorewallng .kreject meta l4proto 17 counter reject
 add rule ip shorewallng .kreject meta l4proto 1 counter reject with icmp host-unreachable
 add rule ip shorewallng .kreject counter reject with icmp host-prohibited
-add rule ip shorewallng .ksfilter counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip shorewallng .ksfilter counter log prefix "sfilter DROP " level info
 add rule ip shorewallng .ksfilter counter drop
 add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == fin|urg|psh counter drop
 add rule ip shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 counter drop

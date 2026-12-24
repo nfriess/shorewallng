@@ -3,4 +3,3 @@
 # inline) and ADD_SNAT_ALIASES
 family = 4
 capabilities = "full"
-expect = "script"

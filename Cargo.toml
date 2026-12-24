@@ -1,14 +1,14 @@
 [package]
 name = "shorewallng"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.85"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/nfriess/shorewallng"
-description = "Shorewall firewall configuration compiler (Rust port of the Shorewall 5.2.9 compiler)"
+description = "A zone-based firewall compiler for nftables and iptables"
 
 [features]
-# OpenWrt default paths (see src/config/shorewallrc.rs)
+# OpenWrt default paths (see src/config/install_paths.rs)
 openwrt = []
 
 [dependencies]

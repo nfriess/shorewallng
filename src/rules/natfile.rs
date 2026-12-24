@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The nat (one-to-one NAT) and netmap files (Perl: Nat.pm::setup_nat,
-//! do_one_nat, setup_netmap, add_addresses).
+// Modified for shorewallng since 2026.
+//! The nat (one-to-one NAT) and netmap files, and the addresses that
+//! ADD_IP_ALIASES adds for the nat file.
 
 use crate::config::capabilities::Cap;
 use super::*;
@@ -47,7 +48,6 @@ impl NetmapLine {
 }
 
 impl RuleBuilder<'_> {
-    // Perl: Nat.pm::validate_nat_column
     fn validate_nat_column(&self, what: &str, val: Option<&str>) -> Result<bool> {
         let v = val.unwrap_or_default().to_lowercase();
         match v.as_str() {
@@ -57,8 +57,8 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// A rule of the nat file. EXTERNAL and INTERNAL are not checked, as in
-    /// Perl, so the rest of the rule and its target stay iptables text.
+    /// A rule of the nat file. EXTERNAL and INTERNAL are not checked, so the
+    /// rest of the rule and its target stay iptables text.
     fn add_nat_rule(&mut self, chain: &str, dev: Vec<Match>, text: &str) -> Result<()> {
         let c = self.chains.ensure_chain(Table::Nat, chain)?;
         let mut seq = MatchSeq::from(dev);
@@ -70,7 +70,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Nat.pm::do_one_nat
     fn do_one_nat(&mut self, external: &str, fullinterface: &str, internal: &str, allints: Option<&str>, localnat: Option<&str>) -> Result<()> {
         let parts: Vec<&str> = fullinterface.splitn(3, ':').collect();
         let mut interface = parts[0].to_string();
@@ -114,7 +113,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Nat.pm::setup_nat
+    /// The nat file.
     pub fn setup_nat(&mut self) -> Result<()> {
         if !self.open_file("nat", 1, true, false, 1)? {
             return Ok(());
@@ -152,7 +151,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Chains.pm::source_iexclusion / dest_iexclusion
+    // An exclusion of a source or destination network in a nat or netmap rule.
     fn iexclusion(&mut self, chain: ChainId, target: &str, net: &str, extra: Vec<Match>, source: bool) -> Result<()> {
         let table = self.chains.get(chain).table;
         let netm = |ctx: &mut RuleBuilder, n: &str| if source { ctx.imatch_source_net(n) } else { ctx.imatch_dest_net(n) };
@@ -179,7 +178,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Nat.pm::setup_netmap
+    /// The netmap file.
     pub fn setup_netmap(&mut self) -> Result<()> {
         if !self.open_file("netmap", 1, true, false, 1)? {
             return Ok(());
@@ -195,13 +194,9 @@ impl RuleBuilder<'_> {
                 let mut interface = iface.clone();
                 self.check_interface_name(&interface)?;
                 let iref = self.cx.zones.known_interface(&interface).ok_or_else(|| self.err(ErrorKind::Undefined, format!("Unknown interface ({})", interface)))?;
-                // Perl computes the PROTO/DPORT/SPORT matches (validating them) but never
-                // adds them to the NETMAP rule; reproduced, with a warning.
+                // PROTO, DPORT and SPORT: only the packets they match are mapped
                 let t = self.do_proto(line.proto.as_deref(), line.dport.as_deref(), line.sport.as_deref(), true)?;
-                let _rule = self.merge_matches(&t.into())?;
-                if line.proto.is_some() || line.dport.is_some() || line.sport.is_some() {
-                    self.warn("PROTO, DPORT and SPORT in the netmap file are ignored (as in Shorewall 5.2)");
-                }
+                let proto = self.merge_matches(&t.into())?;
                 let ip = crate::ipaddrs::IpCtx::new(self.cx.family, false, &*self.cx.sys);
                 net1 = ip.validate_net(&net1, false)?.to_string();
                 net2 = ip.validate_net(&net2, false)?.to_string();
@@ -223,12 +218,14 @@ impl RuleBuilder<'_> {
                         let ch = self.chains.ensure_chain(Table::Nat, &names::input_chain(&base))?;
                         let mut extra = rulein;
                         extra.extend(self.imatch_source_net(&net3)?);
+                        extra.extend(proto);
                         self.iexclusion(ch, &target, &net1, extra, false)?;
                     }
                     Some("SNAT") => {
                         let ch = self.chains.ensure_chain(Table::Nat, &names::output_chain(&base))?;
                         let mut extra = ruleout;
                         extra.extend(self.imatch_dest_net(&net3)?);
+                        extra.extend(proto);
                         self.iexclusion(ch, &target, &net1, extra, true)?;
                     }
                     None => return Err(self.err(ErrorKind::Missing, "TYPE must be specified")),
@@ -243,7 +240,6 @@ impl RuleBuilder<'_> {
 
 impl RulesState {
     /// Shell commands that add the nat-file addresses (ADD_IP_ALIASES).
-    // Perl: Nat.pm::add_addresses
     pub fn add_addresses_lines(&self, retain_aliases: bool) -> Vec<String> {
         let mut out = Vec::new();
         if self.addresses_to_add.is_empty() {
@@ -264,5 +260,59 @@ impl RulesState {
         }
         out.push(format!("\nadd_ip_aliases {}", arg));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::compiler::tests_support::{case_ctx_with, case_preview_nftables};
+
+    /// The netmap rules of a preview.
+    fn nat_rules(text: &str) -> Vec<String> {
+        text.lines().filter(|l| l.contains("NETMAP") || l.contains("prefix to")).map(str::to_string).collect()
+    }
+
+    /// PROTO, DPORT and SPORT restrict the netmap rules (DNAT and SNAT),
+    /// with no warning, in both families
+    /// and both back ends.
+    #[test]
+    fn netmap_protocol_and_ports() {
+        let v4 = "DNAT\t10.20.0.0/24\tNET_IF\t192.168.2.0/24\t172.16.0.0/12\ttcp\t80\n\
+                  DNAT\t10.21.0.0/24\tNET_IF\t192.168.3.0/24\t-\ttcp\t22,2222\n\
+                  SNAT\t192.168.4.0/24\tLOC_IF\t10.40.0.0/24\t-\tudp\t-\t1024:\n\
+                  SNAT\t192.168.5.0/24\tNET_IF\t10.50.0.0/24\t-\ticmp\techo-request\n\
+                  SNAT\t192.168.6.0/24\tNET_IF\t10.60.0.0/24\n";
+        let v6 = "DNAT\t2001:db8:96::/64\tNET_IF\t2001:db8:2::/64\t-\tudp\t53\t1024:65535\n\
+                  SNAT\t2001:db8:2::/64\tNET_IF\t2001:db8:97::/64\t2001:db8:f::/48\ttcp\t80,443\n";
+        let ipt_v4 = [
+            "-A LOC_IF_out -s 192.168.4.0/24 -p 17 --sport 1024:65535 -j NETMAP --to 10.40.0.0/24",
+            "-A NET_IF_in -d 10.20.0.0/24 -s 172.16.0.0/12 -p 6 --dport 80 -j NETMAP --to 192.168.2.0/24",
+            "-A NET_IF_in -d 10.21.0.0/24 -p 6 -m multiport --dports 22,2222 -j NETMAP --to 192.168.3.0/24",
+            "-A NET_IF_out -s 192.168.5.0/24 -p 1 --icmp-type 8 -j NETMAP --to 10.50.0.0/24",
+            "-A NET_IF_out -s 192.168.6.0/24 -j NETMAP --to 10.60.0.0/24",
+        ];
+        let nft_v4 = [
+            "add rule ip shorewallng nat/LOC_IF_out ip saddr 192.168.4.0/24 udp sport 1024-65535 counter snat prefix to 10.40.0.0/24",
+            "add rule ip shorewallng nat/NET_IF_in ip daddr 10.20.0.0/24 ip saddr 172.16.0.0/12 tcp dport 80 counter dnat prefix to 192.168.2.0/24",
+            "add rule ip shorewallng nat/NET_IF_in ip daddr 10.21.0.0/24 tcp dport { 22, 2222 } counter dnat prefix to 192.168.3.0/24",
+            "add rule ip shorewallng nat/NET_IF_out ip saddr 192.168.5.0/24 icmp type 8 counter snat prefix to 10.50.0.0/24",
+            "add rule ip shorewallng nat/NET_IF_out ip saddr 192.168.6.0/24 counter snat prefix to 10.60.0.0/24",
+        ];
+        // one rule per interface chain: the optimizer moves it to PREROUTING / POSTROUTING
+        let ipt_v6 = [
+            "-A PREROUTING -i eth0 -p 17 --dport 53 --sport 1024:65535 -d 2001:db8:96::/64 -j NETMAP --to 2001:db8:2::/64",
+            "-A POSTROUTING -o eth0 -p 6 -s 2001:db8:2::/64 -d 2001:db8:f::/48 -m multiport --dports 80,443 -j NETMAP --to 2001:db8:97::/64",
+        ];
+        let nft_v6 = [
+            "add rule ip6 shorewallng nat/PREROUTING iifname \"eth0\" udp dport 53 udp sport 1024-65535 ip6 daddr 2001:db8:96::/64 counter dnat prefix to 2001:db8:2::/64",
+            "add rule ip6 shorewallng nat/POSTROUTING oifname \"eth0\" ip6 saddr 2001:db8:2::/64 ip6 daddr 2001:db8:f::/48 tcp dport { 80, 443 } counter snat prefix to 2001:db8:97::/64",
+        ];
+        for (case, netmap, ipt, nft) in [("v4-nat", v4, &ipt_v4[..], &nft_v4[..]), ("v6-netmap", v6, &ipt_v6[..], &nft_v6[..])] {
+            let (mut c, _d) = case_ctx_with(case, &[("netmap", netmap)]);
+            let text = crate::compiler::compile_to_preview(&mut c).unwrap();
+            assert_eq!(nat_rules(&text), ipt, "{}", case);
+            assert!(c.diag.warnings.iter().all(|w| !w.message.contains("netmap")), "{:?}", c.diag.warnings.lines());
+            assert_eq!(nat_rules(&case_preview_nftables(case, &[("netmap", netmap)])), nft, "{}", case);
+        }
     }
 }

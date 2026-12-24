@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The matches of a rule (Perl: the option keys of a rule hash in
-//! Chains.pm), how repeated options are merged (`add_match`, Perl:
-//! `set_rule_option`), and the parser for user-written iptables text
-//! (`transform`, Perl: `transform_rule`).
+// Modified for shorewallng since 2026.
+//! The matches of a rule, how repeated options are merged (`add_match`), and
+//! the parser for user-written iptables text (`transform`).
 //!
 //! The match builders return typed matches; only the emitter
 //! (`emit::format_match`) turns them into text. Iptables text is parsed only
 //! where the configuration supplies it (the text after `;;`, `IPTABLES(...)`
 //! and the like); [`MatchSeq`] merges such text with the typed matches
-//! around it exactly as Perl merges the concatenated text.
+//! around it exactly as if all of it were concatenated as text and parsed.
 //!
 //! Every match module the compiler writes is typed ([`Match::Mark`],
 //! [`Match::Policy`], ...; their values are in `matchtypes.rs`); a module
@@ -47,8 +46,8 @@ pub enum Header {
 }
 
 impl Header {
-    /// Every header option, in the order Perl's `%opttype` lists them for
-    /// the optimizer (`merge_rules`, `compatible`).
+    /// Every header option, in the order the optimizer compares them
+    /// (`merge_rules`, `compatible`).
     pub const ALL: [Header; 9] = [Header::Proto, Header::Dport, Header::Sport, Header::IcmpType, Header::Icmpv6Type, Header::Source, Header::Dest, Header::In, Header::Out];
 
     /// The option name: `i` is written `-i`, `dport` is written `--dport`.
@@ -175,7 +174,7 @@ pub enum Match {
 }
 
 /// The key of an option in a rule ([`Match::opt_key`]): options with the
-/// same key are merged (Perl: the keys of the rule hash).
+/// same key are merged.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum OptKey {
     Header(Header),
@@ -185,7 +184,7 @@ pub enum OptKey {
     Module(String),
 }
 
-/// How a repeated option is merged (Perl: Chains.pm `%opttype`).
+/// How a repeated option is merged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptType {
     /// May appear once (`-p`, `-s`, ...).
@@ -308,7 +307,7 @@ impl Match {
         Match::module(name, value)
     }
 
-    /// The name Perl gives the option in a rule hash (`p`, `dport`,
+    /// The name of the option in a rule (`p`, `dport`,
     /// `conntrack --ctstate`, `conntrack ! --ctorigdst`, `mark`, ...). The
     /// optimizer and the log chains compare rules by these names and
     /// [`Match::value_text`].
@@ -320,7 +319,7 @@ impl Match {
         }
     }
 
-    /// The value Perl stores under [`Match::key`]: a header option's value
+    /// The value stored under [`Match::key`]: a header option's value
     /// with its `! `, a conntrack option's value, a module's arguments.
     pub fn value_text(&self) -> String {
         match self {
@@ -386,7 +385,7 @@ impl Match {
         })
     }
 
-    /// The key of the option in a rule (Perl: the key of the rule hash):
+    /// The key of the option in a rule:
     /// a header option, a conntrack field with its inversion, or a module.
     pub fn opt_key(&self) -> OptKey {
         match self {
@@ -407,7 +406,6 @@ impl Match {
     }
 
     /// How a repeated option is merged.
-    // Perl: Chains.pm::get_opttype
     pub fn opttype(&self) -> OptType {
         match self {
             Match::Header { .. } => OptType::Unique,
@@ -427,14 +425,13 @@ impl Match {
         }
     }
 
-    /// The same option as `other` (Perl: the same key of the rule hash).
+    /// The same option as `other`.
     pub fn same_option(&self, other: &Match) -> bool {
         self.opt_key() == other.opt_key()
     }
 
     /// A conntrack match with exactly one option (`--ctstate NEW` or
-    /// `! --ctstate NEW`) is that option (Perl: the COMPLEX case of
-    /// `set_rule_option`).
+    /// `! --ctstate NEW`) is that option.
     fn split_conntrack(self) -> Match {
         if let Match::Module { module, args } = &self {
             if module == "conntrack" {
@@ -487,8 +484,7 @@ impl Match {
     }
 }
 
-/// Add one option to a rule's match list, merging repeated options the way Perl does.
-// Perl: Chains.pm::set_rule_option
+/// Add one option to a rule's match list, merging repeated options.
 pub fn add_match(v: &mut Vec<Match>, m: Match, kludgefree: bool) -> Result<()> {
     let m = m.split_conntrack();
     let t = m.opttype();
@@ -578,8 +574,8 @@ pub(crate) enum Opt {
     Jump(super::Jump, String, String),
 }
 
-/// The options of iptables text, in order, each given to `f` (Perl: the
-/// loop of `transform_rule`). Each option takes the parameters after it up
+/// The options of iptables text, in order, each given to `f`. Each option
+/// takes the parameters after it
 /// to the next option; a `!` before an option inverts it.
 fn options(toks: &[&str], mut f: impl FnMut(Opt) -> Result<()>) -> Result<()> {
     let bad = |m: String| Error::config(ErrorKind::Syntax, m, None);
@@ -666,7 +662,6 @@ fn parameters<'a>(toks: &[&'a str], params: &mut Vec<&'a str>) -> usize {
 }
 
 /// Parse iptables rule text (matches and optionally `-j target opts`).
-// Perl: Chains.pm::transform_rule
 pub fn transform(input: &str, kludgefree: bool) -> Result<Parsed> {
     let toks: Vec<&str> = input.split_whitespace().collect();
     let mut out = Parsed::default();
@@ -684,18 +679,17 @@ pub fn transform(input: &str, kludgefree: bool) -> Result<Parsed> {
 #[derive(Debug, Clone)]
 enum Item {
     Match(Match),
-    /// More parameters of the option before (Perl writes the options of the
-    /// `tcp` match after `-p tcp`, as in `-p 6 --tcp-flags SYN,RST SYN`).
+    /// More parameters of the option before (the options of the `tcp` match
+    /// come after `-p tcp`, as in `-p 6 --tcp-flags SYN,RST SYN`).
     Params(String),
     /// Iptables text from the configuration.
     Text(String),
 }
 
 /// The matches of a rule while it is built: typed matches and iptables text
-/// from the configuration, in order, not yet merged (Perl builds the rule as
-/// text and merges it in `transform_rule`).
+/// from the configuration, in order, not yet merged.
 ///
-/// [`MatchSeq::merge`] merges them as Perl merges the concatenated text: the
+/// [`MatchSeq::merge`] merges them as if they were concatenated text: the
 /// typed matches are merged as they are (spaced as in text), and only the
 /// text is parsed. Text
 /// that starts with parameters continues the option before it (`;; --syn`
@@ -809,7 +803,7 @@ impl MatchSeq {
             })
     }
 
-    /// Merge the matches (Perl: `transform_rule` of the rule's text).
+    /// Merge the matches (as `transform` merges the rule's text).
     pub fn merge(&self, kludgefree: bool) -> Result<Parsed> {
         if self.needs_text() {
             return transform(&self.to_text(), kludgefree);

@@ -71,14 +71,14 @@ add rule ip shorewallng loc-net ct state established,related counter accept
 add rule ip shorewallng loc-net counter accept
 add rule ip shorewallng loc_frwd oifname "eth1" counter goto .ksfilter
 add rule ip shorewallng loc_frwd oifname "eth0" counter jump loc-net
-add rule ip shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip shorewallng net-all counter log prefix "net-all DROP " level info
 add rule ip shorewallng net-all counter drop
 add rule ip shorewallng net-loc ct state established,related counter accept
 add rule ip shorewallng net-loc counter jump forwardUPnP
 add rule ip shorewallng net-loc counter goto net-all
 add rule ip shorewallng net_frwd oifname "eth0" counter goto .ksfilter
 add rule ip shorewallng net_frwd oifname "eth1" counter jump net-loc
-add rule ip shorewallng .ksfilter counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip shorewallng .ksfilter counter log prefix "sfilter DROP " level info
 add rule ip shorewallng .ksfilter counter drop
 __EOF__
 

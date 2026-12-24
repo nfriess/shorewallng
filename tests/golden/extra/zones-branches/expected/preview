@@ -85,7 +85,7 @@ COMMIT
 -A INPUT -i eth9 -j eth9_in
 -A INPUT -m iface --dev-in --loopback -j ACCEPT
 -A INPUT -i eth8 -j ACCEPT
--A INPUT -j LOG --log-level 6 --log-prefix "Shorewall:INPUT:REJECT:"
+-A INPUT -j LOG --log-level 6 --log-prefix "INPUT REJECT "
 -A INPUT -g reject
 -A FORWARD -i eth0 -m policy --dir in --pol none -j net_frwd
 -A FORWARD -i eth1 -j loc_frwd
@@ -99,10 +99,10 @@ COMMIT
 -A FORWARD -i eth9 -j eth9_fwd
 -A FORWARD -i eth10 -j eth10_fwd
 -A FORWARD -i lo -j lo_fwd
--A FORWARD -j LOG --log-level 6 --log-prefix "Shorewall:FORWARD:REJECT:"
+-A FORWARD -j LOG --log-level 6 --log-prefix "FORWARD REJECT "
 -A FORWARD -g reject
 -A OUTPUT -o eth0 -m policy --dir out --pol none -j fw-all
--A OUTPUT -o eth1 -m policy --dir out --pol none -j fw-all
+-A OUTPUT -o eth1 -j fw-all
 -A OUTPUT -o eth2 -m policy --dir out --pol none -j fw-all
 -A OUTPUT -o eth3 -j eth3_out
 -A OUTPUT -o eth4 -j eth4_out
@@ -115,11 +115,11 @@ COMMIT
 -A all-all -p tcp -m policy --pol none --dir in -j tcpflags
 -A all-all -m conntrack --ctstate NEW,ESTABLISHED,INVALID,UNTRACKED -m policy --pol none --dir in -j dynamic
 -A all-all -p tcp -m policy --pol none --dir in -j tcpflags
--A all-all -j LOG --log-level 6 --log-prefix "Shorewall:all-all:REJECT:"
+-A all-all -j LOG --log-level 6 --log-prefix "all-all REJECT "
 -A all-all -g reject
 -A dmz2_frwd -j MARK --set-mark 0x400/0xf00
 -A dmz2_frwd -o eth0 -m policy --dir out --pol none -j all-all
--A dmz2_frwd -o eth1 -m policy --dir out --pol none -j all-all
+-A dmz2_frwd -o eth1 -j all-all
 -A dmz2_frwd -o eth2 -m policy --dir out --pol none -j all-all
 -A dmz2_frwd -o eth3 -m policy --dir out --pol none -j ACCEPT
 -A dmz2_frwd -o eth4 -d 10.0.4.0/24 -m policy --dir out --pol none -j ACCEPT
@@ -132,7 +132,7 @@ COMMIT
 -A dmz_frwd -p tcp -m policy --pol none --dir in -j tcpflags
 -A dmz_frwd -j MARK --set-mark 0x300/0xf00
 -A dmz_frwd -o eth0 -m policy --dir out --pol none -j all-all
--A dmz_frwd -o eth1 -m policy --dir out --pol none -j all-all
+-A dmz_frwd -o eth1 -j all-all
 -A dmz_frwd -o eth3 -m policy --dir out --pol none -j all-all
 -A dmz_frwd -o eth4 -d 10.0.4.0/24 -m policy --dir out --pol none -j all-all
 -A dmz_frwd -o eth9 -d 10.0.5.0/24 -m policy --dir out --pol none -j all-all
@@ -145,7 +145,7 @@ COMMIT
 -A dyn-dyn2 -g all-all
 -A dyn2_frwd -j MARK --set-mark 0x700/0xf00
 -A dyn2_frwd -o eth0 -m policy --dir out --pol none -j all-all
--A dyn2_frwd -o eth1 -m policy --dir out --pol none -j all-all
+-A dyn2_frwd -o eth1 -j all-all
 -A dyn2_frwd -o eth2 -m policy --dir out --pol none -j all-all
 -A dyn2_frwd -o eth3 -m policy --dir out --pol none -j all-all
 -A dyn2_frwd -o eth4 -d 10.0.4.0/24 -m policy --dir out --pol none -j all-all
@@ -155,7 +155,7 @@ COMMIT
 -A dyn2_frwd -o eth9 -m policy --dir out --pol none -j all-all
 -A dyn_frwd -j MARK --set-mark 0x600/0xf00
 -A dyn_frwd -o eth0 -m policy --dir out --pol none -j all-all
--A dyn_frwd -o eth1 -m policy --dir out --pol none -j all-all
+-A dyn_frwd -o eth1 -j all-all
 -A dyn_frwd -o eth2 -m policy --dir out --pol none -j all-all
 -A dyn_frwd -o eth3 -m policy --dir out --pol none -j all-all
 -A dyn_frwd -o eth4 -d 10.0.4.0/24 -m policy --dir out --pol none -j all-all
@@ -251,13 +251,13 @@ __EOF__
 -A logdrop -j DROP
 -A logreject -j reject
 -A net-all -p tcp -m policy --pol none --dir in -j tcpflags
--A net-all -j LOG --log-level 6 --log-prefix "Shorewall:net-all:DROP:"
+-A net-all -j LOG --log-level 6 --log-prefix "net-all DROP "
 -A net-all -j DROP
 -A net-loc -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 -A net-loc -p 6 --dport 22 -j ACCEPT
 -A net-loc -g net-all
 -A net_frwd -p tcp -m policy --pol none --dir in -j tcpflags
--A net_frwd -o eth1 -m policy --dir out --pol none -j net-loc
+-A net_frwd -o eth1 -j net-loc
 -A net_frwd -o eth2 -m policy --dir out --pol none -j net-all
 -A net_frwd -o eth3 -m policy --dir out --pol none -j net-all
 -A net_frwd -o eth4 -d 10.0.4.0/24 -m policy --dir out --pol none -j net-all
@@ -276,7 +276,7 @@ __EOF__
 -A reject -p 1 -j REJECT --reject-with icmp-host-unreachable
 -A reject -j REJECT --reject-with icmp-host-prohibited
 -A sfilter1 -m policy --pol ipsec --dir out -j RETURN
--A sfilter1 -j LOG --log-level 6 --log-prefix "Shorewall:sfilter1:DROP:"
+-A sfilter1 -j LOG --log-level 6 --log-prefix "sfilter1 DROP "
 -A sfilter1 -j DROP
 -A tcpflags -p tcp --tcp-flags ALL FIN,URG,PSH -j DROP
 -A tcpflags -p tcp --tcp-flags ALL NONE -j DROP

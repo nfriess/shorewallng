@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Capability probing (Perl: Config.pm::determine_capabilities and the
-//! `%detect_capability` functions).
+// Modified for shorewallng since 2026.
+//! Capability probing.
 //!
 //! [`determine_capabilities`] runs both probes, whatever back end the
 //! configuration selects: first the nftables probe ([`super::nftprobe`]),
@@ -15,15 +15,15 @@
 //! match, for example a link to a busybox without that applet). With
 //! BACKEND=iptables that is an error.
 //!
-//! The iptables probes are the same iptables commands that Perl runs, against two
+//! The iptables probes are iptables commands run against two
 //! scratch chains (`fooX<pid>`, `foo1X<pid>`, and `fooX<pid>` in the other
 //! tables a probe needs), a scratch ipset and a scratch nfacct object, all
 //! removed afterwards. Without a capabilities file every capability is
-//! detected up front ([`determine_capabilities`]), which gives the same
-//! results as Perl's lazy detection. A capability that a capabilities file
-//! does not list is probed when it is first needed ([`LazyProbe`], kept by
-//! [`Capabilities`]). Kernel modules are not loaded (Perl's
-//! LOAD_HELPERS_ONLY / MODULESDIR handling is not ported): the probes rely
+//! detected up front ([`determine_capabilities`]), with the same results
+//! as detecting each one when it is first needed. A capability that a
+//! capabilities file does not list is probed when it is first needed
+//! ([`LazyProbe`], kept by [`Capabilities`]). Kernel modules are not loaded
+//! (there is no LOAD_HELPERS_ONLY / MODULESDIR handling): the probes rely
 //! on module autoloading.
 //!
 //! * Commands run as argument vectors through [`System::run`], never through
@@ -46,7 +46,7 @@ use crate::system::{xtables_lock_conflict, CmdOutput, System, XtablesWait};
 use std::rc::Rc;
 use std::sync::Mutex;
 
-/// Capability version written by this compiler (Perl: `$globals{CAPVERSION}`).
+/// Capability version written by this compiler.
 pub const CAPVERSION: &str = "50207";
 
 /// Inputs of the probes taken from the configuration.
@@ -87,8 +87,8 @@ impl From<StartFailure> for Error {
 
 /// The capabilities that are set rather than probed, or always absent:
 /// never probed on their own.
-// Perl: determine_capabilities sets the first four; the others have no
-// detection function in 5.2.9 (always false)
+// the first four are set by the probe itself; the others have no
+// detection (always false)
 const NOT_PROBED: [Cap; 9] = [
     Cap::Capversion,
     Cap::Kernelversion,
@@ -135,7 +135,6 @@ impl Scratch {
     /// commands wait for the xtables lock under the probe's policy. Used by
     /// the probe (at its end, on an error and after a signal) and by the
     /// panic hook.
-    // Perl: Config.pm::cleanup_iptables
     pub(crate) fn remove(&self, sys: &dyn System) {
         let ipt = |args: &[&str]| {
             let _ = self.lock_wait.run(sys, &self.iptables, args, self.wait_option);
@@ -285,7 +284,6 @@ impl<'a> Prober<'a> {
     /// (unless `wait_option` says so already), create the two scratch
     /// chains and check for state match support. `caps` holds what is
     /// known already (it is not probed again).
-    // Perl: Config.pm::get_capabilities (-w) and determine_capabilities
     fn start(e: &'a ProbeEnv<'a>, caps: Capabilities, wait_option: Option<bool>) -> std::result::Result<Prober<'a>, StartFailure> {
         let pid = std::process::id();
         let signals = SignalBlock::new();
@@ -407,7 +405,6 @@ impl<'a> Prober<'a> {
 
     /// Run iptables under the lock policy; did it succeed? A command that
     /// cannot get the lock stops the probe.
-    // Perl: qt1
     fn ipt(&mut self, args: &[&str]) -> bool {
         if self.stop.is_some() {
             return false;
@@ -500,7 +497,7 @@ impl<'a> Prober<'a> {
         self.e.sys.which(prog).map(|p| p.display().to_string())
     }
 
-    /// Perl: `system( "TOOL ARGS 2>&1 | grep -q PATTERN" ) == 0`: does a
+    /// Run `TOOL ARGS`: does a
     /// line of the program's output (either stream) match?
     fn output_matches(&mut self, prog: &str, args: &[&str], f: impl Fn(&str) -> bool) -> bool {
         self.run(prog, args).is_some_and(|o| o.stdout.lines().chain(o.stderr.lines()).any(f))
@@ -723,7 +720,7 @@ impl<'a> Prober<'a> {
             Cap::TcpmssTarget => self.a("-p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"),
             Cap::CpuFanout => self.have(Cap::NfqueueTarget) && self.a("-j NFQUEUE --queue-balance 0:3 --queue-cpu-fanout"),
             Cap::RestoreWaitOption => {
-                // Perl: `$iptables-restore --wait < /dev/null 2>&1` prints nothing
+                // `iptables-restore --wait < /dev/null` prints nothing on either stream
                 let r = self.e.sys.run_input(&format!("{}-restore", self.e.iptables), &["--wait"], "");
                 self.check_signal();
                 matches!(r, Ok(o) if o.stdout.is_empty() && o.stderr.is_empty()) && self.stop.is_none()
@@ -760,8 +757,8 @@ impl<'a> Prober<'a> {
     }
 }
 
-/// Kernel version as Perl computes it from `uname -r`.
-// Perl: Config.pm::determine_kernelversion
+/// Kernel version from `uname -r`: major, then minor and patch as two digits each
+/// (6.8.0 is 60800); a missing patch is 00.
 pub fn kernel_version(release: &str) -> Result<String> {
     let nums: Vec<u32> = release.split(|c: char| !c.is_ascii_digit()).take(3).map(|s| s.parse().unwrap_or(0)).collect();
     let parts: Vec<&str> = release.splitn(4, |c: char| !c.is_ascii_digit()).collect();
@@ -791,7 +788,6 @@ fn probe_tools(e: &ProbeEnv, caps: &mut Capabilities) {
 
 /// Probe all capabilities: nftables first, then iptables (see the module
 /// comment).
-// Perl: Config.pm::determine_capabilities (+ lazy detect_capability)
 pub fn determine_capabilities(e: &ProbeEnv) -> Result<Capabilities> {
     let mut caps = Capabilities::new();
     caps.set(Cap::Capversion, CAPVERSION);
@@ -806,7 +802,7 @@ pub fn determine_capabilities(e: &ProbeEnv) -> Result<Capabilities> {
         Err(StartFailure::NotWorking(caps, why)) if e.iptables_optional => return Ok(without_iptables(e, *caps, why.to_string())),
         Err(f) => return Err(f.into()),
     };
-    // Perl: $capabilities{WAIT_OPTION} = $iptablesw
+    // the probe found out whether iptables accepts -w
     let wait = p.scratch.wait_option;
     p.caps.set_flag(Cap::WaitOption, wait);
     for &cap in Cap::ALL.iter().filter(|c| !matches!(c, Cap::Capversion | Cap::Kernelversion | Cap::LogOptions | Cap::WaitOption)) {
@@ -1018,7 +1014,7 @@ mod tests {
 
     #[test]
     fn tool_help_probes_read_both_streams() {
-        // Perl: `TOOL ... help 2>&1 | grep -q PATTERN`
+        // `TOOL ... help`: either output stream may hold the pattern
         let mut sys = base_system();
         let usage = |stdout: &str, stderr: &str| CmdOutput { status: 255, stdout: stdout.into(), stderr: stderr.into() };
         sys.commands.insert("/sbin/tc filter add flow help".into(), usage("", "Usage: ... flow ...\n"));

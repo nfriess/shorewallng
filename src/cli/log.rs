@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Reading the packet log: the source is found automatically (the systemd
 //! journal, busybox `logread`, or a log file; [`setup_logread`]) unless
 //! `--log-file=PATH` names a file; `show log`, the log part of `dump`,
 //! `hits` and `logwatch`.
-//!
-//! Perl/shell: lib.cli setup_logread, syslog_circular_buffer, packet_log,
-//! search_log, hits_command, logwatch, logwatch_command.
 
 use super::args::CmdOpts;
 use super::report::{bre, read_fields, user_regex, valid_regex, Rep};
 use super::{CliError, Output};
+use crate::config::conf::DEFAULT_LOGFORMAT;
 use crate::family::Family;
 use crate::system::System;
 use regex_lite::Regex;
@@ -44,7 +43,7 @@ pub const JOURNAL_DIR: &str = "/run/systemd/journal";
 /// `logread` buffer.
 pub const LOG_FILES: [&str; 3] = ["/var/log/kern.log", "/var/log/messages", "/var/log/syslog"];
 
-/// lib.cli syslog_circular_buffer: is a `syslogd -C` or `logd -S` running?
+/// Is a `syslogd -C` or `logd -S` circular buffer running?
 pub fn syslog_circular_buffer(rep: &Rep) -> bool {
     let Some(ps) = rep.which("ps") else { return false };
     let Ok(o) = rep.sys.run(&ps, &["w"]) else { return false };
@@ -66,7 +65,7 @@ fn file_source(path: &str) -> LogReader {
     LogReader { name: path.to_string(), source: LogSource::File(PathBuf::from(path)) }
 }
 
-/// Find the packet log (lib.cli setup_logread, without LOGFILE). With
+/// Find the packet log. With
 /// `log_file` (`--log-file`), that file, which must be readable.
 /// Otherwise the first of:
 /// 1. the systemd journal (`journalctl -k`), when it runs ([`JOURNAL_DIR`]
@@ -77,7 +76,6 @@ fn file_source(path: &str) -> LogReader {
 /// 4. `logread`, when it is found.
 ///
 /// Without any, the error names `--log-file`.
-// Perl/shell: lib.cli setup_logread
 pub fn setup_logread(rep: &Rep, log_file: Option<&str>) -> Result<LogReader, CliError> {
     let readable = |p: &str| rep.sys.read_file(Path::new(p)).is_ok();
     if let Some(f) = log_file {
@@ -152,13 +150,18 @@ fn packet_pattern(family: Family) -> Regex {
 
 /// The `sed` edits of packet_log and search_log: drop ` kernel:`, the MAC
 /// (unless `-m` or VERBOSITY > 2), the kernel time stamp, the host name
-/// and the LOGFORMAT prefix; IPv6 addresses shortened.
+/// and the LOGFORMAT prefix; IPv6 addresses shortened. The kernel writes an
+/// IPv6 address in full (`2001:0db8:0000:...`), in the SRC= and DST= fields
+/// only (those of the packet, and those of the packet an ICMPv6 error
+/// quotes); the shortening edits only these values, so the time of day and
+/// the MAC are left as they are.
 pub struct LogEdit {
     family: Family,
     macs: bool,
     mac: Regex,
     stamp: Regex,
     host: Regex,
+    addr: Regex,
     z1: Regex,
     z2: Regex,
     z3: Regex,
@@ -174,6 +177,7 @@ impl LogEdit {
             mac: valid_regex("MAC=.* SRC="),
             stamp: valid_regex(r"\[.*\] "),
             host: host_re,
+            addr: valid_regex(r"(^|[ \[])(SRC|DST)=([0-9A-Fa-f:]+)"),
             z1: valid_regex("0000:"),
             z2: valid_regex(":::+"),
             z3: valid_regex(":0+"),
@@ -187,18 +191,24 @@ impl LogEdit {
         }
         s = self.stamp.replace(&s, "").into_owned();
         if self.family == Family::Ipv6 {
-            s = self.z1.replace_all(&s, ":").into_owned();
-            s = self.z2.replace_all(&s, "::").into_owned();
-            s = self.z3.replace_all(&s, ":").into_owned();
+            s = self.addr.replace_all(&s, |c: &regex_lite::Captures| format!("{}{}={}", &c[1], &c[2], self.shorten(&c[3]))).into_owned();
         }
         self.host.replace(&s, " ").into_owned()
+    }
+
+    /// An IPv6 address with its zeros shortened: `0000:` groups and runs of
+    /// colons to `::`, leading zeros dropped.
+    fn shorten(&self, a: &str) -> String {
+        let a = self.z1.replace_all(a, ":");
+        let a = self.z2.replace_all(&a, "::");
+        self.z3.replace_all(&a, ":").into_owned()
     }
 }
 
 /// LOGFORMAT as the CLI uses it: the configured value (default
-/// `Shorewall:%s.%s`) up to its first `%`.
+/// [`DEFAULT_LOGFORMAT`], which gives an empty prefix) up to its first `%`.
 pub fn logformat_prefix(conf: &str) -> String {
-    let f = if conf.is_empty() { "Shorewall:%s.%s" } else { conf };
+    let f = if conf.is_empty() { DEFAULT_LOGFORMAT } else { conf };
     f.split('%').next().unwrap_or("").to_string()
 }
 
@@ -212,7 +222,7 @@ pub fn log_edit(rep: &Rep) -> LogEdit {
     LogEdit::new(rep.family(), rep.showmacs || rep.verbosity > 2, short_host(&rep.env.hostname), &logformat_prefix(&rep.cc.logformat))
 }
 
-/// lib.cli packet_log: the last `n` packets logged.
+/// The last `n` packets logged.
 pub fn packet_log(rep: &Rep, log: &LogReader, n: usize, out: &mut Output) {
     let pat = packet_pattern(rep.family());
     let edit = log_edit(rep);
@@ -221,7 +231,7 @@ pub fn packet_log(rep: &Rep, log: &LogReader, n: usize, out: &mut Output) {
     }
 }
 
-/// lib.cli search_log: the packets whose log line matches `regex` (a basic
+/// The packets whose log line matches `regex` (a basic
 /// regular expression, as grep reads it).
 pub fn search_log(rep: &Rep, log: &LogReader, regex: &str, out: &mut Output) {
     let pat = packet_pattern(rep.family());
@@ -262,7 +272,7 @@ pub fn services_for(services: &str, port: &str) -> String {
     v.join(",")
 }
 
-/// The body of `hits` (lib.cli hits_command) for the log lines; `today` is
+/// The body of `hits` for the log lines; `today` is
 /// the `-t` date prefix (`Dec 12`, `Dec  2`).
 pub fn hits_report(lines: &[String], today: Option<&str>, services: &str) -> String {
     let today = today.map(|t| format!("^{}.*", regex_lite::escape(t))).unwrap_or_default();
@@ -321,7 +331,7 @@ pub fn month_day(sys: &dyn System) -> String {
     format!("{} {:2}", MONTHS[((t.month.max(1) - 1) % 12) as usize], t.day)
 }
 
-/// lib.cli clear_term: clear a terminal.
+/// Clear a terminal.
 pub fn clear_term(rep: &Rep, out: &mut Output) {
     if rep.sys.stdout_is_terminal() {
         if let Some(c) = rep.which("clear") {
@@ -333,7 +343,6 @@ pub fn clear_term(rep: &Rep, out: &mut Output) {
 }
 
 /// `hits [-t]` (`today`: -t).
-// Perl/shell: lib.cli hits_command
 pub fn hits(rep: &Rep, log: &LogReader, today: bool, out: &mut Output) -> Result<(), CliError> {
     clear_term(rep, out);
     out.line(&rep.header("Hits"));
@@ -396,7 +405,6 @@ pub fn logwatch_interval(rest: &[String]) -> Result<i64, CliError> {
 /// `logwatch [interval]`: the packet log, refreshed every `interval`
 /// seconds (default 30); with a negative interval, wait for a key press
 /// after each change. Runs until interrupted.
-// Perl/shell: lib.cli logwatch_command, logwatch
 pub fn logwatch(rep: &mut Rep, log: &LogReader, o: &CmdOpts, interval: i64) -> Result<(), CliError> {
     rep.verbosity += o.count('v') as i32 - o.count('q') as i32;
     rep.showmacs |= o.has('m');
@@ -460,7 +468,7 @@ pub fn logwatch(rep: &mut Rep, log: &LogReader, o: &CmdOpts, interval: i64) -> R
 mod tests {
     use super::*;
 
-    const LOG: &str = "Dec  1 09:00:00 gw kernel: [ 100.000001] Shorewall:net-fw:DROP:IN=eth0 OUT= MAC=02:00:00:00:00:00:02:00:00:00:00:09:08:00 SRC=203.0.113.5 DST=10.1.0.2 LEN=60 PROTO=TCP SPT=40000 DPT=22 WINDOW=64240\n\
+    const LOG: &str = "Dec  1 09:00:00 gw kernel: [ 100.000001] fw:net-fw:DROP:IN=eth0 OUT= MAC=02:00:00:00:00:00:02:00:00:00:00:09:08:00 SRC=203.0.113.5 DST=10.1.0.2 LEN=60 PROTO=TCP SPT=40000 DPT=22 WINDOW=64240\n\
 Dec  1 09:00:05 gw systemd[1]: Started something.\n\
 Dec 11 23:59:59 other kernel: [ 200.5] net-loc REJECT IN=eth1 OUT=eth0 SRC=192.168.1.10 DST=198.51.100.7 LEN=84 PROTO=ICMP TYPE=8 CODE=0\n\
 Dec 12 08:00:01 gw kernel: [ 301.1] net-fw DROP IN=eth0 OUT= MAC=02:00 SRC=203.0.113.5 DST=10.1.0.2 LEN=60 PROTO=TCP SPT=40002 DPT=443 WINDOW=1\n\
@@ -472,21 +480,47 @@ Dec 12 08:00:02 gw kernel: [ 302.1] net-fw DROP IN=eth0 OUT= SRC=2001:0db8:0000:
 
     #[test]
     fn log_edits() {
-        let e = LogEdit::new(Family::Ipv4, false, "gw", "Shorewall:");
+        let e = LogEdit::new(Family::Ipv4, false, "gw", "fw:");
         let l = lines();
         assert_eq!(e.apply(&l[0]), "Dec  1 09:00:00 net-fw:DROP:IN=eth0 OUT= SRC=203.0.113.5 DST=10.1.0.2 LEN=60 PROTO=TCP SPT=40000 DPT=22 WINDOW=64240");
         assert_eq!(e.apply(&l[2]), "Dec 11 23:59:59 other net-loc REJECT IN=eth1 OUT=eth0 SRC=192.168.1.10 DST=198.51.100.7 LEN=84 PROTO=ICMP TYPE=8 CODE=0");
         let m = LogEdit::new(Family::Ipv4, true, "gw", "");
-        assert!(m.apply(&l[0]).starts_with("Dec  1 09:00:00 Shorewall:net-fw:DROP:IN=eth0 OUT= MAC=02:"));
-        // IPv6: addresses shortened (the time stamp too, as in the shell)
+        assert!(m.apply(&l[0]).starts_with("Dec  1 09:00:00 fw:net-fw:DROP:IN=eth0 OUT= MAC=02:"));
+        // IPv6: addresses shortened, the time of day left alone
         let six = LogEdit::new(Family::Ipv6, false, "gw", "");
-        assert_eq!(six.apply(&l[4]), "Dec 12 08::2 net-fw DROP IN=eth0 OUT= SRC=2001:db8::5 DST=2001:db8:1::2 LEN=80 PROTO=TCP SPT=40003 DPT=22");
+        assert_eq!(six.apply(&l[4]), "Dec 12 08:00:02 net-fw DROP IN=eth0 OUT= SRC=2001:db8::5 DST=2001:db8:1::2 LEN=80 PROTO=TCP SPT=40003 DPT=22");
         assert!(packet_pattern(Family::Ipv4).is_match(&l[0]) && !packet_pattern(Family::Ipv4).is_match(&l[4]));
         assert!(packet_pattern(Family::Ipv6).is_match(&l[4]) && !packet_pattern(Family::Ipv6).is_match(&l[1]));
-        assert_eq!(logformat_prefix(""), "Shorewall:");
+        assert_eq!(logformat_prefix(""), "");
         assert_eq!(logformat_prefix("%s %s "), "");
         assert_eq!(logformat_prefix("fw:%s:%s:"), "fw:");
         assert_eq!(short_host("gw.example.org"), "gw");
+    }
+
+    /// IPv6 lines as the kernel writes them: only the SRC= and DST= values
+    /// are shortened (also those of the packet an ICMPv6 error quotes), not
+    /// the time of day, the MAC or the other fields.
+    #[test]
+    fn ipv6_log_edits_shorten_addresses_only() {
+        let lines = [
+            "Dec 12 08:00:02 gw kernel: [ 302.1] net-fw DROP IN=eth0 OUT= MAC=02:00:00:00:00:02:02:00:00:00:00:09:86:dd SRC=2001:0db8:0000:0000:0000:0000:0000:0005 DST=2001:0db8:0001:0000:0000:0000:0000:0002 LEN=80 TC=0 HOPLIMIT=60 FLOWLBL=0 PROTO=TCP SPT=40003 DPT=22 WINDOW=64240 RES=0x00 SYN URGP=0",
+            "Jan  1 00:00:00 gw kernel: [ 1.0] loc-net REJECT IN=eth1 OUT=eth0 SRC=fe80:0000:0000:0000:0211:22ff:fe33:4455 DST=ff02:0000:0000:0000:0000:0000:0000:0001 LEN=56 TC=0 HOPLIMIT=255 FLOWLBL=0 PROTO=ICMPv6 TYPE=133 CODE=0",
+            "Dec 12 10:05:00 gw kernel: net-fw DROP IN=eth0 OUT= SRC=2001:0db8:0000:0000:0000:0000:0000:0001 DST=0000:0000:0000:0000:0000:0000:0000:0001 LEN=104 TC=0 HOPLIMIT=64 FLOWLBL=0 PROTO=ICMPv6 TYPE=1 CODE=4 [SRC=2001:0db8:0001:0000:0000:0000:0000:0002 DST=2001:0db8:0000:0000:0000:0000:0000:0001 LEN=48 TC=0 HOPLIMIT=63 FLOWLBL=0 PROTO=UDP SPT=40000 DPT=53 LEN=8 ]",
+        ];
+        let e = LogEdit::new(Family::Ipv6, false, "gw", "");
+        assert_eq!(e.apply(lines[0]), "Dec 12 08:00:02 net-fw DROP IN=eth0 OUT= SRC=2001:db8::5 DST=2001:db8:1::2 LEN=80 TC=0 HOPLIMIT=60 FLOWLBL=0 PROTO=TCP SPT=40003 DPT=22 WINDOW=64240 RES=0x00 SYN URGP=0");
+        assert_eq!(e.apply(lines[1]), "Jan  1 00:00:00 loc-net REJECT IN=eth1 OUT=eth0 SRC=fe80::211:22ff:fe33:4455 DST=ff02::1 LEN=56 TC=0 HOPLIMIT=255 FLOWLBL=0 PROTO=ICMPv6 TYPE=133 CODE=0");
+        assert_eq!(
+            e.apply(lines[2]),
+            "Dec 12 10:05:00 net-fw DROP IN=eth0 OUT= SRC=2001:db8::1 DST=::1 LEN=104 TC=0 HOPLIMIT=64 FLOWLBL=0 PROTO=ICMPv6 TYPE=1 CODE=4 [SRC=2001:db8:1::2 DST=2001:db8::1 LEN=48 TC=0 HOPLIMIT=63 FLOWLBL=0 PROTO=UDP SPT=40000 DPT=53 LEN=8 ]"
+        );
+        // with the MAC shown (`-m`): the MAC is kept as written
+        let m = LogEdit::new(Family::Ipv6, true, "gw", "");
+        assert_eq!(m.apply(lines[0]), "Dec 12 08:00:02 net-fw DROP IN=eth0 OUT= MAC=02:00:00:00:00:02:02:00:00:00:00:09:86:dd SRC=2001:db8::5 DST=2001:db8:1::2 LEN=80 TC=0 HOPLIMIT=60 FLOWLBL=0 PROTO=TCP SPT=40003 DPT=22 WINDOW=64240 RES=0x00 SYN URGP=0");
+        // IPv4 lines are not edited
+        let four = LogEdit::new(Family::Ipv4, true, "gw", "");
+        let v4 = "Dec 12 08:00:00 gw kernel: net-fw DROP IN=eth0 OUT= MAC=02:00:00:00:00:02:02:00:00:00:00:09:08:00 SRC=10.0.0.1 DST=10.0.0.2 LEN=60";
+        assert_eq!(four.apply(v4), "Dec 12 08:00:00 net-fw DROP IN=eth0 OUT= MAC=02:00:00:00:00:02:02:00:00:00:00:09:08:00 SRC=10.0.0.1 DST=10.0.0.2 LEN=60");
     }
 
     #[test]

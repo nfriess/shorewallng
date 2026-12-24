@@ -60,8 +60,7 @@
 
       <varlistentry>
         <term><emphasis role="bold">INTERFACE</emphasis> -
-        <emphasis>interface</emphasis> (Optional as of Shorewall
-        4.4.16)</term>
+        <emphasis>interface</emphasis> (Optional)</term>
 
         <listitem>
           <para>Local interface where system with the ip address in ADDRESS is

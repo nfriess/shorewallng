@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The ruleset optimizer (Perl: Chains.pm `optimize_*`).
+// Modified for shorewallng since 2026.
+//! The ruleset optimizer.
 //!
 //! Levels follow the `OPTIMIZE` bit mask: 4 removes short and empty chains, 8 combines
 //! identical chains, 16 deletes duplicate rules and merges adjacent port and state rules.
-//! The Perl code walks hashes in a random order in a few places; here chains are always
-//! visited in name order (what Perl does under `--test`), so the output is deterministic.
+//! Chains are always visited in name order, so the output is deterministic.
 
 use super::matches::OptKey;
 use super::matchtypes::CtField;
@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 ///   and restores its rules by name;
 /// * `UPnP`, `forwardUPnP` and `MINIUPNPD-POSTROUTING`: miniupnpd adds its
 ///   rules to them, and `reload` saves those by chain name;
-/// * `SHOREWALL` and the chains whose names start with `DOCKER` (see
+/// * `SHOREWALLNG` and the chains whose names start with `DOCKER` (see
 ///   [`KEPT_CHAIN_PREFIXES`]): Docker's chains, saved and restored by name.
 ///
 /// From the first optimizer level on, such a chain is never renamed, never
@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// rules inside it (level 16), and the removal of the chains that nothing
 /// jumps to, which runs before the optimizer, removes it as it removes any
 /// other.
-pub const KEPT_CHAINS: &[&str] = &["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALL"];
+pub const KEPT_CHAINS: &[&str] = &["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALLNG"];
 
 /// The name prefixes of the chains that the optimizer leaves as they are,
 /// as [`KEPT_CHAINS`] lists names: Docker's chains (`DOCKER`,
@@ -57,7 +57,7 @@ pub struct OptConfig {
     pub rename_combined: bool,
 }
 
-/// Options that Perl's `%opttype` knows; every other match is a plain module match.
+/// Options with their own merge type (`OptType`); every other match is a plain module match.
 fn is_known_opt(m: &Match) -> bool {
     match m {
         Match::Header { .. } => true,
@@ -75,7 +75,7 @@ fn values_of(r: &Rule, name: &str) -> Vec<String> {
     r.matches.iter().filter(|m| m.key() == name).map(|m| m.value_text()).collect()
 }
 
-/// Perl: Chains.pm::port_count
+/// Number of ports in a port list.
 fn port_count(p: &str) -> usize {
     p.chars().filter(|c| *c == ',' || *c == ':').count() + 1
 }
@@ -85,18 +85,17 @@ fn multiport_key() -> OptKey {
     OptKey::Module("multiport".into())
 }
 
-/// A rule as Perl's rule hash: the options by key, with the rest of the
-/// rule (Perl's other keys of the hash).
+/// A rule by its options: the options by key, with the rest of the rule.
 #[derive(Debug, PartialEq)]
 struct KeyView<'a> {
     /// The options of each key, in order.
     opts: BTreeMap<OptKey, Vec<&'a Match>>,
-    /// The key of each match, in order (Perl's `matches`), skipped keys
+    /// The key of each match, in order, skipped keys
     /// included.
     order: Vec<OptKey>,
     target: &'a Target,
     jump: Option<Jump>,
-    /// Perl's `mode`: CAT_MODE (false) or CMD_MODE (true).
+    /// The rule's mode: cat mode (false) or command mode (true).
     cmd_mode: bool,
     cmdlevel: u32,
     /// No matches.
@@ -123,7 +122,7 @@ impl KeyView<'_> {
     }
 }
 
-/// The rule as Perl's hash keys and values, without the options of `skip`.
+/// The rule as keys and values, without the options of `skip`.
 fn key_view<'a>(r: &'a Rule, skip: &[OptKey]) -> KeyView<'a> {
     let mut opts: BTreeMap<OptKey, Vec<&Match>> = BTreeMap::new();
     let mut complex = false;
@@ -154,7 +153,7 @@ fn is_cat_mode(r: &Rule) -> bool {
 }
 
 /// What the optimizer compares to find duplicate rules and identical
-/// chains (Perl: the text of irule_to_string): a command as it is, or each
+/// chains: a command as it is, or each
 /// match with every option of its key, the jump and the target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RuleDigest {
@@ -167,7 +166,7 @@ pub(super) enum RuleDigest {
     },
 }
 
-/// Perl: irule_to_string (`with_comment`: irule_to_string1).
+/// What the optimizer compares of a rule (`with_comment`: its comment too).
 pub(super) fn rule_digest(r: &Rule, with_comment: bool) -> RuleDigest {
     if let Some(c) = &r.cmd {
         return RuleDigest::Cmd(c.clone());
@@ -193,8 +192,8 @@ fn module_opt<'a>(r: &'a Rule, module: &str) -> Option<&'a Match> {
     r.matches.iter().find(|m| m.module_name() == Some(module)).filter(|m| !matches!(m, Match::Module { args, .. } if args.is_empty()))
 }
 
-/// The header option `a` is `b` or `b` with more after it (Perl: the words
-/// of `a`'s value are the first words of `b`'s).
+/// The header option `a` is `b` or `b` with more after it (the words of
+/// `a`'s value are the first words of `b`'s).
 fn header_prefix(a: &Match, b: &Match) -> bool {
     let (Match::Header { invert: i1, value: v1, tcp: t1, .. }, Match::Header { invert: i2, value: v2, tcp: t2, .. }) = (a, b) else {
         return false;
@@ -215,7 +214,8 @@ fn header_prefix(a: &Match, b: &Match) -> bool {
     }
 }
 
-/// Perl: Chains.pm::compatible
+/// Whether two rules may be merged: their header options and policy matches
+/// agree, and at most one of them has ports with a multiport match.
 fn compatible(r1: &Rule, r2: &Rule) -> bool {
     for o in Header::ALL {
         let find = |r: &'_ Rule| r.matches.iter().find(|m| m.header_opt() == Some(o)).cloned();
@@ -237,7 +237,7 @@ fn compatible(r1: &Rule, r2: &Rule) -> bool {
     !((multiport(r1) && ports2) || (multiport(r2) && ports1))
 }
 
-/// Perl: Chains.pm::set_rule_option (the KLUDGEFREE form)
+/// Add an option to a rule while merging rules (the KLUDGEFREE form when `kludgefree`).
 fn set_rule_option(r: &mut Rule, m: &Match, kludgefree: bool) {
     if is_state(m) {
         if let Some(x) = r.matches.iter_mut().find(|x| x.same_option(m)) {
@@ -263,7 +263,6 @@ fn set_rule_option(r: &mut Rule, m: &Match, kludgefree: bool) {
 }
 
 /// Merge `from` into `to`. Returns the target of the merged rule.
-// Perl: Chains.pm::merge_rules
 fn merge_rules(to: &mut Rule, from: &Rule, kludgefree: bool) {
     for o in Header::ALL {
         if let Some(fm) = from.matches.iter().find(|m| m.header_opt() == Some(o)) {
@@ -313,7 +312,6 @@ fn bad_match(m: &Match) -> bool {
 }
 
 /// Delete duplicate rules from a chain.
-// Perl: Chains.pm::delete_duplicates
 fn delete_duplicates(rules: Vec<Rule>) -> Vec<Rule> {
     let digests: Vec<RuleDigest> = rules.iter().map(|r| rule_digest(r, false)).collect();
     let mut keep = vec![true; rules.len()];
@@ -425,7 +423,6 @@ fn merge_comment(comment: &mut String, last: &mut String, comment2: &str) -> boo
 }
 
 /// Combine adjacent rules that differ only in their destination ports.
-// Perl: Chains.pm::combine_dports
 fn combine_dports(rules: Vec<Rule>) -> Vec<Rule> {
     let mut out: Vec<Rule> = Vec::new();
     let mut it = rules.into_iter();
@@ -542,7 +539,6 @@ fn get_conntrack(r: &Rule) -> String {
 }
 
 /// Combine adjacent rules that differ only in their connection states.
-// Perl: Chains.pm::combine_states
 fn combine_states(rules: Vec<Rule>) -> Vec<Rule> {
     let mut out: Vec<Rule> = Vec::new();
     let mut it = rules.into_iter();
@@ -612,7 +608,6 @@ impl Chains {
     }
 
     /// Delete the jumps in `from` that refer to `to`.
-    // Perl: Chains.pm::delete_jumps
     pub fn delete_jumps(&mut self, from: ChainId, to: ChainId) {
         let toname = self.arena[to].name.clone();
         let mut refs = self.arena[to].references.get(&from).copied().unwrap_or(0);
@@ -638,7 +633,6 @@ impl Chains {
     }
 
     /// Delete the references to an empty chain.
-    // Perl: Chains.pm::delete_references
     fn delete_references(&mut self, to: ChainId) {
         for from in self.referrers(to) {
             self.delete_jumps(from, to);
@@ -646,7 +640,6 @@ impl Chains {
     }
 
     /// Append the rules of `chain1` to `chain2`, replacing the jump to `chain1` at the end of `chain2`.
-    // Perl: Chains.pm::copy_rules
     pub fn copy_rules(&mut self, chain1: ChainId, chain2: ChainId, nojump: bool) {
         let table = self.arena[chain1].table;
         let rules1 = self.arena[chain1].rules.clone();
@@ -676,7 +669,6 @@ impl Chains {
         }
     }
 
-    // Perl: Chains.pm::conditionally_copy_rules
     fn conditionally_copy_rules(&mut self, chain: ChainId, basictarget: &str) -> bool {
         let table = self.arena[chain].table;
         match self.find(table, basictarget) {
@@ -691,7 +683,6 @@ impl Chains {
 
     /// Replace jumps to `chain` with jumps to `with`'s target (and target
     /// options, comment and origin, where `with` has them).
-    // Perl: Chains.pm::replace_references
     fn replace_references(&mut self, chain: ChainId, with: &Rule, digests: Option<&mut HashMap<ChainId, Vec<RuleDigest>>>) {
         let (comment, origin) = (with.comment.as_str(), with.origin.as_str());
         let with_options = with.target.has_options();
@@ -744,8 +735,7 @@ impl Chains {
     }
 
     /// Replace jumps to `chain` with the single rule it contains, merging matches.
-    // Perl: Chains.pm::replace_references1
-    fn replace_references1(&mut self, chain: ChainId, rule: &Rule) -> usize {
+    fn replace_jumps_with_rule(&mut self, chain: ChainId, rule: &Rule) -> usize {
         let table = self.arena[chain].table;
         let name = self.arena[chain].name.clone();
         let target = rule.target.name().to_string();
@@ -789,7 +779,6 @@ impl Chains {
     }
 
     /// Delete redundant ACCEPT rules from the end of a policy chain whose policy is ACCEPT.
-    // Perl: Chains.pm::optimize_chain
     pub fn optimize_chain(&mut self, id: ChainId) {
         if !self.arena[id].referenced {
             return;
@@ -822,7 +811,6 @@ impl Chains {
         }
     }
 
-    // Perl: Chains.pm::optimize_level4
     fn optimize_level4(&mut self, table: Table, terminating: &mut HashSet<String>) -> u32 {
         let mut passes = 0;
         let mut progress = true;
@@ -879,7 +867,7 @@ impl Chains {
                         } else if self.arena[c].is_builtin() || !self.kludgefree {
                             // This case requires a new rule merging algorithm; ignore the chain from now on.
                             self.arena[c].optflags |= OptFlags::DONT_OPTIMIZE;
-                        } else if !self.arena[c].optflags.contains(OptFlags::DONT_MOVE) && self.replace_references1(c, &first) > 0 {
+                        } else if !self.arena[c].optflags.contains(OptFlags::DONT_MOVE) && self.replace_jumps_with_rule(c, &first) > 0 {
                             progress = true;
                         }
                     }
@@ -982,21 +970,18 @@ impl Chains {
         passes
     }
 
-    // Perl: Chains.pm::optimize_level8
-    //
-    // Unlike Perl, a chain absorbed in a round is gone: it absorbs nothing
-    // and is not absorbed again, so every jump, policy chain and record
-    // entry ends on the one chain that holds the rules, and only chains
-    // that absorbed others are renamed. The jumps of an absorbed chain no
-    // longer count in the references of their targets. The chains that
-    // `is_kept_chain` names take no part (5.2.9 combined and renamed them
-    // too).
+    // A chain absorbed in a round is gone: it absorbs nothing and is not
+    // absorbed again, so every jump, policy chain and record entry ends on the
+    // one chain that holds the rules, and only chains that absorbed others are
+    // renamed. The jumps of an absorbed chain no longer count in the
+    // references of their targets. The chains that `is_kept_chain` names take
+    // no part.
     fn optimize_level8(&mut self, table: Table, mut passes: u32, rename_combined: bool) -> u32 {
         let ti = table.index();
         let mut progress = true;
         let mut chainseq = 0;
         let mut digests: HashMap<ChainId, Vec<RuleDigest>> = HashMap::new();
-        // Perl's %renamed, kept for every table after the optimization
+        // the record of renames, kept for every table after the optimization
         // (rules_chain() follows the filter table's)
         self.renamed[ti].clear();
         while progress {
@@ -1114,8 +1099,6 @@ impl Chains {
         passes
     }
 
-    // Perl: Chains.pm::optimize_level16
-    //
     // The rules that a step deletes or merges into another no longer count
     // in the references of the chains they jumped to.
     fn optimize_level16(&mut self, table: Table, conntrack_match: bool) -> u32 {
@@ -1173,7 +1156,6 @@ impl Chains {
     }
 
     /// Optimize every table listed in `tables`.
-    // Perl: Chains.pm::optimize_ruleset
     pub fn optimize_ruleset(&mut self, tables: &[Table], cfg: OptConfig) {
         let mut terminating: HashSet<String> = self.terminating.iter().cloned().collect();
         for &t in tables {
@@ -1415,7 +1397,7 @@ mod tests {
     /// (3) replace the jumps to a chain of one simple rule by that rule.
     #[test]
     fn level4_leaves_kept_chains_alone() {
-        for name in ["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALL", "DOCKER-USER"] {
+        for name in ["logdrop", "logreject", "reject", "dynamic", "UPnP", "forwardUPnP", "MINIUPNPD-POSTROUTING", "SHOREWALLNG", "DOCKER-USER"] {
             // (1) and (2): `a` ends with a simple jump to the kept chain,
             // which has two rules and only that reference
             let mut c = chains();

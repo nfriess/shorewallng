@@ -41,6 +41,10 @@
     ("_"). Except for Zone names, shorewallng does not impose a limit on name
     length.</para>
 
+    <para>Event names (the first parameter of the IfEvent, SetEvent,
+    ResetEvent and AutoBL actions) start with a letter or an underscore
+    and consist of letters, digits, underscores and hyphens ("-").</para>
+
     <para>When an ipset is referenced, the name must be preceded by a plus
     sign ("+").</para>
 
@@ -63,12 +67,8 @@
     <para>Example: Traffic from zone A to zone B would go through chain A2B
     (think "A to B") or "A-B".</para>
 
-    <para>In Shorewall 4.6, the default separator is "-" but you can override
-    that by setting ZONE_SEPARATOR="2" in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
-
-    <note>
-      <para>Prior to Shorewall 4.6, the default separator was "2".</para>
-    </note>
+    <para>The default separator is "-" but you can override
+    that by setting ZONE2ZONE=2 in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
     <para>Zones themselves have names that begin with a letter and are
     composed of letters, numerals, and "_". The maximum length of a name is
@@ -194,9 +194,7 @@ POP(ACCEPT)    loc                  net:pop.gmail.com</programlisting>
     </itemizedlist>
 
     <para>Each DNS name must be fully qualified and include a minimum of two
-    periods (although one may be trailing). This restriction is imposed by
-    shorewallng to insure backward compatibility with existing configuration
-    files.</para>
+    periods (although one may be trailing).</para>
 
     <example id="validdns">
       <title>Valid DNS Names</title>
@@ -268,7 +266,7 @@ POP(ACCEPT)    loc                  net:pop.gmail.com</programlisting>
       </listitem>
     </itemizedlist>
 
-    <para>Beginning with Shorewall 4.4.4, you can use logical interface names
+    <para>You can use logical interface names
     which are mapped to the actual interface using the
     <option>physical</option> option in <citerefentry><refentrytitle>shorewallng-interfaces</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Parsers for `shorewallng.conf` values, one per kind of value. The
 //! compiler (`Conf::validate`) and the CLI (`cli::env::get_config` and the
 //! commands that read the configuration) both call these, so a value means
-//! the same on both sides. The rules are the compiler's (Shorewall 5.2.9's
-//! documented forms).
+//! the same on both sides. The rules are the compiler's (the documented
+//! forms).
 //!
 //! Each parser only classifies a value. Defaults for an empty or unset
 //! option, and the error messages, stay with the caller.
@@ -107,15 +108,14 @@ impl<T> OptionValue for Spelled<T> {
     }
 }
 
-/// Perl's truth of a string: not empty and not `0`. Only for values that
+/// The truth of a string: not empty and not `0`. Only for values that
 /// are still text (the file as read, a text option).
-pub fn perl_true(s: &str) -> bool {
+pub fn text_is_true(s: &str) -> bool {
     !s.is_empty() && s != "0"
 }
 
 /// A yes/no value, in any case: `Yes`, `yes`, `YES`, `yEs`, ... and the same
 /// for `no`. `None` for anything else, including the empty value.
-// Perl: Config.pm::default_yes_no (the `lc` comparison)
 pub fn yes_no(v: &str) -> Option<bool> {
     if v.eq_ignore_ascii_case("yes") {
         Some(true)
@@ -186,9 +186,8 @@ impl OptionValue for RouteFilter {
     }
 }
 
-/// A tri-value, in any case (Perl's `lc`). `None` for anything else,
+/// A tri-value, in any case. `None` for anything else,
 /// including the empty value.
-// Perl: Config.pm::check_trivalue
 pub fn trivalue(v: &str) -> Option<TriValue> {
     match v.to_lowercase().as_str() {
         "yes" | "on" => Some(TriValue::On),
@@ -208,11 +207,10 @@ pub enum Automake {
     Recursive,
 }
 
-/// AUTOMAKE, as Shorewall 5.2.9 accepts it: `Recursive` or `recursive`, a
+/// AUTOMAKE: `Recursive` or `recursive`, a
 /// depth from 1 to 99 written without a leading zero, or a yes/no value
 /// (any case). The empty value is `No`. `0`, `05`, `RECURSIVE` and anything
 /// else are `None`.
-// Perl: Config.pm::get_configuration (AUTOMAKE); shell: lib.cli-std
 pub fn automake(v: &str) -> Option<Automake> {
     if v == "Recursive" || v == "recursive" {
         Some(Automake::Recursive)
@@ -226,7 +224,7 @@ pub fn automake(v: &str) -> Option<Automake> {
 }
 
 /// AUTOMAKE written as a depth, not as a word: `1` to `99`, without a
-/// leading zero (the shell CLI's `[1-9]` and `[1-9][0-9]`).
+/// leading zero (`[1-9]` or `[1-9][0-9]`).
 pub fn is_automake_depth(v: &str) -> bool {
     let b = v.as_bytes();
     (1..=2).contains(&b.len()) && (b'1'..=b'9').contains(&b[0]) && b.iter().all(u8::is_ascii_digit)
@@ -444,7 +442,6 @@ fn invalid(msg: String) -> Error {
 /// DYNAMIC_BLACKLIST: the ipset form, or a yes/no value (any case). `None`
 /// for the empty value. The level of the ipset form is not checked here
 /// (that needs the capabilities). The error is the compiler's message.
-// Perl: Config.pm::get_configuration (DYNAMIC_BLACKLIST)
 pub fn dynamic_blacklist(val: &str, family: Family) -> crate::diag::Result<Option<DynamicBlacklist>> {
     if val.is_empty() {
         return Ok(None);
@@ -498,7 +495,7 @@ pub fn dynamic_blacklist(val: &str, family: Family) -> crate::diag::Result<Optio
     Ok(Some(DynamicBlacklist::Ipset(d)))
 }
 
-/// Perl's `/,(src-)?dst[,:]/`.
+/// Does the value hold `,dst` or `,src-dst`, followed by `,` or `:`?
 fn has_dst_option(val: &str) -> bool {
     val.match_indices(',').any(|(i, _)| {
         let rest = &val[i + 1..];
@@ -507,15 +504,13 @@ fn has_dst_option(val: &str) -> bool {
     })
 }
 
-/// A number as Shorewall 5.2.9 reads it (Perl's `numeric_value`): decimal
+/// A number: decimal
 /// (`10`), octal with a leading `0` (`010` is 8), or hexadecimal with `0x`
 /// or `0X` (`0x10` is 16). `08`, `0x`, a sign and anything else are `None`,
 /// and so is a value too large for a `u64`. The compiler and the CLI read
-/// with it every value that Shorewall 5.2.9 reads with `numeric_value`:
+/// with it every value read as a number:
 /// the numeric options, marks, masks, priorities, ports given as numbers,
-/// and so on. MUTEX_TIMEOUT and an AUTOMAKE depth are decimal, as in the
-/// shell CLI.
-// Perl: Config.pm::numeric_value
+/// and so on. MUTEX_TIMEOUT and an AUTOMAKE depth are decimal.
 pub fn parse_numeric(s: &str) -> Option<u64> {
     let (digits, radix) = if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         (h, 16)
@@ -552,9 +547,7 @@ pub fn parse_signed(s: &str) -> Option<i64> {
     }
 }
 
-/// VERBOSITY, which only the CLI reads: exactly `-1`, `0`, `1` or `2`, as
-/// the shell CLI's `case` accepts it.
-// Perl/shell: lib.cli-std std_get_config (VERBOSITY)
+/// VERBOSITY, which only the CLI reads: exactly `-1`, `0`, `1` or `2`.
 pub fn cli_verbosity(v: &str) -> Option<i32> {
     match v {
         "-1" | "0" | "1" | "2" => v.parse().ok(),
@@ -567,7 +560,6 @@ pub const DEFAULT_MUTEX_TIMEOUT: u64 = 60;
 
 /// MUTEX_TIMEOUT: decimal digits, not `0`. A value too large for a `u64`
 /// saturates. The empty value is the caller's default.
-// Perl: Config.pm::get_configuration (MUTEX_TIMEOUT)
 pub fn mutex_timeout(v: &str) -> Option<u64> {
     if v.is_empty() || v == "0" || !v.bytes().all(|c| c.is_ascii_digit()) {
         return None;
@@ -583,7 +575,6 @@ pub fn is_executable(p: &Path) -> bool {
 
 /// Resolve a program setting (TC, IP, IPSET): a value with a `/` must be
 /// executable, a bare name is looked up in PATH. The error is the message.
-// Perl/shell: lib.cli-std std_get_config
 pub fn resolve_program(option: &str, value: &str, sys: &dyn System) -> Result<String, String> {
     if value.contains('/') {
         if !is_executable(Path::new(value)) {
@@ -635,7 +626,7 @@ mod tests {
         assert_eq!(automake("1"), Some(Automake::Depth(1)));
         assert_eq!(automake("10"), Some(Automake::Depth(10)));
         assert_eq!(automake("99"), Some(Automake::Depth(99)));
-        // what Shorewall 5.2.9 refuses
+        // what is refused
         for v in ["0", "00", "05", "010", "100", "-1", "+1", "0x1", "1x", "RECURSIVE", "rECURSIVE", "maybe", " 1"] {
             assert_eq!(automake(v), None, "{}", v);
         }

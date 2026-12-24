@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The zone matrix (Perl: Misc.pm::generate_matrix and helpers; Chains.pm::add_interface_options).
+// Modified for shorewallng since 2026.
+//! The zone matrix: the jumps from the builtin and interface chains to the rules chains, and the interface option chains.
 
 use crate::config::capabilities::Cap;
 use crate::config::values::Optimize;
@@ -24,8 +25,7 @@ pub struct MatrixState {
 }
 
 /// One network of a zone's host group and the interface it is on: what
-/// the jumps of the rule matrix are generated for (Perl: the arguments the
-/// add_*_jumps functions of Misc.pm share).
+/// the jumps of the rule matrix are generated for.
 #[derive(Clone, Copy)]
 struct HostNet<'a> {
     zone: &'a str,
@@ -39,7 +39,7 @@ struct HostNet<'a> {
 }
 
 /// A nested zone, and whether a parent zone has DNAT or conntrack rules
-/// (Perl: the results of Misc.pm::handle_nested_zone).
+/// (the result of `handle_nested_zone`).
 #[derive(Debug, Clone, Copy, Default)]
 struct Nesting {
     nested: bool,
@@ -52,7 +52,8 @@ impl RuleBuilder<'_> {
         self.chains.id(Table::Filter, name)
     }
 
-    /// Perl: Chains.pm::add_interface_options (no blrules)
+    /// Move the interface option chains' rules into the interface chains;
+    /// with blacklist rules, see `add_interface_options_bl`.
     pub fn add_interface_options(&mut self, blrules: bool) -> Result<()> {
         if blrules {
             return self.add_interface_options_bl();
@@ -80,7 +81,6 @@ impl RuleBuilder<'_> {
 
     /// `add_interface_options` when there are blacklist rules: copy the option chain
     /// rules into the rules chains, or jump to the option chains.
-    // Perl: Chains.pm::add_interface_options
     fn add_interface_options_bl(&mut self) -> Result<()> {
         let mut input = IndexMap::new();
         let mut forward = IndexMap::new();
@@ -99,7 +99,7 @@ impl RuleBuilder<'_> {
         }
         let copy_options = |ctx: &RuleBuilder, i: &str| ctx.cx.zones.interface_zones(i).len() == 1;
         for zone1 in self.cx.zones.off_firewall_zones() {
-            // Perl: sortkeysiftest
+            // in sorted order
             let mut input_interfaces = self.cx.zones.zone_interfaces(&zone1);
             input_interfaces.sort();
             let mut forward_interfaces = input_interfaces.clone();
@@ -152,7 +152,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::rules_target
     pub fn rules_target(&mut self, zone: &str, zone1: &str) -> Result<String> {
         let chain = self.chains.rules_chain(zone, zone1);
         let c = self.chains.find(Table::Filter, &chain);
@@ -176,7 +175,8 @@ impl RuleBuilder<'_> {
         Ok(String::new())
     }
 
-    /// Perl: Chains.pm::match_ipsec_in
+    /// The IPsec policy match of incoming traffic from a zone's hosts. A super
+    /// zone (one with an IPsec sub-zone) gets none.
     pub(crate) fn match_ipsec_in(&self, zone: &str, h: &HostGroup) -> Vec<Match> {
         let Some(z) = self.cx.zones.find_zone(zone) else { return Vec::new() };
         if z.super_ || z.ztype == ZoneType::Vserver {
@@ -193,11 +193,12 @@ impl RuleBuilder<'_> {
         vec![Match::module("policy", m)]
     }
 
-    /// Perl: Chains.pm::match_ipsec_out (Perl tests `$optionsref->{super}`, which
-    /// is never set, so super zones still get a match)
+    /// The IPsec policy match of outgoing traffic to a zone's hosts. As for
+    /// incoming traffic, a super zone (one with an IPsec sub-zone) gets none:
+    /// its hosts are reached with and without encryption.
     pub(crate) fn match_ipsec_out(&self, zone: &str, h: &HostGroup) -> Vec<Match> {
         let Some(z) = self.cx.zones.find_zone(zone) else { return Vec::new() };
-        if z.ztype == ZoneType::Vserver {
+        if z.super_ || z.ztype == ZoneType::Vserver {
             return Vec::new();
         }
         let o = &z.options;
@@ -227,7 +228,6 @@ impl RuleBuilder<'_> {
         self.cx.zones.find_zone(zone).and_then(|z| z.hosts.get(&HostType::Ip)).and_then(|t| t.get("%vserver%")).cloned().unwrap_or_default()
     }
 
-    // Perl: Misc.pm::generate_dest_rules
     fn generate_dest_rules(&mut self, chainref: ChainId, chain: &str, z2: &str, matches: Vec<Match>) -> Result<()> {
         if self.cx.zones.zone_type(z2) == Some(ZoneType::Vserver) {
             for h in self.vserver_hosts(z2) {
@@ -244,7 +244,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::generate_source_rules
     fn generate_source_rules(&mut self, outchain: ChainId, z1: &str, z2: &str, matches: Vec<Match>) -> Result<()> {
         let chain = self.rules_target(z1, z2)?;
         if !chain.is_empty() && chain != "NONE" {
@@ -262,7 +261,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::handle_loopback_traffic
     fn handle_loopback_traffic(&mut self) -> Result<()> {
         let mut zones = self.cx.zones.vserver_zones();
         zones.push(self.cx.zones.firewall_zone().to_string());
@@ -303,7 +301,7 @@ impl RuleBuilder<'_> {
                     }
                     let chain = self.rules_target(z1, z2)?;
                     if !chain.is_empty() {
-                        // Perl passes an undefined chain when the loopback is unmanaged
+                        // an unmanaged loopback interface has no output chain
                         let oc = outchain.ok_or_else(|| self.err(ErrorKind::InvalidValue, "Can't add rules to the unmanaged loopback interface"))?;
                         self.generate_dest_rules(oc, &chain, z2, rule.clone())?;
                     }
@@ -350,7 +348,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::add_interface_jumps
     fn add_interface_jumps(&mut self, st: &mut MatrixState, all: &[String]) -> Result<()> {
         let interfaces: Vec<String> = all.iter().filter(|i| i.as_str() != "%vserver%").cloned().collect();
         let lo = self.cx.zones.loopback_interface.clone();
@@ -362,7 +359,7 @@ impl RuleBuilder<'_> {
             self.addnatjump(&pr, &format!("{}_snat", base), m)?;
         }
         if self.cx.cfg.conf.docker {
-            self.addnatjump("POSTROUTING", "SHOREWALL", vec![])?;
+            self.addnatjump("POSTROUTING", "SHOREWALLNG", vec![])?;
         }
         for interface in &interfaces {
             let base = self.ibase(interface);
@@ -410,7 +407,7 @@ impl RuleBuilder<'_> {
                     let m = self.imatch_source_dev_nodev(interface)?;
                     self.chains.add_ijump(bin, Jump::J, inputref, m)?;
                 }
-                // Perl: the output jump is skipped for ports (get_interface_option 'port')
+                // the output jump is skipped for ports
             } else {
                 if iface.nets == 0 && iface.opt("bridge") != 0 {
                     let mut m = self.imatch_source_dev(interface)?;
@@ -447,7 +444,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::handle_complex_zone
     fn handle_complex_zone(&mut self, st: &mut MatrixState, zone: &str) -> Result<()> {
         let zr = self.cx.zones.find_zone(zone).cloned().ok_or_else(|| self.err(ErrorKind::Undefined, "zone"))?;
         let frwd = self.filter_id(&names::zone_forward_chain(zone))?;
@@ -517,7 +513,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::handle_nested_zone
     fn handle_nested_zone(&mut self, zone: &str, zr: &Zone) -> Nesting {
         let (mut nested, mut parenthasnat, mut parenthasnotrack) = (true, false, false);
         for parent in &zr.parents {
@@ -545,7 +540,6 @@ impl RuleBuilder<'_> {
         Nesting { nested, parenthasnat, parenthasnotrack }
     }
 
-    // Perl: Misc.pm::add_output_jumps
     fn add_output_jumps(&mut self, st: &mut MatrixState, hn: &HostNet) -> Result<()> {
         let HostNet { zone, interface, h, net, isport, bridge } = *hn;
         let fw = self.cx.zones.firewall_zone().to_string();
@@ -612,8 +606,6 @@ impl RuleBuilder<'_> {
     /// output device: the connection is set up there, when the firewall
     /// sends its first packet, and a looped-back packet that reaches
     /// PREROUTING already has its connection, so rules there never apply.
-    /// Shorewall 5.2.9 puts them in PREROUTING.
-    // Perl: Misc.pm::add_prerouting_jumps
     fn add_prerouting_jumps(&mut self, hn: &HostNet, nesting: Nesting) -> Result<()> {
         let HostNet { zone, interface, h, net, .. } = *hn;
         let Nesting { nested, parenthasnat, parenthasnotrack } = nesting;
@@ -631,7 +623,8 @@ impl RuleBuilder<'_> {
             let dn = self.chains.get(d).name.clone();
             let t = self.exclusion_target(&h.exclusions, &dn, Table::Nat, true)?;
             self.chains.add_ijump(pre, Jump::J, t.as_str(), m.clone())?;
-            // Perl: Chains.pm::check_optimization
+            // a jump that matches SOURCE keeps a DNAT chain whose rules match SOURCE
+            // from being optimized
             if !source.is_empty() && self.cx.cfg.conf.optimize.contains(Optimize::SHORT_CHAINS) && self.chains.get(d).rules.iter().any(|r| r.header(crate::chains::Header::Source).is_some()) {
                 self.chains.set_optflags(d, OptFlags::DONT_OPTIMIZE);
             }
@@ -657,7 +650,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::add_input_jumps
     fn add_input_jumps(&mut self, st: &mut MatrixState, hn: &HostNet) -> Result<()> {
         let HostNet { zone, interface, h, net, isport, bridge } = *hn;
         let fw = self.cx.zones.firewall_zone().to_string();
@@ -718,7 +710,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Misc.pm::add_forward_jump
     fn add_forward_jump(&mut self, st: &mut MatrixState, hn: &HostNet, frwd: ChainId) -> Result<()> {
         let HostNet { zone, interface, h, net, isport, bridge } = *hn;
         let base = self.ibase(interface);
@@ -759,7 +750,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Drop destination zones whose policy-only chain is the same as the previous one.
-    // Perl: Misc.pm::optimize1_zones
     fn optimize1_zones(&mut self, zone: &str, zoneref: &Zone, zones: &[String]) -> Result<(String, Vec<String>)> {
         let mut last_chain = String::new();
         let mut dest_zones: Vec<String> = Vec::new();
@@ -808,7 +798,6 @@ impl RuleBuilder<'_> {
         Ok((last_chain, dest_zones))
     }
 
-    // Perl: Chains.pm::use_forward_chain
     fn use_forward_chain(&self, interface: &str, chain: ChainId) -> Result<bool> {
         if interface == self.cx.zones.loopback_interface && self.cx.zones.loopback_zones.is_empty() {
             return Ok(false);
@@ -823,7 +812,6 @@ impl RuleBuilder<'_> {
         Ok(self.rules.iface_chains.contains(&(iface.name.clone(), IfaceChain::Forward)) && self.cx.zones.zone_interfaces(&iface.zone).len() > 1)
     }
 
-    // Perl: Chains.pm::use_interface_chain
     fn use_interface_chain(&self, interface: &str, which: IfaceChain) -> Result<bool> {
         let iface = self.cx.zones.find_interface(interface)?;
         if self.cx.zones.interface_zones(interface).len() > 1 || iface.nets > 1 || iface.ports != 0 {
@@ -848,8 +836,8 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Chains.pm::source_exclusion / dest_exclusion with a chain name or
-    /// builtin target; returns the name to jump to.
+    /// The name to jump to for a source or destination exclusion, given a
+    /// chain name or builtin target.
     pub(crate) fn exclusion_target(&mut self, ex: &[String], target: &str, table: Table, source: bool) -> Result<String> {
         if ex.is_empty() {
             return Ok(target.to_string());
@@ -868,7 +856,8 @@ impl RuleBuilder<'_> {
         Ok(name)
     }
 
-    /// Perl: Misc.pm::generate_matrix
+    /// The rule matrix: the jumps from the builtin chains through the interface
+    /// chains to the rules chains, for every pair of zones.
     pub fn generate_matrix(&mut self) -> Result<()> {
         let interfaces = self.cx.zones.managed_interfaces();
         let zones = self.cx.zones.off_firewall_zones();
@@ -1010,8 +999,7 @@ impl RuleBuilder<'_> {
             self.complete_standard_chain(fwd, "all", "all", "REJECT")?;
         }
         let logallnew = self.cx.cfg.conf.logallnew.clone();
-        // Shorewall 5.2.9 drops the tag of LOGALLNEW; it is kept here, as
-        // for the other log levels
+        // the tag of LOGALLNEW is kept, as for the other log levels
         let tag = self.cx.cfg.conf.globals.logallnew_tag.clone();
         if !logallnew.is_empty() {
             let mut tables: Vec<(Table, &str, &[&str])> = vec![(Table::Mangle, "mangle", &["PREROUTING", "INPUT", "FORWARD", "POSTROUTING"]), (Table::Nat, "nat", &["PREROUTING", "OUTPUT", "POSTROUTING"])];
@@ -1025,5 +1013,45 @@ impl RuleBuilder<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::compiler::tests_support::{case_ctx_with, case_preview_nftables};
+
+    const ZONES: &str = "fw\tfirewall\nnet\tipv4\nloc\tipv4\nvpn:loc\tipsec\n";
+    const HOSTS: &str = "vpn\tLOC_IF:192.168.1.128/25\tipsec\n";
+
+    /// A zone with an IPsec sub-zone (a super zone) gets no policy match in
+    /// either direction. A loc host outside 192.168.1.128/25 whose traffic
+    /// is encrypted is loc on the way in (no match), and the replies to it
+    /// must reach the loc chains on the way out too: the jumps to them carry
+    /// no `--pol none`.
+    #[test]
+    fn super_zone_has_no_policy_match() {
+        let files = [("zones", ZONES), ("hosts", HOSTS)];
+        let (mut c, _d) = case_ctx_with("v4-nat", &files);
+        let text = crate::compiler::compile_to_preview(&mut c).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        // The sub-zone: policy matches in both directions.
+        assert!(lines.contains(&"-A LOC_IF_in -s 192.168.1.128/25 -m policy --dir in --pol ipsec -j vpn-fw"), "{}", text);
+        assert!(lines.contains(&"-A LOC_IF_out -d 192.168.1.128/25 -m policy --dir out --pol ipsec -j fw-vpn"), "{}", text);
+        assert!(lines.contains(&"-A net_frwd -o eth1 -d 192.168.1.128/25 -m policy --dir out --pol ipsec -j net-vpn"), "{}", text);
+        // The super zone: none, in either direction.
+        assert!(lines.contains(&"-A INPUT -i eth1 -j LOC_IF_in"), "{}", text);
+        assert!(lines.contains(&"-A net_frwd -o eth1 -j net-loc"), "{}", text);
+        assert!(lines.contains(&"-A vpn_frwd -o eth1 -j vpn-loc"), "{}", text);
+        let to_loc: Vec<&&str> = lines.iter().filter(|l| l.contains("-o eth1") && l.contains("--pol none")).collect();
+        assert!(to_loc.is_empty(), "{:#?}", to_loc);
+        // A zone without IPsec sub-zones keeps its `--pol none`.
+        assert!(lines.contains(&"-A FORWARD -i eth0 -m policy --dir in --pol none -j net_frwd"), "{}", text);
+        assert!(lines.contains(&"-A vpn_frwd -o eth0 -m policy --dir out --pol none -j vpn-net"), "{}", text);
+
+        let nft = case_preview_nftables("v4-nat", &files);
+        let jumps: Vec<&str> = nft.lines().filter(|l| l.contains("net-loc") || l.contains("vpn-loc")).collect();
+        assert!(!jumps.is_empty(), "{}", nft);
+        assert!(jumps.iter().all(|l| !l.contains("ipsec")), "{:#?}", jumps);
+        assert!(nft.lines().any(|l| l.contains("rt ipsec missing") && l.contains("vpn-net")), "{}", nft);
     }
 }

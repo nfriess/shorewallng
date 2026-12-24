@@ -192,7 +192,7 @@
           qdisc.Must be set to zero if the REDIRECTED INTERFACES column is
           non-empty.</para>
 
-          <para>The optional burst option was added in Shorewall 4.4.18. The
+          <para>The
           default <replaceable>burst</replaceable> is 10kb. A larger
           <replaceable>burst</replaceable> can help make the
           <replaceable>bandwidth</replaceable> more accurate; often for fast
@@ -200,7 +200,7 @@
           <replaceable>bandwidth</replaceable>.</para>
 
           <para>What is described above creates a rate/burst policing filter.
-          Beginning with Shorewall 4.4.25, a rate-estimated policing filter
+          A rate-estimated policing filter
           may be configured instead. Rate-estimated filters should be used
           with Ethernet adapters that have Generic Receive Offload enabled by
           default. See <ulink url="https://shorewall.org/FAQ.htm#faq97a">Shorewall FAQ
@@ -221,7 +221,7 @@
         [<replaceable>rate</replaceable>[:[<replaceable>burst</replaceable>][:[<replaceable>latency</replaceable>][:[<replaceable>peek</replaceable>][:[<replaceable>minburst</replaceable>]]]]]]</term>
 
         <listitem>
-          <para>Added in Shorewall 4.4.13. The terms are defined in
+          <para>The terms are defined in
           tc-tbf(8).</para>
 
           <para>shorewallng provides defaults as follows:</para>
@@ -232,7 +232,10 @@
             <member><replaceable>latency</replaceable> - 200ms</member>
           </simplelist>
 
-          <para>The remaining options are defaulted by tc(8).</para>
+          <para>The remaining options are defaulted by tc(8). An empty
+          field takes its default (<literal>2mbit:100kb:::</literal> is
+          the same as <literal>2mbit:100kb</literal>). More than five
+          fields are an error.</para>
         </listitem>
       </varlistentry>
     </variablelist>

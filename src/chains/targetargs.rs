@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Reading the options of an iptables target (the text after `-j LOG`,
 //! `-j MARK`, ...) into a typed [`Target`], and the iptables names of the
 //! typed values.

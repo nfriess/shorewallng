@@ -1,6 +1,7 @@
 # The address corpus (src/ipaddrs.rs, tests::corpus): inputs to the address
-# validators with what they gave, recorded from Shorewall 5.2.9's
-# hand-written checks before addresses were parsed with std::net.
+# validators with what they give. The entries were recorded from the
+# earlier hand-written checks, before addresses were parsed with std::net,
+# and show where that parsing changed the result.
 #
 # Each entry is a `$ <family> <kind> <input>` line followed by either
 #   = <result>          the result, unchanged; or
@@ -10,8 +11,8 @@
 #                       the stricter parsing, with the reason; or
 #   > rejected earlier  an input that was rejected (a range, for its order)
 #                       and is now rejected for a bound, with the reason; or
-#   > now accepted      a valid IPv6 input that Shorewall 5.2.9 rejected; or
-#   > now out of order  an IPv6 range that Shorewall 5.2.9 accepted although
+#   > now accepted      a valid IPv6 input that the earlier checks rejected; or
+#   > now out of order  an IPv6 range that the earlier checks accepted although
 #                       its bounds, compared by value, are not increasing.
 #
 # Now rejected:
@@ -25,8 +26,8 @@
 #   address after other groups (64:ff9b::192.0.2.1). Where host names are
 #   allowed they were looked up as names; the fixed name table here has
 #   none of them.
-# IPv6 ranges are ordered by the addresses' values. Shorewall 5.2.9 read an
-#   embedded IPv4 part as one group of value 0, so it rejected
+# IPv6 ranges are ordered by the addresses' values. The earlier checks read
+#   an embedded IPv4 part as one group of value 0, so they rejected
 #   ::ffff:1.2.3.4-::ffff:1.2.4.0 and accepted ::0.0.0.5-::3.
 $ 4 address 0.0.0.0
 = ok 0.0.0.0

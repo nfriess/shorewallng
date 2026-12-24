@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Splitting configuration lines into columns, column/value pairs and lists.
 //! Errors carry no location; callers add it (see `Error::locate`).
 
@@ -14,7 +15,6 @@ fn bad_list(list: &str) -> bool {
 }
 
 /// Split a comma-separated list.
-// Perl: Config.pm::split_list
 pub fn split_list(list: &str, kind: &str) -> Result<Vec<String>> {
     if bad_list(list) {
         return Err(syn(format!("invalid {} list ({})", kind, list)));
@@ -28,8 +28,7 @@ fn count(s: &str, c: char) -> usize {
 
 /// Comma-separated list whose elements may be parenthesised and contain commas;
 /// the parentheses are removed unless `keepparens`.
-// Perl: Config.pm::split_list1
-pub fn split_list1(list: &str, kind: &str, keepparens: bool) -> Result<Vec<String>> {
+pub fn split_paren_list(list: &str, kind: &str, keepparens: bool) -> Result<Vec<String>> {
     if bad_list(list) {
         return Err(syn(format!("invalid {} list ({})", kind, list)));
     }
@@ -76,7 +75,7 @@ pub fn split_list1(list: &str, kind: &str, keepparens: bool) -> Result<Vec<Strin
     Ok(out)
 }
 
-/// Shared implementation of split_list2/3 and split_columns: split on `sep`,
+/// Shared implementation of split_colon_list/3 and split_columns: split on `sep`,
 /// re-joining pieces inside (arbitrarily nested) parentheses.
 fn split_nested(list: &str, sep: char, kind: &str, allow_empty_elements: bool, err_prefix_invalid: bool) -> Result<Vec<String>> {
     let err = || {
@@ -132,8 +131,7 @@ fn split_nested(list: &str, sep: char, kind: &str, allow_empty_elements: bool, e
 }
 
 /// Split on ':' honouring nested parentheses.
-// Perl: Config.pm::split_list2
-pub fn split_list2(list: &str, kind: &str) -> Result<Vec<String>> {
+pub fn split_colon_list(list: &str, kind: &str) -> Result<Vec<String>> {
     if list.starts_with(':') {
         return Err(syn(format!("invalid {} ({})", kind, list)));
     }
@@ -141,8 +139,7 @@ pub fn split_list2(list: &str, kind: &str) -> Result<Vec<String>> {
 }
 
 /// Split on ',' honouring nested parentheses; omitted arguments become '-'.
-// Perl: Config.pm::split_list3
-pub fn split_list3(list: &str, kind: &str) -> Result<Vec<String>> {
+pub fn split_paren_args(list: &str, kind: &str) -> Result<Vec<String>> {
     let mut l = list.to_string();
     if l.starts_with(',') {
         l.insert(0, '-');
@@ -158,8 +155,7 @@ pub fn split_list3(list: &str, kind: &str) -> Result<Vec<String>> {
 
 /// Split on whitespace (with an optional leading comma) without splitting
 /// double-quoted strings.
-// Perl: Config.pm::split_list4
-pub fn split_list4(list: &str) -> Result<Vec<String>> {
+pub fn split_quoted_words(list: &str) -> Result<Vec<String>> {
     // split( /,?\s+/ ) keeping the separators when there are quotes
     let mut parts: Vec<(String, String)> = Vec::new(); // (element, separator that followed)
     let b: Vec<char> = list.chars().collect();
@@ -228,7 +224,6 @@ pub fn split_list4(list: &str) -> Result<Vec<String>> {
 }
 
 /// Split the columns of a record on whitespace, keeping parenthesised groups together.
-// Perl: Config.pm::split_columns
 pub fn split_columns(list: &str) -> Result<Vec<String>> {
     if !list.contains(['(', ')']) {
         return Ok(list.split_whitespace().map(str::to_string).collect());
@@ -286,6 +281,10 @@ pub struct SplitOpts<'a> {
     pub comments_allowed: bool,
     /// The COMMENTS capability is available.
     pub have_comments: bool,
+    /// Renamed columns (old name, new name): a column=value pair with an
+    /// old name is an error that names the new one
+    /// ([`crate::config::migration::renamed_column`]).
+    pub renamed: &'a [crate::config::migration::RenamedColumn],
 }
 
 /// Result of splitting a line.
@@ -341,7 +340,7 @@ impl Split {
 /// or break anything in it: `$(` and back-quotes are refused, quotes must be
 /// balanced (inside double quotes a backslash escapes the next character)
 /// and the text may not end with a backslash. The check sees the line after
-/// the reader has replaced `$NAME` and `${NAME}` (as Shorewall 5.2.9 does);
+/// the reader has replaced `$NAME` and `${NAME}`;
 /// any other `$` form without `(`, such as `${NAME:-default}`, is left for the
 /// shell, as before.
 pub fn check_raw_iptables(text: &str) -> Result<()> {
@@ -510,7 +509,6 @@ fn all_printable(s: &str) -> bool {
 
 /// Pre-process a record: handle `;;`, `;` and `{ }` column/value pairs and pad to
 /// the full number of columns with `-`.
-// Perl: Config.pm::split_line2
 pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts) -> Result<Split> {
     let maxcolumns = o.maxcolumns.unwrap_or(columns.len());
     let mut result = Split::default();
@@ -613,7 +611,7 @@ pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts
 
     if !pairs.is_empty() {
         let pairs = pairs.trim();
-        for pair in split_list4(pairs)? {
+        for pair in split_quoted_words(pairs)? {
             let (column, value) = parse_pair(&pair).ok_or_else(|| syn(format!("invalid column/value pair ({})", pair)))?;
             let mut value = value.to_string();
             if value.ends_with('"') {
@@ -633,10 +631,12 @@ pub fn split_line(line: &str, description: &str, columns: &[&str], o: &SplitOpts
                     return Err(syn("\"comment\" is not allowed in this file"));
                 }
             } else {
-                let idx = columns
-                    .iter()
-                    .position(|c| c.split('|').any(|n| n.eq_ignore_ascii_case(&column)))
-                    .ok_or_else(|| syn(format!("unknown column ({})", column)))?;
+                let Some(idx) = columns.iter().position(|c| c.split('|').any(|n| n.eq_ignore_ascii_case(&column))) else {
+                    return Err(syn(match o.renamed.iter().find(|(old, _)| *old == column) {
+                        Some((old, new)) => crate::config::migration::renamed_column(old, new, &value),
+                        None => format!("unknown column ({})", column),
+                    }));
+                };
                 if value.len() > 2 && value.starts_with('"') && value.ends_with('"') && !value[1..value.len() - 1].contains('"') {
                     value = value[1..value.len() - 1].to_string();
                 }
@@ -944,6 +944,20 @@ mod tests {
     fn unknown_column_and_bad_pair() {
         assert!(sl("ACCEPT net fw ; bogus=1").is_err());
         assert!(sl("ACCEPT net fw ; nonsense").is_err());
+        assert_eq!(sl("ACCEPT net fw ; bogus=1").unwrap_err().to_string(), "unknown column (bogus)");
+    }
+
+    /// A renamed column's old name is an error that names the pair to
+    /// write; any case, any pair form.
+    #[test]
+    fn renamed_column() {
+        let o = SplitOpts { renamed: &[("bogus", "dport")], ..Default::default() };
+        let msg = "unknown column (bogus); the column is named dport: write dport=22 (see MIGRATION.md, section 7)";
+        for line in ["ACCEPT net fw ; bogus=22", "ACCEPT net fw ; BOGUS:22", "ACCEPT net fw { bogus=>22 }"] {
+            assert_eq!(split_line(line, "x", COLS, &o).unwrap_err().to_string(), msg, "{line}");
+        }
+        assert_eq!(split_line("ACCEPT net fw ; dport=22", "x", COLS, &o).unwrap().columns[4], "22");
+        assert_eq!(split_line("ACCEPT net fw ; other=22", "x", COLS, &o).unwrap_err().to_string(), "unknown column (other)");
     }
 
     #[test]
@@ -1002,16 +1016,16 @@ mod tests {
         for bad in [",a", "a,", "a,,b", "a!,b"] {
             assert!(split_list(bad, "x").is_err(), "{}", bad);
         }
-        assert_eq!(split_list1("a,(b,c),d", "x", false).unwrap(), ["a", "b,c", "d"]);
-        assert_eq!(split_list1("a,(b,c),d", "x", true).unwrap(), ["a", "(b,c)", "d"]);
-        assert!(split_list1("a,((b),c", "x", false).is_err());
-        assert_eq!(split_list2("a:(b:c):d", "x").unwrap(), ["a", "(b:c)", "d"]);
-        assert!(split_list2(":a", "x").is_err());
-        assert!(split_list2("a:(b", "x").is_err());
-        assert_eq!(split_list3("a,,b,", "x").unwrap(), ["a", "-", "b", "-"]);
-        assert_eq!(split_list3("f(a,b),c", "x").unwrap(), ["f(a,b)", "c"]);
-        assert_eq!(split_list4("a b  c").unwrap(), ["a", "b", "c"]);
-        assert_eq!(split_list4("a=\"x y\" b").unwrap(), ["a=\"x y\"", "b"]);
-        assert!(split_list4("a=\"x y b").is_err());
+        assert_eq!(split_paren_list("a,(b,c),d", "x", false).unwrap(), ["a", "b,c", "d"]);
+        assert_eq!(split_paren_list("a,(b,c),d", "x", true).unwrap(), ["a", "(b,c)", "d"]);
+        assert!(split_paren_list("a,((b),c", "x", false).is_err());
+        assert_eq!(split_colon_list("a:(b:c):d", "x").unwrap(), ["a", "(b:c)", "d"]);
+        assert!(split_colon_list(":a", "x").is_err());
+        assert!(split_colon_list("a:(b", "x").is_err());
+        assert_eq!(split_paren_args("a,,b,", "x").unwrap(), ["a", "-", "b", "-"]);
+        assert_eq!(split_paren_args("f(a,b),c", "x").unwrap(), ["f(a,b)", "c"]);
+        assert_eq!(split_quoted_words("a b  c").unwrap(), ["a", "b", "c"]);
+        assert_eq!(split_quoted_words("a=\"x y\" b").unwrap(), ["a=\"x y\"", "b"]);
+        assert!(split_quoted_words("a=\"x y b").is_err());
     }
 }

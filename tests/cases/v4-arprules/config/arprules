@@ -9,3 +9,4 @@ DMATC:00:11:22:33:44:77	-			eth0
 DROP		eth2				eth3
 ACCEPT		eth0::00:11:22:33:44:55/ff:ff:ff:ff:ff:00
 DROP		-				eth0::00:11:22:33:44:55/ff:ff:ff:ff:ff:00
+DROP		-				eth0:10.0.0.0/8:00:11:22:33:44:55/ff:ff:ff:00:00:00

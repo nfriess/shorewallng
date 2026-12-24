@@ -19,15 +19,16 @@ add rule ip shorewallng nat/POSTROUTING ip saddr 192.168.1.4 counter snat to 206
 add rule ip shorewallng nat/POSTROUTING oifname "eth0" counter jump nat/NET_IF_out
 add rule ip shorewallng nat/POSTROUTING oifname "eth1" counter jump nat/LOC_IF_out
 add rule ip shorewallng nat/LOC_IF_out ip saddr 192.168.1.6 counter snat to 206.124.146.181
-add rule ip shorewallng nat/LOC_IF_out ip saddr 192.168.3.0/24 ip daddr 10.0.0.0/8 counter snat prefix to 10.30.0.0/24
+add rule ip shorewallng nat/LOC_IF_out ip saddr 192.168.3.0/24 ip daddr 10.0.0.0/8 udp dport 53 udp sport 1024-65535 counter snat prefix to 10.30.0.0/24
 add rule ip shorewallng nat/NET_IF_in ip daddr 206.124.146.178 counter dnat to 192.168.1.3
 add rule ip shorewallng nat/NET_IF_in ip daddr 206.124.146.180 counter dnat to 192.168.1.5
 add rule ip shorewallng nat/NET_IF_in ip daddr 206.124.146.181 counter dnat to 192.168.1.6
 add rule ip shorewallng nat/NET_IF_in ip daddr 10.10.10.0/24 counter dnat prefix to 192.168.1.0/24
-add rule ip shorewallng nat/NET_IF_in ip daddr 10.20.0.0/24 ip saddr 172.16.0.0/12 counter dnat prefix to 192.168.2.0/24
+add rule ip shorewallng nat/NET_IF_in ip daddr 10.20.0.0/24 ip saddr 172.16.0.0/12 tcp dport 80 counter dnat prefix to 192.168.2.0/24
 add rule ip shorewallng nat/NET_IF_out ip saddr 192.168.1.3 counter snat to 206.124.146.178
 add rule ip shorewallng nat/NET_IF_out ip saddr 192.168.1.5 counter snat to 206.124.146.180
 add rule ip shorewallng nat/NET_IF_out ip saddr 192.168.1.6 counter snat to 206.124.146.181
+add rule ip shorewallng nat/NET_IF_out ip saddr 192.168.1.0/24 tcp dport { 80, 443 } counter snat prefix to 10.11.11.0/24
 add rule ip shorewallng nat/NET_IF_out ip saddr 192.168.1.0/24 counter snat prefix to 10.10.10.0/24
 add chain ip shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
 add rule ip shorewallng mangle/FORWARD tcp flags & (syn|rst) == syn counter tcp option maxseg size set rt mtu

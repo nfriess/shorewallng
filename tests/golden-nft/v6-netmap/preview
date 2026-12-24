@@ -7,10 +7,14 @@ add set ip6 shorewallng hashlimit.lograte { type ipv6_addr; flags dynamic,timeou
 add chain ip6 shorewallng nat/PREROUTING { type nat hook prerouting priority dstnat; policy accept; }
 add chain ip6 shorewallng nat/POSTROUTING { type nat hook postrouting priority srcnat; policy accept; }
 add chain ip6 shorewallng nat/NET_IF_in
+add chain ip6 shorewallng nat/NET_IF_out
 add rule ip6 shorewallng nat/PREROUTING iifname "eth0" counter jump nat/NET_IF_in
-add rule ip6 shorewallng nat/POSTROUTING oifname "eth0" ip6 saddr 2001:db8:1::/64 counter snat prefix to 2001:db8:99::/64
+add rule ip6 shorewallng nat/POSTROUTING oifname "eth0" counter jump nat/NET_IF_out
 add rule ip6 shorewallng nat/NET_IF_in ip6 daddr 2001:db8:99::/64 counter dnat prefix to 2001:db8:1::/64
 add rule ip6 shorewallng nat/NET_IF_in ip6 daddr 2001:db8:98::/64 ip6 saddr 2001:db8:f::/48 counter dnat prefix to 2001:db8:2::/64
+add rule ip6 shorewallng nat/NET_IF_in ip6 daddr 2001:db8:96::/64 udp dport 53 udp sport 1024-65535 counter dnat prefix to 2001:db8:2::/64
+add rule ip6 shorewallng nat/NET_IF_out ip6 saddr 2001:db8:1::/64 counter snat prefix to 2001:db8:99::/64
+add rule ip6 shorewallng nat/NET_IF_out ip6 saddr 2001:db8:2::/64 tcp dport { 80, 443 } counter snat prefix to 2001:db8:97::/64
 add chain ip6 shorewallng mangle/FORWARD { type filter hook forward priority mangle; policy accept; }
 add rule ip6 shorewallng mangle/FORWARD counter meta mark set meta mark & 0xffffff00
 add chain ip6 shorewallng INPUT { type filter hook input priority filter; policy drop; }

@@ -1,4 +1,9 @@
 # Feature case: the tunnels file (shorewall-tunnels(5) examples)
 family = 4
 capabilities = "full"
-expect = "script"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+# 4.33.99.124 and 4.33.99.126 are tunnel gateways
+topology = "eth0 203.0.113.1/24 203.0.113.2 4.33.99.124 4.33.99.126 default"
+topology = "eth1 192.168.1.1/24 192.168.1.2 192.168.1.4"
+topology = "tun0 172.16.0.1/24 172.16.0.2"

@@ -1,10 +1,10 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng -- /etc/shorewallng/initdone
 #
-# Add commands below that you want to be executed during
-# "shorewall start", "shorewall reload" or "shorewall restart" commands
-# at the point where Shorewall has not yet added any permanent rules to
-# the builtin chains.
+# shorewallng does not run this file, and a compile fails when it has
+# entries. Put commands for the beginning of a start, reload or restart
+# into the init file, and commands for their end into the start or
+# started file.
 #
 # For additional information, see
 # https://shorewall.org/shorewall_extension_scripts.htm

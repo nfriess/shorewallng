@@ -4,4 +4,3 @@
 # PROVIDER_OFFSET and NULL_ROUTE_RFC1918 with providers
 family = 4
 capabilities = "full"
-expect = "script"

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! IPv4 / IPv6 facts. Code asks the family instead of comparing integers.
 
 use std::fmt;
@@ -70,7 +71,7 @@ impl Family {
         }
     }
 
-    /// The "match everything" network (`ALLIP` in the Perl code).
+    /// The "match everything" network.
     pub fn allip(self) -> &'static str {
         match self {
             Family::Ipv4 => "0.0.0.0/0",

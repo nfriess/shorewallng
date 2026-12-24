@@ -1,4 +1,4 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng -- /etc/shorewallng/mangle
 #
 # For information about entries in this file, type "man shorewallng-mangle"
@@ -8,7 +8,7 @@
 # https://shorewall.org/MultiISP.html
 #
 # See https://shorewall.org/PacketMarking.html for a detailed description of
-# the Netfilter/Shorewall packet marking mechanism.
+# the Netfilter/shorewallng packet marking mechanism.
 #
 ##############################################################################################################################################################
 #ACTION		SOURCE		DEST		PROTO	DPORT	SPORT	USER	TEST	LENGTH	TOS	CONNBYTES	HELPER	PROBABILITY	DSCP	SWITCH

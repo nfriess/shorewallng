@@ -1,37 +1,32 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! Generated chain names (Perl: Chains.pm `*_chain` functions).
+// Modified for shorewallng since 2026.
+//! Generated chain names.
 
 use super::{Chains, Table};
 
 impl Chains {
-    // Perl: Chains.pm::rules_chain
     pub fn rules_chain(&self, a: &str, b: &str) -> String {
         let name = format!("{}{}{}", a, self.zone2zone, b);
         self.renamed[Table::Filter.index()].get(&name).cloned().unwrap_or(name)
     }
 
-    // Perl: Chains.pm::established_chain
     pub fn established_chain(&self, a: &str, b: &str) -> String {
         format!("^{}", self.rules_chain(a, b))
     }
 
-    // Perl: Chains.pm::related_chain
     pub fn related_chain(&self, a: &str, b: &str) -> String {
         format!("+{}", self.rules_chain(a, b))
     }
 
-    // Perl: Chains.pm::invalid_chain
     pub fn invalid_chain(&self, a: &str, b: &str) -> String {
         format!("_{}", self.rules_chain(a, b))
     }
 
-    // Perl: Chains.pm::untracked_chain
     pub fn untracked_chain(&self, a: &str, b: &str) -> String {
         format!("={}", self.rules_chain(a, b))
     }
 
-    // Perl: Chains.pm::rules_log
     pub fn rules_log(&self, a: &str, b: &str) -> String {
         match self.log_zone.as_str() {
             "both" => format!("{}{}{}", a, self.zone2zone, b),
@@ -57,52 +52,52 @@ impl Chains {
     }
 }
 
-/// Perl: Chains.pm::forward_chain (interface name already resolved to logical/physical)
+/// The forward chain of an interface (`base`: the interface name already resolved to logical/physical).
 pub fn forward_chain(base: &str) -> String {
     format!("{}_fwd", base)
 }
 
-/// Perl: Chains.pm::input_chain
+/// The input chain of an interface.
 pub fn input_chain(base: &str) -> String {
     format!("{}_in", base)
 }
 
-/// Perl: Chains.pm::output_chain
+/// The output chain of an interface.
 pub fn output_chain(base: &str) -> String {
     format!("{}_out", base)
 }
 
-/// Perl: Chains.pm::masq_chain
+/// The masquerade chain of an interface.
 pub fn masq_chain(base: &str) -> String {
     format!("{}_masq", base)
 }
 
-/// Perl: Chains.pm::zone_forward_chain
+/// The forward chain of a zone.
 pub fn zone_forward_chain(zone: &str) -> String {
     format!("{}_frwd", zone)
 }
 
-/// Perl: Chains.pm::dnat_chain
+/// The DNAT chain of a zone.
 pub fn dnat_chain(zone: &str) -> String {
     format!("{}_dnat", zone)
 }
 
-/// Perl: Chains.pm::notrack_chain
+/// The conntrack (notrack) chain of a zone.
 pub fn notrack_chain(zone: &str) -> String {
     format!("{}_notrack", zone)
 }
 
-/// Perl: Chains.pm::input_option_chain
+/// The input option chain of an interface.
 pub fn input_option_chain(base: &str) -> String {
     format!("{}_iop", base)
 }
 
-/// Perl: Chains.pm::output_option_chain
+/// The output option chain of an interface.
 pub fn output_option_chain(base: &str) -> String {
     format!("{}_oop", base)
 }
 
-/// Perl: Chains.pm::forward_option_chain
+/// The forward option chain of an interface.
 pub fn forward_option_chain(base: &str) -> String {
     format!("{}_fop", base)
 }

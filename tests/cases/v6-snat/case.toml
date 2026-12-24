@@ -2,4 +2,9 @@
 # MASQUERADE options, DEST networks) and a nat-table action
 family = 6
 capabilities = "full6"
-expect = "script"
+# make test-packets: the firewall's interfaces, its address on each, and the
+# hosts behind it (tests/support/cases.rs, TopologyLink)
+# the loc hosts' networks are SNAT sources; 2001:db8:ff::7 is in the
+# DEST network of one SNAT rule
+topology = "eth0 2001:db8:f0::1/64 2001:db8:f0::2 2001:db8:ff::7 default"
+topology = "eth1 2001:db8:a::1/64 2001:db8:a::2 2001:db8:1::2 2001:db8:3::2 2001:db8:6::2"

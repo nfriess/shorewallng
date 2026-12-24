@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The configuration layer: the file reader and preprocessor, variables,
 //! `shorewallng.conf` and its options, `params`, the capabilities, and the
 //! installation paths. [`get_configuration`] reads the base configuration,
@@ -17,7 +18,8 @@ pub mod optdesc;
 pub mod expr;
 pub mod params;
 pub mod reader;
-pub mod shorewallrc;
+pub mod install_paths;
+pub mod migration;
 pub mod values;
 pub mod vars;
 
@@ -38,7 +40,7 @@ use vars::{expand_variables, ActParams, ExpandEnv, Variables};
 /// Inputs to [`get_configuration`].
 pub struct ConfigInput<'a> {
     pub family: Family,
-    pub paths: shorewallrc::Paths,
+    pub paths: install_paths::Paths,
     /// Directory given on the command line (searched first).
     pub config_dir: Option<PathBuf>,
     /// Text and file name of the capabilities file, if any.
@@ -78,8 +80,8 @@ pub struct Config {
     pub family: Family,
     pub opts: Options,
     /// Installation paths in effect.
-    pub paths: shorewallrc::Paths,
-    /// Validated shorewallng.conf (`%config` and `%globals`).
+    pub paths: install_paths::Paths,
+    /// Validated shorewallng.conf: the options and the values computed from them.
     pub conf: Conf,
     pub caps: Capabilities,
     pub config_path: ConfigPath,
@@ -98,7 +100,7 @@ impl Config {
         Config {
             family,
             opts,
-            paths: shorewallrc::Paths::defaults(family),
+            paths: install_paths::Paths::defaults(family),
             conf: Conf::new(family),
             caps: Capabilities::new(),
             config_path: ConfigPath::default(),
@@ -168,7 +170,6 @@ impl<'a> ConfValue<'a> {
 /// Read the `.conf` file (with CONFIG_PATH applied) but nothing else: no params,
 /// no capabilities and no validation. The compiler continues from here; the
 /// CLI uses it alone ("CLI mode").
-// Perl: Config.pm::get_configuration (the process_shorewall_conf part)
 pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
     let family = inp.family;
     let skip_sys = !inp.is_root;
@@ -254,7 +255,7 @@ pub fn read_conf_file(inp: &ConfigInput, diag: &mut Diag) -> Result<ConfFile> {
         config_path = ConfigPath::parse(cp, inp.config_dir.as_deref(), skip_sys);
         if inp.paths.share_override.is_some() {
             // CONFIG_PATH names `${SHAREDIR}/shorewallng`; point it at the overridden directory.
-            let mut from = inp.paths.sharedir_parent.join(shorewallrc::SHARE_NAME).to_string_lossy().into_owned();
+            let mut from = inp.paths.sharedir_parent.join(install_paths::SHARE_NAME).to_string_lossy().into_owned();
             from.push('/');
             let mut to = inp.paths.sharedir().to_string_lossy().into_owned();
             to.push('/');
@@ -336,7 +337,6 @@ fn check_backend_capabilities(family: Family, backend: Backend, caps: &Capabilit
 }
 
 /// Read shorewallng.conf, params and the capabilities, and validate the options.
-// Perl: Config.pm::get_configuration
 pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configuration> {
     let family = inp.family;
     let ConfFile { conf: raw, mut vars, config_path, .. } = read_conf_file(inp, diag)?;
@@ -415,7 +415,7 @@ pub fn get_configuration(inp: &ConfigInput, diag: &mut Diag) -> Result<Configura
             c
         }
         None => {
-            // Perl: determine_capabilities (no capabilities file)
+            // no capabilities file: probe them
             diag.progress2("Determining capabilities...");
             let e = probe::ProbeEnv {
                 family,
@@ -470,7 +470,7 @@ mod tests {
             let family = family_of(&case);
             let fixture = case.capabilities_file();
             let sys = FakeSystem::new();
-            let mut paths = shorewallrc::Paths::defaults(family);
+            let mut paths = install_paths::Paths::defaults(family);
             paths.sharedir_parent = share_parent();
             let config = case.config_copy();
             let inp = ConfigInput {
@@ -510,7 +510,7 @@ mod tests {
                 config.set_backend(backend);
             }
             let sys = FakeSystem::new();
-            let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+            let mut paths = install_paths::Paths::defaults(Family::Ipv4);
             paths.sharedir_parent = share_parent();
             let inp = ConfigInput {
                 family: Family::Ipv4,
@@ -631,7 +631,7 @@ mod tests {
         let file = d.path().join("shorewallng.conf");
         std::fs::write(&file, text).unwrap();
         let sys = FakeSystem::new();
-        let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+        let mut paths = install_paths::Paths::defaults(Family::Ipv4);
         paths.confdir_parent = d.path().to_path_buf();
         paths.sharedir_parent = d.path().to_path_buf();
         let mut env = IndexMap::new();
@@ -734,7 +734,7 @@ mod tests {
     fn missing_conf_is_an_error() {
         let d = tempfile::tempdir().unwrap();
         let sys = FakeSystem::new();
-        let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+        let mut paths = install_paths::Paths::defaults(Family::Ipv4);
         paths.confdir_parent = d.path().to_path_buf();
         paths.sharedir_parent = d.path().to_path_buf();
         let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, compiling: true, sys: &sys, probe_sys: None };
@@ -755,7 +755,7 @@ mod tests {
         for backend in ["iptables", "nftables", ""] {
             let d = tempfile::tempdir().unwrap();
             std::fs::write(d.path().join("shorewallng.conf"), format!("BACKEND={backend}\n")).unwrap();
-            let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+            let mut paths = install_paths::Paths::defaults(Family::Ipv4);
             paths.confdir_parent = d.path().to_path_buf();
             paths.sharedir_parent = d.path().to_path_buf();
             let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: true, compiling: true, sys: &sys, probe_sys: None };
@@ -776,7 +776,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("shorewallng.conf"), "# c\nLEGACY_RESTART=Yes\n").unwrap();
         let sys = FakeSystem::new();
-        let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+        let mut paths = install_paths::Paths::defaults(Family::Ipv4);
         paths.confdir_parent = d.path().to_path_buf();
         paths.sharedir_parent = d.path().to_path_buf();
         let inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, compiling: true, sys: &sys, probe_sys: None };
@@ -793,7 +793,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("shorewallng.conf"), "STARTUP_ENABLED=Yes\nVERBOSITY=1\nPAGER=less\n").unwrap();
         let sys = FakeSystem::new();
-        let mut paths = shorewallrc::Paths::defaults(Family::Ipv4);
+        let mut paths = install_paths::Paths::defaults(Family::Ipv4);
         paths.confdir_parent = d.path().to_path_buf();
         paths.sharedir_parent = d.path().to_path_buf();
         let mut inp = ConfigInput { family: Family::Ipv4, paths, config_dir: Some(d.path().to_path_buf()), capabilities: None, env: IndexMap::new(), is_root: false, compiling: true, sys: &sys, probe_sys: None };
@@ -808,7 +808,7 @@ mod tests {
         let shown: Vec<String> = f.skipped.iter().map(|w| format!("{}:{}", w.location.as_ref().unwrap().line, w.message)).collect();
         assert_eq!(shown.len(), 2, "{:?}", shown);
         assert!(shown[0].starts_with("1:the STARTUP_ENABLED option has been removed: "), "{:?}", shown);
-        assert_eq!(shown[1], "3:the PAGER option has been removed: set PAGER in the environment; delete the line");
+        assert_eq!(shown[1], "3:the PAGER option has been removed: set PAGER in the environment; delete the line (see MIGRATION.md, section 5)");
         assert_eq!(diag.warnings.lines().len(), 2);
     }
 }

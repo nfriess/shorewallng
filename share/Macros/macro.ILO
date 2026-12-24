@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.ILO
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.ILO
 #
 # This macro handles console redirection with HP ILO 2+,
 # Use this macro to open access to your ILO interface from management

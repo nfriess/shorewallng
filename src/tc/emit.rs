@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin.
+// Modified for shorewallng since 2026.
 //! Writing the traffic-shaping parts of the script from the data that
-//! `parse.rs` left in `TcState` (Perl: Tc.pm, the `emit` calls).
+//! `parse.rs` left in `TcState`.
 
 use super::*;
 use crate::context::Ctx;
 use crate::ruleset::RuleSet;
 use crate::diag::Result;
-use crate::providers::perl_num;
+use crate::providers::format_number;
 use crate::script::writer::Writer;
 
 /// The `setup_<dev>_tc` functions; the script has them before the provider
 /// functions.
-// Perl: Tc.pm::process_simple_device, process_traffic_shaping
 pub fn functions(w: &mut Writer, tc: &TcState) {
     if tc.script.blank_line {
         w.emit("");
@@ -27,15 +28,14 @@ pub fn functions(w: &mut Writer, tc: &TcState) {
 
 /// The traffic-shaping part of `setup_routing_and_traffic_shaping()`, after
 /// the provider part (`w` is at the function's level).
-// Perl: Tc.pm::setup_tc, setup_traffic_shaping
 pub fn setup(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     w.push_indent();
-    let r = setup1(ctx, rs, w);
+    let r = setup_traffic_shaping(ctx, rs, w);
     w.pop_indent();
     r
 }
 
-fn setup1(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
+fn setup_traffic_shaping(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     match &rs.tc.script.setup {
         TcSetup::None => {}
         TcSetup::Script(f) => {
@@ -52,7 +52,6 @@ fn setup1(ctx: &Ctx, rs: &RuleSet, w: &mut Writer) -> Result<()> {
     Ok(())
 }
 
-// Perl: Tc.pm::handle_in_bandwidth
 fn in_bandwidth(w: &mut Writer, physical: &str, stab: &str, bw: &Option<InBandwidth>, basic_filter: bool) {
     let Some(b) = bw else { return };
     w.emit(&format!("run_tc qdisc add dev {} handle ffff: {}ingress", physical, stab));
@@ -60,29 +59,28 @@ fn in_bandwidth(w: &mut Writer, physical: &str, stab: &str, bw: &Option<InBandwi
         if b.rate != 0.0 {
             w.emit_all(&[
                 &format!("run_tc filter add dev {} parent ffff: protocol all prio 10 basic \\", physical),
-                &format!("    police mpu 64 rate {}kbit burst {} drop\n", perl_num(b.rate), b.burst),
+                &format!("    police mpu 64 rate {}kbit burst {} drop\n", format_number(b.rate), b.burst),
             ]);
         } else {
             w.emit_all(&[
                 &format!("run_tc filter add dev {} parent ffff: protocol all prio 10 \\", physical),
                 &format!("    estimator {} {} basic \\", b.interval, b.decay),
-                &format!("    police avrate {}kbit drop\n", perl_num(b.avrate)),
+                &format!("    police avrate {}kbit drop\n", format_number(b.avrate)),
             ]);
         }
     } else {
         w.emit_all(&[
             &format!("run_tc filter add dev {} parent ffff: protocol all prio 10 \\", physical),
             &format!("    u32 match ip src {} \\", Family::Ipv4.allip()),
-            &format!("    police rate {}kbit burst {} drop flowid :1", perl_num(b.rate), b.burst),
+            &format!("    police rate {}kbit burst {} drop flowid :1", format_number(b.rate), b.burst),
             "",
             &format!("run_tc filter add dev {} parent ffff: protocol all prio 10 \\", physical),
             &format!("    u32 match ip6 src {} \\", Family::Ipv6.allip()),
-            &format!("    police rate {}kbit burst {} drop flowid :1\n", perl_num(b.rate), b.burst),
+            &format!("    police rate {}kbit burst {} drop flowid :1\n", format_number(b.rate), b.burst),
         ]);
     }
 }
 
-// Perl: Tc.pm::process_simple_device
 fn simple_device(w: &mut Writer, d: &SimpleDevice) {
     let physical = d.physical.as_str();
     let mut number = in_hexp(d.number as u64);
@@ -93,7 +91,7 @@ fn simple_device(w: &mut Writer, d: &SimpleDevice) {
     w.emit_all(&[&format!("qt $TC qdisc del dev {} root", physical), &format!("qt $TC qdisc del dev {} ingress\n", physical)]);
     in_bandwidth(w, physical, "", &d.in_bandwidth, d.basic_filter);
     if let Some(t) = &d.tbf {
-        let mut command = format!("run_tc qdisc add dev {} root handle {}: tbf rate {}kbit burst {} latency {} mpu 64", physical, number, perl_num(t.rate), t.burst, t.latency);
+        let mut command = format!("run_tc qdisc add dev {} root handle {}: tbf rate {}kbit burst {} latency {} mpu 64", physical, number, format_number(t.rate), t.burst, t.latency);
         if let Some(p) = &t.peak {
             command.push_str(&format!(" peakrate {}", p));
         }
@@ -151,7 +149,7 @@ fn stab(d: &TcDevice) -> String {
     s
 }
 
-/// The options of a `red` or `fq_codel` qdisc, in Perl's order.
+/// The options of a `red` or `fq_codel` qdisc, in the table's order.
 fn qdisc_options(table: &[(&str, OptType)], values: &BTreeMap<String, String>) -> String {
     let mut options = String::new();
     for (name, t) in table {
@@ -166,7 +164,6 @@ fn qdisc_options(table: &[(&str, OptType)], values: &BTreeMap<String, String>) -
     options
 }
 
-// Perl: Tc.pm::process_traffic_shaping (the loop over the devices)
 fn shaped_device(w: &mut Writer, tc: &TcState, d: &ShapedDevice) {
     let devref = &tc.devices[&d.name];
     let classes = &tc.classes[&d.name];
@@ -220,7 +217,7 @@ fn shaped_device(w: &mut Writer, tc: &TcState, d: &ShapedDevice) {
         let tcref = &classes[&c.number];
         let classnum = in_hexp(c.number as u64);
         let classid = format!("{}:{}", devnum, classnum);
-        let rate = format!("{}kbit", perl_num(tcref.rate));
+        let rate = format!("{}kbit", format_number(tcref.rate));
         let parent = in_hexp(tcref.parent as u64);
         if let Some(quantum) = c.quantum {
             w.emit(&format!("[ ${d}_mtu -gt {q} ] && quantum=${d}_mtu || quantum={q}", d = dev, q = quantum));
@@ -231,7 +228,7 @@ fn shaped_device(w: &mut Writer, tc: &TcState, d: &ShapedDevice) {
                 parent,
                 classid,
                 rate,
-                perl_num(tcref.ceiling),
+                format_number(tcref.ceiling),
                 tcref.priority,
                 dev
             ));
@@ -247,10 +244,10 @@ fn shaped_device(w: &mut Writer, tc: &TcState, d: &ShapedDevice) {
                 rule.push_str(&format!(" sc rate {}", rate));
             }
             if tcref.lsceil != 0.0 {
-                rule.push_str(&format!(" ls rate {}kbit", perl_num(tcref.lsceil)));
+                rule.push_str(&format!(" ls rate {}kbit", format_number(tcref.lsceil)));
             }
             if tcref.ceiling != 0.0 {
-                rule.push_str(&format!(" ul rate {}kbit", perl_num(tcref.ceiling)));
+                rule.push_str(&format!(" ul rate {}kbit", format_number(tcref.ceiling)));
             }
             w.emit(&rule);
         }
@@ -359,7 +356,7 @@ fn u32_port_match(proto: u32, dir: &str, port: Port, mask: u16) -> String {
     }
 }
 
-// Perl: Tc.pm::process_tc_filter1 (the filter text)
+// The text of a u32 filter.
 fn u32_lines(f: &U32Filter) -> Vec<String> {
     let h = &f.head;
     let rule = u32_head(h);
@@ -455,15 +452,12 @@ fn basic_tos(family: Family, tos: &str, mask: &str) -> String {
     }
 }
 
-// Perl: Tc.pm::process_tc_filter2 (the filter text)
+// The text of a basic filter.
 //
 // The PROTO match reads the protocol at offset 9 of the IPv4 header and the
 // next header at offset 6 of the IPv6 header, and the TOS match reads the
-// TOS byte or the traffic class (`basic_tos`). Perl read `u8 at 6` (the
-// IPv4 fragment field) and `u16 at 1` (for IPv4 the total length, for IPv6
-// the flow label), so its IPv4 filters with a PROTO, and its filters with a
-// TOS, never matched. A SOURCE PORT given with a DEST PORT is compared with
-// its own value; Perl wrote `eq 0xsport`, which tc reads as port 0.
+// TOS byte or the traffic class (`basic_tos`). A SOURCE PORT given with a
+// DEST PORT is compared with its own value.
 fn basic_rule(f: &BasicFilter) -> String {
     let lo = if f.family == Family::Ipv4 { 2 } else { 4 };
     let proto_at = if f.family == Family::Ipv4 { 9 } else { 6 };

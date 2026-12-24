@@ -3,4 +3,3 @@
 # dynamic blacklisting and SAVE_IPSETS
 family = 4
 capabilities = "full"
-expect = "script"

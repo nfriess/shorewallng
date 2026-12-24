@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The command line: one option table ([`OPTIONS`]) and one parser on
 //! lexopt for the global options, the `compile`/`check` options and the
-//! options of each command (Perl/shell: lib.cli shorewall_cli's option loop,
-//! the per-command option loops, and compiler.pl's options).
+//! options of each command.
 //!
 //! The global parser reads options up to the command word. A command with
 //! options reads them with a fresh parser ([`command_options`]) up to its
@@ -78,7 +78,7 @@ pub struct Opt {
     pub value: Option<&'static str>,
     pub scope: Scope,
     pub id: Id,
-    /// Accepted and ignored, for compatibility with Shorewall.
+    /// Accepted and ignored, for compatibility with existing command lines.
     pub ignored: bool,
     pub help: &'static str,
 }
@@ -329,7 +329,7 @@ Options of compile and check (also accepted before the command):
     )
 }
 
-/// The usage text (lib.cli usage), rendered from [`OPTIONS`]: the global
+/// The usage text, rendered from [`OPTIONS`]: the global
 /// options, the commands, and the compile/check section. `help` prints it.
 pub fn usage(program: &str, family: Family) -> String {
     let no_effect: Vec<String> = options().filter(|o| o.scope == Scope::Global).map(|o| name_of(o, true)).collect();
@@ -442,14 +442,6 @@ fn name_of(o: &Opt, short: bool) -> String {
     }
 }
 
-fn export_dropped() -> String {
-    "-e/--export (compiling for Shorewall-lite) is not supported in shorewallng; compile on the target system instead".to_string()
-}
-
-pub fn update_dropped() -> String {
-    "--update is no longer supported; convert the configuration with Shorewall 5.2's 'shorewall update' first".to_string()
-}
-
 /// `-d` and `--directory` (removed; `-c` names the directory).
 fn directory_removed(name: &str) -> String {
     format!("invalid option '{}': use -c <directory>", name)
@@ -518,7 +510,6 @@ pub fn invalid_command(word: &str) -> CliError {
 type CompilerOpt = (&'static Opt, bool, Option<OsString>);
 
 /// Parse the whole command line. `argv0` selects the default family.
-// Perl/shell: lib.cli shorewall_cli (the global option loop)
 pub fn parse(argv0: &str, args: Vec<OsString>) -> Result<Invocation, ArgError> {
     let mut p = lexopt::Parser::from_args(args);
     let mut g = Globals::default();
@@ -563,7 +554,7 @@ pub fn parse(argv0: &str, args: Vec<OsString>) -> Result<Invocation, ArgError> {
                         }
                         return Err(fatal("invalid option '-V' in a cluster of options: -V means --version; use -v for more output".into()));
                     }
-                    'e' => return Err(fatal(export_dropped())),
+                    'e' => return Err(fatal(crate::config::migration::export_option())),
                     'd' => return Err(fatal(directory_removed("-d"))),
                     d if after_v && (d == '-' || (d.is_ascii_digit() && d != '4' && d != '6')) => {
                         let rest = if more { p.optional_value().map(|v| lossy(&v)).unwrap_or_default() } else { String::new() };
@@ -578,8 +569,8 @@ pub fn parse(argv0: &str, args: Vec<OsString>) -> Result<Invocation, ArgError> {
             Long(name) => {
                 prev = None;
                 match name {
-                    "export" => return Err(fatal(export_dropped())),
-                    "update" => return Err(fatal(update_dropped())),
+                    "export" => return Err(fatal(crate::config::migration::export_option())),
+                    "update" => return Err(fatal(crate::config::migration::update(Some("--update")))),
                     "directory" => return Err(fatal(directory_removed("--directory"))),
                     _ => {}
                 }
@@ -588,7 +579,7 @@ pub fn parse(argv0: &str, args: Vec<OsString>) -> Result<Invocation, ArgError> {
             }
         };
         let (o, short) = o;
-        // the value is the rest of a cluster (`-cq DIR`: Shorewall ignored the `q`)
+        // the value is the rest of a cluster (`-cq DIR` gives `q`; see config_dir_error)
         let attached = short && o.value.is_some() && p.try_raw_args().is_none();
         let value = match o.value {
             Some(_) => Some(p.value().map_err(|e| fatal(lex_message(e)))?),
@@ -625,7 +616,7 @@ pub fn parse(argv0: &str, args: Vec<OsString>) -> Result<Invocation, ArgError> {
             Id::NoRoutes => g.noroutes = true,
             Id::Fast => g.fast = true,
             Id::NoPager => g.nopager = true,
-            Id::ConfigDir => g.shorewalldir = Some(existing_dir(&v).map_err(|m| ArgError::Cli(config_dir_error(m, attached, &v)))?),
+            Id::ConfigDir => g.shorewallngdir = Some(existing_dir(&v).map_err(|m| ArgError::Cli(config_dir_error(m, attached, &v)))?),
             Id::Rc => g.rc = value.map(PathBuf::from),
             Id::ShareDir => g.share_dir = value.map(PathBuf::from),
             Id::Preview | Id::Test | Id::ConfigPath | Id::Capabilities | Id::Letter | Id::LogFile => unreachable!("not a global option: {:?}", o.id),
@@ -636,7 +627,6 @@ pub fn parse(argv0: &str, args: Vec<OsString>) -> Result<Invocation, ArgError> {
 /// The options of `compile` and `check`: the global ones that apply, then
 /// those given before the command, then those after it (anywhere among
 /// the operands).
-// Perl: compiler.pl (option processing); the interface is new in shorewallng.
 fn compiler(argv0: &str, command: &str, g: &Globals, pre: Vec<CompilerOpt>, rest: Vec<OsString>) -> Result<Invocation, Error> {
     let command = if command == "compile" { Command::Compile } else { Command::Check };
     let mut o = Options::new(command, Family::from_program_name(argv0));
@@ -650,7 +640,7 @@ fn compiler(argv0: &str, command: &str, g: &Globals, pre: Vec<CompilerOpt>, rest
     for _ in 0..(-g.verbose_offset).max(0) {
         o.verbosity = o.verbosity.saturating_sub(1).max(-1);
     }
-    o.directory = g.shorewalldir.clone();
+    o.directory = g.shorewallngdir.clone();
     o.rc = g.rc.clone();
     o.share_dir = g.share_dir.clone();
     // lexopt's own messages, as before
@@ -658,7 +648,7 @@ fn compiler(argv0: &str, command: &str, g: &Globals, pre: Vec<CompilerOpt>, rest
     let mut items = pre.into_iter();
     let mut positional: Vec<String> = Vec::new();
     let mut p = lexopt::Parser::from_args(rest);
-    // Shorewall's `check -r`
+    // `check -r`
     let mut r_flag = false;
     loop {
         // the options before the command first, then this parser's
@@ -671,8 +661,9 @@ fn compiler(argv0: &str, command: &str, g: &Globals, pre: Vec<CompilerOpt>, rest
                     positional.push(v.string().map_err(lex)?);
                     continue;
                 }
-                Short('e') | Long("export") => return Err(Error::config(ErrorKind::Dropped, export_dropped(), None)),
-                Short('u') | Long("update") => return Err(Error::config(ErrorKind::Dropped, update_dropped(), None)),
+                Short('e') | Long("export") => return Err(Error::config(ErrorKind::Dropped, crate::config::migration::export_option(), None)),
+                Short('u') => return Err(Error::config(ErrorKind::Dropped, crate::config::migration::update(Some("-u")), None)),
+                Long("update") => return Err(Error::config(ErrorKind::Dropped, crate::config::migration::update(Some("--update")), None)),
                 Short('d') => return Err(usage_error(directory_removed("-d"))),
                 Long("directory") => return Err(usage_error(directory_removed("--directory"))),
                 Short(c) => (find_short(c, false, Some("compile")).ok_or_else(|| usage_error(format!("invalid option '-{}'", c)))?, true),
@@ -713,7 +704,7 @@ fn compiler(argv0: &str, command: &str, g: &Globals, pre: Vec<CompilerOpt>, rest
     if r_flag && command == Command::Compile {
         return Err(usage_error("-r is only valid with check"));
     }
-    // Shorewall's forms: `compile [directory] [file]` and `check [directory]`
+    // `compile [directory] [file]` and `check [directory]`
     let max = if command == Command::Compile { 2 } else { 1 };
     if positional.len() > max {
         return Err(usage_error(format!("too many arguments: {}", positional[max])));
@@ -777,10 +768,6 @@ pub fn option_error(command: &str, option: &str) -> CliError {
 
 /// Read a command's options, up to its first operand (`--` ends them too);
 /// returns them and the remaining arguments, untouched.
-// Perl/shell: lib.cli and lib.cli-std, the option loops of show_command,
-// dump_command, hits_command, logwatch_command, version_command,
-// status_command, std_start_command, std_restart_command, restore_command,
-// save_command, try_command and safe_commands
 pub fn command_options(command: &str, args: &[String]) -> Result<(CmdOpts, Vec<String>), CliError> {
     let mut p = lexopt::Parser::from_args(args.iter().map(OsString::from));
     let mut o = CmdOpts::default();
@@ -970,7 +957,13 @@ mod tests {
             assert_eq!(compiler_err(a).kind(), Some(ErrorKind::Usage), "{:?}", a);
         }
         assert_eq!(compiler_err(&["check", "-c", "/no/such/dir"]).kind(), Some(ErrorKind::File));
-        assert_eq!(compiler_err(&["compile", "--update"]).kind(), Some(ErrorKind::Dropped));
+        // the message names the option that was given
+        for o in ["--update", "-u"] {
+            let e = compiler_err(&["compile", o]);
+            assert_eq!(e.kind(), Some(ErrorKind::Dropped));
+            assert!(e.to_string().starts_with(&format!("{} is no longer supported; ", o)), "{}", e);
+        }
+        assert!(cli_err(&["--update", "check"]).msg.starts_with("--update is no longer supported; "));
         assert_eq!(compiler_err(&["compile", "-e"]).kind(), Some(ErrorKind::Dropped));
     }
 
@@ -1055,10 +1048,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         for a in [vec!["-c", d.path().to_str().unwrap(), "show"], vec!["-qc", d.path().to_str().unwrap(), "show"]] {
             let (g, ..) = cmd(&a);
-            assert_eq!(g.shorewalldir.as_deref(), Some(d.path()));
+            assert_eq!(g.shorewallngdir.as_deref(), Some(d.path()));
         }
         let (g, ..) = cmd(&[&format!("-c={}", d.path().display()), "show"]);
-        assert_eq!(g.shorewalldir.as_deref(), Some(d.path()));
+        assert_eq!(g.shorewallngdir.as_deref(), Some(d.path()));
     }
 
     #[test]

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! MAC verification: the `maclist` interface/host option and the maclist file
-//! (Perl: Misc.pm::setup_mac_lists).
+// Modified for shorewallng since 2026.
+//! MAC verification: the `maclist` interface/host option and the maclist file.
 
-use crate::config::values::{perl_true, TableOption};
+use crate::config::values::{text_is_true, TableOption};
 use crate::config::capabilities::Cap;
 use super::*;
 use crate::chains::logging::LogRule;
@@ -29,7 +29,6 @@ impl MaclistLine {
 }
 
 impl RuleBuilder<'_> {
-    // Perl: Chains.pm::mac_chain
     fn mac_chain(&self, interface: &str) -> String {
         if self.cx.cfg.conf.use_physical_names {
             format!("{}_mac", self.ibase(interface))
@@ -39,17 +38,16 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Chains.pm::macrecent_target
     fn macrecent_target(&self, chain: &str) -> String {
-        if perl_true(&self.cx.cfg.conf.maclist_ttl) {
+        if text_is_true(&self.cx.cfg.conf.maclist_ttl) {
             format!("{}_rec", chain)
         } else {
             "RETURN".into()
         }
     }
 
-    // Perl: Chains.pm::get_interface_addresses. Perl records the variable in
-    // %interfaceaddrs but never emits it; reproduced (only NOT_RESTORE is set).
+    // The variable is not recorded as an interface-address variable, so the
+    // script never sets it; only NOT_RESTORE is set.
     fn get_interface_addresses(&mut self, logical: &str) -> String {
         let phys = self.cx.zones.known_interface(logical).map(|i| i.physical).unwrap_or_else(|| logical.to_string());
         let base = self.cx.zones.lookup(&phys).filter(|i| i.physical == phys).map(|i| i.base.clone()).unwrap_or_else(|| phys.replace(['.', '-'], "_"));
@@ -65,7 +63,8 @@ impl RuleBuilder<'_> {
         }
     }
 
-    /// Perl: Misc.pm::setup_mac_lists
+    /// MAC verification: with `phase` 1 (before the rules) the maclist chains
+    /// and their entries, with 2 (after them) the rest.
     pub fn setup_mac_lists(&mut self, phase: u32) -> Result<()> {
         let table = self.maclist_table();
         let mangle = table == Table::Mangle;

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Expression language for `?IF`, `?ELSIF` and `?SET`. It replaces
-//! the Perl `eval` of Config.pm::evaluate_expression with a small Pratt parser.
+//! a small Pratt parser.
 //!
 //! The input is the expression text *after* variable substitution, so strings
 //! are already quoted. Supported: numbers (decimal, hex), single- and
 //! double-quoted strings, `passed(x)` / `passed x`, `! not && || and or`,
 //! `== != < > <= >= eq ne lt gt le ge`, `=~ !~` with `/re/i`, `+ - * / % .`,
-//! `?:` and parentheses, with Perl-style truthiness.
+//! `?:` and parentheses. A value is true unless it is empty, `0` or the number 0.
 
 use regex_lite::RegexBuilder;
 
-/// A Perl-like scalar.
+/// A value: a string or a number, each converted to the other as needed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val {
     Str(String),
@@ -57,7 +58,7 @@ fn num_to_string(n: f64) -> String {
     }
 }
 
-/// Perl's string to number conversion: the longest numeric prefix, else 0.
+/// String to number conversion: the longest numeric prefix, else 0.
 fn str_to_num(s: &str) -> f64 {
     let t = s.trim_start();
     let b = t.as_bytes();
@@ -475,7 +476,6 @@ impl<'a> Parser<'a> {
 }
 
 /// Evaluate an expression whose variables have already been substituted.
-// Perl: Config.pm::evaluate_expression (the eval step)
 pub fn eval(expr: &str) -> Result<Val, String> {
     let mut p = Parser { s: expr.as_bytes(), src: expr, pos: 0 };
     let v = p.parse_or()?;

@@ -1,3 +1,4 @@
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 #   (c) 1999-2019 - Tom Eastep (teastep@shorewall.net)
 #
 #	This program is part of Shorewall.
@@ -18,7 +19,7 @@
 #	Options are:
 #
 #	    -n				Do not alter Routing
-#	    -v and -q			Standard Shorewall Verbosity control
+#	    -v and -q			Standard verbosity control
 #	    -t				Timestamp progress messages
 #	    -p				Purge conntrack table
 #	    -r				Recover from failed start/reload
@@ -45,7 +46,7 @@
 #	    start			Starts the firewall
 #	    stop			Stops the firewall
 #	    up				Start an optional interface
-#	    version			Displays the version of Shorewall that
+#	    version			Displays the version of shorewallng that
 #					generated this program
 #
 ################################################################################
@@ -305,7 +306,7 @@ undo_routing() {
 
 	    rm -f $undofiles
 
-            progress_message "Shorewallng-generated routing tables and routing rules removed"
+            progress_message "shorewallng-generated routing tables and routing rules removed"
 	fi
     fi
 
@@ -323,7 +324,7 @@ save_default_route() {
 }
 
 #
-# Restore the default route that was in place before the initial 'shorewall start'
+# Restore the default route that was in place before the firewall's first start
 #
 replace_default_route() # $1 = USE_DEFAULT_RT
 {
@@ -1061,7 +1062,7 @@ delete_proxyarp() {
 }
 
 #
-# Remove all Shorewall-added rules
+# Remove all rules added by the firewall
 #
 clear_firewall() {
     stop_firewall
@@ -1382,7 +1383,7 @@ delete_proxyndp() {
 }
 
 #
-# Remove all Shorewall-added rules
+# Remove all rules added by the firewall
 #
 clear_firewall() {
     stop_firewall

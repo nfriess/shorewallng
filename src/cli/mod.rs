@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The command-line front end: the command table, usage and
-//! the dispatcher (Perl/shell: Shorewall-core/shorewall and lib.cli
-//! shorewall_cli). The command line itself is parsed in [`args`].
+//! the dispatcher. The command line itself is parsed in [`args`].
 
 pub mod addr;
 pub mod args;
@@ -24,6 +24,7 @@ pub mod show;
 pub mod switch;
 pub mod syslog;
 
+use crate::config::migration;
 use crate::diag::{Diag, ErrorKind};
 use crate::family::Family;
 use crate::options::Options;
@@ -34,8 +35,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// The exit statuses (GNU style; Shorewall's shell CLI used 2 for most
-/// errors and 1 when no command was given):
+/// The exit statuses (GNU style):
 ///
 /// | status | meaning |
 /// |---|---|
@@ -102,6 +102,17 @@ pub fn own_status(st: i32) -> u8 {
     u8::try_from(st).unwrap_or(status::FAILURE)
 }
 
+/// A command-line argument as an error message shows it: control
+/// characters escaped (a newline as `\n`, a tab as `\t`), so that the
+/// message stays on one line.
+pub fn shown(arg: &str) -> std::borrow::Cow<'_, str> {
+    if arg.contains(char::is_control) {
+        arg.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect::<String>().into()
+    } else {
+        arg.into()
+    }
+}
+
 /// An error that ends the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliError {
@@ -112,7 +123,7 @@ pub struct CliError {
 }
 
 impl CliError {
-    /// A run-time failure (lib.core fatal_error): exit status 1.
+    /// A run-time failure: exit status 1.
     pub fn fatal(msg: impl Into<String>) -> CliError {
         CliError { kind: ExitKind::Failure, msg: msg.into(), show_usage: false }
     }
@@ -149,7 +160,7 @@ pub enum Debugging {
     Debug,
 }
 
-/// Global options (lib.cli shorewall_cli).
+/// Global options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Globals {
     /// -4 / -6 / --family
@@ -172,7 +183,7 @@ pub struct Globals {
     /// -N, --nolock: don't take the lock
     pub nolock: bool,
     /// -c <directory>
-    pub shorewalldir: Option<PathBuf>,
+    pub shorewallngdir: Option<PathBuf>,
     /// --rc FILE
     pub rc: Option<PathBuf>,
     /// --share-dir DIR
@@ -220,7 +231,7 @@ impl Output {
     }
 }
 
-/// lib.cli only_root.
+/// Refuse a command that needs root when the caller is not root.
 pub fn only_root(sys: &dyn System, command: &str) -> Result<(), CliError> {
     if sys.euid() != 0 {
         return Err(CliError::fatal(format!("The '{}' command may only be run by root", command)));
@@ -241,8 +252,8 @@ enum Kind {
     Dynamic,
     /// The compiler commands.
     Compiler,
-    /// Commands of the Shorewall CLI that shorewallng does not have; they
-    /// fail with a message saying so.
+    /// Commands that shorewallng does not have (remote commands, export,
+    /// update); they fail with a message saying so.
     Remote,
     Export,
     Update,
@@ -316,11 +327,10 @@ pub fn dropped_command_names() -> Vec<&'static str> {
     COMMANDS.iter().filter(|(_, k)| matches!(k, Kind::Remote | Kind::Export | Kind::Update)).map(|(n, _)| *n).collect()
 }
 
-/// The usage text (lib.cli usage), for the given family.
+/// The usage text, for the given family.
 pub use args::usage;
 
 /// `version [-a]`.
-// Perl/shell: lib.cli version_command
 fn version_command(env: &CliEnv, sys: &dyn System, args: &[String], out: &mut Output) -> Result<(), CliError> {
     let (o, rest) = args::command_options("version", args)?;
     let all = o.has('a');
@@ -354,13 +364,13 @@ fn compiled_by(firewall: &str, info: &str, version: impl FnOnce() -> String) -> 
     if info.starts_with("compiled ") {
         format!("{} was {}", firewall, info)
     } else {
-        format!("{} was compiled by Shorewall version {}", firewall, version())
+        format!("{} was compiled by version {}", firewall, version())
     }
 }
 
 /// Run `compile` or `check` with the parsed options.
 fn compiler_command(mut opts: Options) -> ExitCode {
-    // compile without an output file: `$VARDIR/firewall`, as in the shell CLI
+    // compile without an output file: `$VARDIR/firewall`
     let sys = RealSystem::new();
     let eg = Globals { rc: opts.rc.clone(), share_dir: opts.share_dir.clone(), ..Globals::default() };
     let env = CliEnv::new(opts.family, &eg);
@@ -404,9 +414,9 @@ pub fn run_command(argv0: &str, g: &Globals, command: &str, args: &[String], sys
     };
     match kind {
         Kind::Compiler => unreachable!("compile and check are dispatched before run_command"),
-        Kind::Remote => Err(CliError::usage(format!("{} is not supported in shorewallng; run shorewallng on the target system", command))),
-        Kind::Export => Err(CliError::usage("export (compiling for Shorewall-lite) is not supported in shorewallng; run shorewallng on the target system")),
-        Kind::Update => Err(CliError::usage(args::update_dropped())),
+        Kind::Remote => Err(CliError::usage(migration::remote_command(command))),
+        Kind::Export => Err(CliError::usage(migration::export_command())),
+        Kind::Update => Err(CliError::usage(migration::update(None))),
         Kind::Lifecycle => lifecycle::run(family, g, command, args, sys),
         Kind::Report => report_command(family, g, command, args, sys, out),
         Kind::Dynamic => dynamic::run(family, g, command, args, sys, out),
@@ -443,8 +453,8 @@ pub fn run_command(argv0: &str, g: &Globals, command: &str, args: &[String], sys
     }
 }
 
-/// dump, hits and logwatch (lib.cli shorewall_cli: only_root, then
-/// `get_config Yes No Yes`, which sets up the log). The command line is
+/// dump, hits and logwatch (only root, then the configuration, which
+/// sets up the log). The command line is
 /// checked first, so that a usage error is reported whoever runs it.
 fn report_command(family: Family, g: &Globals, command: &str, args: &[String], sys: &dyn System, out: &mut Output) -> Result<u8, CliError> {
     if command == "hits" && family == Family::Ipv6 {
@@ -542,6 +552,14 @@ mod tests {
     }
 
     #[test]
+    fn arguments_in_messages_stay_on_one_line() {
+        assert_eq!(shown("10.0.0.1"), "10.0.0.1");
+        assert_eq!(shown("1.2.3.4\n"), "1.2.3.4\\n");
+        assert_eq!(shown("a\tb\r\u{1}"), "a\\tb\\r\\u{1}");
+        assert_eq!(shown("é 1"), "é 1");
+    }
+
+    #[test]
     fn dropped_and_dynamic_commands() {
         let g = Globals::default();
         for c in ["remote-start", "remote-restart", "remote-reload", "remote-getrc", "remote-getcaps"] {
@@ -550,7 +568,7 @@ mod tests {
             assert!(e.msg.contains("not supported in shorewallng; run shorewallng on the target system"), "{}", e.msg);
         }
         assert!(run("shorewallng", &g, "export", &[]).unwrap_err().msg.contains("not supported"));
-        assert!(run("shorewallng", &g, "update", &[]).unwrap_err().msg.contains("no longer supported"));
+        assert!(run("shorewallng", &g, "update", &[]).unwrap_err().msg.starts_with("the update command is no longer supported; "));
         // the dynamic commands need root
         let mut sys = FakeSystem::new();
         sys.uid = 1000;
@@ -593,7 +611,7 @@ mod tests {
         assert_eq!(run("shorewallng", &g, "iprange", &["10.0.0.0-10.0.0.3"]).unwrap(), "10.0.0.0/30\n");
         assert!(run("shorewallng", &g, "ipcalc", &["10.0.0.1/8"]).unwrap().contains("BROADCAST=10.255.255.255"));
         let e = run("shorewallng6", &g, "ipcalc", &["10.0.0.1/8"]).unwrap_err();
-        assert!(e.msg.contains("Shorewallng6 does not support the ipcalc command"));
+        assert!(e.msg.contains("shorewallng6 does not support the ipcalc command"));
         let g4 = Globals { family: Some(Family::Ipv4), ..Globals::default() };
         assert!(run("shorewallng6", &g4, "ipdecimal", &["1"]).is_ok());
     }
@@ -617,8 +635,8 @@ mod tests {
 
     #[test]
     fn version_lines() {
-        assert_eq!(compiled_by("/v/firewall", "compiled Sat Dec 12 by Shorewallng version 0.1.0", || unreachable!()), "/v/firewall was compiled Sat Dec 12 by Shorewallng version 0.1.0");
-        assert_eq!(compiled_by("/v/firewall", "", || "5.2.9".into()), "/v/firewall was compiled by Shorewall version 5.2.9");
+        assert_eq!(compiled_by("/v/firewall", "compiled Sat Dec 12 by shorewallng version 1.0.0", || unreachable!()), "/v/firewall was compiled Sat Dec 12 by shorewallng version 1.0.0");
+        assert_eq!(compiled_by("/v/firewall", "", || "1.0.0".into()), "/v/firewall was compiled by version 1.0.0");
         let d = tempfile::tempdir().unwrap();
         let rc = d.path().join("rc");
         std::fs::write(&rc, format!("CONFDIR={0}\nVARLIB={0}\n", d.path().display())).unwrap();

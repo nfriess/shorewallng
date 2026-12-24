@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The snat file and nat-table actions (Perl: Rules.pm::setup_snat,
-//! process_snat, process_snat1, process_snat_inline).
+// Modified for shorewallng since 2026.
+//! The snat file and nat-table actions.
 //!
 //! Shared-interface provider qualifiers (`iface(provider)`) add a realm match
-//! (Perl: provider_realm).
+//! (`provider_realm`).
 
 use crate::config::capabilities::Cap;
 use super::targets::TargetType;
 use super::*;
 use crate::chains::expand::ExpandArgs;
 use crate::chains::{names, ChainId, Match, MatchSeq, Restriction, Table};
-use crate::config::columns::{split_column_list, split_line, split_list, split_list2, SplitOpts};
+use crate::config::columns::{split_column_list, split_line, split_list, split_colon_list, SplitOpts};
 use crate::config::reader::Item;
 use crate::ruleset::RuleBuilder;
 use crate::diag::{ErrorKind, FrameKind};
@@ -35,11 +35,12 @@ pub struct SnatCols {
     pub probability: Option<String>,
 }
 
-/// One snat rule (one protocol) while `process_snat1` works on it: the
-/// columns, the decoded ACTION and what the steps add. The columns,
-/// `loglevel` and `logaction` keep what one interface changes for the next
-/// ones, as in Perl; the addresses, the target and the matches are restored
-/// for each interface.
+/// One snat rule (one protocol) while `process_snat_for_proto` works on it: the
+/// columns, the decoded ACTION and what the steps add. Each interface of the
+/// DEST column starts from the same rule: what one interface changes (the
+/// target, the matches, the log level of an action, the columns) does not
+/// carry over to the next.
+#[derive(Clone)]
 struct SnatRule {
     c: SnatCols,
     /// The ACTION without its log level (`MASQUERADE` or `SNAT` once
@@ -123,7 +124,7 @@ impl RuleBuilder<'_> {
         self.default_action_params(action, &d)
     }
 
-    /// Perl: Rules.pm::setup_snat
+    /// The snat file.
     pub fn setup_snat(&mut self) -> Result<()> {
         if !self.open_file("snat", 2, true, false, 1)? {
             return Ok(());
@@ -145,7 +146,7 @@ impl RuleBuilder<'_> {
             for proto in split_column_list(c.proto.as_deref(), "Protocol")? {
                 let mut c1 = c.clone();
                 c1.proto = proto;
-                self.process_snat1(None, &action, c1)?;
+                self.process_snat_for_proto(None, &action, c1)?;
             }
         }
         self.cx.location = None;
@@ -153,7 +154,6 @@ impl RuleBuilder<'_> {
     }
 
     /// One line of a nat-table action body.
-    // Perl: Rules.pm::process_action (the snat branch)
     pub fn process_snat_action_line(&mut self, action: &str, chain: ChainId, text: &str, nolog: bool) -> Result<()> {
         let (a, c) = self.split_snat_line(text)?;
         let Some(a) = a else {
@@ -172,7 +172,7 @@ impl RuleBuilder<'_> {
             };
             let mut c1 = c.clone();
             c1.proto = proto;
-            self.process_snat1(Some(chain), &t, c1)?;
+            self.process_snat_for_proto(Some(chain), &t, c1)?;
             self.rules.inline_matches = save.clone();
         }
         Ok(())
@@ -180,7 +180,6 @@ impl RuleBuilder<'_> {
 
     /// The DEST of a rule in an inline action body (given, `body`) merged
     /// with the invocation's (`None`: not given).
-    // Perl: Rules.pm::merge_inline_source_dest
     fn merge_inline_source_dest(&self, body: &str, invocation: Option<&str>) -> Result<Option<String>> {
         let Some(invocation) = invocation else {
             // an empty body leaves the invocation's `-`
@@ -214,7 +213,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Expand an inline action in the snat file.
-    // Perl: Rules.pm::process_snat_inline
     fn process_snat_inline(&mut self, inline: &str, chainref: ChainId, params: &str, loglevel: &str, c: SnatCols) -> Result<()> {
         let (level, tag) = match loglevel.split_once(':') {
             Some((l, t)) => (l.to_string(), t.to_string()),
@@ -267,7 +265,7 @@ impl RuleBuilder<'_> {
                     origdest: merge_column(&mc.origdest, &c.origdest),
                     probability: merge_column(&mc.probability, &c.probability),
                 };
-                self.process_snat1(Some(chainref), &maction, cols)?;
+                self.process_snat_for_proto(Some(chainref), &maction, cols)?;
             }
             self.rules.inline_matches = matches.clone();
         }
@@ -279,14 +277,13 @@ impl RuleBuilder<'_> {
     }
 
     /// A SNAT/MASQUERADE port or range `lo-hi`. Only validates: the script
-    /// gets the ports as written, as in Perl.
-    // Perl: Chains.pm::validate_portpair1
-    fn validate_portpair1(&mut self, proto: Option<&str>, portpair: &str) -> Result<PortSpec> {
+    /// gets the ports as written.
+    fn validate_snat_ports(&mut self, proto: Option<&str>, portpair: &str) -> Result<PortSpec> {
         if portpair.matches('-').count() > 1 {
             return Err(self.err(ErrorKind::InvalidValue, format!("Invalid port range ({})", portpair)));
         }
         let protonum = proto.and_then(|p| crate::ipaddrs::resolve_proto(self.cx.family, p).ok().flatten()).unwrap_or(0);
-        // Perl validates each end that is neither empty nor `0`; both count as 0
+        // each end that is neither empty nor `0` is validated; both count as 0
         let mut end = |p: &str| -> Result<PortSpec> {
             if p.is_empty() || p == "0" {
                 Ok(PortSpec::Single(Port(0)))
@@ -319,8 +316,7 @@ impl RuleBuilder<'_> {
     /// Process one snat rule (one protocol): decode the ACTION, read the
     /// DEST column, build the matches, then for each interface find the
     /// chain and emit the rule.
-    // Perl: Rules.pm::process_snat1
-    pub fn process_snat1(&mut self, chainref_in: Option<ChainId>, origaction: &str, c: SnatCols) -> Result<()> {
+    pub fn process_snat_for_proto(&mut self, chainref_in: Option<ChainId>, origaction: &str, c: SnatCols) -> Result<()> {
         let mut r = self.snat_rule(chainref_in, origaction, c)?;
         self.snat_dest(&mut r)?;
         // protocol, ports, mark, user, probability
@@ -330,10 +326,7 @@ impl RuleBuilder<'_> {
         r.baserule.extend(self.do_probability(r.c.probability.as_deref())?);
         let iflist = split_list(&r.interfaces, "interface")?;
         for fullinterface in &iflist {
-            // each interface starts from the same addresses, target and matches
-            let saved = (r.addresses.clone(), r.target.clone(), r.baserule.clone());
-            self.snat_interface(&mut r, fullinterface, iflist.len())?;
-            (r.addresses, r.target, r.baserule) = saved;
+            self.snat_interface(&mut r.clone(), fullinterface, iflist.len())?;
         }
         Ok(())
     }
@@ -345,8 +338,8 @@ impl RuleBuilder<'_> {
         let mut inlinematches = self.get_inline_matches(false)?;
         let mut prerule = String::new();
         let (action, loglevel) = split_action(origaction)?;
-        // early matches (Perl's pattern `^s*\+` is a typo for `^\s*\+`)
-        if let Some(m) = static_re!(r"^s*\+").find(&inlinematches) {
+        // early matches: a `+` (after any blanks) at the start of the inline matches
+        if let Some(m) = static_re!(r"^\s*\+").find(&inlinematches) {
             prerule = inlinematches[m.end()..].to_string();
             inlinematches.clear();
         }
@@ -415,7 +408,7 @@ impl RuleBuilder<'_> {
             r.pre_nat = cp.get(1).is_some();
             r.logaction = "RETURN".to_string();
         } else {
-            // Perl: get_target_param1
+            // the action's parameters: `ACTION(params)`
             let (t, p) = match static_re!(r"^(.*?)[(](.*)[)]$").captures(&r.action) {
                 Some(cp) => (cp[1].to_string(), cp[2].to_string()),
                 None => (r.action.clone(), String::new()),
@@ -659,7 +652,7 @@ impl RuleBuilder<'_> {
                 return Err(self.err(ErrorKind::InvalidValue, "'MASQUERADE' not allowed when the destination is $FW'"));
             }
             if !r.addresses.is_empty() {
-                self.validate_portpair1(r.c.proto.clone().as_deref(), &r.addresses)?;
+                self.validate_snat_ports(r.c.proto.clone().as_deref(), &r.addresses)?;
                 r.target.push_str(&format!(" --to-ports {}", r.addresses));
                 it.exceptionrule = self.do_proto(r.c.proto.as_deref(), None, None, true)?;
             }
@@ -681,7 +674,7 @@ impl RuleBuilder<'_> {
             if let Some(p) = iface.find(':') {
                 if p + 1 < iface.len() {
                     let pp = iface[p + 1..].to_string();
-                    self.validate_portpair1(proto, &pp)?;
+                    self.validate_snat_ports(proto, &pp)?;
                     aports = format!(":{}", pp);
                     iface.truncate(p);
                 }
@@ -715,7 +708,7 @@ impl RuleBuilder<'_> {
                 }
                 match rest.filter(|r| !r.is_empty()) {
                     Some(r) => {
-                        self.validate_portpair1(proto, &r)?;
+                        self.validate_snat_ports(proto, &r)?;
                         addrlist.push_str(&format!(" --to-source {}", addr));
                     }
                     None => addrlist.push_str(&format!(" --to-source {}", ipaddr)),
@@ -728,7 +721,7 @@ impl RuleBuilder<'_> {
                 if p.is_empty() || p == "-" {
                     return Err(self.err(ErrorKind::Missing, format!("Missing Address or Port[-range] ({})", addr)));
                 }
-                self.validate_portpair1(proto, &p)?;
+                self.validate_snat_ports(proto, &p)?;
                 addrlist.push_str(&format!(" --to-source :{}", p));
                 it.exceptionrule = self.do_proto(proto, None, None, true)?;
             }
@@ -749,7 +742,7 @@ impl RuleBuilder<'_> {
                 self.ipctx().validate_address(&addr, false)?;
             }
             if let Some(p) = aports.filter(|p| !p.is_empty()) {
-                self.validate_portpair1(proto, &p)?;
+                self.validate_snat_ports(proto, &p)?;
                 it.exceptionrule = self.do_proto(proto, None, None, true)?;
                 addr = format!("[{}]:{}", addr, p);
             }
@@ -794,7 +787,7 @@ impl RuleBuilder<'_> {
         if r.actiontype.contains(TargetType::ACTION) {
             self.snat_action_target(r, it)?;
         } else {
-            let opts = if r.options.is_empty() { Vec::new() } else { split_list2(&r.options, "option")? };
+            let opts = if r.options.is_empty() { Vec::new() } else { split_colon_list(&r.options, "option")? };
             for option in opts {
                 if option == "random" {
                     r.target.push_str(" --random");
@@ -900,7 +893,7 @@ impl RuleBuilder<'_> {
                     match &mut alias {
                         Some(al) => {
                             self.rules.addresses_to_add.push((a.clone(), format!("{}:{}", ifname, al)));
-                            *al = perl_incr(al);
+                            *al = increment_alias(al);
                         }
                         None => self.rules.addresses_to_add.push((a.clone(), ifname.clone())),
                     }
@@ -911,8 +904,9 @@ impl RuleBuilder<'_> {
     }
 }
 
-/// Perl's magic string increment (`$alias++`) for numeric and alphanumeric aliases.
-fn perl_incr(s: &str) -> String {
+/// The string increment of an alias, for numeric and alphanumeric aliases:
+/// digits and letters carry ("a9" -> "b0", "zz" -> "aaa").
+fn increment_alias(s: &str) -> String {
     if let Ok(n) = s.parse::<i64>() {
         return (n + 1).to_string();
     }
@@ -945,7 +939,30 @@ fn perl_incr(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::perl_incr;
+    use super::increment_alias;
+
+    /// An action with a log level and several interfaces logs on each: every
+    /// interface invokes the action with the level, as two lines would.
+    #[test]
+    fn action_log_level_applies_to_every_interface() {
+        let snat = "?FORMAT 2\nmysnat:info\t192.168.9.0/24\teth0,ppp0\n";
+        let (mut c, _d) = crate::compiler::tests_support::case_ctx_with("v4-snat", &[("snat", snat)]);
+        let text = crate::compiler::compile_to_preview(&mut c).unwrap();
+        // The two instances are the same (both log), so the optimizer
+        // merges them into one chain; without the level on ppp0 they differ.
+        let target = |iface: &str| {
+            let head = format!("-A POSTROUTING -o {} -s 192.168.9.0/24 -j ", iface);
+            text.lines().find_map(|l| l.strip_prefix(head.as_str())).unwrap_or_else(|| panic!("{}", text)).to_string()
+        };
+        assert_eq!(target("eth0"), target("ppp0"), "{}", text);
+        let chain = format!("-A {} ", target("ppp0"));
+        assert!(text.lines().any(|l| l.starts_with(&chain) && l.contains("--log-prefix \"mysnat RETURN \"")), "{}", text);
+
+        let nft = crate::compiler::tests_support::case_preview_nftables("v4-snat", &[("snat", snat)]);
+        let jumps: Vec<&str> = nft.lines().filter(|l| l.contains("192.168.9.0/24")).collect();
+        assert_eq!(jumps, ["add rule ip shorewallng nat/POSTROUTING oifname { \"eth0\", \"ppp0\" } ip saddr 192.168.9.0/24 counter jump nat/.tcomb0"], "{}", nft);
+        assert!(nft.contains("add rule ip shorewallng nat/.tcomb0 ip saddr 192.168.7.0/24 update @hashlimit.lograte"), "{}", nft);
+    }
 
     /// The SNAT/MASQUERADE port checks: `ok`, or the error.
     #[test]
@@ -959,7 +976,7 @@ mod tests {
             ("udp", "53"), ("icmp", "22"), ("icmp", "1-2"), ("udplite", "22"), ("tcp", ""),
         ]
         .iter()
-        .map(|(p, pp)| format!("{} {} {}", p, pp, c.validate_portpair1(Some(p), pp).map(|_| "ok".to_string()).unwrap_or_else(|e| e.to_string())))
+        .map(|(p, pp)| format!("{} {} {}", p, pp, c.validate_snat_ports(Some(p), pp).map(|_| "ok".to_string()).unwrap_or_else(|e| e.to_string())))
         .collect();
         let expected = [
             "tcp 22 ok",
@@ -986,11 +1003,11 @@ mod tests {
     }
 
     #[test]
-    fn perl_string_increment() {
-        assert_eq!(perl_incr("0"), "1");
-        assert_eq!(perl_incr("9"), "10");
-        assert_eq!(perl_incr("a9"), "b0");
-        assert_eq!(perl_incr("Az"), "Ba");
-        assert_eq!(perl_incr("zz"), "aaa");
+    fn alias_string_increment() {
+        assert_eq!(increment_alias("0"), "1");
+        assert_eq!(increment_alias("9"), "10");
+        assert_eq!(increment_alias("a9"), "b0");
+        assert_eq!(increment_alias("Az"), "Ba");
+        assert_eq!(increment_alias("zz"), "aaa");
     }
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The script writer: Perl's `emit`, `emit_unindented`, `push_indent` and friends,
-//! plus `copy` and `copy2` for the runtime library files (Config.pm).
+// Modified for shorewallng since 2026.
+//! The script writer: `emit`, `emit_unindented`, `push_indent` and friends,
+//! plus `copy` and `copy_runtime_file` for the runtime library files.
 
 use crate::config::reader::BUILTIN_ONLY_IN_ACTIONS;
 use crate::diag::{Error, ErrorKind, Frame, Location, Result};
@@ -19,7 +20,7 @@ pub struct Origin {
     pub file_line: usize,
 }
 
-/// Output buffer with Shorewall's indentation and blank-line rules.
+/// Output buffer with the script's indentation and blank-line rules.
 #[derive(Debug, Default)]
 pub struct Writer {
     pub out: String,
@@ -52,7 +53,6 @@ impl Writer {
         format!("{}{}", self.indent1, self.indent2)
     }
 
-    // Perl: Config.pm::push_indent
     pub fn push_indent(&mut self) {
         if !self.indent2.is_empty() {
             self.indent2.clear();
@@ -62,7 +62,6 @@ impl Writer {
         }
     }
 
-    // Perl: Config.pm::pop_indent
     pub fn pop_indent(&mut self) {
         if !self.indent2.is_empty() {
             self.indent2.clear();
@@ -74,7 +73,6 @@ impl Writer {
 
     /// Write one string with the current indentation. Replaces runs of eight
     /// spaces with a tab and suppresses consecutive blank lines.
-    // Perl: Config.pm::emit
     pub fn emit(&mut self, s: &str) {
         if s.trim().is_empty() {
             if !self.last_blank {
@@ -153,20 +151,17 @@ impl Writer {
     }
 
     /// Write a line with no indentation (does not touch the blank-line state).
-    // Perl: Config.pm::emit_unindented
     pub fn emit_unindented(&mut self, s: &str) {
         self.out.push_str(s);
         self.out.push('\n');
     }
 
     /// A `progress_message2` command surrounded by blank lines.
-    // Perl: Config.pm::save_progress_message
     pub fn save_progress_message(&mut self, msg: &str) {
         self.emit(&format!("\nprogress_message2 {}\n", msg));
     }
 
     /// Copy a runtime file, evaluating `?if __IPV4 / ?else / ?endif`.
-    // Perl: Config.pm::copy
     pub fn copy(&mut self, text: &str, ipv4: bool) -> Result<()> {
         let mut dir = Directives::new(ipv4);
         for line in text.lines() {
@@ -192,8 +187,7 @@ impl Writer {
     }
 
     /// Copy a runtime file, replacing its leading comments with a short banner.
-    // Perl: Config.pm::copy2
-    pub fn copy2(&mut self, text: &str, name: &str, ipv4: bool) -> Result<()> {
+    pub fn copy_runtime_file(&mut self, text: &str, name: &str, ipv4: bool) -> Result<()> {
         let file: Rc<str> = Rc::from(name);
         let mut lines = text.lines().enumerate();
         let mut first = None;
@@ -245,11 +239,10 @@ impl Writer {
     /// Copy a user exit (extension script) into the script with the current
     /// indentation. Here-documents and continuation lines are copied unchanged.
     /// Returns true if the file contains anything other than blank lines and comments.
-    /// Only `?if __IPV4`/`__IPV6` conditionals are supported (the Perl compiler
-    /// accepted any preprocessor directive). `INCLUDE` finds nothing.
+    /// Only `?if __IPV4`/`__IPV6` conditionals are supported. `INCLUDE` finds nothing.
     #[cfg(test)]
-    pub fn copy1(&mut self, text: &str, name: &str, ipv4: bool) -> Result<bool> {
-        self.copy1_with(text, name, ipv4, &|f| Err(Error::config(ErrorKind::File, format!("INCLUDE file {} not found", f), None)))
+    pub fn copy_user_exit(&mut self, text: &str, name: &str, ipv4: bool) -> Result<bool> {
+        self.copy_user_exit_with(text, name, ipv4, &|f| Err(Error::config(ErrorKind::File, format!("INCLUDE file {} not found", f), None)))
     }
 
     /// Copy a user exit (extension script) into the script, with `INCLUDE
@@ -257,20 +250,18 @@ impl Writer {
     /// or None when it is empty). `name` is the path of the file that `text`
     /// was read from. Errors name the file and line (and the INCLUDE lines
     /// that led there).
-    /// Only `?if __IPV4`/`__IPV6` conditionals are supported (the Perl compiler
-    /// accepted any preprocessor directive).
-    // Perl: Config.pm::copy1
-    pub fn copy1_with(&mut self, text: &str, name: &str, ipv4: bool, include: &Include<'_>) -> Result<bool> {
+    /// Only `?if __IPV4`/`__IPV6` conditionals are supported.
+    pub fn copy_user_exit_with(&mut self, text: &str, name: &str, ipv4: bool, include: &Include<'_>) -> Result<bool> {
         let next = self.lines() + 1;
         let mut st = CopyState { result: false, do_indent: true, here_doc: String::new(), dir: Directives::new(ipv4), next };
-        self.copy1_inner(text, &Rc::from(name), &mut st, include, &[])?;
+        self.copy_user_exit_inner(text, &Rc::from(name), &mut st, include, &[])?;
         st.dir.finish()?;
         self.last_blank = false;
         Ok(st.result)
     }
 
     /// `stack`: the INCLUDE lines that led to `file`, outermost first.
-    fn copy1_inner(&mut self, text: &str, file: &Rc<str>, st: &mut CopyState, include: &Include<'_>, stack: &[Frame]) -> Result<()> {
+    fn copy_user_exit_inner(&mut self, text: &str, file: &Rc<str>, st: &mut CopyState, include: &Include<'_>, stack: &[Frame]) -> Result<()> {
         let CopyState { result, do_indent, here_doc, dir, next } = st;
         let indent = !self.indent1.is_empty() || !self.indent2.is_empty();
         let at = |i: usize| Location { file: file.to_string(), line: i as u32 + 1, stack: stack.to_vec() };
@@ -306,11 +297,7 @@ impl Writer {
                 }
                 let t = line.trim_start();
                 if t.starts_with("INCLUDE") && !t[7..].starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-                    // Perl splits on single spaces, so leading blanks make the command invalid
-                    let mut parts: Vec<&str> = line.split(' ').collect();
-                    while parts.last() == Some(&"") {
-                        parts.pop();
-                    }
+                    let parts: Vec<&str> = t.split_whitespace().collect();
                     if parts.len() != 2 {
                         return Err(Error::config(ErrorKind::Syntax, "Invalid INCLUDE command", Some(at(i))));
                     }
@@ -327,7 +314,7 @@ impl Writer {
                         };
                         let mut inner = stack.to_vec();
                         inner.push(Frame::include(file.to_string(), i as u32 + 1));
-                        self.copy1_inner(&inc, &Rc::from(path.as_str()), &mut sub, include, &inner)?;
+                        self.copy_user_exit_inner(&inc, &Rc::from(path.as_str()), &mut sub, include, &inner)?;
                         *result = sub.result;
                         *do_indent = sub.do_indent;
                         *here_doc = sub.here_doc;
@@ -495,20 +482,26 @@ mod tests {
     }
 
     #[test]
-    fn copy1_indents_and_keeps_here_documents() {
+    fn copy_user_exit_indents_and_keeps_here_documents() {
         let mut w = Writer::new();
         w.push_indent();
-        let r = w.copy1("# comment\n\nreturn 0\ncat <<EOF\n  raw\nEOF\nx \\\n  y\n", "f", true).unwrap();
+        let r = w.copy_user_exit("# comment\n\nreturn 0\ncat <<EOF\n  raw\nEOF\nx \\\n  y\n", "f", true).unwrap();
         assert!(r);
         assert_eq!(w.out, "    # comment\n\n    return 0\n    cat <<EOF\n  raw\nEOF\n    x \\\n  y\n");
         let mut w = Writer::new();
-        assert!(!w.copy1("# only\n\n", "f", true).unwrap());
-        assert!(Writer::new().copy1("INCLUDE foo\n", "f", true).is_err());
+        assert!(!w.copy_user_exit("# only\n\n", "f", true).unwrap());
+        assert!(Writer::new().copy_user_exit("INCLUDE foo\n", "f", true).is_err());
         let mut w = Writer::new();
         let inc = |f: &str| -> Result<Option<(String, String)>> { Ok(Some((format!("/d/{}", f), format!("echo {}\n", f)))) };
-        assert!(w.copy1_with("a\nINCLUDE inc\nb\n", "/d/exit", true, &inc).unwrap());
+        assert!(w.copy_user_exit_with("a\nINCLUDE inc\nb\n", "/d/exit", true, &inc).unwrap());
         assert_eq!(w.out, "a\necho inc\nb\n");
-        assert!(Writer::new().copy1_with("  INCLUDE inc\n", "f", true, &inc).is_err());
+        // blanks before INCLUDE and between its words are allowed
+        for text in ["  INCLUDE inc\n", "INCLUDE  inc\n", "\tINCLUDE\tinc \n"] {
+            let mut w = Writer::new();
+            assert!(w.copy_user_exit_with(text, "f", true, &inc).unwrap(), "{:?}", text);
+            assert_eq!(w.out, "echo inc\n", "{:?}", text);
+        }
+        assert!(Writer::new().copy_user_exit_with("  INCLUDE\n", "f", true, &inc).is_err());
     }
 
     /// Errors in a copied file name its line, and the INCLUDE lines that
@@ -520,22 +513,22 @@ mod tests {
         let inc = |f: &str| -> Result<Option<(String, String)>> {
             Ok(Some((format!("/d/{}", f), if f == "inner" { "x\n?endif\n".to_string() } else { "y\nINCLUDE inner\n".to_string() })))
         };
-        let e = Writer::new().copy1_with("a\nINCLUDE outer\n", "/d/exit", true, &inc).unwrap_err();
+        let e = Writer::new().copy_user_exit_with("a\nINCLUDE outer\n", "/d/exit", true, &inc).unwrap_err();
         assert_eq!(e.to_string(), "/d/inner:2 (included from /d/outer:2) (included from /d/exit:2): ?endif without ?if");
         assert_eq!(e.kind(), Some(ErrorKind::Preprocessor));
-        let e = Writer::new().copy1_with("a\n?SET X 1\n", "/d/exit", true, &inc).unwrap_err();
+        let e = Writer::new().copy_user_exit_with("a\n?SET X 1\n", "/d/exit", true, &inc).unwrap_err();
         assert_eq!(e.to_string(), "/d/exit:2: ?SET in a copied file is not supported yet (only ?if __IPV4, ?if __IPV6, ?else and ?endif are)");
         assert_eq!(e.kind(), Some(ErrorKind::Unsupported));
-        let e = Writer::new().copy1_with("a\n?BUILTIN Limit\n", "/d/exit", true, &inc).unwrap_err();
+        let e = Writer::new().copy_user_exit_with("a\n?BUILTIN Limit\n", "/d/exit", true, &inc).unwrap_err();
         assert_eq!(e.to_string(), "/d/exit:2: ?BUILTIN is only allowed in action files");
         assert_eq!(e.kind(), Some(ErrorKind::Rejected));
-        let e = Writer::new().copy1_with("?if __IPV4\n?if $X\n", "/d/exit", true, &inc).unwrap_err();
+        let e = Writer::new().copy_user_exit_with("?if __IPV4\n?if $X\n", "/d/exit", true, &inc).unwrap_err();
         assert_eq!(e.to_string(), "/d/exit:2: ?if $X in a copied file is not supported yet (only ?if __IPV4, ?if __IPV6, ?else and ?endif are)");
-        let e = Writer::new().copy2("# c\nf() {\n?if __IPV6\n}\n", "/d/lib.private", true).unwrap_err();
+        let e = Writer::new().copy_runtime_file("# c\nf() {\n?if __IPV6\n}\n", "/d/lib.private", true).unwrap_err();
         assert_eq!(e.to_string(), "/d/lib.private:3: missing ?endif to match this ?if");
-        let e = Writer::new().copy1("a\n INCLUDE x y\n", "/d/exit", true).unwrap_err();
+        let e = Writer::new().copy_user_exit("a\n INCLUDE x y\n", "/d/exit", true).unwrap_err();
         assert_eq!(e.to_string(), "/d/exit:2: Invalid INCLUDE command");
-        let e = Writer::new().copy1("INCLUDE nosuch\n", "/d/exit", true).unwrap_err();
+        let e = Writer::new().copy_user_exit("INCLUDE nosuch\n", "/d/exit", true).unwrap_err();
         assert_eq!(e.to_string(), "/d/exit:1: INCLUDE file nosuch not found");
     }
 
@@ -569,14 +562,14 @@ mod tests {
         let mut w = Writer::new();
         w.emit("start() {");
         let inc = |f: &str| -> Result<Option<(String, String)>> { Ok(Some((format!("/d/{}", f), "one\ntwo\n".to_string()))) };
-        w.copy1_with("a\n?if __IPV6\nsix\n?endif\nINCLUDE inc\ncat <<EOF\nx\nEOF\n", "/d/exit", true, &inc).unwrap();
+        w.copy_user_exit_with("a\n?if __IPV6\nsix\n?endif\nINCLUDE inc\ncat <<EOF\nx\nEOF\n", "/d/exit", true, &inc).unwrap();
         assert_eq!(w.out, "start() {\na\none\ntwo\ncat <<EOF\nx\nEOF\n");
         let exit = |l, f: &str, n| (l, f.to_string(), n);
         let expect = vec![exit(2, "/d/exit", 1), exit(3, "/d/inc", 1), exit(4, "/d/inc", 2), exit(5, "/d/exit", 6), exit(6, "/d/exit", 7), exit(7, "/d/exit", 8)];
         assert_eq!(origins(&w), expect);
-        // copy2 counts the dropped header comments and the collapsed blank lines
+        // copy_runtime_file counts the dropped header comments and the collapsed blank lines
         let mut w = Writer::new();
-        w.copy2("# c\nfirst\n\n\nthird\n", "/d/lib", true).unwrap();
+        w.copy_runtime_file("# c\nfirst\n\n\nthird\n", "/d/lib", true).unwrap();
         let lines: Vec<&str> = w.out.lines().collect();
         for (line, file, n) in origins(&w) {
             assert_eq!(file, "/d/lib");
@@ -586,9 +579,9 @@ mod tests {
     }
 
     #[test]
-    fn copy2_drops_header_comments() {
+    fn copy_runtime_file_drops_header_comments() {
         let mut w = Writer::new();
-        w.copy2("# c1\n# c2\nfoo() {\n  true\n}\n", "/x/lib", true).unwrap();
+        w.copy_runtime_file("# c1\n# c2\nfoo() {\n  true\n}\n", "/x/lib", true).unwrap();
         assert!(w.out.starts_with("####"));
         assert!(w.out.contains("#   Functions imported from /x/lib\n"));
         assert!(!w.out.contains("c1"));

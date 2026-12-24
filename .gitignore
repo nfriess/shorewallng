@@ -13,7 +13,7 @@
 /ipkg-*/
 /apk-*/
 
-# Private real-world configuration and its Perl references (tests/largetest.rs)
+# Private real-world configuration and its references (tests/largetest.rs)
 /largetest/
 
 # Machine-local Makefile settings (see local.mk.example)

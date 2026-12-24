@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The iptables-restore input as written by the script and by `--preview`:
 //! rule text inside `cat ... << __EOF__` here-documents, with shell commands
 //! (the rules that need run-time values) between them.
 //!
-//! [`Load`] holds the one state machine (Perl: Chains.pm `enter_cat_mode`,
-//! `enter_cmd_mode`, `ensure_*_mode` and the `*_mode1` variants) and the
+//! [`Load`] holds the one state machine (cat mode, command mode, and the
+//! switches between them) and the
 //! table loop shared by `create_netfilter_load`, `create_stop_load` and
 //! `preview_netfilter_load`. A [`Sink`] supplies what differs between the
 //! script and the preview: the opening and closing lines and the indentation.
@@ -59,9 +60,8 @@ fn needs_printf(r: &Rule) -> bool {
 
 /// Where the lines of a load go.
 pub trait Sink {
-    /// True for the `--preview` text, which keeps two quirks of Perl's
-    /// `preview_netfilter_load`: Docker chain declarations are written without
-    /// indentation, and a rule's own command ignores its nesting level.
+    /// True for the `--preview` text, which writes a rule's comment and log
+    /// prefix as they are ([`Quote::Raw`]); the lines are the script's.
     const PREVIEW: bool;
     /// Open a here-document.
     fn open(&mut self);
@@ -102,13 +102,11 @@ impl<S: Sink> Load<S> {
         self.sink
     }
 
-    // Perl: Chains.pm::enter_cat_mode
     pub fn enter_cat(&mut self) {
         self.sink.open();
         self.mode = Mode::Cat;
     }
 
-    // Perl: Chains.pm::enter_cmd_mode
     pub fn enter_cmd(&mut self) {
         if self.mode == Mode::Cat {
             self.sink.close();
@@ -116,14 +114,12 @@ impl<S: Sink> Load<S> {
         self.mode = Mode::Cmd;
     }
 
-    // Perl: Chains.pm::ensure_cat_mode
     pub fn ensure_cat(&mut self) {
         if self.mode != Mode::Cat {
             self.enter_cat();
         }
     }
 
-    // Perl: Chains.pm::ensure_cmd_mode
     pub fn ensure_cmd(&mut self) {
         if self.mode != Mode::Cmd {
             self.enter_cmd();
@@ -165,13 +161,9 @@ impl<S: Sink> Load<S> {
             for id in chains.referenced_sorted(t) {
                 let c = chains.get(id);
                 if !c.is_builtin() {
-                    if let Some(d) = docker_chain_decl(&c.name, S::PREVIEW) {
+                    if let Some(d) = docker_chain_decl(&c.name) {
                         self.ensure_cmd();
-                        if S::PREVIEW {
-                            self.sink.text(&d);
-                        } else {
-                            self.sink.command(0, &d);
-                        }
+                        self.sink.command(0, &d);
                     } else {
                         self.ensure_cat();
                         self.sink.text(&format!(":{} - [0:0]", c.name));
@@ -187,14 +179,15 @@ impl<S: Sink> Load<S> {
             for id in list {
                 let c = chains.get(id);
                 for r in &c.rules {
-                    // Perl: Chains.pm::emitr, emitr1
+                    // a plain rule goes into the here-document; a command, or a rule inside
+                    // a command block, is written in command mode
                     if r.cmd.is_none() && r.cmdlevel == 0 {
                         self.ensure_cat();
                         self.sink.text(&format_rule(c, r, quote));
                     } else {
                         self.ensure_cmd();
                         match &r.cmd {
-                            Some(cmd) => self.sink.command(if S::PREVIEW { 0 } else { r.cmdlevel }, cmd),
+                            Some(cmd) => self.sink.command(r.cmdlevel, cmd),
                             None => {
                                 let rule = format_rule(c, r, quote).replace('"', "\\\"");
                                 if quote == Quote::Script && needs_printf(r) {
@@ -259,6 +252,49 @@ mod tests {
         let lines = l.into_sink().0;
         assert!(lines.contains(&r#"cmd1 echo "-A b -d $address -j DROP -m comment --comment \"x \$(id)\"" >&3"#.to_string()), "{:?}", lines);
         assert!(lines.contains(&r#"cmd1 printf '%s\n' "-A b -d $address -j ACCEPT -m comment --comment \"a \\\"b\\\" \\\\c\"" >&3"#.to_string()), "{:?}", lines);
+    }
+
+    /// `--preview` writes the shell commands of the load as the script does:
+    /// the Docker chain declarations (indented, with the script's tests) and
+    /// a command nested in a run-time block at its level.
+    #[test]
+    fn preview_commands_are_the_scripts() {
+        use crate::chains::{Jump, Match};
+        let mut c = crate::compiler::tests_support::case_ctx("v4-docker");
+        let mut rs = crate::compiler::build_ruleset(&mut c).unwrap();
+        let chains = &mut rs.chains;
+        let b = chains.new_standard_chain("b").unwrap();
+        chains.add_commands(b, &["for address in $ALL_BCASTS; do"]);
+        chains.incr_cmd_level(b);
+        chains.add_commands(b, &["if [ -n \"$address\" ]; then"]);
+        chains.incr_cmd_level(b);
+        chains.add_ijump(b, Jump::J, "DROP", vec![Match::d("$address")]).unwrap();
+        chains.decr_cmd_level(b);
+        chains.add_commands(b, &["fi"]);
+        chains.decr_cmd_level(b);
+        chains.add_commands(b, &["done"]);
+        let input = chains.find(Table::Filter, "INPUT").unwrap();
+        chains.add_ijump(input, Jump::J, "b", vec![]).unwrap();
+        let preview = super::super::emit::preview_netfilter_load(&rs.chains, &rs.tables, true);
+        let mut w = crate::script::writer::Writer::new();
+        w.push_indent();
+        let mut l = Load::new(&mut w);
+        l.enter_cat();
+        l.tables(&rs.chains, &rs.tables, false);
+        l.ensure_cmd();
+        // the commands: the indented lines other than the here-documents' `cat`
+        let commands = |text: &str| -> Vec<String> { text.lines().filter(|l| l.starts_with([' ', '\t']) && !l.trim_start().starts_with("cat ")).map(String::from).collect() };
+        let (p, s) = (commands(&preview), commands(&w.out));
+        assert_eq!(p, s);
+        for line in [
+            "    [ -n \"$g_dockerisostage\" ] && echo \":DOCKER-ISOLATION-STAGE-1 - [0:0]\" >&3",
+            "    [ -n \"$g_docker\" ] && echo \":DOCKER - [0:0]\" >&3",
+            "\tif [ -n \"$address\" ]; then",
+            "\t    echo \"-A b -d $address -j DROP\" >&3",
+            "\tfi",
+        ] {
+            assert!(p.iter().any(|l| l == line), "{:?}: {:#?}", line, p);
+        }
     }
 
     #[test]

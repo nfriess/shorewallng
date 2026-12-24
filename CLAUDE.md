@@ -6,12 +6,12 @@ listed under "Where to read more"; read those instead of guessing.
 
 ## What shorewallng is
 
-A Rust port of Shorewall 5.2.9. It is one binary, `shorewallng`, with
-`shorewallng6` as a symbolic link; the address family comes from
+A zone-based firewall for IPv4 and IPv6, written in Rust. It is one
+binary, `shorewallng`, with `shorewallng6` as a symbolic link; the address family comes from
 `-4`/`-6`/`--family` or from a program name that ends in `6`. It does two
 jobs:
 
-- **Compiler.** It reads a Shorewall-style configuration directory
+- **Compiler.** It reads a configuration directory
   (`zones`, `interfaces`, `policy`, `rules`, `snat`, `providers`, ...,
   `shorewallng.conf`) and writes a POSIX shell script. The script holds
   the ruleset, the runtime shell library and generated functions. The
@@ -44,8 +44,7 @@ jobs:
   dynamic commands call `iptables`, `ip`, `tc`, `ipset` and `conntrack`
   directly (`nft` in place of iptables and ipset with BACKEND=nftables).
 
-Many functions carry a `// Perl: Module.pm::function` comment that names the
-routine they were ported from. The Rust code is the source of truth.
+The Rust code, its tests and the recorded snapshots are the source of truth.
 
 ## Architecture in one pass
 
@@ -69,7 +68,8 @@ Key modules:
 - `src/context.rs`: `Ctx`, the reading context every stage reads through.
 - `src/config/reader.rs`: the file reader and preprocessor (`?IF`, `?SET`, ...).
 - `src/config/optdesc.rs`, `conf.rs`, `values.rs`: the option table, the
-  validation, and the value parsers. `conf.rs` holds `REMOVED_OPTIONS`.
+  validation, and the value parsers. `migration.rs` holds `REMOVED_OPTIONS`
+  and the other migration hints.
 - `src/backend/`: the back ends' writers (`BACKEND=`): the iptables writer,
   and the nftables writer with its runtime library
   `share/runtime/lib.nftables`.
@@ -90,8 +90,12 @@ Key modules:
   abstractions, tests, "How to ...", conventions). Start here for any code
   change.
 - `docs/TESTING.md`: the test tiers and what each one needs.
-- `docs/MIGRATION.md`: moving from Shorewall to shorewallng.
-- `docs/DIFFERENCES.md`: every deliberate difference from Shorewall 5.2.9.
+- `docs/MIGRATION.md`: moving an existing configuration of the program
+  shorewallng is derived from to shorewallng.
+- `docs/DIFFERENCES.md`: every deliberate difference from that program.
+- `CHANGELOG.md`: the changes of each shorewallng version; the README's
+  "Versioning" section (and `docs/DEVELOPMENT.md` section 8.1) says what
+  a major, minor and patch version may change.
 - `docs/man/*.xml`: DocBook man pages (`make man`).
 
 ## Build and test
@@ -104,54 +108,51 @@ network.
 | Target | Purpose |
 |---|---|
 | `make build` / `make release` | Debug build / size-optimised release build. |
-| `make test` | Unit, semantic, golden, CLI, doc and man cross-reference tests. Must pass. |
+| `make test` | Unit, golden, CLI, address-tool, large, notice, doc and man cross-reference tests. Must pass. |
 | `make clippy` | Lint all targets. Must stay at **0 warnings**. |
 | `make golden` | Only `tests/golden.rs`. |
-| `make golden-update` | Rewrite the golden snapshot. Only for an intended change. Review every hunk of `git diff tests/golden` afterwards. |
-| `make test-kernel` | Opt-in. `tests/kernel.rs` and `tests/lock.rs` start real firewalls inside `unshare -rn`/`-rnm` namespaces. |
+| `make golden-update` | Rewrite the golden snapshots (`tests/golden/`, `tests/golden-nft/`). Only for an intended change. Review every hunk of `git diff tests/golden tests/golden-nft` afterwards. |
+| `make test-kernel` | Opt-in. `tests/kernel.rs` and `tests/lock.rs` start real firewalls inside `unshare -rn`/`-rnm` namespaces, and run the CLI's command sequences against their transcripts in `tests/golden-kernel/` (`SW_GOLDEN_UPDATE=1 make test-kernel` rewrites them; review the diff). |
 | `make test-packets` | Opt-in. `tests/packets.rs` sends TCP, UDP and ICMP probes through a started firewall between network namespaces inside `unshare -rnm`, for the cases with a `topology`. |
-| `make test-cli` | Opt-in. `tests/cli_side.rs` compares the CLI side by side with a sandboxed Shorewall 5.2.9 staged from `../old` (read only). |
 | `make man` | Render `docs/man` to `target/man`. |
 | `make deb` | Build the Debian package into `target/deb`. Never install it. |
 | `make openwrt` | Build the OpenWrt package with the SDK in `../openwrt`. |
 | `make openwrt-install` | Copy the `make openwrt` packages to the OpenWrt test router and install them there. Needs `OPENWRT_IP`. |
 | `make openwrt-test` | Run the test suite in `../../nftestsuite` against the OpenWrt test router. |
 | `make size` | Release build and binary size. |
-| `make perl-ref` | Regenerate `tests/cases/*/perl/` (needs perl and `../old`). |
 
 After any change, run at least `make test` and `make clippy`. Packaging,
 runtime-library or lifecycle changes also need `make test-kernel`,
-`make test-cli`, `make deb` and `make openwrt`, as appropriate.
+`make deb` and `make openwrt`, as appropriate. No build step or test needs
+`../old`.
 
 ### Test harness facts
 
-- **Cases.** Differential cases are in `tests/cases/<v4|v6>-<name>/`
-  (`case.toml`, `config/`, `perl/` reference outputs). Golden-only cases are
-  in `tests/golden/extra/<name>/` (`case.toml`, `config/`, `expected/`). The
-  golden snapshot lives in `tests/golden/`, with the CLI snapshots in
-  `tests/golden/cli/`.
-- **`case.toml` keys** (read only by `tests/support/cases.rs`): `family`,
-  `capabilities`, `expect`, `environment = "NAME=value"` (repeatable),
-  `topology = "<interface> <fw address>/<len> <host>... [default]"`
-  (repeatable, one per firewall interface; the network of
-  `make test-packets`), and, for deliberate differences from the Perl
-  reference, `accepted`, `accepted_rule`, `accepted_command` and `accepted_kept_chain`. Differences accepted in every case
-  are in `GLOBAL_ACCEPTED_BLOCKS` in `tests/support/script_cmp.rs`.
+- **Cases.** The samples and a case per feature area are in
+  `tests/cases/<v4|v6>-<name>/` (`case.toml`, `config/`). Golden-only cases
+  are in `tests/golden/extra/<name>/` (`case.toml`, `config/`, `expected/`).
+  The golden snapshot lives in `tests/golden/` (the CLI snapshots in
+  `tests/golden/cli/`), the nftables one in `tests/golden-nft/`, the kernel
+  tests' transcripts in `tests/golden-kernel/`. The snapshots are the
+  reference for shorewallng's behaviour.
+- **`case.toml` keys** (read only by `tests/support/cases.rs`; no others
+  are allowed): `family`, `capabilities`, `environment = "NAME=value"`
+  (repeatable), and `topology = "<interface> <fw address>/<len> <host>...
+  [default]"` (repeatable, one per firewall interface; the network of
+  `make test-packets`).
 - **Warnings** are not stored in snapshots. The `WARNINGS` table in
   `tests/golden.rs` asserts each expected warning.
-- **Golden changes must be intended.** When a snapshot changes, list in your
-  report which cases changed and why. An unexplained snapshot diff is a bug.
-- **Removed options in test configs.** The configs in `tests/cases/*/config`
-  are the Perl references' inputs and still set options shorewallng has
-  removed (STARTUP_ENABLED, ...). The compiler refuses them as they are. The
-  tests compile a temporary copy without those lines
-  (`cases::drop_removed_options`, `Case::config_copy`). Every copy
-  (`cases::copy_config`, `ConfigCopy`) also adds `BACKEND=iptables` when
-  the case sets no BACKEND, so the iptables snapshots test iptables;
-  `Case::config_copy_nftables` sets `BACKEND=nftables` in its place, and
-  `ConfigCopy::use_default_backend` blanks it out. To try one by hand,
-  use `share/Samples/...` or a `tests/golden/extra/*/config` directory
-  instead (see `docs/DEVELOPMENT.md` section 3).
+- **Golden changes must be intended.** When a snapshot or transcript
+  changes, list in your report which cases changed and why; reviewing that
+  diff is the review of the behaviour change. An unexplained snapshot diff
+  is a bug.
+- **Back end of the test configs.** The main configuration file of every
+  case (`tests/cases/*/config`, `tests/golden/extra/*/config`) ends with
+  `BACKEND=iptables`, so the iptables snapshots test iptables. Tests compile
+  a temporary copy (`Case::config_copy`, `cases::copy_config`);
+  `Case::config_copy_nftables` replaces that line with `BACKEND=nftables`,
+  and `ConfigCopy::use_default_backend` blanks it out. The case configs
+  compile as they are (see `docs/DEVELOPMENT.md` section 3).
 - **Hermetic tests.** Tests give the code a controlled environment
   (`test_environment`) and a stub `logger` from `cases::stub_bin()`. The stub
   writes only to `$SW_TEST_LOGGER_FILE`. No test may depend on the caller's
@@ -161,23 +162,48 @@ runtime-library or lifecycle changes also need `make test-kernel`,
   describe the code as it is now. Never refer to planning documents, numbered
   work steps, finding ids, the work log, or how the code got to its current
   state. Module comments (`//!`) must not describe porting status, and every
-  file in `src/` needs one.
-- **`tests/cli_side.rs` `normalize_tc`** replaces the HTB
+  file in `src/` needs one. In every scanned file (this one too), the name
+  of the program shorewallng is derived from, the language of its compiler
+  and its last version number (`ORIGIN`), and that program's names for the
+  chains and script names that shorewallng names after itself
+  (`OLD_NAMES`), appear only in the notices of `tests/notices.txt`, on
+  shorewall.org link lines (and the line before one), in the files of
+  `ORIGIN_FILES` (the migration hints, `README.md`, `CHANGELOG.md`,
+  `docs/MIGRATION.md`, `docs/DIFFERENCES.md`, the Debian changelog and
+  copyright files, the notice list and its check), in the lines of
+  `ORIGIN_LINES`, and in test input data (`origin_test_data`: the test
+  cases' `config/` directories and the recorded capabilities files and nft
+  listings). Describe shorewallng on its own terms everywhere else.
+- **`tests/support/sequences.rs` `normalize_tc`** replaces the HTB
   `direct_packets_stat <n>` counter with `N`. The counter depends on stray
-  packets in the namespace, which made `v4_providers_tc` flaky. Normalise
-  other run-dependent counters the same way rather than retrying.
-- Test env hooks: `SW_GOLDEN_UPDATE`, `SW_CASES`, `SW_DUMP_PREVIEW`,
-  `SW_DUMP_SCRIPT`, `SW_DUMP_LARGETEST`. The test-only hooks in
-  `docs/TESTING.md` must never be set in production.
+  packets in the namespace, which made the providers and traffic-shaping
+  sequences flaky. Normalise other run-dependent values (counters, dates,
+  versions) the same way rather than retrying.
+- **`tests/notices.rs`** checks that every licence and attribution notice
+  listed in `tests/notices.txt` (copyright lines, "Derived from" headers,
+  licence lines, credits; `AUTHORS` names the holders) is still in its
+  file, and that every notice is listed. Never remove a notice; when one
+  moves, list it under its new file.
+- Test env hooks: `SW_GOLDEN_UPDATE`, `SW_CASES`, `SW_LARGETEST_UPDATE`,
+  `SW_DUMP_LARGETEST`, `SW_DUMP_LARGETEST_NFT`, `SW_SEQUENCE`. The test-only
+  hooks in `docs/TESTING.md` must never be set in production.
 
 ### largetest (private)
 
-`largetest/` is gitignored and private. It holds a real-world configuration,
-`largetest/shorewall`, and its Perl references. `tests/largetest.rs` runs it
-as part of `make test`, and skips it when the directory is absent.
+`largetest/` is gitignored and private. It holds real-world
+configurations, `largetest/shorewall` (and `largetest/shorewall6`), and
+the reference that shorewallng wrote for them, `largetest/reference/`
+(both families, both back ends, with and without helpers).
+`tests/largetest.rs` compares the output with that reference as part of
+`make test`, and skips a family whose configuration is absent.
 
 - **Never** read, print, copy, quote, modify or describe the contents of
-  `largetest/shorewall`. Report only sizes, counts and whether files differ.
+  `largetest/shorewall`, `largetest/shorewall6` or `largetest/reference`.
+  Report only sizes, counts and whether files differ.
+- After a change that is meant to change the output, and only after
+  checking it with the dumps below and with the user's agreement, write
+  the reference again: `SW_LARGETEST_UPDATE=1 make test CARGOFLAGS="--test
+  largetest"`. The reference stays in `largetest/`.
 - To check that a change leaves its output alone:
   ```sh
   SW_DUMP_LARGETEST=$PWD/target/golden-largetest/after-<tag> make test
@@ -214,21 +240,23 @@ as part of `make test`, and skips it when the directory is absent.
   upgrade it only starts them), and we deliberately leave that alone: don't
   add scripts or init-script logic that fight it. The hotplug scripts start
   the firewall only when the service is enabled.
-- **Read-only trees.** In the parent directory, `../old` (the Perl
-  Shorewall source), `../openwrt` (the feeds) and the OpenWrt SDK are
-  read-only references. In this repository, `pkg/openwrt` is the OpenWrt
+- **Read-only trees.** In the parent directory, `../old` (the source of the
+  program shorewallng is derived from, a reading reference only: no build
+  step or test uses it),
+  `../openwrt` (the feeds) and the OpenWrt SDK are read-only references. In this repository, `pkg/openwrt` is the OpenWrt
   packaging you may edit.
 - **Secrets.** Never read private keys or signing files (for example
   `private-key.pem`), wherever they are.
 - **Privacy.** Never send the user's name, email or other personal details,
   or any largetest content, to an external service.
-- **Removed options** (`REMOVED_OPTIONS` in `src/config/conf.rs`) are errors
+- **Removed options** (`REMOVED_OPTIONS` in `src/config/migration.rs`) are errors
   when compiling and warnings for the other commands. Unknown option names
   are errors and come with a "did you mean" hint.
-- **Differences from 5.2.9.** A deliberate semantic difference from
-  Shorewall 5.2.9 needs an `accepted`/`accepted_rule`/`accepted_command`
-  entry in the affected `case.toml`, plus an entry in `docs/DIFFERENCES.md`
-  (and `docs/MIGRATION.md` if users must act).
+- **Deliberate differences.** A deliberate semantic difference from the
+  program shorewallng is derived from needs an entry in
+  `docs/DIFFERENCES.md` (and
+  `docs/MIGRATION.md` if users must act) and a reviewed change of the
+  snapshots it affects.
 - **Clippy** stays at 0 warnings. Don't silence lints with `allow` unless
   there's a stated reason.
 - **Scratch files** go in the session scratchpad, not in the repository or
@@ -249,8 +277,9 @@ as part of `make test`, and skips it when the directory is absent.
   in its parent directory (HTML planning documents and a Markdown log). Don't
   copy their identifiers into the repository (see `tests/doc_refs.rs`).
 - **Remaining tasks and pending decisions** are collected in
-  `docs/remainingtasks.html`: decisions (D-items) and confirmations that
-  wait on the user, missed or incomplete work (W-items), known differences
+  `remainingtasks.html`, kept outside the repository in its parent
+  directory like the other planning documents: decisions (D-items) and
+  confirmations that wait on the user, missed or incomplete work (W-items), known differences
   and deferred items. Read it before starting new work. Don't act on a
   decision or confirmation until the user has answered; when one is decided
   or a work item is done, record it there with the date instead of

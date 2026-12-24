@@ -1,0 +1,506 @@
+# The pure address commands (tests/addr_golden.rs): a command line ($),
+# its exit status (?), its standard output (> per line, none for no
+# output) and its standard error (! per line). SW_GOLDEN_UPDATE=1
+# rewrites it from the binary's output.
+
+$ -4 ipcalc 192.168.1.77/24
+? 0
+>    CIDR=192.168.1.77/24
+>    NETMASK=255.255.255.0
+>    NETWORK=192.168.1.0
+>    BROADCAST=192.168.1.255
+$ -4 ipcalc 10.0.0.1/8
+? 0
+>    CIDR=10.0.0.1/8
+>    NETMASK=255.0.0.0
+>    NETWORK=10.0.0.0
+>    BROADCAST=10.255.255.255
+$ -4 ipcalc 10.1.2.3/0
+? 0
+>    CIDR=10.1.2.3/0
+>    NETMASK=0.0.0.0
+>    NETWORK=0.0.0.0
+>    BROADCAST=255.255.255.255
+$ -4 ipcalc 10.1.2.3/32
+? 0
+>    CIDR=10.1.2.3/32
+>    NETMASK=255.255.255.255
+>    NETWORK=10.1.2.3
+>    BROADCAST=10.1.2.3
+$ -4 ipcalc 10.1.2.3/31
+? 0
+>    CIDR=10.1.2.3/31
+>    NETMASK=255.255.255.254
+>    NETWORK=10.1.2.2
+>    BROADCAST=10.1.2.3
+$ -4 ipcalc 172.16.5.4/12
+? 0
+>    CIDR=172.16.5.4/12
+>    NETMASK=255.240.0.0
+>    NETWORK=172.16.0.0
+>    BROADCAST=172.31.255.255
+$ -4 ipcalc 255.255.255.255/1
+? 0
+>    CIDR=255.255.255.255/1
+>    NETMASK=128.0.0.0
+>    NETWORK=128.0.0.0
+>    BROADCAST=255.255.255.255
+$ -4 ipcalc 0.0.0.0/0
+? 0
+>    CIDR=0.0.0.0/0
+>    NETMASK=0.0.0.0
+>    NETWORK=0.0.0.0
+>    BROADCAST=255.255.255.255
+$ -4 ipcalc 01.2.3.4/16
+? 0
+>    CIDR=1.2.3.4/16
+>    NETMASK=255.255.0.0
+>    NETWORK=1.2.0.0
+>    BROADCAST=1.2.255.255
+$ -4 ipcalc 1.2.3/8
+? 2
+!    ERROR: Invalid IP address: 1.2.3
+$ -4 ipcalc 1.2.3.4.5/16
+? 2
+!    ERROR: Invalid IP address: 1.2.3.4.5
+$ -4 ipcalc 1.2.3.4 255.255.255.0
+? 0
+>    CIDR=1.2.3.4/24
+>    NETMASK=255.255.255.0
+>    NETWORK=1.2.3.0
+>    BROADCAST=1.2.3.255
+$ -4 ipcalc 1.2.3.4 255.255.255.255
+? 0
+>    CIDR=1.2.3.4/32
+>    NETMASK=255.255.255.255
+>    NETWORK=1.2.3.4
+>    BROADCAST=1.2.3.4
+$ -4 ipcalc 1.2.3.4 0.0.0.0
+? 0
+>    CIDR=1.2.3.4/0
+>    NETMASK=0.0.0.0
+>    NETWORK=0.0.0.0
+>    BROADCAST=255.255.255.255
+$ -4 ipcalc 1.2.3.4 128.0.0.0
+? 0
+>    CIDR=1.2.3.4/1
+>    NETMASK=128.0.0.0
+>    NETWORK=0.0.0.0
+>    BROADCAST=127.255.255.255
+$ -4 ipcalc 192.168.7.200 255.255.254.0
+? 0
+>    CIDR=192.168.7.200/23
+>    NETMASK=255.255.254.0
+>    NETWORK=192.168.6.0
+>    BROADCAST=192.168.7.255
+$ -4 ipcalc 1.2.3.4 255.0.255.0
+? 2
+!    ERROR: Invalid net mask: 255.0.255.0
+$ -4 ipcalc
+? 2
+!    ERROR: Missing argument
+$ -4 ipcalc 1.2.3.4 255.0.0.0 extra
+? 2
+!    ERROR: Too many arguments: extra
+$ -4 ipcalc 1.2.3.4
+? 2
+!    ERROR: Missing VLSM
+$ -4 ipcalc 1.2.3.4/
+? 2
+!    ERROR: Missing VLSM
+$ -4 ipcalc 1.2.3.4/33
+? 2
+!    ERROR: Invalid VLSM: /33
+$ -4 ipcalc 1.2.3.400/8
+? 2
+!    ERROR: Invalid IP address: 1.2.3.400
+$ -4 ipcalc 1..3.4/8
+? 2
+!    ERROR: Invalid IP address: 1..3.4
+$ -4 ipcalc x.y.z.w/8
+? 2
+!    ERROR: Invalid IP address: x.y.z.w
+$ -4 ipcalc 0.0.0.0/32
+? 0
+>    CIDR=0.0.0.0/32
+>    NETMASK=255.255.255.255
+>    NETWORK=0.0.0.0
+>    BROADCAST=0.0.0.0
+$ -4 ipcalc 255.255.255.255/32
+? 0
+>    CIDR=255.255.255.255/32
+>    NETMASK=255.255.255.255
+>    NETWORK=255.255.255.255
+>    BROADCAST=255.255.255.255
+$ -4 ipcalc 255.255.255.255/0
+? 0
+>    CIDR=255.255.255.255/0
+>    NETMASK=0.0.0.0
+>    NETWORK=0.0.0.0
+>    BROADCAST=255.255.255.255
+$ -4 ipcalc 1.2.3.4/024
+? 0
+>    CIDR=1.2.3.4/24
+>    NETMASK=255.255.255.0
+>    NETWORK=1.2.3.0
+>    BROADCAST=1.2.3.255
+$ -4 ipcalc 08.0.0.1/8
+? 0
+>    CIDR=8.0.0.1/8
+>    NETMASK=255.0.0.0
+>    NETWORK=8.0.0.0
+>    BROADCAST=8.255.255.255
+$ -4 ipcalc 1.2.3.4 255.255.255.254
+? 0
+>    CIDR=1.2.3.4/31
+>    NETMASK=255.255.255.254
+>    NETWORK=1.2.3.4
+>    BROADCAST=1.2.3.5
+$ -4 ipcalc 1.2.3.4./8
+? 2
+!    ERROR: Invalid IP address: 1.2.3.4.
+$ -4 ipcalc .1.2.3.4/8
+? 2
+!    ERROR: Invalid IP address: .1.2.3.4
+$ -4 ipcalc 010.1.1.1/8
+? 2
+!    ERROR: Invalid IP address: 010.1.1.1
+$ -4 ipcalc 001.2.3.4/8
+? 2
+!    ERROR: Invalid IP address: 001.2.3.4
+$ -4 ipcalc +1.2.3.4/8
+? 2
+!    ERROR: Invalid IP address: +1.2.3.4
+$ -4 ipcalc 1.2.3.-4/8
+? 2
+!    ERROR: Invalid IP address: 1.2.3.-4
+$ -4 ipcalc 1.2.3.4x/8
+? 2
+!    ERROR: Invalid IP address: 1.2.3.4x
+$ -4 ipcalc 1.2.3.256/8
+? 2
+!    ERROR: Invalid IP address: 1.2.3.256
+$ -4 ipcalc 1.2.3.4/-1
+? 2
+!    ERROR: Invalid VLSM: /-1
+$ -4 ipcalc 1.2.3.4/+8
+? 2
+!    ERROR: Invalid VLSM: /+8
+$ -4 ipcalc 1.2.3.4/8x
+? 2
+!    ERROR: Invalid VLSM: /8x
+$ -4 ipcalc 1.2.3.4/8/9
+? 2
+!    ERROR: Invalid VLSM: /8/9
+$ -4 ipcalc 1.2.3.4/99999999999
+? 2
+!    ERROR: Invalid VLSM: /99999999999
+$ -4 ipcalc /8
+? 2
+!    ERROR: Missing IP address
+$ -4 ipcalc 1.2.3.4 255.255.255
+? 2
+!    ERROR: Invalid net mask: 255.255.255
+$ -4 ipcalc 1.2.3.4 255.255.255.0.0
+? 2
+!    ERROR: Invalid net mask: 255.255.255.0.0
+$ -4 ipcalc 1.2.3.4 0.0.0.255
+? 2
+!    ERROR: Invalid net mask: 0.0.0.255
+$ -4 ipcalc 1.2.3.4 127.255.255.255
+? 2
+!    ERROR: Invalid net mask: 127.255.255.255
+$ -4 ipcalc 1.2.3.4 256.0.0.0
+? 2
+!    ERROR: Invalid net mask: 256.0.0.0
+$ -4 ipcalc 1.2.3.4 garbage
+? 2
+!    ERROR: Invalid net mask: garbage
+$ -4 ipcalc 1.2.3.4 24
+? 2
+!    ERROR: Invalid net mask: 24
+$ -4 ipcalc 1.2.3 255.0.0.0
+? 2
+!    ERROR: Invalid IP address: 1.2.3
+$ -6 ipcalc 1.2.3.4/8
+? 2
+!    ERROR: shorewallng6 does not support the ipcalc command
+$ -4 iprange 192.168.1.4-192.168.1.9
+? 0
+> 192.168.1.4/30
+> 192.168.1.8/31
+$ -4 iprange 10.0.0.0-10.0.0.255
+? 0
+> 10.0.0.0/24
+$ -4 iprange 10.0.0.0 - 10.0.0.255
+? 0
+> 10.0.0.0/24
+$ -4 iprange 10.0.0.0- 10.0.0.255
+? 0
+> 10.0.0.0/24
+$ -4 iprange 0.0.0.0-255.255.255.255
+? 0
+> 0.0.0.0/0
+$ -4 iprange 10.0.0.5-10.0.0.5
+? 0
+> 10.0.0.5
+$ -4 iprange 10.0.0.1-10.0.1.254
+? 0
+> 10.0.0.1
+> 10.0.0.2/31
+> 10.0.0.4/30
+> 10.0.0.8/29
+> 10.0.0.16/28
+> 10.0.0.32/27
+> 10.0.0.64/26
+> 10.0.0.128/25
+> 10.0.1.0/25
+> 10.0.1.128/26
+> 10.0.1.192/27
+> 10.0.1.224/28
+> 10.0.1.240/29
+> 10.0.1.248/30
+> 10.0.1.252/31
+> 10.0.1.254
+$ -4 iprange 192.168.0.255-192.168.2.0
+? 0
+> 192.168.0.255
+> 192.168.1.0/24
+> 192.168.2.0
+$ -4 iprange 127.255.255.255-128.0.0.1
+? 0
+> 127.255.255.255
+> 128.0.0.0/31
+$ -4 iprange 1.0.0.0-254.255.255.255
+? 0
+> 1.0.0.0/8
+> 2.0.0.0/7
+> 4.0.0.0/6
+> 8.0.0.0/5
+> 16.0.0.0/4
+> 32.0.0.0/3
+> 64.0.0.0/2
+> 128.0.0.0/2
+> 192.0.0.0/3
+> 224.0.0.0/4
+> 240.0.0.0/5
+> 248.0.0.0/6
+> 252.0.0.0/7
+> 254.0.0.0/8
+$ -4 iprange 1.2.3.4-1.2.3.3
+? 2
+!    ERROR: Invalid IP address range: 1.2.3.4-1.2.3.3
+$ -4 iprange 10.0.0.6
+? 2
+!    ERROR: Invalid IP address range: 10.0.0.6
+$ -4 iprange
+? 2
+!    ERROR: Missing argument
+$ -4 iprange 10.0.0.6-10.0.0.300
+? 2
+!    ERROR: Invalid IP address: 10.0.0.300
+$ -4 iprange 10.0.0.a-10.0.0.3
+? 2
+!    ERROR: Invalid IP address: 10.0.0.a
+$ -4 iprange 1.2.3.4-1.2.3.5-1.2.3.6
+? 2
+!    ERROR: Invalid IP address: 1.2.3.5-1.2.3.6
+$ -4 iprange 0.0.0.0-0.0.0.0
+? 0
+> 0.0.0.0
+$ -4 iprange 255.255.255.255-255.255.255.255
+? 0
+> 255.255.255.255
+$ -4 iprange 255.255.255.254-255.255.255.255
+? 0
+> 255.255.255.254/31
+$ -4 iprange 0.0.0.1-255.255.255.255
+? 0
+> 0.0.0.1
+> 0.0.0.2/31
+> 0.0.0.4/30
+> 0.0.0.8/29
+> 0.0.0.16/28
+> 0.0.0.32/27
+> 0.0.0.64/26
+> 0.0.0.128/25
+> 0.0.1.0/24
+> 0.0.2.0/23
+> 0.0.4.0/22
+> 0.0.8.0/21
+> 0.0.16.0/20
+> 0.0.32.0/19
+> 0.0.64.0/18
+> 0.0.128.0/17
+> 0.1.0.0/16
+> 0.2.0.0/15
+> 0.4.0.0/14
+> 0.8.0.0/13
+> 0.16.0.0/12
+> 0.32.0.0/11
+> 0.64.0.0/10
+> 0.128.0.0/9
+> 1.0.0.0/8
+> 2.0.0.0/7
+> 4.0.0.0/6
+> 8.0.0.0/5
+> 16.0.0.0/4
+> 32.0.0.0/3
+> 64.0.0.0/2
+> 128.0.0.0/1
+$ -4 iprange 128.0.0.0-255.255.255.255
+? 0
+> 128.0.0.0/1
+$ -4 iprange 10.0.0.0 -10.0.0.255
+? 0
+> 10.0.0.0/24
+$ -4 iprange 1.2.3.4.5-1.2.3.4.9
+? 2
+!    ERROR: Invalid IP address: 1.2.3.4.5
+$ -4 iprange 1.2.3-1.2.4
+? 2
+!    ERROR: Invalid IP address: 1.2.3
+$ -4 iprange 255.255.255.255-0.0.0.0
+? 2
+!    ERROR: Invalid IP address range: 255.255.255.255-0.0.0.0
+$ -4 iprange -1.2.3.4
+? 2
+!    ERROR: Missing IP address
+$ -4 iprange 1.2.3.4-
+? 2
+!    ERROR: Missing IP address
+$ -4 iprange 1.2.3.4-1.2.3.5x
+? 2
+!    ERROR: Invalid IP address: 1.2.3.5x
+$ -4 iprange 010.0.0.1-10.0.0.2
+? 2
+!    ERROR: Invalid IP address: 010.0.0.1
+$ -4 iprange 1.2.3.4-1.2.3.4.
+? 2
+!    ERROR: Invalid IP address: 1.2.3.4.
+$ -4 iprange 1.2.3.4-+1.2.3.5
+? 2
+!    ERROR: Invalid IP address: +1.2.3.5
+$ -6 iprange 10.0.0.0-10.0.0.3
+? 2
+!    ERROR: shorewallng6 does not support the iprange command
+$ -4 ipdecimal 192.168.1.1
+? 0
+>    3232235777
+$ -4 ipdecimal 0.0.0.0
+? 0
+>    0
+$ -4 ipdecimal 255.255.255.255
+? 0
+>    4294967295
+$ -4 ipdecimal 1.2.3.4.5
+? 2
+!    ERROR: Invalid IP address: 1.2.3.4.5
+$ -4 ipdecimal 3232235777
+? 0
+>    192.168.1.1
+$ -4 ipdecimal 0
+? 0
+>    0.0.0.0
+$ -4 ipdecimal 4294967295
+? 0
+>    255.255.255.255
+$ -4 ipdecimal 4294967296
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): 4294967296
+$ -4 ipdecimal -1
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): -1
+$ -4 ipdecimal -256
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): -256
+$ -4 ipdecimal 0x10
+? 0
+>    0.0.0.16
+$ -4 ipdecimal 0XfF
+? 0
+>    0.0.0.255
+$ -4 ipdecimal 010
+? 0
+>    0.0.0.8
+$ -4 ipdecimal +42
+? 2
+!    ERROR: Invalid integer: +42
+$ -4 ipdecimal
+? 2
+!    ERROR: Missing argument
+$ -4 ipdecimal 1 2
+? 2
+!    ERROR: Too many arguments: 2
+$ -4 ipdecimal 1.2.3.999
+? 2
+!    ERROR: Invalid IP address: 1.2.3.999
+$ -4 ipdecimal 256.0.0.1
+? 2
+!    ERROR: Invalid IP address: 256.0.0.1
+$ -4 ipdecimal 0xffffffff
+? 0
+>    255.255.255.255
+$ -4 ipdecimal 037777777777
+? 0
+>    255.255.255.255
+$ -4 ipdecimal 00
+? 0
+>    0.0.0.0
+$ -4 ipdecimal 0004
+? 0
+>    0.0.0.4
+$ -4 ipdecimal 1.2.3
+? 2
+!    ERROR: Invalid IP address: 1.2.3
+$ -4 ipdecimal 1.2.3.4.
+? 2
+!    ERROR: Invalid IP address: 1.2.3.4.
+$ -4 ipdecimal 1.
+? 2
+!    ERROR: Invalid IP address: 1.
+$ -4 ipdecimal 010.1.1.1
+? 2
+!    ERROR: Invalid IP address: 010.1.1.1
+$ -4 ipdecimal 4294967297
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): 4294967297
+$ -4 ipdecimal 18446744073709551617
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): 18446744073709551617
+$ -4 ipdecimal 0x100000000
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): 0x100000000
+$ -4 ipdecimal 040000000000
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): 040000000000
+$ -4 ipdecimal -0
+? 2
+!    ERROR: Invalid integer: -0
+$ -4 ipdecimal -4294967295
+? 2
+!    ERROR: Integer out of range (0 to 4294967295): -4294967295
+$ -4 ipdecimal abc
+? 2
+!    ERROR: Invalid integer: abc
+$ -4 ipdecimal 08
+? 2
+!    ERROR: Invalid integer: 08
+$ -4 ipdecimal 0x
+? 2
+!    ERROR: Invalid integer: 0x
+$ -4 ipdecimal 0xg
+? 2
+!    ERROR: Invalid integer: 0xg
+$ -4 ipdecimal 12a
+? 2
+!    ERROR: Invalid integer: 12a
+$ -4 ipdecimal -
+? 2
+!    ERROR: Invalid integer: -
+$ -4 ipdecimal --1
+? 2
+!    ERROR: Invalid integer: --1
+$ -6 ipdecimal 1.2.3.4
+? 2
+!    ERROR: shorewallng6 does not support the ipdecimal command

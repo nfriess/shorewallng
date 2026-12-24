@@ -1,0 +1,1822 @@
+# The licence and attribution notices of the repository, checked by
+# tests/notices.rs (see its module comment). One line per file and notice:
+# the path, a tab, and the notice line exactly as it is in the file.
+# A notice never goes away; when one moves to another file, list it there.
+AUTHORS	shorewallng is derived from Shorewall 5.2.9 (https://shorewall.org),
+AUTHORS	  2026 Nathan Friess <nathan.friess@gmail.com>
+AUTHORS	       derived from Shorewall.
+AUTHORS	Shorewall 5.2.9, from which shorewallng is derived
+AUTHORS	  1999-2019 Tom Eastep <teastep@shorewall.net>
+AUTHORS	       Shorewall: the compiler and the command-line tool (translated to
+AUTHORS	  2005 Arne Bernin <arne@ucbering.de>
+AUTHORS	       Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin,
+AUTHORS	       as modified by Tom Eastep for Shorewall (src/tc/).
+AUTHORS	  2006-2017 the Shorewall Team
+AUTHORS	  2006-2015 Thomas M. Eastep, Paul D. Gear, Cristian Rodriguez,
+AUTHORS	  2011 Jonathan Underwood <jonathan.underwood@gmail.com>
+AUTHORS	  2008-2012 OpenWrt.org
+AUTHORS	  2017 Willem van den Akker <wvdakker@wilsoft.nl>
+COPYING	Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+COPYING			    GNU GENERAL PUBLIC LICENSE
+COPYING	 Copyright (C) 1989, 1991 Free Software Foundation, Inc.
+COPYING	    Copyright (C) 19yy  <name of author>
+COPYING	    the Free Software Foundation; either version 2 of the License, or
+COPYING	    Gnomovision version 69, Copyright (C) 19yy name of author
+Cargo.toml	license = "GPL-2.0-or-later"
+README.md	Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Licensed under
+docs/man/shorewallng-accounting.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-accounting.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-accounting.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-actions.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-actions.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-actions.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-addresses.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-addresses.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-addresses.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-arprules.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-arprules.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-arprules.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-blrules.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-blrules.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-blrules.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-conntrack.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-conntrack.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-conntrack.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-ecn.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-ecn.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-ecn.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-exclusion.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-exclusion.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-exclusion.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-files.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-files.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-files.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-hosts.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-hosts.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-hosts.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-interfaces.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-interfaces.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-interfaces.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-ipsets.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-ipsets.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-ipsets.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-logging.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-logging.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-logging.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-maclist.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-maclist.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-maclist.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-mangle.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-mangle.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-mangle.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-modules.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-modules.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-modules.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-names.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-names.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-names.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-nat.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-nat.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-nat.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-nesting.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-nesting.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-nesting.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-netmap.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-netmap.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-netmap.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-params.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-params.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-params.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-policy.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-policy.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-policy.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-providers.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-providers.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-providers.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-proxyarp.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-proxyarp.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-proxyarp.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-proxyndp.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-proxyndp.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-proxyndp.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-routes.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-routes.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-routes.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-rtrules.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-rtrules.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-rtrules.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-rules.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-rules.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-rules.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-secmarks.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-secmarks.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-secmarks.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-sets.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-sets.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-sets.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-snat.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-snat.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-snat.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-stoppedrules.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-stoppedrules.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-stoppedrules.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-tcclasses.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-tcclasses.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-tcclasses.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-tcdevices.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-tcdevices.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-tcdevices.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-tcfilters.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-tcfilters.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-tcfilters.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-tcinterfaces.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-tcinterfaces.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-tcinterfaces.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-tcpri.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-tcpri.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-tcpri.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-tunnels.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-tunnels.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-tunnels.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-vardir.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-vardir.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-vardir.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng-zones.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng-zones.xml	      <surname>Eastep</surname>
+docs/man/shorewallng-zones.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng.conf.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng.conf.xml	      <surname>Eastep</surname>
+docs/man/shorewallng.conf.xml	      <contrib>Shorewall</contrib>
+docs/man/shorewallng.conf.xml	          (tc4shorewall written by Arne Bernin.</para>
+docs/man/shorewallng.xml	      <firstname>Tom</firstname>
+docs/man/shorewallng.xml	      <surname>Eastep</surname>
+docs/man/shorewallng.xml	      <contrib>Shorewall</contrib>
+pkg/deb/copyright	Comment: Derived from Shorewall 5.2.9, © Tom Eastep and contributors.
+pkg/deb/copyright	Copyright: 1999-2019 Tom Eastep and contributors
+pkg/deb/copyright	           2011 Jonathan Underwood <jonathan.underwood@gmail.com>
+pkg/deb/copyright	           2026 Nathan Friess <nathan.friess@gmail.com>
+pkg/deb/copyright	License: GPL-2.0+
+pkg/deb/copyright	Copyright: 2007-2017 Tom Eastep
+pkg/deb/copyright	           2005 Arne Bernin <arne@ucbering.de>
+pkg/deb/copyright	Comment: Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin,
+pkg/deb/copyright	Copyright: 2006-2017 the Shorewall Team
+pkg/deb/copyright	           2006-2015 Thomas M. Eastep, Paul D. Gear, Cristian Rodriguez,
+pkg/deb/copyright	License: LGPL-2.1+
+pkg/deb/copyright	Copyright: 2011-2017 Tom Eastep <teastep@shorewall.net>
+pkg/deb/copyright	License: GPL-2
+pkg/deb/copyright	Copyright: 2008-2012 OpenWrt.org
+pkg/deb/copyright	           2017 Willem van den Akker <wvdakker@wilsoft.nl>
+pkg/deb/copyright	Copyright: 2026 Nathan Friess <nathan.friess@gmail.com>
+pkg/deb/copyright	License: Apache-2.0 or MIT
+pkg/deb/copyright	Copyright: 2021 Jan Verbeek
+pkg/deb/copyright	License: MIT
+pkg/deb/copyright	Copyright: 2018 the respective contributors, as shown by the AUTHORS file
+pkg/deb/copyright	License: BSD-3-Clause
+pkg/deb/copyright	 the Free Software Foundation; either version 2 of the License, or
+pkg/deb/copyright	 it under the terms of Version 2 of the GNU General Public License
+pkg/deb/copyright	 version 2.1 of the License, or (at your option) any later version.
+pkg/deb/copyright	License: Apache-2.0
+pkg/init.sh	#     Derived from Shorewall 5.2.9 (Shorewall/init.sh),
+pkg/init.sh	#     (c) 1999,2000,2001,2002,2003,2004,2005,2014 - Tom Eastep
+pkg/init.sh	#     Modified for shorewallng since 2026.
+pkg/init.sh	#     Free Software Foundation, either version 2 of the license or, at your
+pkg/openwrt/Makefile	PKG_LICENSE:=GPL-2.0-or-later GPL-2.0-only
+pkg/openwrt/files/hotplug_iface	# Adapted from the OpenWrt feed's shorewall/files/hotplug_iface: the feed ran
+pkg/openwrt/files/hotplug_iface6	# Adapted from the OpenWrt feed's shorewall6/files/hotplug_iface: the feed ran
+pkg/openwrt/files/shorewallng.init	# shorewallng IPv4 service (procd). Adapted from the OpenWrt feed's
+pkg/openwrt/files/shorewallng6.init	# shorewallng IPv6 service (procd). Adapted from the OpenWrt feed's
+pkg/shorewallng.service	#     Derived from Shorewall 5.2.9 (Shorewall/shorewall.service and
+pkg/shorewallng.service	#     Copyright 2011 Jonathan Underwood <jonathan.underwood@gmail.com>
+pkg/shorewallng.service	#     Copyright 2015 Tom Eastep <teastep@shorewall.net>
+pkg/shorewallng.service	#     Modified for shorewallng since 2026.
+pkg/shorewallng6.service	#     Derived from Shorewall 5.2.9 (Shorewall6/shorewall6.service and
+pkg/shorewallng6.service	#     Copyright 2011 Jonathan Underwood <jonathan.underwood@gmail.com>
+pkg/shorewallng6.service	#     Copyright 2015 Tom Eastep <teastep@shorewall.net>
+pkg/shorewallng6.service	#     Modified for shorewallng since 2026.
+share/Actions/action.A_REJECT	# (c) 2012-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.A_REJECT	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.A_REJECT	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.A_REJECT!	# (c) 2012-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.A_REJECT!	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.A_REJECT!	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.AllowICMPs	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.AutoBL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.AutoBLL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.BLACKLIST	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Broadcast	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Broadcast	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.Broadcast	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.DNSAmp	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.DNSAmp	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.DNSAmp	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.DropDNSrep	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.DropSmurfs	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Established	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.Established	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.Established	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.FIN	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.FIN	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.FIN	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.GlusterFS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.IfEvent	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Invalid	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.Invalid	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.Invalid	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Limit	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Limit	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.Limit	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.Multicast	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Multicast	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.Multicast	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.New	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.New	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.New	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.NotSyn	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.NotSyn	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.NotSyn	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.RST	# (c) 2012-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.RST	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.RST	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Related	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.Related	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.Related	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.ResetEvent	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.SetEvent	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.TCPFlags	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.Untracked	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.Untracked	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.Untracked	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.allowBcast	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.allowBcast	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.allowBcast	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.allowInvalid	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.allowInvalid	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.allowInvalid	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.allowMcast	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.allowMcast	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.allowMcast	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.allowinUPnP	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.allowinUPnP	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.allowinUPnP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.dropBcast	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.dropBcast	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.dropBcast	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.dropBcasts	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.dropBcasts	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.dropBcasts	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.dropInvalid	# (c) 2011-2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.dropInvalid	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.dropInvalid	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.dropMcast	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.dropMcast	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.dropMcast	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.dropNotSyn	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.dropNotSyn	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.dropNotSyn	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.forwardUPnP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.forwardUPnP	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.forwardUPnP	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.mangletemplate	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.rejNotSyn	# (c) 2017 Tom Eastep (teastep@shorewall.net)
+share/Actions/action.rejNotSyn	# it under the terms of Version 2 of the GNU General Public License
+share/Actions/action.rejNotSyn	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Actions/action.template	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/IPFS-swarm	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.AMQP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.A_AllowICMPs	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.A_DropDNSrep	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.A_DropUPnP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.ActiveDir	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Amanda	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Apcupsd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Auth	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BGP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BitTorrent	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BitTorrent32	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Bitcoin	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BitcoinRPC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BitcoinRegtest	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BitcoinTestnet	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BitcoinTestnetRPC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.BitcoinZMQ	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.CVS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Citrix	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Cockpit	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.DAAP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.DCC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.DHCPfwd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.DNS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Distcc	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.DropUPnP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Edonkey	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.FTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Finger	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.FreeIPA	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.GNUnet	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.GRE	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Git	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Gnutella	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Goto-Meeting	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.HKP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.HTTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.HTTPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.ICPV2	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.ICQ	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.ILO	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IMAP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IMAPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPFS-API	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPFS-gateway	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPFS-swarm	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPIP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPMI	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPPbrd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPPserver	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPsec	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPsecah	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IPsecnat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.IRC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.JAP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Jabber	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.JabberPlain	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.JabberSecure	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Jabberd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Jetdirect	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Kerberos	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Kpasswd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.L2TP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.LDAP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.LDAPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.MSA	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.MSNP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.MSSQL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Mail	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.MongoDB	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Munin	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.MySQL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.NFS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.NNTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.NNTPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.NTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.NTPbi	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.NTPbrd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.ONCRPC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.OSPF	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.OpenVPN	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.PCA	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.POP3	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.POP3S	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.PPtP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Ping	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.PostgreSQL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Printer	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Puppet	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.QUIC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.RDP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.RIPbi	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.RNDC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Razor	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Rdate	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Redis	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.RedisCluster	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.RedisSecure	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.RedisSentinel	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Rfc1918	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Rsync	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Rwhois	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SANE	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SIP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SMB	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SMBBI	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SMBswat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SMTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SMTPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SNMP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SNMPtrap	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SPAMD	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SSDP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SSDPserver	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SSH	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SVN	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Sieve	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.SixXS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Squid	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Submission	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Syslog	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.TFTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Telnet	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Telnets	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Teredo	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Time	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Tinc	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Tor	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.TorBrowserBundle	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.TorControl	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.TorDirectory	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.TorMetrics	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.TorSocks	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Trcrt	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.VNC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.VNCL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.VRRP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.WUDO	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Web	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Webcache	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Webmin	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Whois	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Xymon	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Zabbix	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.mDNS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.mDNSbi	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.template	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/LICENSE			  GNU LESSER GENERAL PUBLIC LICENSE
+share/Samples/LICENSE	 Copyright (C) 1991, 1999 Free Software Foundation, Inc.
+share/Samples/LICENSE	    Copyright (C) <year>  <name of author>
+share/Samples/LICENSE	    version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/Universal/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/Universal/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/Universal/params	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv4/Universal/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/Universal/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/Universal/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/Universal/shorewallng.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/Universal/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/README.txt	    Copyright (C) 2006-2015 by the following authors:
+share/Samples/ipv4/one-interface/README.txt		Thomas M. Eastep
+share/Samples/ipv4/one-interface/README.txt		Paul D. Gear
+share/Samples/ipv4/one-interface/README.txt		Cristian Rodriguez
+share/Samples/ipv4/one-interface/README.txt		Francesca Smith
+share/Samples/ipv4/one-interface/README.txt	    version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/one-interface/README.txt	    Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/README.txt	    Shorewall Samples
+share/Samples/ipv4/one-interface/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv4/one-interface/interfaces	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/one-interface/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/params	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv4/one-interface/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/one-interface/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/one-interface/policy	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/one-interface/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv4/one-interface/rules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/one-interface/shorewallng.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/shorewallng.conf	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/one-interface/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/one-interface/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/one-interface/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/one-interface/zones	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/README.txt	    Copyright (C) 2006-2015 by the following authors:
+share/Samples/ipv4/three-interfaces/README.txt		Thomas M. Eastep
+share/Samples/ipv4/three-interfaces/README.txt		Paul D. Gear
+share/Samples/ipv4/three-interfaces/README.txt		Cristian Rodriguez
+share/Samples/ipv4/three-interfaces/README.txt		Francesca Smith
+share/Samples/ipv4/three-interfaces/README.txt	    version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/README.txt	    Shorewall Samples
+share/Samples/ipv4/three-interfaces/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/interfaces	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/params	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/policy	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/rules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/shorewallng.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/shorewallng.conf	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/snat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/snat	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/stoppedrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/three-interfaces/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/three-interfaces/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/three-interfaces/zones	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/README.txt	    Copyright (C) 2006-2015 by the following authors:
+share/Samples/ipv4/two-interfaces/README.txt		Thomas M. Eastep
+share/Samples/ipv4/two-interfaces/README.txt		Paul D. Gear
+share/Samples/ipv4/two-interfaces/README.txt		Cristian Rodriguez
+share/Samples/ipv4/two-interfaces/README.txt		Francesca Smith
+share/Samples/ipv4/two-interfaces/README.txt	    version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/README.txt	    Shorewall Samples
+share/Samples/ipv4/two-interfaces/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/interfaces	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/params	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/policy	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/rules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/shorewallng.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/snat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/snat	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/stoppedrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv4/two-interfaces/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv4/two-interfaces/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv4/two-interfaces/zones	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/Universal/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/Universal/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/Universal/params	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv6/Universal/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/Universal/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/Universal/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/Universal/shorewallng6.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/Universal/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/README.txt	    Copyright (C) 2006-2015 by the following authors:
+share/Samples/ipv6/one-interface/README.txt		Thomas M. Eastep
+share/Samples/ipv6/one-interface/README.txt		Paul D. Gear
+share/Samples/ipv6/one-interface/README.txt		Cristian Rodriguez
+share/Samples/ipv6/one-interface/README.txt		Francesca Smith
+share/Samples/ipv6/one-interface/README.txt	    version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/one-interface/README.txt	    Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/README.txt	    Shorewall Samples
+share/Samples/ipv6/one-interface/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv6/one-interface/interfaces	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/one-interface/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/params	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv6/one-interface/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/one-interface/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv6/one-interface/policy	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/one-interface/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv6/one-interface/rules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/one-interface/shorewallng6.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/shorewallng6.conf	# Copyright (C) 2012-2015 by the Shorewall Team
+share/Samples/ipv6/one-interface/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/one-interface/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+share/Samples/ipv6/one-interface/zones	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/three-interfaces/README.txt	    Copyright (C) 2006-2014 by the following authors:
+share/Samples/ipv6/three-interfaces/README.txt		Thomas M. Eastep
+share/Samples/ipv6/three-interfaces/README.txt		Paul D. Gear
+share/Samples/ipv6/three-interfaces/README.txt		Cristian Rodriguez
+share/Samples/ipv6/three-interfaces/README.txt		Francesca Smith
+share/Samples/ipv6/three-interfaces/README.txt	    version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/three-interfaces/README.txt	    Shorewall Samples
+share/Samples/ipv6/three-interfaces/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/three-interfaces/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv6/three-interfaces/interfaces	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/three-interfaces/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/three-interfaces/params	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv6/three-interfaces/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/three-interfaces/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/three-interfaces/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv6/three-interfaces/policy	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/three-interfaces/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/three-interfaces/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv6/three-interfaces/rules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/three-interfaces/shorewallng6.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/three-interfaces/stoppedrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/three-interfaces/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+share/Samples/ipv6/three-interfaces/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/three-interfaces/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/three-interfaces/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv6/three-interfaces/zones	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/two-interfaces/README.txt	    Copyright (C) 2006-2014 by the following authors:
+share/Samples/ipv6/two-interfaces/README.txt		Thomas M. Eastep
+share/Samples/ipv6/two-interfaces/README.txt		Paul D. Gear
+share/Samples/ipv6/two-interfaces/README.txt		Cristian Rodriguez
+share/Samples/ipv6/two-interfaces/README.txt		Francesca Smith
+share/Samples/ipv6/two-interfaces/README.txt	    version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/two-interfaces/README.txt	    Shorewall Samples
+share/Samples/ipv6/two-interfaces/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/two-interfaces/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv6/two-interfaces/interfaces	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/two-interfaces/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/two-interfaces/params	# Copyright (C) 2006-2017 by the Shorewall Team
+share/Samples/ipv6/two-interfaces/params	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/two-interfaces/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/two-interfaces/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv6/two-interfaces/policy	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/two-interfaces/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/two-interfaces/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv6/two-interfaces/rules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/two-interfaces/shorewallng6.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/two-interfaces/stoppedrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/two-interfaces/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+share/Samples/ipv6/two-interfaces/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+share/Samples/ipv6/two-interfaces/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Samples/ipv6/two-interfaces/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+share/Samples/ipv6/two-interfaces/zones	# version 2.1 of the License, or (at your option) any later version.
+share/actions.std	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/accounting	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/actions	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/arprules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/blrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/clear	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/conntrack	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/disabled	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/ecn	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/enabled	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/findgw	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/hosts	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/init	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/initdone	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/isusable	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/lib.private	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/maclist	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/mangle	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/nat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/netmap	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/providers	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/proxyarp	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/refresh	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/refreshed	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/restored	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/routes	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/rtrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/scfilter	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/secmarks	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/shorewallng.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/snat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/start	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/started	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/stop	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/stopped	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/stoppedrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/tcclasses	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/tcclear	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/tcdevices	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/tcfilters	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/tcinterfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/tcpri	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/tunnels	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv4/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/accounting	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/actions	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/blrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/clear	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/conntrack	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/disabled	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/enabled	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/findgw	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/hosts	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/init	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/interfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/isusable	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/lib.private	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/maclist	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/mangle	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/nat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/netmap	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/params	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/policy	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/providers	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/proxyndp	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/refresh	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/refreshed	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/restored	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/routes	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/rtrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/rules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/scfilter	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/secmarks	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/shorewallng6.conf	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/snat	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/start	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/started	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/stop	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/stopped	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/stoppedrules	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/tcclasses	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/tcclear	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/tcdevices	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/tcfilters	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/tcinterfaces	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/tcpri	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/tunnels	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/configfiles/ipv6/zones	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/helpers	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/ipv6/Macros/macro.Ping	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/ipv6/Macros/macro.Trcrt	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/ipv6/Macros/macro.mDNS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/ipv6/Macros/macro.mDNSbi	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/runtime/lib.common	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/runtime/lib.common	#     (c) 2010-2018 - Tom Eastep (teastep@shorewall.net)
+share/runtime/lib.common	#       Free Software Foundation, either version 2 of the license or, at your
+share/runtime/lib.common	#       This program is part of Shorewall.
+share/runtime/lib.nftables	#       Free Software Foundation, either version 2 of the license or, at your
+share/runtime/lib.runtime	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/runtime/lib.runtime	#   (c) 1999-2019 - Tom Eastep (teastep@shorewall.net)
+share/runtime/lib.runtime	#	Free Software Foundation, either version 2 of the license or, at your
+share/runtime/lib.runtime	#	This program is part of Shorewall.
+share/runtime/prog.footer	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/runtime/prog.footer	#   (c) 1999-2018 - Tom Eastep (teastep@shorewall.net)
+share/runtime/prog.footer	#	Free Software Foundation, either version 2 of the license or, at your
+share/runtime/prog.footer	#	This program is part of Shorewall.
+share/wait4ifup	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/wait4ifup	#     (c) 2007,2014 - Tom Eastep (teastep@shorewall.net)
+share/wait4ifup	#       Free Software Foundation, either version 2 of the license or, at your
+share/wait4ifup	#       This program is part of Shorewall.
+src/backend/iptables.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/iptables.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/backend/iptables.rs	// Modified for shorewallng since 2026.
+src/backend/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/arp.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/command.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/json.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/listing.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/marks.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/matches.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/merge.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/names.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/rawtext.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/rules.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/script.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/sets.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/strings.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/backend/nftables/targets.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/census.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/emit.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/emit.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/emit.rs	// Modified for shorewallng since 2026.
+src/chains/expand.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/expand.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/expand.rs	// Modified for shorewallng since 2026.
+src/chains/heredoc.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/heredoc.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/heredoc.rs	// Modified for shorewallng since 2026.
+src/chains/logging.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/logging.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/logging.rs	// Modified for shorewallng since 2026.
+src/chains/matches.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/matches.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/matches.rs	// Modified for shorewallng since 2026.
+src/chains/matches_corpus_tests.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/matches_corpus_tests.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/matches_corpus_tests.rs	// Modified for shorewallng since 2026.
+src/chains/matchtypes.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/matchtypes.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/matchtypes.rs	// Modified for shorewallng since 2026.
+src/chains/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/mod.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/mod.rs	// Modified for shorewallng since 2026.
+src/chains/modargs.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/modargs.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/modargs.rs	// Modified for shorewallng since 2026.
+src/chains/names.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/names.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/names.rs	// Modified for shorewallng since 2026.
+src/chains/optimize.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/optimize.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/optimize.rs	// Modified for shorewallng since 2026.
+src/chains/optimize_level8_tests.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/targetargs.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/targetargs.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/targetargs.rs	// Modified for shorewallng since 2026.
+src/chains/targets_corpus_tests.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/targets_corpus_tests.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/targets_corpus_tests.rs	// Modified for shorewallng since 2026.
+src/chains/targettypes.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/chains/targettypes.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/chains/targettypes.rs	// Modified for shorewallng since 2026.
+src/cli/addr.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/addr.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/addr.rs	// Modified for shorewallng since 2026.
+src/cli/args.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/args.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/args.rs	// Modified for shorewallng since 2026.
+src/cli/args_tests.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/dump.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/dump.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/dump.rs	// Modified for shorewallng since 2026.
+src/cli/dynamic.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/dynamic.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/dynamic.rs	// Modified for shorewallng since 2026.
+src/cli/dynamic_nft.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/dynamic_nft.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/dynamic_nft.rs	// Modified for shorewallng since 2026.
+src/cli/dynamic_tests.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/env.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/env.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/env.rs	// Modified for shorewallng since 2026.
+src/cli/lifecycle.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/lifecycle.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/lifecycle.rs	// Modified for shorewallng since 2026.
+src/cli/lock.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/lock.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/lock.rs	// Modified for shorewallng since 2026.
+src/cli/log.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/log.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/log.rs	// Modified for shorewallng since 2026.
+src/cli/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/mod.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/mod.rs	// Modified for shorewallng since 2026.
+src/cli/mod.rs	    out.line(&format!("shorewallng: {} (derived from Shorewall 5.2.9)", crate::VERSION));
+src/cli/nft.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/panic_hook.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/report.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/report.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/report.rs	// Modified for shorewallng since 2026.
+src/cli/report_tests.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/script.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/script.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/script.rs	// Modified for shorewallng since 2026.
+src/cli/show.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/show.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/cli/show.rs	// Modified for shorewallng since 2026.
+src/cli/switch.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/cli/syslog.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/compiler.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/compiler.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/compiler.rs	// Modified for shorewallng since 2026.
+src/config/capabilities.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/capabilities.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/capabilities.rs	// Modified for shorewallng since 2026.
+src/config/capdesc.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/capdesc.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/capdesc.rs	// Modified for shorewallng since 2026.
+src/config/columns.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/columns.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/columns.rs	// Modified for shorewallng since 2026.
+src/config/conf.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/conf.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/conf.rs	// Modified for shorewallng since 2026.
+src/config/environment.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/environment.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/environment.rs	// Modified for shorewallng since 2026.
+src/config/environment_tests.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/expr.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/expr.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/expr.rs	// Modified for shorewallng since 2026.
+src/config/install_paths.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/install_paths.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/install_paths.rs	// Modified for shorewallng since 2026.
+src/config/migration.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/migration.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/migration.rs	// Modified for shorewallng since 2026.
+src/config/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/mod.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/mod.rs	// Modified for shorewallng since 2026.
+src/config/nftprobe.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/optdesc.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/optdesc.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/optdesc.rs	// Modified for shorewallng since 2026.
+src/config/params.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/params.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/params.rs	// Modified for shorewallng since 2026.
+src/config/probe.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/probe.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/probe.rs	// Modified for shorewallng since 2026.
+src/config/reader.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/reader.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/reader.rs	// Modified for shorewallng since 2026.
+src/config/values.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/values.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/values.rs	// Modified for shorewallng since 2026.
+src/config/vars.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/config/vars.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/config/vars.rs	// Modified for shorewallng since 2026.
+src/context.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/context.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/context.rs	// Modified for shorewallng since 2026.
+src/diag.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/diag.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/diag.rs	// Modified for shorewallng since 2026.
+src/domatch.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/domatch.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/domatch.rs	// Modified for shorewallng since 2026.
+src/family.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/family.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/family.rs	// Modified for shorewallng since 2026.
+src/ipaddrs.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/ipaddrs.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/ipaddrs.rs	// Modified for shorewallng since 2026.
+src/lib.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/lib.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/lib.rs	// Modified for shorewallng since 2026.
+src/main.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/main.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/main.rs	// Modified for shorewallng since 2026.
+src/matches.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/matches.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/matches.rs	// Modified for shorewallng since 2026.
+src/options.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/options.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/options.rs	// Modified for shorewallng since 2026.
+src/proto.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/proto.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/proto.rs	// Modified for shorewallng since 2026.
+src/providers/emit.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/providers/emit.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/providers/emit.rs	// Modified for shorewallng since 2026.
+src/providers/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/providers/mod.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/providers/mod.rs	// Modified for shorewallng since 2026.
+src/providers/parse.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/providers/parse.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/providers/parse.rs	// Modified for shorewallng since 2026.
+src/rtvars.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rtvars.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rtvars.rs	// Modified for shorewallng since 2026.
+src/rules/accounting.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/accounting.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/accounting.rs	// Modified for shorewallng since 2026.
+src/rules/actions.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/actions.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/actions.rs	// Modified for shorewallng since 2026.
+src/rules/arp.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/arp.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/arp.rs	// Modified for shorewallng since 2026.
+src/rules/common.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/common.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/common.rs	// Modified for shorewallng since 2026.
+src/rules/maclist.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/maclist.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/maclist.rs	// Modified for shorewallng since 2026.
+src/rules/mangle.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/mangle.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/mangle.rs	// Modified for shorewallng since 2026.
+src/rules/matrix.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/matrix.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/matrix.rs	// Modified for shorewallng since 2026.
+src/rules/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/mod.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/mod.rs	// Modified for shorewallng since 2026.
+src/rules/nat.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/nat.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/nat.rs	// Modified for shorewallng since 2026.
+src/rules/natfile.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/natfile.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/natfile.rs	// Modified for shorewallng since 2026.
+src/rules/policy.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/policy.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/policy.rs	// Modified for shorewallng since 2026.
+src/rules/process.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/process.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/process.rs	// Modified for shorewallng since 2026.
+src/rules/raw.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/raw.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/raw.rs	// Modified for shorewallng since 2026.
+src/rules/rule.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/rule.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/rule.rs	// Modified for shorewallng since 2026.
+src/rules/sets.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/snat.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/snat.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/snat.rs	// Modified for shorewallng since 2026.
+src/rules/targets.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/targets.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/targets.rs	// Modified for shorewallng since 2026.
+src/rules/tunnels.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/rules/tunnels.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/rules/tunnels.rs	// Modified for shorewallng since 2026.
+src/ruleset.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/ruleset.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/ruleset.rs	// Modified for shorewallng since 2026.
+src/script/gen.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/script/gen.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/script/gen.rs	// Modified for shorewallng since 2026.
+src/script/ipsets.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/script/ipsets.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/script/ipsets.rs	// Modified for shorewallng since 2026.
+src/script/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/script/mod.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/script/mod.rs	// Modified for shorewallng since 2026.
+src/script/quote.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/script/quote.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/script/quote.rs	// Modified for shorewallng since 2026.
+src/script/writer.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/script/writer.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/script/writer.rs	// Modified for shorewallng since 2026.
+src/system.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/system.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/system.rs	// Modified for shorewallng since 2026.
+src/tc/emit.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/tc/emit.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/tc/emit.rs	// Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin.
+src/tc/emit.rs	// Modified for shorewallng since 2026.
+src/tc/mod.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/tc/mod.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/tc/mod.rs	// Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin.
+src/tc/mod.rs	// Modified for shorewallng since 2026.
+src/tc/parse.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/tc/parse.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/tc/parse.rs	// Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin.
+src/tc/parse.rs	// Modified for shorewallng since 2026.
+src/zones.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+src/zones.rs	// Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+src/zones.rs	// Modified for shorewallng since 2026.
+tests/addr_golden.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/addr_cases.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/cases/v4-Universal-opt0/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-Universal-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-Universal/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-Universal/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting-legacy/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-accounting-legacy/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting-legacy/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-accounting-legacy/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting-legacy/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-accounting-legacy/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting-legacy/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-accounting-legacy/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting-legacy/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-accounting-legacy/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-accounting/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-accounting/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-accounting/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-accounting/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-accounting/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-accounting/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-arprules/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-arprules/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-arprules/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-arprules/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-builtins/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-builtins/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-builtins/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-builtins/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-builtins/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-builtins/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-builtins/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-builtins/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-builtins/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-builtins/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-docker/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-docker/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-docker/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-docker/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-ifopts/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-ifopts/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-ifopts/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-ifopts/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-maclist/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-maclist/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-maclist/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-maclist/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-maclist/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-maclist/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-maclist/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-maclist/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-maclist/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-maclist/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-mangle/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-mangle/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-mangle/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-mangle/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-nat/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-nat/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-nat/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-nat/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-nat/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-nat/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-nat/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-nat/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-nat/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-nat/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface-opt0/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v4-one-interface-opt0/config/README.txt		Thomas M. Eastep
+tests/cases/v4-one-interface-opt0/config/README.txt		Paul D. Gear
+tests/cases/v4-one-interface-opt0/config/README.txt		Cristian Rodriguez
+tests/cases/v4-one-interface-opt0/config/README.txt		Francesca Smith
+tests/cases/v4-one-interface-opt0/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface-opt0/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-one-interface-opt0/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface-opt0/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-one-interface-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface-opt0/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-one-interface-opt0/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface-opt0/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-one-interface-opt0/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface-opt0/config/shorewallng.conf	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-one-interface-opt0/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface-opt0/config/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-one-interface-opt0/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v4-one-interface/config/README.txt		Thomas M. Eastep
+tests/cases/v4-one-interface/config/README.txt		Paul D. Gear
+tests/cases/v4-one-interface/config/README.txt		Cristian Rodriguez
+tests/cases/v4-one-interface/config/README.txt		Francesca Smith
+tests/cases/v4-one-interface/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-one-interface/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-one-interface/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-one-interface/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-one-interface/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface/config/shorewallng.conf	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-one-interface/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-one-interface/config/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-one-interface/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-params/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-params/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-policy/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-policy/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-policy/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-policy/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-policy/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-policy/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-providers/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-providers/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-rules/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-rules/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-rules/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-rules/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-rules/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-rules/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-rules/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-rules/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-rules/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-rules/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-rules/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v4-rules/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-rules/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-rules/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-snat-aliases/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-snat-aliases/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-snat-aliases/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-snat-aliases/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-snat/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-snat/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-snat/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-snat/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tc-hfsc/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-tc-hfsc/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tc-htb/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-tc-htb/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tc-script/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-tc-script/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tc-simple/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-tc-simple/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v4-three-interfaces-opt0/config/README.txt		Thomas M. Eastep
+tests/cases/v4-three-interfaces-opt0/config/README.txt		Paul D. Gear
+tests/cases/v4-three-interfaces-opt0/config/README.txt		Cristian Rodriguez
+tests/cases/v4-three-interfaces-opt0/config/README.txt		Francesca Smith
+tests/cases/v4-three-interfaces-opt0/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/shorewallng.conf	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces-opt0/config/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces-opt0/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v4-three-interfaces/config/README.txt		Thomas M. Eastep
+tests/cases/v4-three-interfaces/config/README.txt		Paul D. Gear
+tests/cases/v4-three-interfaces/config/README.txt		Cristian Rodriguez
+tests/cases/v4-three-interfaces/config/README.txt		Francesca Smith
+tests/cases/v4-three-interfaces/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/shorewallng.conf	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-three-interfaces/config/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-three-interfaces/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tunnels/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-tunnels/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tunnels/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-tunnels/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tunnels/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-tunnels/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tunnels/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-tunnels/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-tunnels/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-tunnels/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v4-two-interfaces-opt0/config/README.txt		Thomas M. Eastep
+tests/cases/v4-two-interfaces-opt0/config/README.txt		Paul D. Gear
+tests/cases/v4-two-interfaces-opt0/config/README.txt		Cristian Rodriguez
+tests/cases/v4-two-interfaces-opt0/config/README.txt		Francesca Smith
+tests/cases/v4-two-interfaces-opt0/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces-opt0/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-two-interfaces-opt0/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v4-two-interfaces/config/README.txt		Thomas M. Eastep
+tests/cases/v4-two-interfaces/config/README.txt		Paul D. Gear
+tests/cases/v4-two-interfaces/config/README.txt		Cristian Rodriguez
+tests/cases/v4-two-interfaces/config/README.txt		Francesca Smith
+tests/cases/v4-two-interfaces/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-two-interfaces/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-two-interfaces/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-zones/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-zones/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v4-zones/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v4-zones/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-Universal-opt0/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-Universal-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-Universal/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-Universal/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-ifopts/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-ifopts/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-mangle/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-mangle/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-mangle/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-mangle/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-mangle/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-mangle/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-mangle/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-mangle/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-netmap/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-netmap/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-netmap/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-netmap/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-netmap/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-netmap/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-netmap/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-netmap/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface-opt0/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v6-one-interface-opt0/config/README.txt		Thomas M. Eastep
+tests/cases/v6-one-interface-opt0/config/README.txt		Paul D. Gear
+tests/cases/v6-one-interface-opt0/config/README.txt		Cristian Rodriguez
+tests/cases/v6-one-interface-opt0/config/README.txt		Francesca Smith
+tests/cases/v6-one-interface-opt0/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface-opt0/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-one-interface-opt0/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface-opt0/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-one-interface-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface-opt0/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v6-one-interface-opt0/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface-opt0/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v6-one-interface-opt0/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface-opt0/config/shorewallng6.conf	# Copyright (C) 2012-2015 by the Shorewall Team
+tests/cases/v6-one-interface-opt0/config/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v6-one-interface-opt0/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface/config/README.txt	    Copyright (C) 2006-2015 by the following authors:
+tests/cases/v6-one-interface/config/README.txt		Thomas M. Eastep
+tests/cases/v6-one-interface/config/README.txt		Paul D. Gear
+tests/cases/v6-one-interface/config/README.txt		Cristian Rodriguez
+tests/cases/v6-one-interface/config/README.txt		Francesca Smith
+tests/cases/v6-one-interface/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-one-interface/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-one-interface/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v6-one-interface/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v6-one-interface/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-one-interface/config/shorewallng6.conf	# Copyright (C) 2012-2015 by the Shorewall Team
+tests/cases/v6-one-interface/config/zones	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/cases/v6-one-interface/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-rules/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-rules/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-rules/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-rules/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-rules/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-rules/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-rules/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-rules/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-rules/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v6-rules/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-rules/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-rules/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-snat/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-snat/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-snat/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-snat/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-snat/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-snat/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-snat/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-snat/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces-opt0/config/README.txt	    Copyright (C) 2006-2014 by the following authors:
+tests/cases/v6-three-interfaces-opt0/config/README.txt		Thomas M. Eastep
+tests/cases/v6-three-interfaces-opt0/config/README.txt		Paul D. Gear
+tests/cases/v6-three-interfaces-opt0/config/README.txt		Cristian Rodriguez
+tests/cases/v6-three-interfaces-opt0/config/README.txt		Francesca Smith
+tests/cases/v6-three-interfaces-opt0/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces-opt0/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-three-interfaces-opt0/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces-opt0/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-three-interfaces-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces-opt0/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-three-interfaces-opt0/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces-opt0/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-three-interfaces-opt0/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces-opt0/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v6-three-interfaces-opt0/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces-opt0/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-three-interfaces-opt0/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces/config/README.txt	    Copyright (C) 2006-2014 by the following authors:
+tests/cases/v6-three-interfaces/config/README.txt		Thomas M. Eastep
+tests/cases/v6-three-interfaces/config/README.txt		Paul D. Gear
+tests/cases/v6-three-interfaces/config/README.txt		Cristian Rodriguez
+tests/cases/v6-three-interfaces/config/README.txt		Francesca Smith
+tests/cases/v6-three-interfaces/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-three-interfaces/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-three-interfaces/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-three-interfaces/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-three-interfaces/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v6-three-interfaces/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-three-interfaces/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-three-interfaces/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces-opt0/config/README.txt	    Copyright (C) 2006-2014 by the following authors:
+tests/cases/v6-two-interfaces-opt0/config/README.txt		Thomas M. Eastep
+tests/cases/v6-two-interfaces-opt0/config/README.txt		Paul D. Gear
+tests/cases/v6-two-interfaces-opt0/config/README.txt		Cristian Rodriguez
+tests/cases/v6-two-interfaces-opt0/config/README.txt		Francesca Smith
+tests/cases/v6-two-interfaces-opt0/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces-opt0/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-two-interfaces-opt0/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces-opt0/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-two-interfaces-opt0/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces-opt0/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-two-interfaces-opt0/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces-opt0/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-two-interfaces-opt0/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces-opt0/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v6-two-interfaces-opt0/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces-opt0/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-two-interfaces-opt0/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces/config/README.txt	    Copyright (C) 2006-2014 by the following authors:
+tests/cases/v6-two-interfaces/config/README.txt		Thomas M. Eastep
+tests/cases/v6-two-interfaces/config/README.txt		Paul D. Gear
+tests/cases/v6-two-interfaces/config/README.txt		Cristian Rodriguez
+tests/cases/v6-two-interfaces/config/README.txt		Francesca Smith
+tests/cases/v6-two-interfaces/config/README.txt	    version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-two-interfaces/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/cases/v6-two-interfaces/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-two-interfaces/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-two-interfaces/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/cases/v6-two-interfaces/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/cases/v6-two-interfaces/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/cases/v6-two-interfaces/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/doc_refs.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/golden.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/golden/extra/accounting-counters/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-counters/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec-dir/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/accounting-ipsec-dir/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec-dir/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/accounting-ipsec-dir/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec-dir/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-ipsec-dir/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec-dir/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-ipsec-dir/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/accounting-ipsec/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/accounting-ipsec/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-ipsec/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-ipsec/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-ipsec/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-legacy-ipsec/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/accounting-legacy-ipsec/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-legacy-ipsec/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/accounting-legacy-ipsec/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-legacy-ipsec/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-legacy-ipsec/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-legacy-ipsec/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-legacy-ipsec/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-nfacct/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/accounting-nfacct/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-nfacct/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-nfacct/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-nfacct/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/accounting-nfacct/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-nfacct/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-nfacct/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/accounting-nfacct/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/accounting-nfacct/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/broken/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/broken/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/broken/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/broken/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/broken/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/broken/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/broken/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/broken/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/broken/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-conf/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/builtin-conf/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/builtin-inline/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/builtin-inline/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/comments/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/comments/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/comments/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/comments/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/comments/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/comments/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/comments/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/comments/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/comments/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/common-audit/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/common-audit/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/conntrack-helpers/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/conntrack-helpers/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/conntrack-helpers/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/conntrack-helpers/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/conntrack-helpers/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/conntrack-helpers/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/conntrack-v2/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/conntrack-v2/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/conntrack-v2/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/conntrack-v2/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/conntrack-v2/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/conntrack-v2/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/environment/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/environment/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/environment/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/environment/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/environment/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/environment/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/environment/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/environment/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/environment/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/environment/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/environment/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/environment/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/environment/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/environment/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/icmp-v6/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/icmp-v6/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/icmp-v6/config/params	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/icmp-v6/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/icmp-v6/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/icmp-v6/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/icmp-v6/config/rules	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/icmp-v6/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/icmp-v6/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/icmp-v6/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/icmp-v6/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/icmp-v6/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-tcdevices/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname-tcdevices/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname-wildcard/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname-wildcard/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/ifname/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/ifname/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/ifname/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/ifname/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/ifname/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ifname/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ifname/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ipsec-tunnel/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/ipsec-tunnel/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ipsec-tunnel/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/ipsec-tunnel/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/ipsec-tunnel/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/ipsec-tunnel/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/maclist-ttl-v6/config/shorewallng6.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/maclist-ttl-v6/config/shorewallng6.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/maclist-ttl/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/maclist-ttl/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/mangle-branches/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/mangle-branches/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/mangle-omitted/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/mangle-omitted/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/mark-masks-v6/config/shorewallng6.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/mark-masks-v6/config/shorewallng6.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/mark-masks/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/mark-masks/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/matches-mixed-nokludge/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/matches-mixed-nokludge/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/matches-mixed-opt/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/matches-mixed-opt/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/matches-mixed-v6/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/matches-mixed-v6/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/matches-mixed-v6/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/matches-mixed-v6/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/matches-mixed/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/matches-mixed/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/params-shell/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/params-shell/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/params-shell/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/params-shell/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/params-shell/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/params-shell/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/params-shell/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/params-shell/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/params-shell/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/params-shell/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/params-shell/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/params-shell/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/params-shell/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/params-shell/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/port-validator/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/port-validator/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/port-validator/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/port-validator/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/port-validator/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/port-validator/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/port-validator/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/port-validator/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/providers-balance/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/providers-balance/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/providers-fallback/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/providers-fallback/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/providers-none/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/providers-none/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/providers-omitted/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/providers-omitted/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/quoting/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/quoting/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/quoting/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/quoting/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/quoting/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/quoting/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/quoting/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/quoting/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/quoting/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/quoting/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/quoting/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/quoting/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/quoting/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/quoting/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-inline/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-inline/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-iptables/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-iptables/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-nft/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-nft/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rawtext-untranslated/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rawtext-untranslated/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rpfilter-reject/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rpfilter-reject/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rpfilter-reject/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/rpfilter-reject/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rpfilter-reject/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rpfilter-reject/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rpfilter-reject/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rpfilter-reject/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rule-branches/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rule-branches/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rules-omitted-v6/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/rules-omitted-v6/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rules-omitted-v6/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rules-omitted-v6/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/rules-omitted/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/rules-omitted/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/sets-v6/config/shorewallng6.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/sets-v6/config/shorewallng6.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/sets/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/sets/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-branches/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-branches/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-branches/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-branches/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-ipsec/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/snat-ipsec/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-ipsec/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/snat-ipsec/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-ipsec/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-ipsec/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-ipsec/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-ipsec/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-omitted/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-omitted/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-omitted/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-omitted/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-v6/config/policy	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-v6/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/snat-v6/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/snat-v6/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/interfaces	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/interfaces	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/params	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/params	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/policy	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/policy	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/rules	# Copyright (C) 2006-2015 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/rules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/snat	# Copyright (C) 2006-2017 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/snat	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/stoppedrules	# Copyright (C) 2012-2017 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/stoppedrules	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/stoppedrules-ports/config/zones	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/stoppedrules-ports/config/zones	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/tc-basic/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/tc-basic/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/tc-omitted/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/tc-omitted/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/tc-shared/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/tc-shared/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/golden/extra/tc-u32/config/shorewallng.conf	# Copyright (C) 2006-2014 by the Shorewall Team
+tests/golden/extra/tc-u32/config/shorewallng.conf	# version 2.1 of the License, or (at your option) any later version.
+tests/kernel.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/largetest.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/lock.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/man_xref.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/nft.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/packets.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/support/cases.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/support/probe.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/support/restore_args.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+tests/support/sequences.rs	// SPDX-License-Identifier: GPL-2.0-or-later
+# Lines of notices that no pattern of tests/notices.rs matches.
+AUTHORS	            Francesca Smith
+pkg/deb/copyright	                     Francesca Smith

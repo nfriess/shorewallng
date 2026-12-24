@@ -1,5 +1,5 @@
-#
-# Shorewall 5.2 -- lib.common
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- lib.common
 #
 #     (c) 2010-2018 - Tom Eastep (teastep@shorewall.net)
 #
@@ -71,7 +71,7 @@ startup_error() # $* = Error Message
 
 #
 # Create the required option string and run the passed script using
-# $SHOREWALL_SHELL
+# $SHOREWALLNG_SHELL
 #
 run_it() {
     local script
@@ -101,7 +101,7 @@ run_it() {
 
     [ -n "$RESTOREFILE" ] && options="${options} -R $RESTOREFILE"
 
-    $SHOREWALL_SHELL $script $options $@
+    $SHOREWALLNG_SHELL $script $options $@
 }
 
 #
@@ -205,18 +205,18 @@ qt1()
 }
 
 #
-# Determine if Shorewall[6] is "running"
+# Determine if the firewall is "running": the chain shorewallng exists
 #
 product_is_started() {
-    qt1 $g_tool -L shorewall -n
+    qt1 $g_tool -L shorewallng -n
 }
 
-shorewall_is_started() {
-    qt1 $IPTABLES -L shorewall -n
+shorewallng_is_started() {
+    qt1 $IPTABLES -L shorewallng -n
 }
 
-shorewall6_is_started() {
-    qt1 $IP6TABLES -L shorewall -n
+shorewallng6_is_started() {
+    qt1 $IP6TABLES -L shorewallng -n
 }
 
 #
@@ -352,7 +352,7 @@ reload_kernel_modules() {
 }
 
 #
-# Load kernel modules required for Shorewall
+# Load kernel modules required for the firewall
 #
 load_kernel_modules() # $1 = Yes, if we are to save moduleinfo in $VARDIR
 {
@@ -673,8 +673,8 @@ find_file()
 		fi
 	    done
 
-	    if [ -n "$g_shorewalldir" ]; then
-		echo ${g_shorewalldir}/$1
+	    if [ -n "$g_shorewallngdir" ]; then
+		echo ${g_shorewallngdir}/$1
 	    else
 		echo ${g_confdir}/$1
 	    fi
@@ -683,7 +683,7 @@ find_file()
 }
 
 #
-# Set the Shorewall state
+# Set the firewall state
 #
 set_state () # $1 = state
 {
@@ -720,9 +720,9 @@ truncate() # $1 = length
 }
 
 #
-# Call this function to assert mutual exclusion with Shorewall. If you invoke the
-# /sbin/shorewall program while holding mutual exclusion, you should pass -N as
-# the first argument. Example "shorewall -N refresh"
+# Call this function to assert mutual exclusion with other shorewallng commands.
+# If you run the shorewallng command while holding mutual exclusion, you should
+# pass -N as the first argument. Example "shorewallng -N reload"
 #
 # This function uses the lockfile utility from procmail if it exists.
 # Otherwise, it uses a somewhat race-prone algorithm to attempt to simulate the

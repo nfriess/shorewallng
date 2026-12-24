@@ -8,7 +8,7 @@
 //! * BACKEND=nftables, and rules of iptables are there: rules in the legacy
 //!   iptables tables (when the kernel has them, `/proc/net/ip_tables_names`
 //!   or `ip6_tables_names`, listed by `iptables-legacy-save` or
-//!   `ip6tables-legacy-save` from PATH), or shorewallng's chain `shorewall`
+//!   `ip6tables-legacy-save` from PATH), or shorewallng's chain `shorewallng`
 //!   in the `filter` table that iptables-nft keeps in nftables.
 //! * BACKEND=iptables, and shorewallng's nftables table is there.
 //!
@@ -62,7 +62,7 @@ fn iptables_rules(s: &Setting, sys: &dyn System) -> bool {
             }
         }
     }
-    nft(s, sys).is_some_and(|nft| succeeds(sys, &nft, &["list", "chain", family_name(s.family), "filter", "shorewall"]))
+    nft(s, sys).is_some_and(|nft| succeeds(sys, &nft, &["list", "chain", family_name(s.family), "filter", crate::backend::STARTED_CHAIN]))
 }
 
 /// Is shorewallng's nftables table loaded in the family?
@@ -112,10 +112,10 @@ mod tests {
             assert!(run(b, Family::Ipv4, "", &sys).is_ok());
         }
 
-        // iptables-nft's filter table with the chain shorewall
+        // iptables-nft's filter table with the chain shorewallng
         let mut sys = FakeSystem::new();
         sys.programs.push("nft".into());
-        sys.commands.insert("/usr/sbin/nft list chain ip6 filter shorewall".into(), ok(""));
+        sys.commands.insert("/usr/sbin/nft list chain ip6 filter shorewallng".into(), ok(""));
         let e = run(Backend::Nftables, Family::Ipv6, "", &sys).unwrap_err();
         assert_eq!(
             e.msg,

@@ -129,7 +129,7 @@
         <filename>/etc/shorewallng/interfaces</filename>
         (<filename>/etc/shorewallng6/interfaces</filename>).</para>
 
-        <para>Beginning with Shorweall 5.2.1, the
+        <para>The
         <replaceable>interface</replaceable> may be preceded with '!' which
         matches all interfaces except the one specified.</para>
       </listitem>

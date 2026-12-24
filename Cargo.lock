@@ -199,7 +199,7 @@ checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "shorewallng"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bitflags",
  "indexmap",

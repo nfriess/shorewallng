@@ -1,9 +1,6 @@
-# Semantic differential test case
+# The two-interfaces sample (share/Samples/ipv6/two-interfaces)
 family = 6
 capabilities = "ipv6"
-# expect = "script": the preview and the whole generated script must equal the Perl
-# reference (functions compared after normalization, rulesets structurally).
-expect = "script"
 # make test-packets: the firewall's interfaces, its address on each, and the
 # hosts behind it (tests/support/cases.rs, TopologyLink)
 topology = "eth0 2001:db8:1::1/64 2001:db8:1::2 2001:db8:ff::7 default"

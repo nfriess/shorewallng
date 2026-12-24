@@ -1,7 +1,7 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng -- /etc/shorewallng/findgw
 #
-# The code in this file is executed when Shorewall is trying to detect the
+# The code in this file is executed when shorewallng is trying to detect the
 # gateway through an interface in /etc/shorewallng/providers that has GATEWAY
 # specified as 'detect'.
 #

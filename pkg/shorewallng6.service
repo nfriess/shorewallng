@@ -5,6 +5,7 @@
 #     shorewall6.service.debian):
 #     Copyright 2011 Jonathan Underwood <jonathan.underwood@gmail.com>
 #     Copyright 2015 Tom Eastep <teastep@shorewall.net>
+#     Modified for shorewallng since 2026.
 #
 #     Installed but not enabled: the firewall starts at boot only once
 #     this unit is enabled. Configure /etc/shorewallng6 and run
@@ -19,7 +20,7 @@
 #     nftables rules"): its tables of other families stay loaded.
 #
 [Unit]
-Description=Shorewallng IPv6 firewall
+Description=shorewallng IPv6 firewall
 Documentation=man:shorewallng6(8)
 Wants=network-online.target
 After=network-online.target nftables.service

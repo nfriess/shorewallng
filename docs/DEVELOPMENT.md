@@ -3,9 +3,10 @@
 This guide helps a developer find their way around the shorewallng code base:
 what the program does, how the code is laid out, how data moves through it,
 and where to look when you need to change something. For user documentation,
-see `README.md`, `docs/MIGRATION.md` (moving from Shorewall),
-`docs/DIFFERENCES.md` (the differences from Shorewall 5.2.9) and the man
-pages in `docs/man/`. The tests are described in `docs/TESTING.md`.
+see `README.md`, `docs/MIGRATION.md` (moving an existing configuration
+to shorewallng), `docs/DIFFERENCES.md` (the deliberate differences from
+the program shorewallng is derived from) and the man pages in
+`docs/man/`. The tests are described in `docs/TESTING.md`.
 
 ---
 
@@ -14,7 +15,7 @@ pages in `docs/man/`. The tests are described in `docs/TESTING.md`.
 shorewallng is one Rust binary (`shorewallng`, with `shorewallng6` as a
 symbolic link) that has two jobs:
 
-1. **A compiler.** It reads a directory of Shorewall-style configuration files
+1. **A compiler.** It reads a directory of configuration files
    (`zones`, `interfaces`, `policy`, `rules`, `snat`, `providers`, ... and
    `shorewallng.conf`) and writes a **POSIX shell script**. The script holds:
    - the ruleset as `iptables-restore` / `ip6tables-restore` input, and
@@ -34,10 +35,9 @@ the iptables back end. The address family (IPv4
 or IPv6) is a per-run setting: it comes from `-4`/`-6`/`--family`, or from the
 program name (any name that ends in `6`).
 
-Most of the code is a port of a larger existing program. Many functions carry
-a `// Perl: Module.pm::function` (or `// Perl/shell: lib.cli ...`) comment
-that names the routine they came from. These comments are useful for finding
-your way, but the Rust code is the source of truth.
+The Rust code, its tests and the recorded snapshots are the source of
+truth: the snapshots record what the compiler and the CLI write, and the
+review of their diff is the review of a change of behaviour.
 
 ---
 
@@ -59,7 +59,7 @@ your way, but the Rust code is the source of truth.
 | `src/rules/` | Everything that turns configuration files into rules: actions and macros, policies, the rules file, NAT/SNAT, mangle, conntrack, accounting, ARP, maclist, tunnels, the zone matrix, and the `sets` file (`sets.rs`, read with `BACKEND=nftables` only: the declared sets with the dynamic blacklist and dynamic zone sets, `MatchState::sets`, and the checks of the `+name` references and ADD/DEL rules against them). |
 | `src/proto.rs` | The PROTO / DEST PORT(S) / SOURCE PORT(S) columns: one parser (`parse_proto_ports` -> `ProtoSpec`) and the port validators, giving the matches of the rules files (`do_proto`) and of `stoppedrules` (`do_iproto`), which differ only for ipp2p. The port and ICMP types: `Port`, `PortRange`, `PortSpec`, `PortList`, `IcmpType`. |
 | `src/domatch.rs`, `src/matches.rs` | Match builders. `domatch.rs`: the builders for the rule columns (rate limits, user, time, ipsets, marks, interfaces, networks, ...), which return typed matches. `matches.rs`: interface, network and state matches for the rules the compiler builds itself (common rules, zone matrix, policies, providers, `stoppedrules`, ...), made through the same builders. |
-| `src/ipaddrs.rs` | Address, network, range, protocol and service parsing and validation. Addresses are parsed with `std::net` (`parse_ipv4`, `parse_ipv6`); the validators return typed values that keep the text as written (`Address`, `Network` over `Net`/`Ipv4Net`/`Ipv6Net`, `Range` over `IpRange`, `Host`). The address corpus `tests/fixtures/addresses/corpus.txt` records every input whose result changed from Shorewall 5.2.9's checks (newly rejected, newly accepted, and IPv6 ranges ordered by value). |
+| `src/ipaddrs.rs` | Address, network, range, protocol and service parsing and validation. Addresses are parsed with `std::net` (`parse_ipv4`, `parse_ipv6`); the validators return typed values that keep the text as written (`Address`, `Network` over `Net`/`Ipv4Net`/`Ipv6Net`, `Range` over `IpRange`, `Host`). The address corpus `tests/fixtures/addresses/corpus.txt` records every input whose result the stricter `std::net` parsing changed (newly rejected, newly accepted, and IPv6 ranges ordered by value). |
 | `src/providers/` | Multi-ISP: providers, rtrules, routes, optional interfaces, route marking. `parse.rs` reads the files into the typed `ProvState` (the providers, their rtrules and routes as `RtRule` and `Route` values, and `Provider::script`: what each provider's functions need from the reading stage) and builds the route-marking rules; `emit.rs` writes the provider functions, the provider part of `setup_routing_and_traffic_shaping()` and the optional-interface code from that data in the script stage. |
 | `src/tc/` | Traffic shaping: tcdevices, tcclasses, tcfilters, tcinterfaces, tcpri. `parse.rs` reads the files into the typed `TcState` (devices, classes, filters, and `TcState::script`: the functions and setup the script needs); `emit.rs` writes the `setup_<dev>_tc` functions and the traffic-shaping part of `setup_routing_and_traffic_shaping()` from that data in the script stage. |
 | `src/rtvars.rs` | Run-time variables (interface addresses and networks that are only known when the script runs). |
@@ -67,12 +67,14 @@ your way, but the Rust code is the source of truth.
 | `src/system.rs` | The `System` trait (processes, files, DNS, time, uid, the environment, standard error) with `RealSystem` and the test double `FakeSystem`; `XtablesWait`, the xtables-lock policy. |
 | `src/diag.rs` | `Error`, `ErrorKind`, `Location`, and `Diag` (warnings and progress messages). |
 | `src/family.rs` | The `Family` enum (IPv4/IPv6) and per-family constants. |
-| `share/` | Data installed to `/usr/share/shorewallng`: `actions.std`, `Actions/`, `Macros/`, `ipv6/Macros/` (IPv6-only overrides), `configfiles/` (the empty templates installed in `/etc`), `Samples/`, `helpers`, `wait4ifup`. `runtime/` (the shell libraries) is built into the binary and not installed. |
+| `share/` | Data installed to `/usr/share/shorewallng`: `actions.std`, `Actions/`, `Macros/`, `ipv6/Macros/` (IPv6-only overrides), `configfiles/` (the empty templates installed in `/etc`), `Samples/` (under the LGPL 2.1 or later; `Samples/LICENSE` is its text), `helpers`, `wait4ifup`. `runtime/` (the shell libraries) is built into the binary and not installed. |
 | `docs/man/` | DocBook XML man pages (`make man` renders them to `target/man`). |
 | `docs/*.md` | `MIGRATION.md` and `DIFFERENCES.md` (user documentation that the README points to and the Debian package installs), `TESTING.md` (the test tiers) and this guide. |
 | `pkg/` | systemd units, the SysV init script, `/etc/default` file, Debian packaging (`pkg/deb`, copied to `debian/` by `make deb`), and OpenWrt packaging. |
-| `tests/` | Integration tests, differential test cases, the golden snapshot (`tests/golden/`), and helper scripts (section 9). |
+| `tests/` | Integration tests, the test cases (`tests/cases/`, `tests/golden/extra/`), the golden snapshot (`tests/golden/`), and helper scripts (section 9). |
 | `Makefile` | Build, test, lint, man pages, install, deb and OpenWrt targets. |
+| `README.md`, `CHANGELOG.md` | The user overview (with the versioning policy) and the changes of each version. |
+| `COPYING`, `AUTHORS` | The licence (GPL-2.0-or-later, with the exceptions that `AUTHORS` and `pkg/deb/copyright` list) and the authors and credits. |
 
 ---
 
@@ -83,16 +85,15 @@ The Makefile uses Ubuntu 24.04's versioned toolchain (`cargo-1.91`). Use
 
 ```sh
 make build        # cargo build
-make test         # unit, semantic, golden and CLI tests (no root, no Perl needed)
+make test         # unit, golden and CLI tests (no root needed)
 make golden       # only the golden test (tests/golden.rs)
 make golden-update  # rewrite both golden snapshots after an intended change
 make clippy       # must exit 0
 make man          # render man pages (xsltproc, docbook-xsl)
 make release      # optimized build (opt-level=z, LTO, panic=abort, stripped)
-make test-kernel  # opt-in: start/stop real firewalls in `unshare -rnm` namespaces
+make test-kernel  # opt-in: real firewalls and the CLI's command sequences in `unshare -rnm`
 make test-packets # opt-in: probes through a started firewall between namespaces
 make test-nft     # opt-in: nft --check and loads of the nftables output in `unshare -rn`
-make test-cli     # opt-in: side-by-side against a staged copy of the original tool
 ```
 
 `docs/TESTING.md` describes each test tier and what it needs.
@@ -112,11 +113,9 @@ target/debug/shorewallng check -r --test \
 * `--share-dir` points at the repository's `share/` tree instead of the
   installed one.
 
-The samples and the golden-only cases (`tests/golden/extra/<name>/config`)
-compile as they are. The configurations in `tests/cases/<case>/config` are
-the inputs of the Perl references and still set options that shorewallng
-has removed (STARTUP_ENABLED, PERL, ...), so the compiler refuses them;
-the tests compile a copy without those lines (section 9).
+The samples and the test cases (`tests/cases/<case>/config`,
+`tests/golden/extra/<name>/config`) compile as they are; the cases set
+BACKEND=iptables (section 9).
 
 To compile a script, use `compile` with the same options plus an output file
 (`-` writes to standard output).
@@ -228,13 +227,13 @@ left in the builder.
 
 | # | Call | Where | What it does |
 |---|------|-------|--------------|
-| 1 | `load_configuration` | `compiler.rs`, `config/mod.rs::get_configuration` | The Config stage: returns a `Config` (family, options, paths, the typed `Conf`, capabilities, CONFIG_PATH, the variables and params), installed as the read-only `Ctx::cfg`. Resolves installation paths (`config/shorewallrc.rs`). Reads `shorewallng.conf` through the preprocessor (`read_conf_file`). Reads `params` (`config/params.rs`: a native parser for simple assignments, with a `/bin/sh` fallback). Loads capabilities from a file (`config/capabilities.rs`; as root, a capability the file does not list gets a `LazyProbe` and is probed when first needed), or probes the kernel (`config/probe.rs`; see 6.10). Validates options into the typed `Conf` and computes `Conf::globals` (`config/conf.rs::validate`). |
-| 2 | `check_legacy_files(&Config)` | `rules/common.rs` | Rejects dropped legacy files (`masq`, `tcrules`, ...). |
+| 1 | `load_configuration` | `compiler.rs`, `config/mod.rs::get_configuration` | The Config stage: returns a `Config` (family, options, paths, the typed `Conf`, capabilities, CONFIG_PATH, the variables and params), installed as the read-only `Ctx::cfg`. Resolves installation paths (`config/install_paths.rs`). Reads `shorewallng.conf` through the preprocessor (`read_conf_file`). Reads `params` (`config/params.rs`: a native parser for simple assignments, with a `/bin/sh` fallback). Loads capabilities from a file (`config/capabilities.rs`; as root, a capability the file does not list gets a `LazyProbe` and is probed when first needed), or probes the kernel (`config/probe.rs`; see 6.10). Validates options into the typed `Conf` and computes `Conf::globals` (`config/conf.rs::validate`). |
+| 2 | `check_legacy_files(&Config)` | `config/migration.rs` | Rejects dropped legacy files (`masq`, `tcrules`, ...). |
 | 3 | `determine_zone_model` | `compiler.rs`, `zones.rs` | The ZoneModel stage: reads `zones`, `interfaces` and `hosts` and makes the zone report; returns a `ZoneModel`, installed as the read-only `Ctx::zones` by `Ctx::set_zone_model`. |
-| 4 | `init_chains` | `compiler.rs`, `chains/mod.rs::initialize_chain_table` | The RuleSet stage starts (`RuleBuilder::new`). Creates the chain table, the built-in chains and the Shorewall standard chains (plus the Docker chains if `DOCKER=Yes`). Then `read_sets` (`rules/sets.rs`) reads the `sets` file with `BACKEND=nftables`. |
+| 4 | `init_chains` | `compiler.rs`, `chains/mod.rs::initialize_chain_table` | The RuleSet stage starts (`RuleBuilder::new`). Creates the chain table, the built-in chains and the standard chains (plus the Docker chains if `DOCKER=Yes`). Then `read_sets` (`rules/sets.rs`) reads the `sets` file with `BACKEND=nftables`. |
 | 5 | `process_actions` | `rules/actions.rs` | Reads `actions.std` and `actions` and fills the action table. |
 | 6 | `process_policies` | `rules/policy.rs` | Reads `policy` and creates the zone-to-zone policy chains. |
-| 7 | `add_common_rules` | `rules/common.rs` | Adds the standard rules, one step per chain or feature, in Perl's order: `setup_reject_chain`, Docker, `setup_dbl_chains` (dynamic blacklisting), MSS clamping, FASTACCEPT, `setup_sfilter_chains`, then for each interface `add_interface_common_rules` (sfilter, blacklisting with its `nodbl` hosts, FASTACCEPT), `setup_rpfilter`, `setup_smurfs`, `setup_dhcp`, `setup_tcpflags`, `setup_upnp` and the SYN-flood chains. |
+| 7 | `add_common_rules` | `rules/common.rs` | Adds the standard rules, one step per chain or feature, in this order (which is the order of the rules in each chain): `setup_reject_chain`, Docker, `setup_dbl_chains` (dynamic blacklisting), MSS clamping, FASTACCEPT, `setup_sfilter_chains`, then for each interface `add_interface_common_rules` (sfilter, blacklisting with its `nodbl` hosts, FASTACCEPT), `setup_rpfilter`, `setup_smurfs`, `setup_dhcp`, `setup_tcpflags`, `setup_upnp` and the SYN-flood chains. |
 | 8 | `process_tc` | `tc/parse.rs` | Reads the traffic-shaping files into `RuleBuilder::tc` (`TcState`): devices, classes, typed filters, and the `setup_<dev>_tc` functions to write (`TcScript::functions`). Writes no script text. |
 | 9 | `process_providers` | `providers/parse.rs` | Reads `providers`, `rtrules` and `routes` into `RuleBuilder::prov` (`ProvState`), and records, provider by provider, the run-time variables and variable names their functions use (`Provider::script`). Writes no script text. |
 | 10 | `process_arprules` | `rules/arp.rs` | IPv4 only; builds arptables input. |
@@ -263,8 +262,7 @@ yet):
   `stoppedrules`) and gives interface variable names through the reading
   context. The stopped firewall's ruleset is built by a second
   `RuleBuilder` (`RuleBuilder::resume`), which continues from a copy of
-  the rule set's state with a new chain table, as Perl reinitializes the
-  chain table there. The script is written in this order:
+  the rule set's state with a new chain table. The script is written in this order:
   1. the header, `lib.runtime`, `lib.common`, `lib.private` and the user exit
      functions
   2. the common setup (proxy ARP, `/proc` settings, log back end, ...)
@@ -292,8 +290,8 @@ yet):
   the target and `fsync`s the directory; on an error the temporary file is
   removed. An existing target is replaced only if `is_compiled_script`
   says so: an executable regular file that starts with `#!` and has
-  "Compiled firewall script generated by Shorewall" in its first five
-  lines. Anything else is a `File` error (status 1).
+  `compiler::SCRIPT_HEADER` ("Compiled firewall script generated by
+  shorewallng", the name also as "Shorewallng") in its first five lines. Anything else is a `File` error (status 1).
 
 `compiler::compile` with no output file runs the stages up to the rule set
 and reports the configuration verified; the CLI never asks for that, because
@@ -301,8 +299,8 @@ its `compile` with no output file writes `$VARDIR/firewall`
 (`cli::compiler_command`). `check` generates
 the whole script in memory (which also compiles `stoppedrules`) and discards
 it. Both go through `compiler::compile_to_checked_script`, which runs
-`compiler::check_script_syntax`: `$SHOREWALL_SHELL -n /dev/stdin` (`/bin/sh`
-when SHOREWALL_SHELL is not executable) on the text, before anything is
+`compiler::check_script_syntax`: `$SHOREWALLNG_SHELL -n /dev/stdin` (`/bin/sh`
+when SHOREWALLNG_SHELL is not executable) on the text, before anything is
 written. A syntax error is an `ErrorKind::Syntax` error with the script
 line; `Script::origins` (below) turn it into the user exit's file and line.
 An error that the shell reports away from the copied lines (an unterminated
@@ -331,25 +329,24 @@ rules line ──Reader──> Line{text}            (comments, continuation, ?I
 ```
 
 `process_rule` builds one rule in steps that share a `RuleWork` (the
-columns, the decoded ACTION and what each step adds; Perl keeps these as
-locals of one long function): `decode_rule_action` (split the ACTION, take
+columns, the decoded ACTION and what each step adds): `decode_rule_action` (split the ACTION, take
 the inline matches, look the target up), `expand_rule_macro`,
 `check_rule_action` and `rule_target` (parameters, sections, the targets
 with an irregular syntax), `rule_zones` and `rule_chain` (the zones and the
 chain; a wildcard rule can be skipped here), `expand_rule_action` or
 `expand_rule_inline`, `build_rule_matches`, `rule_helper` and `rule_nat`
 (the raw-table and nat-table parts), and `emit_filter_rule`. In the same
-way `expand_rule` expands each SOURCE/DEST pair with `expand_rule1`, whose
+way `expand_rule` expands each SOURCE/DEST pair with `expand_source_dest`, whose
 steps share an `Expansion`: `expansion` (target and log level),
 `expansion_interfaces`, `expansion_networks` (trivial exclusions become
 negated matches), `mark_exclusions` (RETURN and CONTINUE rules), then
 `exclusion_chain` for a non-trivial exclusion or `expand_networks`.
-The snat and mangle files work the same way. `process_snat1` decodes the
+The snat and mangle files work the same way. `process_snat_for_proto` decodes the
 ACTION into a `SnatRule` (`decode_snat_action`), reads DEST (`snat_dest`),
 then for each interface finds the chain (`snat_chain`), adds the IPSEC
 matches and the new source (`snat_to`, `snat_address`) and emits the rule
 (`snat_inline` or `emit_snat_rule`, with `snat_action_target` and
-`add_snat_aliases`). `process_mangle_rule1` takes the designator
+`add_snat_aliases`). `process_mangle_rule_for_proto` takes the designator
 (`mangle_designator`), the command (`decode_mangle_command`), `$FW` in
 SOURCE and DEST (`mangle_fw_columns`) and the parameters
 (`check_mangle_columns`), runs the command (`mangle_action`, an inline
@@ -358,17 +355,17 @@ one function each: `mangle_set`, `mangle_classify`, `mangle_tcpmss`, ...),
 then picks the chain (`mangle_rule_chain`) and emits the rule
 (`emit_mangle_rule`).
 
-Match builders return typed matches (`chains::Match`). The original builds
-each rule as text and merges repeated options when it parses that text
-(Perl's `transform_rule`), so the order of the options and the text that the
-configuration adds after `;;` matter. A rule's matches are therefore kept,
+Match builders return typed matches (`chains::Match`). Repeated options of
+a rule are merged in the order in which they are given, and the text that
+the configuration adds after `;;` is read as rule text and merged with
+them, so the order of the options and of that text matter. A rule's matches are therefore kept,
 in order, in a `chains::MatchSeq` of typed matches and configuration text,
 and merged once by `MatchSeq::merge` (through `RuleBuilder::merge_matches`):
 the typed matches go to `add_match` as they are, and only the text is parsed
 (`chains::transform`). Text that starts with parameters continues the option
 before it (`;; --syn` after the PROTO column gives `-p 6 --syn`), and text
 that ends in `!`, `-m`, `-j` or `-g` is read together with the matches after it,
-as the original reads its rule text. `add_match` applies the merge rules
+as one rule text. `add_match` applies the merge rules
 per kind of match (headers once, conntrack options joined with `,`,
 repeated modules kept or merged depending on KLUDGEFREE). Do not bypass
 `merge_matches` or `add_match` when you add a match to a rule, or these
@@ -471,13 +468,15 @@ gave without recording anything.
   reads its standard output as configuration lines).
 * Directives: `?IF/?ELSIF/?ELSE/?ENDIF`, `?SET/?RESET`, `?FORMAT`,
   `?COMMENT`, `?ERROR/?WARNING/?INFO`, `?REQUIRE`. Expressions are parsed by
-  `config/expr.rs` (a small Pratt parser with Perl-style truthiness).
+  `config/expr.rs` (a small Pratt parser; a value is false when it is the
+  number 0, the empty string or the string `0`, and true otherwise).
   Variables are expanded by `config/vars.rs` (`$VAR`, `${VAR}`, `$1`, `@1`,
   `@{name}`).
 * `config/columns.rs::split_line` splits a line into named columns. It
   handles `?FORMAT`, `column=value` pairs and `;;` inline matches.
-  `split_list`, `split_list1` ... `split_list4` are list splitters with
-  different rules for parentheses. `split_line` pads omitted columns with
+  `split_list`, `split_paren_list`, `split_colon_list`, `split_paren_args` and
+  `split_quoted_words` are list splitters with different rules for
+  parentheses. `split_line` pads omitted columns with
   `-`, so an omitted column and a written `-` are the same; a pair
   `column=""` gives an empty value, which is not the same. `Split::take`
   turns the columns into `[Option<String>; N]` (`None` for `-`), and
@@ -488,7 +487,7 @@ gave without recording anything.
 
 * Options are named by `enum Opt` (`config/optdesc.rs`), generated by a
   `macro_rules!` table of `Variant = "NAME", field: Type, kind, CLI|-`
-  lines (Config.pm %config order; IPTABLES and ARPTABLES are marked
+  lines (IPTABLES and ARPTABLES are marked
   `Ipv4`, IP6TABLES `Ipv6`). The table gives `Opt::name()`, `from_name()`,
   `kind()`, `cli()` (the CLI reads it), `family()` and `Opt::ALL` (table
   order), and `struct Values`, one typed field per option. The `Kind`
@@ -499,15 +498,13 @@ gave without recording anything.
   only in the table, in `REMOVED_OPTIONS` and where text names an option:
   the conf file, `$NAME` in expressions and the params reserved-name check
   (`RawConf::lookup`, which also applies the family).
-* Removed options. `REMOVED_OPTIONS` (`config/conf.rs`) is the one list of
-  the options shorewallng no longer accepts (Shorewall's eliminated,
-  renamed and obsolete options, and those shorewallng removed:
-  STARTUP_ENABLED, PAGER, PERL, PERL_HASH_SEED, SHOREWALL_COMPILER, the
+* Removed options. `REMOVED_OPTIONS` (`config/migration.rs`) is the one list of
+  the options shorewallng does not accept (eliminated, renamed and
+  obsolete options: among them STARTUP_ENABLED, PAGER, the compiler and
   remote-command options, PKTTYPE, FAST_STOP, LOGFILE, STARTUP_LOG,
-  LOG_VERBOSITY, DISABLE_IPV6, and DELAYBLACKLISTLOAD, DYNAMIC_ZONES,
-  RFC1918_STRICT and USE_ACTIONS, which Shorewall 5.2.9 accepted but
-  ignored with a warning when not set to their default), each with what
-  replaces it (`{product}` is replaced by
+  LOG_VERBOSITY, DISABLE_IPV6, DELAYBLACKLISTLOAD, DYNAMIC_ZONES,
+  RFC1918_STRICT, USE_ACTIONS and the old name of SHOREWALLNG_SHELL),
+  each with what replaces it (`{product}` is replaced by
   the family's product name). They
   are not in the option table. `read_conf_file` reports one as an error
   when `ConfigInput::compiling` is set (the compiler, and the CLI for the
@@ -576,7 +573,7 @@ gave without recording anything.
   log levels, dispositions, ...) are `String`s, as written or normalized.
   The compiler reads only the fields; there is no access by name.
 * `conf.text(Opt::X)` (trait `OptionValue` in `config/values.rs`) formats a
-  value back to the text Shorewall 5.2.9 keeps: `Yes` or empty for yes/no,
+  value back to its text: `Yes` or empty for yes/no,
   `on`/`off`/empty for a tri-value, numbers in decimal, and the written
   form where it is kept (`Spelled<T>`: AUTOMAKE's depth, MUTEX_TIMEOUT, the
   spelling of TC_ENABLED=Yes; CLAMPMSS and ROUTE_FILTER numbers). It is
@@ -584,13 +581,14 @@ gave without recording anything.
   configuration files (through the `OptionSource` trait, which `RawConf`
   and `Conf` implement), `propagateconfig` and `restore_default_route` in
   the script. `option_text_is_todays_text` in `conf.rs` pins examples.
-* `Conf::validate` checks the options in Shorewall 5.2.9's order, one
+* `Conf::validate` checks the options in a fixed order, one
   group per step (`validate_options` lists them: `validate_loglimit`,
   `validate_forwarding`, `validate_aliases`, `validate_blacklist_states`,
   `validate_routing`, `validate_accounting`, `validate_log_levels`,
   `validate_tc`, ...). The order is significant: the first invalid value
   is the one reported, warnings come in that order, and later groups read
-  values that earlier ones set. Put a new option where Config.pm checks it.
+  values that earlier ones set. Put a new option in the group it belongs
+  to, after the groups whose values it reads.
 * `Conf::validate` sets a field by its `Opt` through `Values::slot_mut`
   (`Conf::set`, a typed setter); `optdesc.rs` checks that each kind has its
   type (`field_types_follow_the_kinds`).
@@ -666,11 +664,10 @@ gave without recording anything.
   that use it, and `tc_disabled` is set only for a TC_ENABLED that is a
   yes/no value and No (`dump` then shows no traffic control).
 * `config/values.rs` holds one parser per kind of value: yes/no (any case),
-  the tri-value, AUTOMAKE (5.2.9's forms only), numbers (`parse_numeric`,
-  `parse_signed`: Perl's `numeric_value`, so a leading `0` is octal and
-  `0x` hexadecimal; every numeric value of every configuration file that
-  Perl reads with `numeric_value` goes through it, `domatch::numeric_value`
-  included, and `octal_note` adds the octal hint to an error about `08`),
+  the tri-value, AUTOMAKE (Yes, No, a depth or Recursive), numbers
+  (`parse_numeric`, `parse_signed`: a leading `0` is octal and `0x`
+  hexadecimal; every number of the configuration files that may be written
+  in those forms goes through it, `domatch::numeric_value` included, and `octal_note` adds the octal hint to an error about `08`),
   the verbosity, MUTEX_TIMEOUT, and the program checks (`is_executable`,
   `resolve_program`), and DYNAMIC_BLACKLIST (`dynamic_blacklist`: the
   ipset form's options, set and fields; the log level is left to
@@ -725,7 +722,7 @@ The model is built by the ZoneModel stage only: `determine_zones`,
 and nothing changes it. What a later stage finds out about an interface
 is kept in that stage's state and read through a helper:
 
-| Fact (Perl: interface option) | Kept in | Read with |
+| Fact (interface option) | Kept in | Read with |
 |---|---|---|
 | Made optional by the `optional` provider option (`optional`) | `ProvState::iface_optional` | `ProvState::iface_optional(&Interface)`, `ProvState::optional_interfaces(&ZoneModel)` (in the rule builder `self.iface_optional(&i)`, `self.optional_interfaces()`) |
 | Option chain moved into the input/forward/output chain (`use_input_chain`, ...) | `RulesState::iface_chains` (`IfaceChain`) | `use_forward_chain`, `use_interface_chain` (`rules/matrix.rs`) |
@@ -763,7 +760,7 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
 * The chains that something refers to by name after the compile are left
   as they are by the optimizer: `optimize::is_kept_chain` (the names of
   `KEPT_CHAINS`: `logdrop`, `logreject`, `reject`, `dynamic`, `UPnP`,
-  `forwardUPnP`, `MINIUPNPD-POSTROUTING`, `SHOREWALL`; and the prefix of
+  `forwardUPnP`, `MINIUPNPD-POSTROUTING`, `SHOREWALLNG`; and the prefix of
   `KEPT_CHAIN_PREFIXES`, `DOCKER`). `optimize_ruleset` first gives them
   `DONT_DELETE | DONT_MOVE | DONT_OPTIMIZE` (`keep_special_chains`), which
   keeps level 4 from deleting them, copying or folding their rules into
@@ -804,8 +801,8 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
   `None` for a chain of another kind; callers that know the kind use a
   helper with an `// invariant` panic (`Chains::next_insert`,
   `set_builtin_policy`, `RuleBuilder::acct`). A chain is created with its kind
-  (`Chains::new_chain_of_kind`; `new_chain` makes a `Plain` one). Perl
-  sets the rules-chain keys on whatever chain has the zone pair's name, so
+  (`Chains::new_chain_of_kind`; `new_chain` makes a `Plain` one). A zone
+  pair's rules go to whatever chain has the pair's name, so
   `Chains::rules_mut` turns a `Plain` chain into a rules chain (and is an
   internal error for other kinds); `ensure_mangle_chain_n` does the same
   for a numbered mangle chain. Optimizer level 8 gives a combining chain
@@ -844,7 +841,7 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
   written after the value, as in `-p 6 --syn` or `--dport 81 ! --tcp-flags
   FIN,SYN,RST,ACK SYN`), `Conntrack { field, invert, value }` (one field of
   the connection tracking entry, `-m conntrack [!] --ctstate ...`, which
-  the original merges as an option of its own), `CtTests` (a conntrack
+  `add_match` merges as an option of its own), `CtTests` (a conntrack
   match with several fields), a typed match for every other module the
   compiler writes (`State`, `Mark` for `mark` and `connmark`, `Multiport`,
   `AddrType`, `Policy`, `Set`, `Recent`, `HashLimit`, `Limit`, `Comment`,
@@ -864,16 +861,16 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
   iptables text. A unit test reads every rule of the golden previews back
   and checks that each is written back as it was and that every match is
   typed (`chains/matches_corpus_tests.rs`, counting with `chains/census.rs`).
-  `opt_key()` is the key of Perl's rule hash: `add_match` merges options of
+  `opt_key()` is the key under which a rule keeps an option: `add_match` merges options of
   the same key by their type (`OptType`) and compares typed matches; the
   merges that only iptables text has (a module repeated without KLUDGEFREE,
   the states of `-m state`) are `emit::join_text`. The optimizer compares
   rules by keys and typed matches (`key_view`, the rule digests);
-  `key()` and `value_text()` give the text Perl's rule hash holds, for the
+  `key()` and `value_text()` give that key and the option's value as text, for the
   port lists of the level 16 merge and the log chains. `MatchSeq` holds a
   rule's matches before the merge, and `transform` parses configuration
   text. A long port list or ICMP type
-  list is split, as in Perl, by `add_rule_expandports`.
+  list is split by `add_rule_expandports`.
 * Main operations: `new_chain`, `ensure_chain`, `add_ijump(from, Jump, to,
   matches)`, `insert_ijump`, `add_commands`, `add_reference` /
   `delete_reference`, `move_rules`, and `delete_chain_and_references`.
@@ -936,12 +933,12 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
 ### 6.7 Script generation (`src/script/`)
 
 * `Writer` (`writer.rs`) is an indenting text buffer. `emit` turns each 8
-  columns of indentation into a tab. `copy`/`copy2` include runtime files and
+  columns of indentation into a tab. `copy`/`copy_runtime_file` include runtime files and
   handle `?if __IPV4`-style family filtering.
 * `gen.rs` contains one function for each part of the script (section 5.2).
   `gen::generate` returns a `Script`: the text and the `Origin` of every
   line copied from a file (user exits, INCLUDEd files, lib.private,
-  lib.common). `Writer::copy1_with`/`copy2` record them.
+  lib.common). `Writer::copy_user_exit_with`/`copy_runtime_file` record them.
 * **Quoting (`quote.rs`).** Every configuration value that is not checked
   against a strict grammar reaches the script through `quote.rs`:
   `shell_word` (a bare word when it only has `[A-Za-z0-9_@%+=:,./-]`, else
@@ -964,16 +961,17 @@ Do not test `i.opt("optional")` directly: use `iface_optional(&i)`.
 * Traffic shaping writes nothing while it reads its files: `tc/parse.rs`
   leaves typed data in `RuleBuilder::tc` (the filters as `TcFilter` values, the
   functions as `TcScript::functions`, the setup as `TcScript::setup`), and
-  `tc/emit.rs` turns it into script text in the script stage, at the same
-  places and with the same text as Perl. Providers do the same:
+  `tc/emit.rs` turns it into script text in the script stage. Providers do
+  the same:
   `providers/parse.rs` leaves the providers, their rtrules and routes
   (`RtRule`, `Route`) and `Provider::script` in `RuleBuilder::prov`, and
   `providers/emit.rs` writes the provider functions and the provider part
-  of `setup_routing_and_traffic_shaping()`. Perl records run-time variables
+  of `setup_routing_and_traffic_shaping()`. The run-time variables
   (addresses, gateways, MAC addresses), interface variable names and a
-  capability check while it writes the provider functions; the reading
-  stage does that work at the same point and keeps the results in
-  `Provider::script`, so the order of names and the errors are unchanged.
+  capability check that the provider functions need are recorded by the
+  reading stage, provider by provider, and kept in `Provider::script`, so
+  the names are numbered and the errors reported in the order of the
+  providers file.
 * `rtvars.rs` records which run-time variables (for example
   `SW_ETH0_ADDRESS`) the ruleset needs, and generates the code that sets
   them in `detect_configuration()`.
@@ -1009,16 +1007,16 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
 
 * `Error::Config { kind, msg, location }` is the normal error. `ErrorKind`
   is stable, so tests assert on the kind rather than the wording.
-  `Rejected` is input refused on purpose (as Shorewall 5.2.9 does, or by
-  design: `BRIDGING=Yes`, `?BUILTIN` outside action files, a capability
-  tested in `shorewallng.conf`); `Dropped` is a
-  5.2.9 feature that was removed (embedded Perl, the removed options, the
-  legacy files of step 2 in section 5.2, ULOG, `-e`/`-u`).
+  `Rejected` is input refused on purpose (`BRIDGING=Yes`, `?BUILTIN`
+  outside action files, a capability tested in `shorewallng.conf`);
+  `Dropped` is a feature that was removed (embedded code other than shell,
+  the removed options, the legacy files of step 2 in section 5.2, ULOG,
+  `-e`/`-u`).
 * `Error::Unsupported { feature, hint, location }` ("... is not supported
   yet") is only for valid input that shorewallng does not implement: the
   maclist option without ADDRTYPE, and directives other than
   `?if __IPV4/__IPV6`, `?else` and `?endif` in copied files (user exits,
-  lib.private). `tests/semantic.rs`'s `pending` cases expect this kind.
+  lib.private).
   `Error::Io` and `Error::Internal` also exist.
 * **Locations are attached once.** `Ctx::location` is the position of the
   line being processed: `Ctx::read` sets it for each item it returns and
@@ -1114,12 +1112,12 @@ with `std::fs` (for example `/etc/services` and `/etc/protocols` in
 
 | File | Role |
 |------|------|
-| `args.rs` | The command-line parser: the option table `OPTIONS` (every global, compile/check and per-command option), `parse` (global and compile/check options, the command word), `command_options` (a command's own options), the usage text (`usage`, rendered from `OPTIONS` for the global and compile/check options, plus `COMMAND_LIST`; `compiler_usage` is its compile/check section, for `compile --help`), and the error hints for the forms that Shorewall accepted and shorewallng replaced (`-v0` -> `--verbosity=0`, `nolock`, `co`/`ck`, a lone `-`, `-d`). `args_tests.rs` replays the command lines in `tests/fixtures/cli/corpus.txt` (the results of the earlier parsers, with every change and its reason). |
+| `args.rs` | The command-line parser: the option table `OPTIONS` (every global, compile/check and per-command option), `parse` (global and compile/check options, the command word), `command_options` (a command's own options), the usage text (`usage`, rendered from `OPTIONS` for the global and compile/check options, plus `COMMAND_LIST`; `compiler_usage` is its compile/check section, for `compile --help`), and the error hints for the replaced forms (`-v0` -> `--verbosity=0`, `nolock`, `co`/`ck`, a lone `-`, `-d`). `args_tests.rs` replays the command lines in `tests/fixtures/cli/corpus.txt` (the results of the earlier parsers, with every change and its reason). |
 | `mod.rs` | The `COMMANDS` table (each command word and its `Kind`), `version_command`, `compiler_command` (`compile`/`check`), the dispatcher (`run_command`), `Output` (buffered standard output with an optional pager), and the exit statuses: `CliError` carries an `ExitKind` (`CliError::fatal` a failure, status 1; `CliError::usage` a usage error, 2), and `ExitKind::status` is the one mapping to a status (the table is in the `status` module's documentation; 70, `status::INTERNAL_ERROR`, is a panic, set only by `panic_hook`). `ExitKind::of` classifies a compiler `Error`, `args::compiler_arg_error_kind` a compile/check command-line error, `failure_status` a generated script's status (0, else 1), and `own_status` a status that is passed on (`run`, `call`, `iptrace`). Usage text that follows a usage error goes to standard error; `help` prints it on standard output. |
 | `env.rs` | `CliEnv` (paths, `VARDIR`, the `vardir` file) and `CliConf` (the CLI-mode view of `shorewallng.conf`, typed: verbosity, `AUTOMAKE`, `LOCKFILE`, tool paths, `SAVE_*`, `DYNAMIC_BLACKLIST`, ..., and the pager, from the `PAGER` environment variable: `resolve_pager`). `get_config` says whether the command compiles, which makes a removed option or an unknown name an error rather than a warning. As root, `check_vardir` makes a missing VARDIR with mode 0700 and refuses one that is not root's or that group or others can write (the lifecycle commands, `dump`, `version -a`, `compile` to `$VARDIR/firewall`), and `config_dir_warnings` gives the warnings about the configuration directory and its files that others can write, for the commands that compile. |
-| `switch.rs` | The check that `start`, `restart`, `reload`, `restore`, `try` and `safe-*` make before they change anything: with `BACKEND=nftables`, no rules in the legacy iptables tables and no chain `shorewall` in iptables-nft's `filter` table; with `BACKEND=iptables`, no nftables table `shorewallng`. The error says to run `clear` with the old setting. |
+| `switch.rs` | The check that `start`, `restart`, `reload`, `restore`, `try` and `safe-*` make before they change anything: with `BACKEND=nftables`, no rules in the legacy iptables tables and no chain `shorewallng` in iptables-nft's `filter` table; with `BACKEND=iptables`, no nftables table `shorewallng`. The error says to run `clear` with the old setting. |
 | `lifecycle.rs` | `start`, `stop`, `clear`, `reset`, `restart`, `reload`, `save`, `restore`, `forget`, `savesets`, `enable`/`disable`/`reenable`, `run`, `call`, `status`, `try`, `safe-*`. Uses the `uptodate` check for `AUTOMAKE` (file times, then the environment record in the script's header: `config::environment::script_is_stale`; at verbosity 1 or more it says why it recompiles), takes the lock, compiles in-process to `$VARDIR/.start` (or `.restart`/`.reload`) and runs the script under it (`try` and `safe-*` take it before they check whether the firewall is running). The generated script takes the lock itself only for `enable`/`disable`/`reenable`/`up`/`down`, which the CLI runs without holding it. `command_line` checks the options and operands before the root check, so a usage error is status 2 for everyone; the commands get the parsed options. `run` makes an `ErrorLog` (`syslog.rs`) and `dispatch` runs the command; the compiler's errors and the command's error also go through it, and the runner sets SW_SYSLOG_ERRORS for the script when it is on. `mylogger` runs logger(1) through `System`, found in the configuration's PATH. |
-| `script.rs` | `Runner`: runs a generated script as `$SHOREWALL_SHELL script -[flags]V <verbosity> [-R restorefile] <command>`, with `VARDIR` and `PATH` set, and SW_SYSLOG_ERRORS=Yes when `syslog_errors` is set (removed otherwise), which makes the script's `startup_error` and `fatal_error` send their message to the system log. |
+| `script.rs` | `Runner`: runs a generated script as `$SHOREWALLNG_SHELL script -[flags]V <verbosity> [-R restorefile] <command>`, with `VARDIR` and `PATH` set, and SW_SYSLOG_ERRORS=Yes when `syslog_errors` is set (removed otherwise), which makes the script's `startup_error` and `fatal_error` send their message to the system log. |
 | `syslog.rs` | Errors to the system log: `stderr_is_kept` (standard error is a terminal, or the stream that JOURNAL_STREAM names) and `ErrorLog`, on for `start`, `restart` and `reload` when standard error is not kept; it runs `logger -p daemon.err -t <product> "ERROR: <message>"`, found in the process PATH. |
 | `lock.rs` | The lock shared with the generated script's `mutex_on`. Uses a PID file, or `flock(2)` when `lock` in `PATH` is a symbolic link (busybox). PID form: the PID is written to `<lockfile>.<pid>` (O_EXCL) and `link(2)`ed to the lock file name, so the file is never seen empty; while waiting, a file with a dead PID is removed after re-reading the same inode and PID, an empty (or `0`) file only if unchanged after `GRACE` (1 s); the checks and removals are serialised between CLIs by a flock on the lock directory. flock form: the file is never removed or judged from its contents; after the flock is granted the open file must still be the one at the path. When MUTEX_TIMEOUT runs out: "Can't lock <file>" (status 1). `remove_files_before_exit` (async-signal-safe: open, fstat, read, close, unlink) removes `<lockfile>.<pid>` and the held PID lock file, the latter only if it is still the inode this process linked and holds its PID; both are registered (`HELD`, `PREPARED`) before the file can exist. It runs from the SIGINT/SIGTERM/SIGHUP handler (`release_on_signals`, installed before the lock is taken) and from the panic hook. |
 | `panic_hook.rs` | The panic hook installed by `main`: prints `   ERROR: internal error: <message> at <file>:<line> (please report)`, removes the probe's scratch objects (`config::probe::remove_scratch_objects_before_exit`, the probe's own `Scratch::remove`) and the lock files (`lock::remove_files_before_exit`), and exits 70. The release build keeps `panic = "abort"`, so no `Drop` runs on a panic; the hook does that cleanup. |
@@ -1153,18 +1151,51 @@ documents them.
 * `share/Samples/` holds the one-, two- and three-interface and "Universal"
   examples for each family. The test cases `tests/cases/v4|v6-<sample>` (and
   their `-opt0` variants) are copies of them; a change to a sample's rules
-  goes into those copies too, with an `accepted_rule` entry in their
-  `case.toml` where the result moves away from the Perl reference.
-* `share/runtime/` holds `lib.runtime`, `lib.common` and `prog.footer`. These
+  goes into those copies too, and shows in their snapshots.
+* `share/runtime/` holds `lib.runtime`, `lib.common`, `prog.footer` and
+  `lib.nftables` (the nftables back end's run-time functions). These
   are compiled into the binary and are not installed: `make install`, the
   `.deb` and the OpenWrt package leave `runtime/` out of
   `/usr/share/shorewallng`. The script names them without a path
-  (`Functions imported from lib.common`). `share/runtime/CHANGES` lists the
-  local changes to them.
+  (`Functions imported from lib.common`). The first three are derived
+  files and say so in a derivation and modification notice in their
+  headers (listed in `tests/notices.txt`).
 * `pkg/` holds the systemd units (`Type=oneshot`,
   `After=network-online.target`), the SysV init script, the defaults file,
   Debian packaging and OpenWrt packaging (the OpenWrt `vardir`
   file moves `VARDIR` to `/tmp/state`).
+
+### 8.1 Versions and the changelog
+
+shorewallng uses Semantic Versioning (the README's "Versioning" section is
+the policy users read). For a change, decide which part of the version it
+needs:
+
+* **Breaking (major version):** what a configuration file accepts or what
+  it means (columns, the `-` placeholder, section syntax, option names,
+  value syntax, a value that becomes an error, a value that means
+  something else); a removed or renamed option, command or command-line
+  option; an exit status; the commands and the state files of the compiled
+  script (`$VARDIR/*`, the functions user exits call); the capabilities
+  file format. The configuration format is stable throughout a major
+  version.
+* **Minor:** new options, commands, columns or values that no
+  configuration used before, and deprecations. To remove an option or a
+  command, first deprecate it in a minor version: it keeps working and
+  warns (`diag::Diag::warning`), and the warning names what replaces it.
+  The next major version removes it, and its message moves to
+  `src/config/migration.rs` like the other removed options.
+* **Patch:** bug fixes that change nothing above. A fix that changes what
+  a configuration means is a breaking change, unless the old meaning
+  contradicted the documentation.
+
+Every change users can see gets an entry in `CHANGELOG.md` under the
+version being prepared, with what to do when they must act. A deliberate
+difference from the program shorewallng is derived from also goes into
+`docs/DIFFERENCES.md` (and `docs/MIGRATION.md` when its users must act). The version is set in
+`Cargo.toml` (and so `Cargo.lock`); `pkg/deb/changelog` must have the same
+version (`make deb` checks it), and the OpenWrt package reads it from
+`Cargo.toml`.
 
 ---
 
@@ -1178,28 +1209,24 @@ the harnesses themselves.
 |------|----------------|
 | Unit tests (`#[cfg(test)] mod tests` in most files; `cli/*_tests.rs`, `config/environment_tests.rs`, `chains/optimize_level8_tests.rs`, `chains/matches_corpus_tests.rs`, `chains/targets_corpus_tests.rs`) | Single functions. Many use `compiler::tests_support::case_ctx("v4-...")` to load a case configuration with `FakeSystem`. `config/environment_tests.rs` compiles copies of v4-two-interfaces with a given environment (where variables come from, the AUTOMAKE record, shell code). |
 | `tests/golden.rs` (`make golden`) | **The exact-output net.** The script and the preview (or the error message) of every case, and the CLI's help texts and exit statuses, compared byte for byte with `tests/golden/` (section 9.1); the warnings each case must show, asserted from the `WARNINGS` table. The same outputs of every case with BACKEND=nftables go to a second snapshot, `tests/golden-nft/`. Also runs `sh -n`, `bash -n` and `busybox ash -n` on every generated script of both. |
-| `tests/semantic.rs` | **The regression net against Perl.** For each `tests/cases/<case>/`, compiles `config/` with the named capabilities fixture and compares it to the committed reference output in `perl/` (preview, or the whole script when `expect = "script"`). Rulesets are compared structurally (`tests/support/canon.rs`); shell functions are compared after normalization (`tests/support/script_cmp.rs`). `SW_CASES=a,b` limits the run. |
 | `tests/cli.rs` | Runs the real binary the way a user would (installed-path discovery, exit statuses). |
-| `tests/addr_golden.rs` | `ipcalc`/`iprange`/`ipdecimal` compared with the original shell functions, when available. |
+| `tests/addr_golden.rs` | `ipcalc`/`iprange`/`ipdecimal` on the command lines of `tests/fixtures/addresses/commands.txt`, exit status, output and error compared with the ones recorded there (`SW_GOLDEN_UPDATE=1` rewrites them). |
+| `tests/addr_cases.rs` | The same commands against the independently computed answers of `tests/fixtures/addresses/cases.txt` (never rewritten from the binary); the cases marked as known failures run with `--ignored`. |
 | `tests/man_xref.rs` | Every option and command documented in the man pages exists in the code, and the other way round; every command has a row in the exit-status table of shorewallng(8). |
-| `tests/doc_refs.rs` | No source, test, documentation, packaging or build file refers to documents that are not in the repository (porting notes, task lists, work logs), and every module has a `//!` comment that describes it. |
-| `tests/canon_unit.rs` | Unit tests for the canonicalizer. |
-| `tests/largetest.rs` | Optional: a private real-world configuration in `largetest/` (git-ignored); skips when absent. |
-| `tests/kernel.rs`, `tests/lock.rs` (`make test-kernel`) | `#[ignore]`d. Start and stop real scripts (and read rule comments and log prefixes back with `iptables-save`, and send loopback traffic through a loopback zone), follow BACKEND=nftables through the CLI (start, status, reload after changes by hand gives the table of a fresh start, the dynamic blacklist rules carried over, stop, reloads that nft refuses leave the stopped or the previous ruleset, clear; which tables each command of each family deletes, with DOCKER=Yes too; one transaction per load, seen by `nft monitor`; a switch of back end refused before anything changes; `save` and `restore`, `safe-restart` and `try` going back to the saved table, the configuration line named for a rule that nft refused, RESTOREFILE restored after a failure only when saved with nftables, ADMINISABSENTMINDED in the stopped ruleset; the dynamic commands, their rules and set elements kept over each load, the opens left out, `iptrace` seen by `nft monitor trace`) and test the lock inside `unshare -rnm`: interoperability with lib.common's `mutex_on`, two CLIs racing for an empty lock file (both forms), the flock form never removing the file, and the failure when MUTEX_TIMEOUT runs out, of the CLI and of `mutex_on` (both forms; the busybox `lock` stand-in supports `-n`). The capability probe: under a held xtables lock (iptables-legacy, `/run` private; waited for 3 s, a failure after 10 s), and killed with SIGTERM at five points (an iptables wrapper sends the signal; stand-in ipset and nfacct programs record their objects): nothing is left behind and the status is 143. The signal and panic cleanup is tested in the unit tests, which run the test binary itself as a child process (`lock::tests::a_signal_removes_only_our_files`, `panic_hook::tests::a_panic_cleans_up_and_exits_70`, through the test-only entry points `signal_child` and `panic_child`, which do nothing unless their environment variable is set). |
+| `tests/doc_refs.rs` | No source, test, documentation, packaging or build file refers to documents that are not in the repository (porting notes, task lists, work logs), and every module has a `//!` comment that describes it. In every scanned file, no line names the program shorewallng is derived from (also its IPv6 name), the language of its compiler or its last version number (`ORIGIN`), or uses that program's names for what shorewallng names after itself (`OLD_NAMES`: the started chain and its nftables form, the nat chain of DOCKER=Yes, the script's variables and functions, the option that names the shell, the generated hashlimit table names), except the notices listed in `tests/notices.txt`, links to shorewall.org (and the line introducing one), the files of `ORIGIN_FILES` (the migration hints `src/config/migration.rs`; the documents for users coming from that program, `README.md`, `CHANGELOG.md`, `docs/MIGRATION.md`, `docs/DIFFERENCES.md`; the Debian changelog and copyright files; the notice list and its check), the test-code lines of `ORIGIN_LINES` that write an original name as data, and the test input data of `origin_test_data` (the test cases' configurations and the recorded capabilities files and nft listings). |
+| `tests/notices.rs` | Every licence and attribution notice listed in `tests/notices.txt` is still in its file, and every line that looks like a notice is listed (see "Notices" in `docs/TESTING.md`, and section 11). |
+| `tests/largetest.rs` | Optional: a private real-world configuration in `largetest/` (git-ignored), compiled with both back ends and compared with the private reference that shorewallng wrote, `largetest/reference/` (`SW_LARGETEST_UPDATE=1` rewrites it); skips when absent. |
+| `tests/kernel.rs`, `tests/lock.rs` (`make test-kernel`) | `#[ignore]`d. The CLI's command sequences (`cli_sequences_*`, `tests/support/sequences.rs`: lifecycle, `try`/`safe-*`, reporting and dynamic commands on five configurations; each transcript of exit statuses, outputs, kernel state, forwarding and VARDIR files compared with `tests/golden-kernel/<configuration>/<sequence>.txt`, which `SW_GOLDEN_UPDATE=1` rewrites; see `docs/TESTING.md`). Start and stop real scripts (and read rule comments and log prefixes back with `iptables-save`, and send loopback traffic through a loopback zone), follow BACKEND=nftables through the CLI (start, status, reload after changes by hand gives the table of a fresh start, the dynamic blacklist rules carried over, stop, reloads that nft refuses leave the stopped or the previous ruleset, clear; which tables each command of each family deletes, with DOCKER=Yes too; one transaction per load, seen by `nft monitor`; a switch of back end refused before anything changes; `save` and `restore`, `safe-restart` and `try` going back to the saved table, the configuration line named for a rule that nft refused, RESTOREFILE restored after a failure only when saved with nftables, ADMINISABSENTMINDED in the stopped ruleset; the dynamic commands, their rules and set elements kept over each load, the opens left out, `iptrace` seen by `nft monitor trace`) and test the lock inside `unshare -rnm`: interoperability with lib.common's `mutex_on`, two CLIs racing for an empty lock file (both forms), the flock form never removing the file, and the failure when MUTEX_TIMEOUT runs out, of the CLI and of `mutex_on` (both forms; the busybox `lock` stand-in supports `-n`). The capability probe: under a held xtables lock (iptables-legacy, `/run` private; waited for 3 s, a failure after 10 s), and killed with SIGTERM at five points (an iptables wrapper sends the signal; stand-in ipset and nfacct programs record their objects): nothing is left behind and the status is 143. The signal and panic cleanup is tested in the unit tests, which run the test binary itself as a child process (`lock::tests::a_signal_removes_only_our_files`, `panic_hook::tests::a_panic_cleans_up_and_exits_70`, through the test-only entry points `signal_child` and `panic_child`, which do nothing unless their environment variable is set). |
 | `tests/nft.rs` (`make test-nft`) | `#[ignore]`d. The nftables output taken by nft, each step inside `unshare -rn`: every case that the nftables back end compiles is loaded by its script's `setup_netfilter` (and its stopped ruleset by `stop_firewall`), passes `nft --check`, and lists every chain, comment and log prefix; nft's JSON listing of each, read with `backend::nftables::listing`, agrees with the text listing (the outputs are kept in `target/tmp/nft-json/`, the source of the fixtures in `tests/fixtures/nft-json/`); every chain name of the golden previews, mapped, is declared and jumped to; comments and log prefixes at their length limits load as written and read back from the JSON listing. |
-| `tests/cli_side.rs` (`make test-cli`) | `#[ignore]`d. Side-by-side comparison of CLI command sequences with a staged install of the original tool. |
 | `tests/packets.rs` (`make test-packets`) | Opt-in (a test binary with its own `main`, `harness = false` in `Cargo.toml`, which runs nothing without `--ignored`). Builds the network of a case's `topology` inside `unshare -rnm` (the firewall's namespace, one namespace per interface joined by a veth pair), starts the compiled script, and runs the probe helper (`tests/support/probe.rs`: the same binary started with `--probe-helper <spec>` inside the namespaces, `setns` per thread, sockets from `libc` and the standard library) to send TCP, UDP and ICMP echo probes between every pair of namespaces; one result line per probe (the sender's outcome and the arrivals with their addresses and ports). Checks that two runs agree and that deleting a loaded ACCEPT rule shows (with each back end), and that the case compiled with BACKEND=nftables gives the same lines as with iptables (`backends_agree`; a case the nftables back end does not compile yet is skipped), and that the dynamic commands, run through the CLI, change the results alike with both back ends (`dynamic_commands_are_seen`; the set forms with nftables only, `dynamic_sets_are_seen`). `differences` compares two runs of the same probes. |
 
-A case directory contains `case.toml` (`family`, `capabilities`, `expect`;
-`accepted`, `accepted_rule` and `accepted_command` for deliberate
-differences from the reference, section 10; `environment` for the golden
-extra cases; `topology` for the packet tests, read by
-`Case::topology` into `TopologyLink`s),
-`config/` (a configuration directory), and `perl/` (reference outputs,
-regenerated by `make perl-ref`, which needs the original source tree next to
-this repository). Capability fixtures are in `tests/fixtures/capabilities/`.
+A case directory contains `case.toml` (`family`, `capabilities`;
+`environment` for the golden extra cases; `topology` for the packet tests,
+read by `Case::topology` into `TopologyLink`s; `tests/golden.rs` refuses
+any other key) and `config/` (a configuration directory). Capability
+fixtures are in `tests/fixtures/capabilities/`.
 `tests/support/cases.rs` lists the cases, reads `case.toml` (comments,
-quoted and unquoted values, repeated keys such as `accepted_command`) and
+quoted and unquoted values, repeated keys such as `topology`) and
 provides `root()`, `cases_dir()` and `share_parent()`. It is the only
 `case.toml` reader in Rust: the integration tests include it with
 `#[path = "support/cases.rs"] mod cases;`, and the unit tests use it as
@@ -1219,57 +1246,48 @@ reach the real logger or syslog; the unit tests run logger through
 `FakeSystem`. The golden harness
 compiles each case through `RealSystem::with_environment(case.environment())`
 (`test_environment` plus the case's `environment = "NAME=value"` entries in
-`case.toml`), the semantic and largetest harnesses through
+`case.toml`), the largetest harness through
 `RealSystem::with_environment(test_environment(&[]))`; `tests/cli.rs`
 starts the binary with `cases::hermetic(cmd)` (`env_clear` and
-`test_environment`), and `tests/cli_side.rs` its drivers with the same
-two calls; the golden CLI runs clear the environment and keep only PATH;
+`test_environment`), and the command sequences of the kernel tests their
+drivers with the same two calls; the golden CLI runs clear the environment and keep only PATH;
 the unit tests use `FakeSystem` (its `environment`
 map, empty unless a test fills it) or `RealSystem::with_environment`. Check
 it with, for example, `env WAN_HAS_IP=1 NOT_SET=1 make golden`: nothing
 changes. (`make test-kernel` runs with the caller's environment.) The
-kernel and side-by-side tests run scripts and CLIs that find logger
+kernel tests run scripts and CLIs that find logger
 through the configuration's PATH, so inside their mount namespace they
 bind-mount the stand-in over every logger(1) in the usual directories
 (`cases::stub_logger_mounts`).
 
-The case configurations are Shorewall 5.2.9 configurations, the inputs of
-the Perl references, and some still set options that shorewallng has
-removed (STARTUP_ENABLED, PAGER, PERL, ...), which the compiler refuses.
-They stay as they are; every test that compiles one uses a copy without
-those lines: `ConfigCopy::new(dir)` (or `Case::config_copy()`) copies the
-directory to `target/test-configs/` and deletes the copy when it is
-dropped, `ConfigCopy::at(dir, to)` copies to a fixed place (largetest,
-which keeps its old paths), `copy_config(from, to)` copies into a directory
-the test owns, and `drop_removed_options(text)` filters one
-`shorewall[ng][6].conf` text. The removed lines are blanked rather than
-deleted, so line numbers in messages stay those of the original file. The
-unit tests get the same through `compiler::tests_support`: `case_ctx`
-returns a `CaseCtx` (a `Ctx` that keeps its copy alive). For the nftables
-back end, `Case::config_copy_nftables()` (and `case_ctx_nftables`) sets
-`BACKEND=nftables` in the copy's main configuration file
-(`ConfigCopy::set_backend`). The cases were written for iptables and
-nftables is the default back end, so every copy (`copy_config`, and the
-main configuration files that `case_ctx_with` replaces) gets
-`BACKEND=iptables` as an extra last line when the case sets no BACKEND
-(`cases::with_backend`); `set_backend` replaces that line, and
-`ConfigCopy::use_default_backend` blanks it out for a compile with the
-default (the largetest nftables run). The extra cases are compiled from
-such a copy too. The cases in
-`tests/golden/extra/` are shorewallng's own and do not set removed
-options. The shell script `tests/tools/gen-perl-ref.sh` still reads
-the `capabilities` key with its own `sed` line.
+Every test that compiles a case uses a copy: `ConfigCopy::new(dir)` (or
+`Case::config_copy()`) copies the directory to `target/test-configs/` and
+deletes the copy when it is dropped, `ConfigCopy::at(dir, to)` copies to a
+fixed place (largetest, which keeps its old paths), and
+`copy_config(from, to)` copies into a directory the test owns. The unit
+tests get the same through `compiler::tests_support`: `case_ctx` returns a
+`CaseCtx` (a `Ctx` that keeps its copy alive). The cases were written for
+iptables and nftables is the default back end, so the main configuration
+file of every case ends with `BACKEND=iptables` (`tests/golden.rs`
+checks it, and that no case sets a removed option). For the nftables back
+end, `Case::config_copy_nftables()` (and `case_ctx_nftables`) replaces
+that line with `BACKEND=nftables` in the copy
+(`ConfigCopy::set_backend`); `ConfigCopy::use_default_backend` blanks it
+out for a compile with the default (the largetest nftables run). Both keep
+the other lines' numbers.
 
 ### 9.1 The golden snapshot (`tests/golden.rs`)
 
-`tests/semantic.rs` compares with Perl structurally and ignores warnings, so
-it cannot prove that a change to the code left the output unchanged. The
-golden test can: it
-compares the exact output with a snapshot that the project owns.
+The golden test compares the exact output with a snapshot that the project
+owns. The snapshots are the reference for the compiler's behaviour: a
+change that is meant to change it rewrites them, and reviewing the diff is
+the review of the change. The kernel tests' transcripts
+(`tests/golden-kernel/`) do the same for the CLI's command sequences, and
+the large test's private reference for a large real configuration.
 
-* **Inputs.** Every case in `tests/cases/`, plus the cases in
-  `tests/golden/extra/<name>/` (`case.toml` and `config/`, no Perl
-  reference) for inputs that no Perl reference covers. `extra/broken` is a
+* **Inputs.** Every case in `tests/cases/` (the samples and a case per
+  feature area), plus the cases in `tests/golden/extra/<name>/`
+  (`case.toml` and `config/`) for particular inputs. `extra/broken` is a
   configuration that fails to compile after a warning;
   `extra/stoppedrules-ports` uses the rules files' port syntax in
   `stoppedrules`; `extra/quoting` has params and `shorewallng.conf` values
@@ -1359,8 +1377,8 @@ compares the exact output with a snapshot that the project owns.
   IPv4, conntrack) rules from the loopback zone; `make test-kernel` starts
   both and checks that loopback traffic follows their policies and rules.
   `extra/tc-v6-embedded` (u32) and `extra/tc-v6-embedded-basic` (basic)
-  have IPv6 tcfilters on addresses with an IPv4 part and on the forms
-  Shorewall 5.2.9 rejected (the first also has rules with them and a range
+  have IPv6 tcfilters on addresses with an IPv4 part and on IPv6 forms
+  that only `std::net` parsing accepts (the first also has rules with them and a range
   whose bounds have an IPv4 part). `extra/ipsec-tunnel` and
   `extra/ipsec-tunnel-v6` have `tunnel-src`/`tunnel-dst` addresses and
   networks in the zones file and the snat and accounting IPSEC columns.
@@ -1390,9 +1408,8 @@ compares the exact output with a snapshot that the project owns.
   `extra/mangle-omitted`, `extra/providers-omitted` and `extra/tc-omitted`
   have omitted (`-`) and empty (`column=""`) columns in those files and in
   the bodies of macros, actions and inline actions (section 11).
-* **What is compared.** For each case, through the library as
-  `tests/semantic.rs` does (`--test`, the case's capabilities fixture, the
-  repository's `share/`): `preview` (`check -r`) and `script` (`compile`).
+* **What is compared.** For each case, through the library (`--test`, the
+  case's capabilities fixture, the repository's `share/`): `preview` (`check -r`) and `script` (`compile`).
   A run that fails stores its message in `error.preview` / `error.script`
   instead. Warnings and progress messages are not stored, so a change in
   their order does not touch the snapshot. Instead, `WARNINGS` in
@@ -1425,9 +1442,9 @@ compares the exact output with a snapshot that the project owns.
   A change that is meant to change the output runs `make golden-update`
   (`SW_GOLDEN_UPDATE=1`), then reviews every hunk of `git diff tests/golden`
   and says in the commit message why the output changed. Any other change
-  must pass `make golden` unchanged. `tests/semantic.rs` must pass as well;
-  where the new output differs from Perl, add an `accepted`,
-  `accepted_rule` or `accepted_command` entry with a reason.
+  must pass `make golden` unchanged. A deliberate difference from the
+  program shorewallng is derived from also gets an entry in
+  `docs/DIFFERENCES.md`.
 * `SW_CASES=a,b` limits the cases (the check for snapshot directories of
   removed cases is skipped then).
 
@@ -1435,7 +1452,9 @@ The snapshot depends on the host only through `/etc/services` and
 `/etc/protocols` (port and protocol names) and the shells installed.
 
 `tests/largetest.rs` (the private configuration in `largetest/`) has no
-committed snapshot. `SW_DUMP_LARGETEST=DIR make test` writes its preview,
+committed snapshot: its reference, written by shorewallng
+(`SW_LARGETEST_UPDATE=1`), stays private in `largetest/reference/`.
+`SW_DUMP_LARGETEST=DIR make test` writes its preview,
 script and diagnostics to `DIR` (and `DIR/helpers`); compare two such dumps
 with `diff -r`. `SW_DUMP_LARGETEST_NFT=DIR2` writes the same for its
 compile with BACKEND=nftables (or the error files, `error.preview` and
@@ -1522,35 +1541,15 @@ reads it there.
 
 **Add a test case**
 `docs/TESTING.md` ("Adding a case") gives the short form; the details:
-create `tests/cases/<v4|v6>-<name>/` with `case.toml` and `config/`, and
-take its golden snapshot with `make golden-update` (section 9.1).
-`tests/semantic.rs` compares every case (`expect = "preview"` or `"script"`)
-with a reference in `perl/`. The only other mode, `"pending"`, expects the
-compile to fail as `Unsupported`. To create a reference, run `make perl-ref`,
-which needs the original source tree. For behaviour that has no reference
-(new features, deliberate fixes), add a golden-only case under
-`tests/golden/extra/<name>/` (`case.toml` and `config/`; run `make
-golden-update` and review the new files), or write a unit test that asserts
-on the preview text (see the tests in `src/compiler.rs` and
-`compiler::tests_support`). A case's `case.toml` can also list deliberate
-differences from the reference: `accepted` for whole chains (each chain
-name is skipped in every table), one or more `accepted_rule = 'TABLE:CHAIN
-REFERENCE RULE ==> NEW RULE'` lines for single rules (in the canonical form
-that a failure reports, such as `-p 6 --dport 22 ; -j ACCEPT`), and one or
-more `accepted_command = 'REFERENCE LINE ==> NEW LINE'` lines for script
-commands (`'REFERENCE LINE ==>'`, with nothing after the arrow, for a
-command the new script does not have). An `accepted_rule` or `accepted_command` that matches nothing in
-the reference fails the case. A change to the shared runtime
-(`share/runtime/`, listed in its `CHANGES`) shows in every case, so it is
-accepted once in `tests/support/script_cmp.rs`: `GLOBAL_ACCEPTED_COMMANDS`
-for a line replaced by a line, `GLOBAL_ACCEPTED_BLOCKS` for a run of lines
-in one function replaced by a run of another length,
-`GLOBAL_REMOVED_FUNCTIONS` and `GLOBAL_REMOVED_VARIABLES` for a runtime
-function, or an `initialize` setting of a removed option, that the new
-scripts do not have. An entry that a reference does not contain fails that
-case too, except those of `GLOBAL_CONDITIONAL_BLOCKS`: generated lines that
-only some configurations have (the `stop_firewall` forwarding line of
-IP_FORWARDING=On), accepted wherever they occur.
+add a golden-only case under `tests/golden/extra/<name>/` (`case.toml`
+and `config/`, its main configuration file ending with
+`BACKEND=iptables`), run `make golden-update` and review the new files
+(section 9.1); or write a unit test that asserts on the preview text (see
+the tests in `src/compiler.rs` and `compiler::tests_support`). A
+configuration that many tests use goes in `tests/cases/<v4|v6>-<name>/`
+instead. A change to the shared runtime (`share/runtime/`) shows in every
+case's script: rewrite the snapshots and review
+the change once.
 
 ---
 
@@ -1597,23 +1596,23 @@ IP_FORWARDING=On), accepted wherever they occur.
   a macro or inline action), `NewGroup` in `zones.rs` and `TunnelGateway`
   in `rules/tunnels.rs`. Clippy's limit of 7 parameters holds everywhere,
   without `too_many_arguments` allows.
-* **Long functions are steps over a work struct.** Where Perl keeps a
-  rule's state in the locals of one long function, the Rust code splits it
-  into steps that share a struct (`RuleWork` in `rules/rule.rs`,
+* **Long functions are steps over a work struct.** The work on one rule or
+  entry is split into steps that share a struct (`RuleWork` in `rules/rule.rs`,
   `Expansion` in `chains/expand.rs`, `SnatRule` and `SnatIface` in
   `rules/snat.rs`, `M` in `rules/mangle.rs`, `DblChains` in
   `rules/common.rs`, `TcClassEntry` in `tc/parse.rs`, `IfaceEntry` in
   `zones.rs`, `ProvEntry` in `providers/parse.rs`, `ProvFns` in
-  `providers/emit.rs`). The steps run in the original order, so errors and
-  warnings come in the same order. Functions stay under about 200 lines.
+  `providers/emit.rs`). The steps run in a fixed order, which is the order
+  of the errors and warnings; keep it when you change a step. Functions
+  stay under about 200 lines.
 * **Options are typed after validation.** A yes/no option is a `bool`;
-  `conf.text(Opt::X)` gives Shorewall's text (`"Yes"` or `""`) only where
+  `conf.text(Opt::X)` gives its text (`"Yes"` or `""`) only where
   text is needed. Before validation (`RawConf`, which the CLI reads), use
   `config::values::yes_no`, never a list of spellings.
-* **Kinds are enums.** Where Perl uses bit constants for something that
-  has exactly one value (a zone's type, the rules section, the accounting
-  section, a mark type), the Rust code uses an `enum`; a test that Perl
-  writes against a combined mask becomes `matches!` or a method such as
+* **Kinds are enums.** Something that has exactly one value of several (a
+  zone's type, the rules section, the accounting section, a mark type) is
+  an `enum`; a test for one of several values is `matches!` or a method
+  such as
   `ZoneType::is_firewall_or_vserver`. A match option's class
   (`chains::OptType`) is one too.
 * **Flag sets are `bitflags!` types.** Each real flag set is its own type,
@@ -1623,8 +1622,8 @@ IP_FORWARDING=On), accepted wherever they occur.
   to `rules/actions.rs`),
   `config::conf::DblFlags`, `config::values::Optimize`,
   `config::reader::ReadOpts`, `zones::IfaceIgnore`, `rtvars::GlobalVars`.
-  Test with `contains` (every bit) or `intersects` (any bit); Perl's
-  `$x & MASK` is `intersects`. "None" is `empty()`. Where a flag value is
+  Test with `contains` (every bit) or `intersects` (any bit). "None" is
+  `empty()`. Where a flag value is
   stored in a numeric option map (an interface's `ignore` and `dbl`) or
   printed, convert with `bits()` / `from_bits_retain`; `Interface::ignore()`
   and `Interface::dbl()` do this. No `u32` flag constants.
@@ -1632,18 +1631,18 @@ IP_FORWARDING=On), accepted wherever they occur.
   `validate_host`, `validate_range` and `validate_address` return
   `ipaddrs::{Host, Network, Range, Address}`: the parsed `std::net` value
   and the text as written, which is what the script echoes (`Display`
-  gives Shorewall's text, so `2001:DB8::1` keeps its case). Compare and
+  gives the text as written, so `2001:DB8::1` keeps its case). Compare and
   compute with the values (`Ipv4Net::mask`, `u32::from(Ipv4Addr)`, the
   `IpAddr` order), never by re-reading the text. Parsing follows
-  `std::net` (no IPv4 octet with a leading zero); a form Shorewall 5.2.9
-  accepted but `std::net` does not is `AddrError::Strict` with a reason
-  and is never looked up as a host name. Every address `std::net` accepts
-  is valid, including the IPv6 forms Shorewall rejected
-  (`::2:3:4:5:6:7:8`, `64:ff9b::192.0.2.1`); IPv6 ranges are ordered by
+  `std::net` (no IPv4 octet with a leading zero); a form that looks like
+  an address but that `std::net` refuses is `AddrError::Strict` with a
+  reason and is never looked up as a host name. Every address `std::net`
+  accepts is valid, including IPv6 forms such as `::2:3:4:5:6:7:8` and
+  `64:ff9b::192.0.2.1`; IPv6 ranges are ordered by
   value, and `normalize_6addr` (the tc u32 text) and the basic filters'
   u32 values read an embedded IPv4 part as two groups. The private module
-  `ipaddrs::shorewall` keeps Shorewall's own checks only to tell the
-  rejected forms apart (which get a reason). The IPsec `tunnel-src` and
+  `ipaddrs::loose` keeps looser hand-written checks only to tell the
+  rejected forms apart (the ones they accept get a reason). The IPsec `tunnel-src` and
   `tunnel-dst` values go through `ipaddrs::parse_tunnel_net`
   (`domatch::OptionValue::Network`, shared by the zones file and the IPSEC
   columns).
@@ -1678,11 +1677,11 @@ IP_FORWARDING=On), accepted wherever they occur.
   variable (`${var}`, kept as text), or `Empty` (a column holding
   only `!`). A service name becomes a `Port` once, in the validator.
   `ipaddrs::validate_icmp`/`validate_icmp6` return an `IcmpType` (type and
-  code as numbers, plus the text Perl writes, which keeps leading zeros).
+  code as numbers, plus the text as written, which keeps leading zeros).
   `Display` on each gives the script text; compute with the numbers
   (tcfilters builds its u32 matches from `(Port, mask)` pairs). The SNAT and
   MASQUERADE ports and a DNAT server port range are only checked: the script
-  gets them as written, as in Perl.
+  gets them as written.
 * **Regular expressions are compiled once.** A fixed pattern is written
   `static_re!(r"...")` (defined in `lib.rs`), which compiles it on first use
   and gives a `&'static Regex`; never `Regex::new` on a fixed pattern in
@@ -1726,9 +1725,29 @@ IP_FORWARDING=On), accepted wherever they occur.
 * **Configuration text in the script.** Never `format!` a configuration
   value into a shell command as it is; use `script/quote.rs` (section 6.7),
   unless the value has been validated against a strict grammar.
+* **Notices stay.** A derived file starts with its notices: in Rust, the
+  `// SPDX-License-Identifier: GPL-2.0-or-later` line, the `// Derived
+  from ...` line that names the original program, its version and its
+  copyright holders, and `// Modified for shorewallng since 2026.` (in
+  `src/tc/`, with
+  `// Traffic shaping based on tc4shorewall 0.5, (c) 2005 Arne Bernin.`
+  between the last two); copy them exactly from `src/ipaddrs.rs` (or
+  `tests/notices.txt`). A new file of our own has only the SPDX line. In
+  `share/`, a changed file carries the derivation line with
+  `Modified for shorewallng since 2026.` at its end (copy it from
+  `share/Macros/macro.SSH`) in place of an empty comment line of its header, beside its own
+  copyright and licence lines: messages and the nftables origin comments
+  give line numbers, so a header change never adds or removes a line
+  (the headers of `lib.runtime` and `prog.footer` are copied into every
+  compiled script, so a change there changes the output). Code moved to
+  another file takes its notices with it. Every notice is listed in
+  `tests/notices.txt` (section 9); `AUTHORS` names every holder and
+  credit, and `pkg/deb/copyright` the licences per file.
 * **Comments describe the code as it is.** A module's `//!` comment says
   what the module does now, not how it came to be; update it with the
-  code. Name the original routine with a `// Perl: ...` comment. Comments,
+  code. Comments in `src/` describe this code on its own terms, without
+  comparisons with the program it is derived from; migration hints for
+  its users go in `src/config/migration.rs`. Comments,
   tests and documentation in the repository do not refer to documents
   outside it (porting notes, task lists, work logs): `tests/doc_refs.rs`
   fails on such a reference (section 9).

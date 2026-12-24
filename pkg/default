@@ -33,9 +33,9 @@ RESTARTOPTIONS=""
 RELOADOPTIONS=""
 
 #
-# Stop options. Kept for compatibility with Shorewall's default file:
-# 'stop' takes no command options (as in Shorewall 5.2), so this is not
-# used. Put global options in OPTIONS.
+# Stop options. 'stop' takes no command options, so this is not used; it
+# is kept so that a default file that sets it still works. Put global
+# options in OPTIONS.
 #
 STOPOPTIONS=""
 

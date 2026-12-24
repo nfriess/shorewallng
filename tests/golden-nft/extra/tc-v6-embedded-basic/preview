@@ -38,17 +38,17 @@ add chain ip6 shorewallng .ktcpflags
 add rule ip6 shorewallng INPUT iifname "eth0" counter jump net-all
 add rule ip6 shorewallng INPUT iifname "eth2" counter jump loc-fw
 add rule ip6 shorewallng INPUT meta iiftype loopback counter accept
-add rule ip6 shorewallng INPUT counter log prefix "Shorewall:INPUT:REJECT:" level info
+add rule ip6 shorewallng INPUT counter log prefix "INPUT REJECT " level info
 add rule ip6 shorewallng INPUT counter goto .kreject
 add rule ip6 shorewallng FORWARD iifname "eth0" counter jump net_frwd
 add rule ip6 shorewallng FORWARD iifname "eth2" counter jump loc_frwd
-add rule ip6 shorewallng FORWARD counter log prefix "Shorewall:FORWARD:REJECT:" level info
+add rule ip6 shorewallng FORWARD counter log prefix "FORWARD REJECT " level info
 add rule ip6 shorewallng FORWARD counter goto .kreject
 add rule ip6 shorewallng OUTPUT oifname "eth0" counter jump fw-all
 add rule ip6 shorewallng OUTPUT oifname "eth2" counter jump fw-all
 add rule ip6 shorewallng OUTPUT meta oiftype loopback counter accept
 add rule ip6 shorewallng OUTPUT counter accept
-add rule ip6 shorewallng all-all counter log prefix "Shorewall:all-all:REJECT:" level info
+add rule ip6 shorewallng all-all counter log prefix "all-all REJECT " level info
 add rule ip6 shorewallng all-all counter goto .kreject
 __EOF__
 
@@ -71,7 +71,7 @@ add rule ip6 shorewallng .klogdrop counter drop
 add rule ip6 shorewallng .klogreject counter jump .kreject
 add rule ip6 shorewallng net-all ct state new,established,invalid,untracked counter jump .kdynamic
 add rule ip6 shorewallng net-all meta l4proto 6 counter jump .ktcpflags
-add rule ip6 shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip6 shorewallng net-all counter log prefix "net-all DROP " level info
 add rule ip6 shorewallng net-all counter drop
 add rule ip6 shorewallng net_frwd oifname "eth0" counter goto .ksfilter
 add rule ip6 shorewallng net_frwd ct state new,established,invalid,untracked counter jump .kdynamic
@@ -84,7 +84,7 @@ add rule ip6 shorewallng .kreject meta l4proto 6 counter reject with tcp reset
 add rule ip6 shorewallng .kreject meta l4proto 17 counter reject
 add rule ip6 shorewallng .kreject meta l4proto 58 counter reject with icmpv6 addr-unreachable
 add rule ip6 shorewallng .kreject counter reject with icmpv6 admin-prohibited
-add rule ip6 shorewallng .ksfilter counter log prefix "Shorewall:sfilter:DROP:" level info
+add rule ip6 shorewallng .ksfilter counter log prefix "sfilter DROP " level info
 add rule ip6 shorewallng .ksfilter counter drop
 add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == fin|urg|psh counter drop
 add rule ip6 shorewallng .ktcpflags tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 counter drop

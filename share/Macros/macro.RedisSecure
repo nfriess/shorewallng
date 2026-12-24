@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.RedisSecure
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.RedisSecure
 #
 # This macro handles Redis Secure (SSL/TLS) traffic.
 #

@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.POP3
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.POP3
 #
 # This macro handles plaintext POP3 traffic.
 # For encrypted POP3, see macro.POP3S.

@@ -149,7 +149,7 @@
     are unsure of the level to choose, 6 (info) is a safe bet. You may specify
     levels by name or by number.</para>
 
-    <para>Beginning with Shorewall 4.5.5, the <replaceable>level</replaceable>
+    <para>The <replaceable>level</replaceable>
     name or number may be optionally followed by a comma-separated list of one
     or more<replaceable> log options</replaceable>. The list is enclosed in
     parentheses. Log options cause additional information to be included in
@@ -276,9 +276,9 @@
     <para>You will need to change all instances of log levels (usually
     <quote>info</quote>) in your shorewallng configuration files to
     <quote>NFLOG</quote> - this includes entries in the policy, rules and
-    shorewallng.conf files. If you initially installed using Shorewall 5.1.2 or
-    later, you can simply change the setting of LOG_LEVEL in
-    shorewallng.conf.</para>
+    shorewallng.conf files. If your configuration uses $LOG_LEVEL, as the
+    sample configurations do, you can simply change the setting of
+    LOG_LEVEL in shorewallng.conf.</para>
 
     <para>The log commands do not find ulogd's file by themselves: give it
     to them with <option>--log-file</option> (see above).</para>
@@ -298,32 +298,34 @@
 
     <para>In a shorewallng logging rule, the log level can be followed by a
     <firstterm>log tag</firstterm> as in "DROP:NFLOG:junk". The generated log
-    message will include "<emphasis>chain-name</emphasis> junk DROP".</para>
+    message will include "<emphasis>chain-name</emphasis> DROP junk".</para>
 
     <para>By setting the LOGTAGONLY option to Yes in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry> or <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>, the
-    disposition ('DROP' in the above example) will be omitted. Consider the
-    following rule:</para>
+    tag takes the place of the chain name, and a tag of the form
+    <replaceable>chain-name</replaceable>,<replaceable>disposition</replaceable>
+    sets both. Consider the following rule:</para>
 
     <programlisting>#ACTION                                    SOURCE          DEST           PROTO
 REJECT(icmp-proto-unreachable):notice:IPv6 loc             net            41      # who's using IPv6 tunneling</programlisting>
 
-    <para>This rule generates the following warning at compile time:</para>
+    <para>With LOGTAGONLY=Yes and the default LOGFORMAT ("%s %s "), this
+    rule generates the following warning at compile time:</para>
 
     <simplelist>
       <member>WARNING: /etc/shorewallng/rules:212: Log Prefix shortened to
-      "Shorewall:IPv6:REJECT(icmp-p "</member>
+      "IPv6 REJECT(icmp-proto-unrea "</member>
     </simplelist>
 
-    <para>and produces the rather ugly prefix "Shorewall:IPv6:REJECT(icmp-p
-    ".</para>
+    <para>and produces the rather ugly prefix "IPv6
+    REJECT(icmp-proto-unrea ".</para>
 
     <para>Now consider this similar rule:</para>
 
     <programlisting>#ACTION                                              SOURCE          DEST           PROTO
 REJECT(icmp-proto-unreachable):notice:IPv6,tunneling loc             net            41      # who's using IPv6 tunneling</programlisting>
 
-    <para>With LOGTAGONLY=Yes, no warning is generated and the prefix becomes
-    "Shorewall:IPv6:tunneling:"</para>
+    <para>With LOGTAGONLY=Yes and the same LOGFORMAT, no warning is
+    generated and the prefix becomes "IPv6 tunneling ".</para>
 
     <para>See the <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry> for further information about how LOGTAGONLY=Yes can be
     used.</para>
@@ -339,9 +341,8 @@ REJECT(icmp-proto-unreachable):notice:IPv6,tunneling loc             net        
     <title>Log Backends</title>
 
     <para>Netfilter logging allows configuration of multiple backends. Logging
-    backends provide the The low-level forward of log messages. shorewallng supports two
-    of them (the ULOG backend of Shorewall is not supported; use
-    netlink):</para>
+    backends provide the low-level forward of log messages. shorewallng
+    supports two of them:</para>
 
     <variablelist>
       <varlistentry>
@@ -392,7 +393,7 @@ REJECT(icmp-proto-unreachable):notice:IPv6,tunneling loc             net        
 
     <programlisting>sysctl net.netfilter.nf_log.2=ipt_LOG</programlisting>
 
-    <para>Beginning with Shorewall 4.6.4, you can configure the backend using
+    <para>You can configure the backend using
     the LOG_BACKEND option in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry> and <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
   </refsect1>
 

@@ -1,8 +1,8 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng -- /etc/shorewallng/init
 #
 # Add commands below that you want to be executed at the beginning of
-# a "shorewall start", "shorewall-reload" or "shorewall restart" command.
+# a "shorewallng start", "shorewallng reload" or "shorewallng restart" command.
 #
 # For additional information, see
 # https://shorewall.org/shorewall_extension_scripts.htm

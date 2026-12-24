@@ -31,8 +31,8 @@
 
     <refname>shorewallng6</refname>
 
-    <refpurpose>Administration tool for shorewallng, a Rust port of the
-    Shoreline Firewall (Shorewall) for IPv4 and IPv6</refpurpose>
+    <refpurpose>Administration tool for shorewallng, a firewall for IPv4
+    and IPv6</refpurpose>
   </refnamediv>
 
   <refsynopsisdiv>
@@ -438,9 +438,10 @@
   <refsect1>
     <title>Description</title>
 
-    <para><command>shorewallng</command> controls shorewallng, a Rust port
-    of the Shoreline Firewall (Shorewall) 5.2.9. One program serves both
-    address families: it compiles the configuration in
+    <para><command>shorewallng</command> controls shorewallng, a firewall
+    configured with zones, interfaces, policies and rules (see
+    <citerefentry><refentrytitle>shorewallng-files</refentrytitle><manvolnum>5</manvolnum></citerefentry>).
+    One program serves both address families: it compiles the configuration in
     <filename>/etc/shorewallng</filename> (IPv4) or
     <filename>/etc/shorewallng6</filename> (IPv6) into a shell script,
     <filename>$VARDIR/firewall</filename>, that loads the ruleset, and it
@@ -517,12 +518,8 @@
 
     <para>The shared data (actions, macros, helpers) is in
     <filename>/usr/share/shorewallng</filename> for both families. The shell
-    runtime library that Shorewall installs there (lib.common, lib.runtime)
-    is built into <command>shorewallng</command> and is not installed. Version
-    notes in the shorewallng pages, such as "Added in Shorewall 4.6.0", refer
-    to the Shorewall release that introduced a feature; shorewallng has
-    every feature of Shorewall 5.2.9 except those listed under <link
-    linkend="notsupported">NOT SUPPORTED</link> below.</para>
+    runtime library of the compiled script is built into
+    <command>shorewallng</command> and is not installed.</para>
   </refsect1>
 
   <refsect1>
@@ -537,9 +534,7 @@
     <option>-T</option>, <option>-D</option>, <option>-N</option>,
     <option>-x</option>, <option>-n</option>, <option>-f</option> and
     <option>-p</option> have no effect on <command>compile</command> and
-    <command>check</command> and are usage errors with them. Some forms
-    that Shorewall accepted were replaced; see <link
-    linkend="replaced">REPLACED COMMAND-LINE FORMS</link>.</para>
+    <command>check</command> and are usage errors with them.</para>
 
     <variablelist>
       <varlistentry>
@@ -578,9 +573,7 @@
           <para>The command runs at VERBOSITY <replaceable>n</replaceable>
           (-1, 0, 1 or 2) whatever <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
           says; a later <option>-v</option> cancels it. It applies to
-          <command>compile</command> and <command>check</command> too.
-          Shorewall's form was <option>-v</option><replaceable>n</replaceable>
-          (for example <option>-v0</option>).</para>
+          <command>compile</command> and <command>check</command> too.</para>
         </listitem>
       </varlistentry>
 
@@ -623,8 +616,7 @@
         <listitem>
           <para>Do not take the lock (LOCKFILE, MUTEX_TIMEOUT). The command
           line interface and the generated script share one lock,
-          <filename>$VARDIR/lock</filename> by default, with the protocol of
-          Shorewall 5.2. Without this option, a command that cannot take the
+          <filename>$VARDIR/lock</filename> by default. Without this option, a command that cannot take the
           lock within MUTEX_TIMEOUT seconds fails with "Can't lock
           <replaceable>file</replaceable>" (exit status 1). A command run
           from the <filename>postcompile</filename> user exit needs this
@@ -693,11 +685,13 @@
 
         <listitem>
           <para>Read the installation paths from
-          <replaceable>file</replaceable>, in the syntax of Shorewall's
-          shorewallrc (CONFDIR, SHAREDIR, VARLIB or VARDIR; other settings,
-          such as DEFAULT_PAGER, are ignored).
-          No shorewallrc file is installed or read otherwise; the paths are
-          built into the program.</para>
+          <replaceable>file</replaceable>, a file of
+          <replaceable>NAME</replaceable>=<replaceable>value</replaceable>
+          lines in which a value may refer to an earlier name as
+          ${<replaceable>NAME</replaceable>} (CONFDIR, SHAREDIR, VARLIB or
+          VARDIR are read; other settings, such as DEFAULT_PAGER, are
+          ignored). Without this option, no such file is read; the paths
+          are built into the program.</para>
         </listitem>
       </varlistentry>
 
@@ -726,8 +720,7 @@
           <para>Print the program's version, as the
           <command>version</command> command does (the bare version
           number). <option>-V</option> is an error inside a cluster of
-          options such as <option>-qV</option> (in Shorewall, -V was another
-          spelling of -v).</para>
+          options such as <option>-qV</option>.</para>
         </listitem>
       </varlistentry>
     </variablelist>
@@ -758,9 +751,10 @@
           A <replaceable>host-list</replaceable> is a comma-separated list
           of addresses, networks
           (<replaceable>address</replaceable>/<replaceable>length</replaceable>)
-          or ranges (<replaceable>a</replaceable>-<replaceable>b</replaceable>);
-          anything else (a host name, for example) is an error before any
-          host is added. In IPv6, the interface and the host
+          or ranges (<replaceable>a</replaceable>-<replaceable>b</replaceable>),
+          with no white space in it; anything else (a host name, for
+          example) is an error before any host is added, and so is an empty
+          <replaceable>host-list</replaceable>. In IPv6, the interface and the host
           list are separated by "|" (for example
           <literal>eth0|2001:db8::/64</literal>).</para>
 
@@ -847,9 +841,7 @@
           <para>Calls a shell function of the generated script
           (<filename>$VARDIR/firewall</filename>), for example one declared in
           <filename>lib.private</filename>, passing the
-          <replaceable>parameter</replaceable>s. (Shorewall first looked for
-          a function of its own command line libraries; shorewallng has
-          none.)</para>
+          <replaceable>parameter</replaceable>s.</para>
 
           <para>The exit status is the function's own. If the script has no
           such function, it reports an error and the status is the
@@ -875,7 +867,7 @@
 
           <para><command>check</command> and <command>compile</command>
           check the syntax of the generated script with
-          <option>-n</option> of the shell named by SHOREWALL_SHELL in
+          <option>-n</option> of the shell named by SHOREWALLNG_SHELL in
           <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
           (<filename>/bin/sh</filename> when that is not set or not
           executable). A syntax error, such as one in a user exit
@@ -1007,15 +999,12 @@
           <para>These options may come anywhere after the command, and also
           before it.</para>
 
-          <para>The Perl compiler's <option>-e</option> (compile for
-          export), <option>-d</option> (Perl debugger),
-          <option>-p</option> (profiler), <option>-T</option> (Perl stack
-                    traces), <option>-i</option> and <option>-D</option> options of
-          <command>check</command> and <command>compile</command> do not
-          exist; <option>-e</option>/<option>--export</option> is an error.
-          <option>-d</option> and <option>--directory=</option><replaceable>directory</replaceable>,
-          which named the directory in earlier shorewallng versions, are
-          errors: use <option>-c</option>.</para>
+          <para><command>check</command> and <command>compile</command>
+          have no other options. <option>-e</option>,
+          <option>--export</option>, <option>-d</option> and
+          <option>--directory=</option><replaceable>directory</replaceable>
+          are errors (use <option>-c</option> to name the configuration
+          directory).</para>
         </listitem>
       </varlistentry>
 
@@ -1028,8 +1017,7 @@
           are untouched. Clear is often used to see if the firewall is
           causing connection problems. With IP_FORWARDING=On or Off in
           <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
-          it turns packet forwarding off (Shorewall 5.2.9 turned it on with
-          On), so a cleared firewall does not route; with Keep it leaves
+          it turns packet forwarding off, so a cleared firewall does not route; with Keep it leaves
           forwarding alone. The command is carried out by
           <filename>$VARDIR/firewall</filename>; the exit status is 1 if it
           fails.</para>
@@ -1084,8 +1072,9 @@
           <replaceable>pathname</replaceable> (mode 0700). An existing
           <replaceable>pathname</replaceable> is replaced only if it is an
           executable file that starts with '#!' and has the "Compiled
-          firewall script generated by Shorewall" header (as written by
-          Shorewall and by this command) in its first five lines; any other
+          firewall script generated by shorewallng" header (as this command
+          writes it; "Shorewallng" is accepted too) in its first five lines;
+          any other
           file, a directory or a symbolic link is left alone and compile
           fails with exit status 1.</para>
         </listitem>
@@ -1135,6 +1124,10 @@
           or a range (<replaceable>a</replaceable>-<replaceable>b</replaceable>)
           of the firewall's family; anything else (a host name, a list) is
           an error that stops the command there, before any tool sees it.
+          The <replaceable>length</replaceable> is plain decimal: a leading
+          zero (<literal>10.0.0.0/010</literal>) is an error, since
+          iptables, ipset and nft would read it as octal. This holds for
+          the addresses of every dynamic command.
           The same holds for <command>logdrop</command>,
           <command>reject</command>, <command>logreject</command>,
           <command>allow</command> and <command>blacklist</command>.
@@ -1241,6 +1234,19 @@
           <para>Displays the network address, broadcast address, network in
           CIDR notation and netmask corresponding to the input. IPv4 only;
           does not need root.</para>
+
+          <para>An <replaceable>address</replaceable> has exactly four
+          octets separated by dots; an octet is one to three decimal digits
+          with a value of at most 255, and a three-digit octet starts with 1
+          or 2 (<literal>08</literal> is 8; <literal>010</literal> is
+          refused). A <replaceable>vlsm</replaceable> is decimal digits with a
+          value of at most 32. A <replaceable>netmask</replaceable> is an
+          address whose one bits are contiguous from the left, such as
+          <literal>255.255.254.0</literal>. Any other input is refused with an
+          error and exit status 2; nothing is computed from it. The output
+          shows every address and the VLSM in plain decimal
+          (<literal>ipcalc 08.0.0.1/024</literal> shows
+          <literal>CIDR=8.0.0.1/24</literal>).</para>
         </listitem>
       </varlistentry>
 
@@ -1253,6 +1259,16 @@
           <para>Converts a dotted-quad address to a decimal integer, or an
           integer to a dotted-quad address. IPv4 only; does not need
           root.</para>
+
+          <para>An argument that contains a dot is an
+          <replaceable>address</replaceable>, written as for
+          <emphasis role="bold">ipcalc</emphasis>. Any other argument is an
+          <replaceable>integer</replaceable> without a sign: decimal,
+          hexadecimal after <literal>0x</literal>, or octal after a leading
+          <literal>0</literal> (<literal>010</literal> is 8), from 0 to
+          4294967295. Any other input, such as an address with more or fewer
+          than four octets or a negative integer, is refused with an error
+          and exit status 2.</para>
         </listitem>
       </varlistentry>
 
@@ -1264,6 +1280,15 @@
           <para>Decomposes the specified range of IP addresses into the
           equivalent list of network/host addresses. IPv4 only; does not
           need root.</para>
+
+          <para>The arguments are joined, so <literal>iprange 10.0.0.1 -
+          10.0.0.9</literal> is the same as <literal>iprange
+          10.0.0.1-10.0.0.9</literal>. The range is two addresses, written
+          as for <emphasis role="bold">ipcalc</emphasis>, joined by one
+          <literal>-</literal>; <replaceable>address1</replaceable> must not
+          be above <replaceable>address2</replaceable>. A range of one
+          address is shown without a VLSM. Any other input is refused with an
+          error and exit status 2.</para>
         </listitem>
       </varlistentry>
 
@@ -1489,8 +1514,7 @@
           skips the compile when no file in the CONFIG_PATH directories is
           newer than <filename>$VARDIR/firewall</filename>. The options
           <option>-d</option>, <option>-T</option>, <option>-D</option> and
-          <option>-i</option> of the Perl compiler are accepted and
-          ignored.</para>
+          <option>-i</option> are accepted and ignored.</para>
         </listitem>
       </varlistentry>
 
@@ -1615,7 +1639,7 @@
           <option>h</option> suffix (e.g., 5m) for seconds, minutes or
           hours. <option>-n</option> is as for <command>reload</command>.
           If the compile or the generated script fails, the exit status is
-          1 (Shorewall exits 0 there).</para>
+          1.</para>
         </listitem>
       </varlistentry>
 
@@ -1931,7 +1955,10 @@
                 match it. <option>-m</option> shows the MAC address of each
                 packet source if available. <option>--log-file</option>
                 reads <replaceable>path</replaceable> instead; it is valid
-                with <emphasis role="bold">log</emphasis> only.</para>
+                with <emphasis role="bold">log</emphasis> only. In
+                shorewallng6, the addresses of the SRC= and DST= fields are
+                shown shortened (<literal>2001:db8::5</literal>); the rest of
+                each message is shown as logged.</para>
               </listitem>
             </varlistentry>
 
@@ -2100,15 +2127,11 @@
           the compiler's errors and those of the generated script.</para>
 
           <para><option>-f</option>: use <filename>$VARDIR/firewall</filename>
-          if it is up to date, as AUTOMAKE would (in Shorewall-lite,
-          <option>-f</option> restored RESTOREFILE instead; that is not
-          provided). <option>-p</option>, <option>-c</option> and
+          if it is up to date, as AUTOMAKE would. <option>-p</option>, <option>-c</option> and
           <option>-C</option> are as for <command>reload</command>;
           <option>-d</option>, <option>-T</option> and <option>-D</option> are
           accepted and ignored. <command>start</command> has no
-          <option>-n</option> or <option>-i</option> option (Shorewall's
-          usage text listed them, but its <command>start</command> rejected
-          them too); use the global <option>-n</option> to leave the routing
+          <option>-n</option> or <option>-i</option> option; use the global <option>-n</option> to leave the routing
           alone.</para>
         </listitem>
       </varlistentry>
@@ -2157,7 +2180,7 @@
           <replaceable>timeout</replaceable>. The timeout may have an
           <option>s</option>, <option>m</option> or <option>h</option>
           suffix. The exit status is 0, or 1 when the compile or the
-          generated script fails (Shorewall exits 0 then too).</para>
+          generated script fails.</para>
         </listitem>
       </varlistentry>
 
@@ -2169,173 +2192,11 @@
           <para>Displays the shorewallng version, the bare version number
           (<option>--version</option> and <option>-V</option> print the
           same). With <option>-a</option>,
-          also the Shorewall version it is derived from and, for root, how
+          also the notice of the program it is derived from and, for root, how
           <filename>$VARDIR/firewall</filename> was compiled.</para>
         </listitem>
       </varlistentry>
     </variablelist>
-  </refsect1>
-
-  <refsect1 id="replaced">
-    <title>REPLACED COMMAND-LINE FORMS</title>
-
-    <para>The command line is read by one parser with the usual rules for
-    options. A few forms that Shorewall 5.2.9 (and earlier shorewallng
-    versions) accepted do not fit those rules; each is now a usage error
-    (exit status 2) whose message names the new form. Check
-    <filename>/etc/default/shorewallng</filename>,
-    <filename>/etc/default/shorewallng6</filename> (OPTIONS, STARTOPTIONS,
-    RESTARTOPTIONS, RELOADOPTIONS) and modified init scripts for them.</para>
-
-    <variablelist>
-      <varlistentry>
-        <term><option>-v</option><replaceable>n</replaceable>,
-        <option>-V</option><replaceable>n</replaceable>, also in a cluster
-        (<option>-v0</option>, <option>-v-1</option>,
-        <option>-qv2</option>)</term>
-
-        <listitem>
-          <para>Use <option>--verbosity=</option><replaceable>n</replaceable>.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-V</option> as a verbosity step in a cluster
-        (<option>-qV</option>, <option>-VV</option>)</term>
-
-        <listitem>
-          <para>Use <option>-v</option>; <option>-V</option> is
-          <option>--version</option>.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>nolock</option> as the first argument</term>
-
-        <listitem>
-          <para>Use <option>--nolock</option> or <option>-N</option>.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><command>co</command>, <command>ck</command></term>
-
-        <listitem>
-          <para>Use <command>compile</command>,
-          <command>check</command>.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-</option> alone, ending the global options or a
-        command's options</term>
-
-        <listitem>
-          <para>Use <option>--</option>, or nothing.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-</option> inside a cluster (<option>-q-x</option>,
-        <command>show</command> <option>-x-</option>)</term>
-
-        <listitem>
-          <para>Give only the letters that are meant, then
-          <option>--</option> if the options must end there.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-c</option> followed by more letters
-        (<option>-cq</option> <replaceable>directory</replaceable>)</term>
-
-        <listitem>
-          <para>Use <option>-qc</option> <replaceable>directory</replaceable>
-          or <option>-q -c</option> <replaceable>directory</replaceable>.
-          The rest of the cluster after <option>-c</option> is now its
-          value.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><command>logwatch</command> <option>-30</option> (a negative
-        interval without <option>--</option>)</term>
-
-        <listitem>
-          <para>Use <command>logwatch -- -30</command>.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-d</option> <replaceable>directory</replaceable>,
-        <option>--directory=</option><replaceable>directory</replaceable>
-        (earlier shorewallng versions)</term>
-
-        <listitem>
-          <para>Use <option>-c</option>
-          <replaceable>directory</replaceable>, which works for every
-          command, <command>compile</command> and <command>check</command>
-          included.</para>
-        </listitem>
-      </varlistentry>
-    </variablelist>
-  </refsect1>
-
-  <refsect1 id="notsupported">
-    <title>NOT SUPPORTED</title>
-
-    <para>These parts of Shorewall 5.2.9 are not in shorewallng:</para>
-
-    <itemizedlist>
-      <listitem>
-        <para>Shorewall-lite and compiling for export: the
-        <command>export</command> command and <option>-e</option> (global,
-        or of <command>compile</command> and <command>check</command>) are
-        usage errors (exit status 2). Install shorewallng on the target system
-        and compile there. The <option>-l</option> global option (lite) does
-        not exist.</para>
-      </listitem>
-
-      <listitem>
-        <para>The remote commands <command>remote-start</command>,
-        <command>remote-restart</command>,
-        <command>remote-reload</command>,
-        <command>remote-getrc</command> and
-        <command>remote-getcaps</command>: error "not supported in
-        shorewallng; run shorewallng on the target system", a usage error
-        (exit status 2).</para>
-      </listitem>
-
-      <listitem>
-        <para>The <command>update</command> command and
-        <option>--update</option>: convert old configurations with
-        Shorewall 5.2 (<command>shorewall update</command>) before using
-        them with shorewallng. The legacy files that it converts (masq,
-        tcrules, tos, blacklist, routestopped, notrack) are errors.</para>
-      </listitem>
-
-      <listitem>
-        <para>Embedded Perl, and the Perl compiler's debugging options (see
-        <command>check</command>).</para>
-      </listitem>
-
-      <listitem>
-        <para>The <option>trace</option> and <option>debug</option> keywords
-        before a command; use <option>-T</option> and
-        <option>-D</option>.</para>
-      </listitem>
-
-      <listitem>
-        <para>Shorewall-init, and a shorewallrc file (the paths are built
-        in; see <option>--rc</option>).</para>
-      </listitem>
-    </itemizedlist>
-
-    <para>See also the README of shorewallng for the full list of dropped
-    features, DIFFERENCES.md for the intentional differences from Shorewall
-    5.2.9, and MIGRATION.md for moving a Shorewall configuration to
-    shorewallng (with the Debian package, all three are in
-    <filename>/usr/share/doc/shorewallng</filename>).</para>
   </refsect1>
 
   <refsect1 id="packetlog">
@@ -2379,16 +2240,13 @@
     <option>--log-file</option> <replaceable>path</replaceable> (or
     <option>--log-file=</option><replaceable>path</replaceable>); the
     file must be readable. When nothing is found, the command fails and
-    its message names <option>--log-file</option>. This replaces the
-    LOGFILE option of Shorewall's shorewall.conf.</para>
+    its message names <option>--log-file</option>.</para>
   </refsect1>
 
   <refsect1>
     <title>EXIT STATUS</title>
 
-    <para>The exit statuses follow the GNU convention. They differ from
-    Shorewall's, which used 2 for most errors and 1 when no command was
-    given.</para>
+    <para>The exit statuses follow the GNU convention.</para>
 
     <variablelist>
       <varlistentry>
@@ -2474,13 +2332,13 @@
           <row>
             <entry><command>stop</command>, <command>clear</command></entry>
 
-            <entry>0: done. 1: the firewall has never been started (there is no <filename>$VARDIR/firewall</filename>), or the generated script fails. Shorewall returned 0 whatever the script returned.</entry>
+            <entry>0: done. 1: the firewall has never been started (there is no <filename>$VARDIR/firewall</filename>), or the generated script fails.</entry>
           </row>
 
           <row>
             <entry><command>reset</command></entry>
 
-            <entry>0: the counters are reset. 1: the firewall has never been started or is not running, a <replaceable>chain</replaceable> does not exist. Shorewall returned 0 in these cases.</entry>
+            <entry>0: the counters are reset. 1: the firewall has never been started or is not running, a <replaceable>chain</replaceable> does not exist.</entry>
           </row>
 
           <row>
@@ -2516,7 +2374,7 @@
           <row>
             <entry><command>run</command>, <command>call</command></entry>
 
-            <entry>The status of the <replaceable>command</replaceable> or <replaceable>function</replaceable>, whatever it is (2 does not mean a usage error here); for an unknown function, the status of the generated script's error. 1: <filename>$VARDIR/firewall</filename> does not exist. Shorewall returned the status of the command too.</entry>
+            <entry>The status of the <replaceable>command</replaceable> or <replaceable>function</replaceable>, whatever it is (2 does not mean a usage error here); for an unknown function, the status of the generated script's error. 1: <filename>$VARDIR/firewall</filename> does not exist.</entry>
           </row>
 
           <row>
@@ -2540,13 +2398,13 @@
           <row>
             <entry><command>drop</command>, <command>logdrop</command>, <command>reject</command>, <command>logreject</command></entry>
 
-            <entry>0: every address was added. 1: the firewall is not running, it has no dynamic chain, an argument is not an address, a rule cannot be added. Shorewall returned 0 when a rule could not be added.</entry>
+            <entry>0: every address was added. 1: the firewall is not running, it has no dynamic chain, an argument is not an address, a rule cannot be added.</entry>
           </row>
 
           <row>
             <entry><command>blacklist</command></entry>
 
-            <entry>0: the address was added to the set. 1: DYNAMIC_BLACKLIST has no ipset form, the argument is not an address, <command>ipset</command> fails. Shorewall returned 0 when <command>ipset</command> failed.</entry>
+            <entry>0: the address was added to the set. 1: DYNAMIC_BLACKLIST has no ipset form, the argument is not an address, <command>ipset</command> fails.</entry>
           </row>
 
           <row>
@@ -2564,7 +2422,7 @@
           <row>
             <entry><command>add</command>, <command>delete</command></entry>
 
-            <entry>0: done (<command>delete</command>: also when a host could not be deleted, a warning). 1: the firewall is not started, the zone is not dynamic, a host is not an address, network or range, a host cannot be added.</entry>
+            <entry>0: done (<command>delete</command>: also when a host could not be deleted, a warning). 1: the firewall is not started, the zone is not dynamic, a host is not an address, network or range, the host list is empty or has white space in it, the zone is missing, a host cannot be added.</entry>
           </row>
 
           <row>
@@ -2667,8 +2525,7 @@
     <title>See ALSO</title>
 
     <simplelist>
-      <member><ulink url="https://shorewall.org/starting_and_stopping_shorewall.htm">https://shorewall.org/starting_and_stopping_shorewall.htm</ulink>
-      - Describes operational aspects of Shorewall.</member>
+      <member><ulink url="https://shorewall.org/starting_and_stopping_shorewall.htm">https://shorewall.org/starting_and_stopping_shorewall.htm</ulink> - Describes operational aspects of Shorewall.</member>
 
       <member><citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
       - The global configuration options.</member>

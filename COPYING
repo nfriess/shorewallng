@@ -2,8 +2,13 @@ shorewallng
 ===========
 
 Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-shorewallng is a Rust port of the Shorewall compiler. It is licensed under the
+shorewallng is a zone-based firewall compiler for nftables and iptables.
+It is licensed under the
 GNU General Public License, version 2 or (at your option) any later version.
+The sample configurations in share/Samples are under the GNU Lesser General
+Public License, version 2.1 or later (share/Samples/LICENSE), and 25 action
+files in share/Actions allow only version 2 of the GPL, as their headers say.
+AUTHORS lists the authors and credits.
 The full GPL version 2 text follows.
 
 ----------------------------------------------------------------------------

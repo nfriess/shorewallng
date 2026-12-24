@@ -2,21 +2,21 @@
 //! Cross-check of the man pages against the code: the
 //! options documented in shorewallng.conf(5) against the conf reader, and
 //! the commands and command-line options documented in shorewallng(8)
-//! against the CLI command table and option table.
+//! against the CLI command table and option table. The options the conf
+//! reader rejects and the commands that only print a hint are checked
+//! against docs/MIGRATION.md, which lists them.
 //! The DocBook sources in docs/man are parsed directly (no xsltproc).
 //!
-//! shorewallng.conf.xml layout relied on here:
-//! - the OPTIONS refsect1 holds one `<term>NAME=...</term>` per supported
-//!   option;
-//! - the OPTIONS NOT SUPPORTED refsect1 (id="dropped") holds a
-//!   `<variablelist role="rejected">` (names the reader rejects: the removed
-//!   options) and a `<variablelist role="limited">` (names it accepts with
-//!   one setting only).
+//! shorewallng.conf.xml layout relied on here: the OPTIONS refsect1 holds
+//! one `<term>NAME=...</term>` per accepted option.
+//!
+//! MIGRATION.md layout: the tables of section 5 ("## 5. ...") have the
+//! rejected option names in their first column ("LOGRATE, LOGBURST");
+//! the table of section 11 names the removed commands in backquotes.
 //!
 //! shorewallng.xml layout: the Commands refsect1 has one top-level
 //! `<term>` per command, starting with the command name (aliases separated
-//! by ", "); the dropped commands appear as `<command>name</command>` in the
-//! NOT SUPPORTED refsect1 (id="notsupported").
+//! by ", ").
 //!
 //! The command-line options in shorewallng.xml: the Global Options refsect1
 //! has one top-level `<term>` per global option (`<option>` elements); the
@@ -30,7 +30,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use shorewallng::cli::args::{Opt, Scope, OPTIONS};
-use shorewallng::config::conf::{Opt as ConfOpt, RawConf, REMOVED_OPTIONS};
+use shorewallng::config::conf::{Opt as ConfOpt, RawConf};
+use shorewallng::config::migration::REMOVED_OPTIONS;
 use shorewallng::family::Family;
 use shorewallng::diag::ErrorKind;
 
@@ -44,6 +45,32 @@ fn man_dir() -> PathBuf {
 fn read(page: &str) -> String {
     let p = man_dir().join(page);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {}", p.display(), e))
+}
+
+/// The body of the section of docs/MIGRATION.md whose heading starts
+/// with `## <number>.`, up to the next `## ` heading.
+fn migration_section(number: u32) -> String {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/MIGRATION.md");
+    let doc = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {}", p.display(), e));
+    let head = format!("## {}. ", number);
+    let start = doc.lines().position(|l| l.starts_with(&head)).unwrap_or_else(|| panic!("no section {} in MIGRATION.md", number));
+    doc.lines().skip(start + 1).take_while(|l| !l.starts_with("## ")).collect::<Vec<_>>().join("\n")
+}
+
+/// The option names in the first column of the tables of MIGRATION.md
+/// section 5: the options the conf reader rejects.
+fn migration_rejected_options() -> BTreeSet<String> {
+    let mut v = BTreeSet::new();
+    for line in migration_section(5).lines() {
+        let Some(row) = line.strip_prefix('|') else { continue };
+        let first = row.split('|').next().unwrap_or("");
+        for name in first.split(',').map(str::trim) {
+            if !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+                v.insert(name.to_string());
+            }
+        }
+    }
+    v
 }
 
 /// The text of the refsect1 whose `<title>` is `title`.
@@ -118,14 +145,6 @@ fn option_names(term: &str) -> Vec<String> {
     v
 }
 
-/// The body of the `<variablelist role="role">` in `s`.
-fn variablelist<'a>(s: &'a str, role: &str) -> &'a str {
-    let open = format!("<variablelist role=\"{}\">", role);
-    let i = s.find(&open).unwrap_or_else(|| panic!("no {}", open));
-    let body = &s[i + open.len()..];
-    &body[..body.find("</variablelist>").expect("unterminated variablelist")]
-}
-
 fn names_in(s: &str) -> BTreeSet<String> {
     terms(s).iter().flat_map(|(_, t)| option_names(t)).collect()
 }
@@ -160,15 +179,12 @@ fn reader_names(candidates: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<St
 fn conf_options_match_the_reader() {
     let doc = read("shorewallng.conf.xml");
     let documented = names_in(refsect1(&doc, "OPTIONS"));
-    let dropped = refsect1(&doc, "OPTIONS NOT SUPPORTED");
-    let doc_rejected = names_in(variablelist(dropped, "rejected"));
-    let doc_limited = names_in(variablelist(dropped, "limited"));
-    assert!(!dropped.contains("<variablelist role=\"ignored\">"), "no option is accepted and ignored any more");
+    let doc_rejected = migration_rejected_options();
 
     assert!(documented.len() > 100, "only {} options found: has the page layout changed?", documented.len());
+    assert!(doc_rejected.len() > 20, "only {} removed options found in MIGRATION.md: has its layout changed?", doc_rejected.len());
     let mut candidates = documented.clone();
     candidates.extend(doc_rejected.iter().cloned());
-    candidates.extend(doc_limited.iter().cloned());
     candidates.extend(REMOVED_OPTIONS.iter().map(|r| r.name.to_string()));
     let (accepted, rejected) = reader_names(&candidates);
     let ok: BTreeSet<String> = UNDOCUMENTED_OK.iter().map(|(n, _)| n.to_string()).collect();
@@ -179,27 +195,19 @@ fn conf_options_match_the_reader() {
             errors.push(format!("{} is documented in OPTIONS but the conf reader does not accept it", n));
         }
     }
-    for n in &doc_limited {
-        if !accepted.contains(n) {
-            errors.push(format!("{} is documented as accepted with one setting but the conf reader does not accept it", n));
-        }
-        if documented.contains(n) {
-            errors.push(format!("{} is documented twice", n));
-        }
-    }
     for n in &doc_rejected {
         if !rejected.contains(n) {
-            errors.push(format!("{} is documented as rejected but the conf reader does not reject it", n));
+            errors.push(format!("{} is listed as removed in MIGRATION.md but the conf reader does not reject it", n));
         }
     }
     for n in &accepted {
-        if !documented.contains(n) && !doc_limited.contains(n) && !ok.contains(n) {
+        if !documented.contains(n) && !ok.contains(n) {
             errors.push(format!("{} is accepted by the conf reader but not documented", n));
         }
     }
     for n in &rejected {
         if !doc_rejected.contains(n) {
-            errors.push(format!("{} is rejected by the conf reader but not listed under OPTIONS NOT SUPPORTED", n));
+            errors.push(format!("{} is rejected by the conf reader but not listed in MIGRATION.md section 5", n));
         }
     }
     for n in &ok {
@@ -210,7 +218,7 @@ fn conf_options_match_the_reader() {
     // the table of removed options
     for r in REMOVED_OPTIONS {
         if !doc_rejected.contains(r.name) {
-            errors.push(format!("{} is a removed option but not documented as rejected", r.name));
+            errors.push(format!("{} is a removed option but not listed in MIGRATION.md section 5", r.name));
         }
     }
     assert!(errors.is_empty(), "shorewallng.conf(5) is out of step with the conf reader:\n{}", errors.join("\n"));
@@ -247,7 +255,7 @@ fn commands_match_the_cli() {
         .flat_map(|(_, t)| command_words(t))
         .collect();
     assert!(documented.len() > 40, "only {} commands found: has the page layout changed?", documented.len());
-    let notsupported = refsect1(&doc, "NOT SUPPORTED");
+    let notsupported = migration_section(11);
     let dropped: BTreeSet<String> = shorewallng::cli::dropped_command_names().iter().map(|s| s.to_string()).collect();
     let implemented: BTreeSet<String> =
         shorewallng::cli::command_names().iter().map(|s| s.to_string()).filter(|c| !dropped.contains(c)).collect();
@@ -264,8 +272,8 @@ fn commands_match_the_cli() {
         }
     }
     for c in &dropped {
-        if !notsupported.contains(&format!("<command>{}</command>", c)) {
-            errors.push(format!("dropped command {} is not listed under NOT SUPPORTED", c));
+        if !notsupported.contains(&format!("`{}`", c)) {
+            errors.push(format!("dropped command {} is not listed in MIGRATION.md section 11", c));
         }
     }
     // Every command also appears in the synopsis.

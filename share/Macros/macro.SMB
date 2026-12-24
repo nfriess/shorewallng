@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.SMB
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.SMB
 #
 # This macro handles Microsoft SMB traffic.
 # You need to invoke this macro in both directions.

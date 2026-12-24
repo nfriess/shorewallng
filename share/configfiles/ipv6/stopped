@@ -1,8 +1,8 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng6 -- /etc/shorewallng6/stopped
 #
 # Add commands below that you want to be executed at the completion of a
-# "shorewall6 stop" command.
+# "shorewallng6 stop" command.
 #
 # See https://shorewall.org/shorewall_extension_scripts.htm for additional
 # information.

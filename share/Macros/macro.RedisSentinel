@@ -1,5 +1,5 @@
-#
-# Shorewall -- /usr/share/shorewall/macro.RedisSentinel
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.RedisSentinel
 #
 # This macro handles Redis Sentinel traffic.
 #

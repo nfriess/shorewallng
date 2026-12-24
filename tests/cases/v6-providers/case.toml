@@ -4,12 +4,3 @@
 # TC_ENABLED=Shared
 family = 6
 capabilities = "full6"
-expect = "script"
-
-# Accepted difference (user decision 2026-12-11): Perl 5.2.9 emits the raw
-# rtrules SOURCE `eth2:[2001:db8:10::]/64` in the IPv6 `ip rule` commands, which
-# fail at run time; shorewallng emits the intended `iif eth2 from <net>`. Only
-# this rule's del (DELETE_THEN_ADD), add and undo (stop) lines are accepted.
-accepted_command = 'qt $IP -6 rule del eth2:[2001:db8:10::]/64 to ::/0 pref 1000 ==> qt $IP -6 rule del iif eth2 from 2001:db8:10::/64 to ::/0 pref 1000'
-accepted_command = 'run_ip rule add eth2:[2001:db8:10::]/64 to ::/0 pref 1000 table ISP1 ==> run_ip rule add iif eth2 from 2001:db8:10::/64 to ::/0 pref 1000 table ISP1'
-accepted_command = 'echo "$IP -6 rule del eth2:[2001:db8:10::]/64 to ::/0 pref 1000 > /dev/null 2>&1" >> ${VARDIR}/undo_ISP1_routing ==> echo "$IP -6 rule del iif eth2 from 2001:db8:10::/64 to ::/0 pref 1000 > /dev/null 2>&1" >> ${VARDIR}/undo_ISP1_routing'

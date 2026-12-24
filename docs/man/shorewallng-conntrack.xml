@@ -41,14 +41,10 @@
   <refsect1>
     <title>Description</title>
 
-    <para>The original intent of the <emphasis role="bold">notrack</emphasis>
-    file was to exempt certain traffic from Netfilter connection tracking.
-    Traffic matching entries in the file were not to be tracked.</para>
-
-    <para>The role of the file was expanded in Shorewall 4.4.27 to include all
-    rules that can be added in the Netfilter <emphasis
-    role="bold">raw</emphasis> table. In 4.5.7, the file's name was changed to
-    <emphasis role="bold">conntrack</emphasis>.</para>
+    <para>This file exempts certain traffic from Netfilter connection
+    tracking (traffic matching NOTRACK entries is not tracked), and holds
+    the other rules that can be added in the Netfilter <emphasis
+    role="bold">raw</emphasis> table.</para>
 
     <para>The file supports three different column layouts: FORMAT 1, FORMAT
     2, and FORMAT 3 with FORMAT 1 being the default. The three differ as
@@ -79,8 +75,6 @@
     <para>where <replaceable>format</replaceable> is either <emphasis
     role="bold">1</emphasis>,<emphasis role="bold">2</emphasis> or <emphasis
     role="bold">3</emphasis>.</para>
-
-    <para>Format 3 was introduced in Shorewall 4.5.10.</para>
 
     <para>Comments may be attached to Netfilter rules generated from entries
     in this file through the use of ?COMMENT lines. These lines begin with
@@ -124,8 +118,7 @@
               <replaceable>name</replaceable> to this connection. This is more
               flexible than loading the conntrack helper with preset ports. If
               a <replaceable>log-level</replaceable> is specified, the packet
-              will also be logged at that level. Beginning with Shorewall
-              4.6.10, the helper name is optional</para>
+              will also be logged at that level. The helper name is optional</para>
 
               <para>At this writing, the available helpers are:</para>
 
@@ -258,7 +251,7 @@
             <listitem>
               <para>ctevents:<replaceable>event</replaceable>[,...]</para>
 
-              <para>Added in Shorewall 4.6.10. Only generate the specified
+              <para>Only generate the specified
               conntrack events for this connection. Possible event types are:
               <emphasis role="bold">new</emphasis>, <emphasis
               role="bold">related</emphasis>, <emphasis
@@ -275,7 +268,7 @@
             <listitem>
               <para>expevents=new</para>
 
-              <para>Added in Shorewall 4.6.10. Only generate <emphasis
+              <para>Only generate <emphasis
               role="bold">new</emphasis> expectation events for this
               connection.</para>
             </listitem>
@@ -283,7 +276,7 @@
             <listitem>
               <para><option>DROP</option></para>
 
-              <para>Added in Shorewall 4.5.10. Silently discard the packet. If
+              <para>Silently discard the packet. If
               a <replaceable>log-level</replaceable> is specified, the packet
               will also be logged at that level.</para>
             </listitem>
@@ -293,7 +286,7 @@
 
               <para>IPv6 only.</para>
 
-              <para>Added in Shorewall 4.6.0. Allows you to specify any
+              <para>Allows you to specify any
               iptables <replaceable>target</replaceable> with target options
               (e.g., "IP6TABLES(AUDIT --type drop)"). If the target is not one
               recognized by shorewallng, the following error message will be
@@ -319,7 +312,7 @@
 
               <para>IPv4 only.</para>
 
-              <para>Added in Shorewall 4.6.0. Allows you to specify any
+              <para>Allows you to specify any
               iptables <replaceable>target</replaceable> with target options
               (e.g., "IPTABLES(AUDIT --type drop)"). If the target is not one
               recognized by shorewallng, the following error message will be
@@ -353,7 +346,7 @@
             <listitem>
               <para><option>LOG</option></para>
 
-              <para>Added in Shoreawll 4.6.0. Logs the packet using the
+              <para>Logs the packet using the
               specified <replaceable>log-level</replaceable> and<replaceable>
               log-tag </replaceable>(if any). If no log-level is specified,
               then 'info' is assumed.</para>
@@ -362,7 +355,7 @@
             <listitem>
               <para><option>NFLOG</option></para>
 
-              <para>Added in Shoreawll 4.6.0. Queues the packet to a backend
+              <para>Queues the packet to a backend
               logging daemon using the NFLOG netfilter target with the
               specified <replaceable>nflog-parameters</replaceable>.</para>
             </listitem>
@@ -371,7 +364,7 @@
           <para>When FORMAT = 1, this column is not present and the rule is
           processed as if NOTRACK had been entered in this column.</para>
 
-          <para>Beginning with Shorewall 4.5.10, when FORMAT = 3, this column
+          <para>When FORMAT = 3, this column
           can end with a colon followed by a
           <replaceable>chain-designator</replaceable>. The
           <replaceable>chain-designator</replaceable> can be one of the
@@ -418,31 +411,18 @@
           and <replaceable>address-list</replaceable> is a comma-separated
           list of addresses (may contain exclusion - see <citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
 
-          <para>Beginning with Shorewall 4.5.7, <option>all</option> can be
+          <para><option>all</option> can be
           used as the <replaceable>zone</replaceable> name to mean
           <firstterm>all zones</firstterm>.</para>
 
-          <para>Beginning with Shorewall 4.5.10, <option>all-</option> can be
+          <para><option>all-</option> can be
           used as the <replaceable>zone</replaceable> name to mean all
           <firstterm>off-firewall zone</firstterm>s.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term>SOURCE (format 3 prior to Shorewall 5.1.0) ‒
-        {-|<emphasis>interface</emphasis>[:<emphasis>address-list</emphasis>]|<replaceable>address-list</replaceable>}</term>
-
-        <listitem>
-          <para>Where <replaceable>interface</replaceable> is an interface to
-          that zone, and <replaceable>address-list</replaceable> is a
-          comma-separated list of addresses (may contain exclusion - see
-          <citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><emphasis role="bold">SOURCE (format 3 on Shorewall 5.1.0 and
-        later) -
+        <term><emphasis role="bold">SOURCE (format 3) -
         {-|[<replaceable>source-spec</replaceable>[,...]]}</emphasis></term>
 
         <listitem>
@@ -504,7 +484,7 @@
             </varlistentry>
           </variablelist>
 
-          <para>Beginning with Shorewall 5.1.0, multiple
+          <para>Multiple
           <replaceable>source-spec</replaceable>s separated by commas may be
           specified provided that the following alternative forms are
           used:</para>
@@ -520,18 +500,7 @@
       </varlistentry>
 
       <varlistentry>
-        <term>DEST (Prior to Shorewall 5.1.0) ‒
-        {-|<emphasis>interface</emphasis>[:<emphasis>address-list</emphasis>]|<replaceable>address-list</replaceable>}</term>
-
-        <listitem>
-          <para>where <replaceable>address-list</replaceable> is a
-          comma-separated list of addresses (may contain exclusion - see
-          <citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry>).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><emphasis role="bold">DEST (Shorewall 5.1.0 and later) -
+        <term><emphasis role="bold">DEST -
         {-|<replaceable>dest-spec</replaceable>[,...]}</emphasis></term>
 
         <listitem>
@@ -594,7 +563,7 @@
             </varlistentry>
           </variablelist>
 
-          <para>Beginning with Shorewall 5.1.0, multiple source-specs
+          <para>Multiple source-specs
           separated by commas may be specified provided that the following
           alternative forms are used:</para>
 
@@ -618,13 +587,15 @@
           role="bold">:syn </emphasis>to match only the SYN packet (first
           packet in the three-way handshake).</para>
 
-          <para>Beginning with Shorewall 4.5.12, this column can accept a
+          <para>This column can accept a
           comma-separated list of protocols and either <emphasis
           role="bold">proto</emphasis> or <emphasis
           role="bold">protos</emphasis> is accepted in the alternate input
-          format.</para>
+          format. The rule is written once for each protocol of the list,
+          each time in the chain(s) that the SUFFIX of the ACTION
+          names.</para>
 
-          <para>Beginning with Shorewall 5.1.11, when <emphasis
+          <para>When <emphasis
           role="bold">tcp</emphasis> or <emphasis role="bold">6</emphasis> is
           specified and the ACTION is <emphasis role="bold">CT</emphasis>, the
           compiler will default to <emphasis role="bold">:syn</emphasis>. If
@@ -643,8 +614,6 @@
           ranges of the form
           <replaceable>low-port</replaceable>:<replaceable>high-port</replaceable>
           if your kernel and iptables include port range support.</para>
-
-          <para>This column was formerly labelled DEST PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -658,13 +627,11 @@
           <replaceable>low-port</replaceable>:<replaceable>high-port</replaceable>
           if your kernel and iptables include port range support.</para>
 
-          <para>Beginning with Shorewall 4.5.15, you may place '=' in this
+          <para>You may place '=' in this
           column, provided that the DPORT column is non-empty. This causes the
           rule to match when either the source port or the destination port in
           a packet matches one of the ports specified in DPORT. Use of '='
           requires multi-port match in your iptables and kernel.</para>
-
-          <para>This column was formerly labelled SOURCE PORT(S).</para>
         </listitem>
       </varlistentry>
 
@@ -673,7 +640,7 @@
         [<replaceable>user</replaceable>][:<replaceable>group</replaceable>]</term>
 
         <listitem>
-          <para>This column was formerly named USER/GROUP and may only be
+          <para>This column may only be
           specified if the SOURCE <replaceable>zone</replaceable> is $FW.
           Specifies the effective user id and or group id of the process
           sending the traffic.</para>
@@ -685,7 +652,7 @@
         [!]<replaceable>switch-name</replaceable>[={0|1}]</emphasis></term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.10 and allows enabling and disabling
+          <para>Allows enabling and disabling
           the rule without requiring <command>shorewallng
           restart</command>.</para>
 
@@ -738,7 +705,7 @@
     <programlisting>#ACTION                       SOURCE            DEST               PROTO            DPORT             SPORT               USER
 CT:helper:ftp(expevents=new)  fw                -                  tcp              21              </programlisting>
 
-    <para>IPv4 Example 2 (Shorewall 4.5.10 or later):</para>
+    <para>IPv4 Example 2:</para>
 
     <para>Drop traffic to/from all zones to IP address 1.2.3.4</para>
 
@@ -762,7 +729,7 @@ DROP:PO                       -                  1.2.3.4
 #ACTION                       SOURCE            DEST               PROTO            DPORT             SPORT               USER
 CT:helper:ftp(expevents=new)  fw                -                  tcp              21              </programlisting>
 
-    <para>IPv6 Example 2 (Shorewall 4.5.10 or later):</para>
+    <para>IPv6 Example 2:</para>
 
     <para>Drop traffic to/from all zones to IP address 2001:1.2.3::4</para>
 

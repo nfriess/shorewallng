@@ -35,169 +35,169 @@ $ -qh status
 + help
 > help in a cluster
 $ -vvT -xN show -x vardir
-= Globals { family: None, verbose_offset: 2, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: Some(Trace), nolock: true, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
+= Globals { family: None, verbose_offset: 2, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: Some(Trace), nolock: true, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
 $ -v2q -6 -Dnftp status
-- Globals { family: Some(Ipv6), verbose_offset: -1, use_verbosity: Some(2), exact: false, fast: true, noroutes: true, timestamp: true, nopager: true, debugging: Some(Debug), nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: Some(Ipv6), verbose_offset: -1, use_verbosity: Some(2), exact: false, fast: true, noroutes: true, timestamp: true, nopager: true, debugging: Some(Debug), nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=2 -q -6 -Dnftp status
 $ -v-1 -V0 status
-- Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=-1 --verbosity=0 status
 $ -v0 status
-- Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=0 status
 $ -v1 status
-- Globals { family: None, verbose_offset: 0, use_verbosity: Some(1), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: Some(1), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=1 status
 $ -v2 status
-- Globals { family: None, verbose_offset: 0, use_verbosity: Some(2), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: Some(2), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=2 status
 $ -v-1 status
-- Globals { family: None, verbose_offset: 0, use_verbosity: Some(-1), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: Some(-1), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=-1 status
 $ -V0 status
-- Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=0 status
 $ -V2 status
-- Globals { family: None, verbose_offset: 0, use_verbosity: Some(2), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: Some(2), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=2 status
 $ -qv0 status
-- Globals { family: None, verbose_offset: -1, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: -1, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -q --verbosity=0 status
 $ -v2q status
-- Globals { family: None, verbose_offset: -1, use_verbosity: Some(2), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: -1, use_verbosity: Some(2), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=2 -q status
 $ -VV status
-- Globals { family: None, verbose_offset: 2, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 2, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -vv status
 $ -qV status
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -qv status
 $ -vV status
-- Globals { family: None, verbose_offset: 2, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 2, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -vv status
 $ -v -q status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -qx46 status
-= Globals { family: Some(Ipv6), verbose_offset: -1, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: Some(Ipv6), verbose_offset: -1, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -x status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -n status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: true, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: true, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -f status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: true, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: true, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -p status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: true, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: true, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -t status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: true, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: true, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -T status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: Some(Trace), nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: Some(Trace), nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -D status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: Some(Debug), nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: Some(Debug), nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -N status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -xNq -4 status
-= Globals { family: Some(Ipv4), verbose_offset: -1, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: Some(Ipv4), verbose_offset: -1, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -qc @DIR@ status
-= Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -cq @DIR@ status
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -c @DIR@ status
 $ -c @DIR@ status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -c@DIR@ status
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
 > now accepted
 $ -c=@DIR@ status
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: Some("@DIR@"), rc: None, share_dir: None } status opts={} values={} rest=[]
 > now accepted
 $ -c
 = error
 $ -c /nonexistent/dir status
 = error
 $ nolock status
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --nolock status
 $ nolock -4 -- status
-- Globals { family: Some(Ipv4), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: Some(Ipv4), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --nolock -4 -- status
 $ --nolock status
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 > new option
 $ -N -4 -- status
-= Globals { family: Some(Ipv4), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: Some(Ipv4), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: true, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ --verbosity=0 status
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: Some(0), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 > new option
 $ --verbosity -1 status
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: Some(-1), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: Some(-1), exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 > new option
 $ --verbosity=2 -v status
 - error
-+ Globals { family: None, verbose_offset: 1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
++ Globals { family: None, verbose_offset: 1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 > new option
 $ -v2 -v status
-- Globals { family: None, verbose_offset: 1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: --verbosity=2 -v status
 $ - status
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -- status
 $ -- status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -q - status
-- Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -q -- status
 $ -q -- status
-= Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ -q-x status
-- Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -q status
 $ -q- status
-- Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: -q status
 $ --family=6 status
-= Globals { family: Some(Ipv6), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: Some(Ipv6), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ --family 6 status
-= Globals { family: Some(Ipv6), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: Some(Ipv6), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ --family=4 status
-= Globals { family: Some(Ipv4), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: Some(Ipv4), verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ --family=5 status
 = error
 $ --family
 = error
 $ --rc /r status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: Some("/r"), share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: Some("/r"), share_dir: None } status opts={} values={} rest=[]
 $ --rc=/r status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: Some("/r"), share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: Some("/r"), share_dir: None } status opts={} values={} rest=[]
 $ --share-dir=/s status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: Some("/s") } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: Some("/s") } status opts={} values={} rest=[]
 $ --share-dir /s status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: Some("/s") } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: Some("/s") } status opts={} values={} rest=[]
 $ --rc
 = error
 $ -e show
@@ -245,11 +245,11 @@ $ nolock
 + error
 > replaced: --nolock
 $ -x show nat
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["nat"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: true, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["nat"]
 $ -q allow 1.2.3.4
-= Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } allow rest=["1.2.3.4"]
+= Globals { family: None, verbose_offset: -1, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } allow rest=["1.2.3.4"]
 $ -t allow 1.2.3.4
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: true, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } allow rest=["1.2.3.4"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: true, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } allow rest=["1.2.3.4"]
 # compile and check
 $ compile
 = Options { command: Compile, family: Ipv4, directory: None, verbosity: 1, config_path: None, test: false, preview: false, rc: None, output: None, capabilities: None, share_parent: None, share_dir: None }
@@ -469,26 +469,26 @@ $ compile out --test
 = Options { command: Compile, family: Ipv4, directory: None, verbosity: 1, config_path: None, test: true, preview: false, rc: None, output: Some("out"), capabilities: None, share_parent: None, share_dir: None }
 # show, list, ls
 $ show
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=[]
 $ show -x vardir
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
 $ list -x vardir
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } list ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } list ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
 $ ls vardir
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } ls ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } ls ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
 $ show -xt nat
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=[]
 $ show -x -t nat PREROUTING
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=["PREROUTING"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=["PREROUTING"]
 $ show -t nat filter
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=["filter"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=["filter"]
 $ show -tnat
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=[]
 > now accepted
 $ show -t=nat
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=[]
 > now accepted
 $ show -t bogus
 = error
@@ -501,279 +501,279 @@ $ show -z
 $ show -xz
 = error
 $ show -x- log
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
 + error
 > replaced: show -x log
 $ show - log
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
 + error
 > replaced: show -- log
 $ show -- log
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
 $ show -bv -m -l -f -c config
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 1, exact: false, macs: true, filemode: true, table: None, line_numbers: true, routecache: true, brief: true } rest=["config"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 1, exact: false, macs: true, filemode: true, table: None, line_numbers: true, routecache: true, brief: true } rest=["config"]
 $ show -vv log
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 2, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 2, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log"]
 $ show -x -- -t
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["-t"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: true, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["-t"]
 $ show log -x
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log", "-x"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log", "-x"]
 $ show connections -s 1.2.3.4
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["connections", "-s", "1.2.3.4"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["connections", "-s", "1.2.3.4"]
 $ show --foo vardir
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["vardir"]
 + error
 > replaced: show vardir
 $ show -t mangle -t nat tos
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=["tos"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: Some("nat"), line_numbers: false, routecache: false, brief: false } rest=["tos"]
 $ show -m log 203.0.113
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: true, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log", "203.0.113"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: true, filemode: false, table: None, line_numbers: false, routecache: false, brief: false } rest=["log", "203.0.113"]
 # dump, hits, logwatch, version
 $ dump
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={} values={} rest=[]
 $ dump -x -l
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={'l': 1, 'x': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={'l': 1, 'x': 1} values={} rest=[]
 $ dump -xlmc
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={'c': 1, 'l': 1, 'm': 1, 'x': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={'c': 1, 'l': 1, 'm': 1, 'x': 1} values={} rest=[]
 $ dump -z
 = error
 $ dump -
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={} values={} rest=[]
 + error
 > replaced: dump
 $ dump -x-
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={'x': 1} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={'x': 1} values={} rest=[]
 + error
 > replaced: dump -x
 $ dump -- extra
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={} values={} rest=["extra"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={} values={} rest=["extra"]
 $ dump extra
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={} values={} rest=["extra"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={} values={} rest=["extra"]
 $ hits
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } hits opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } hits opts={} values={} rest=[]
 $ hits -t
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } hits opts={'t': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } hits opts={'t': 1} values={} rest=[]
 $ hits -z
 = error
 $ hits -tt
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } hits opts={'t': 2} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } hits opts={'t': 2} values={} rest=[]
 $ hits -
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } hits opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } hits opts={} values={} rest=[]
 + error
 > replaced: hits
 $ logwatch
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=[]
 $ logwatch 5
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["5"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["5"]
 $ logwatch -m -30
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={'m': 1} values={} rest=["-30"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={'m': 1} values={} rest=["-30"]
 + error
 > replaced: logwatch -m -- -30
 $ logwatch -30
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["-30"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["-30"]
 + error
 > replaced: logwatch -- -30
 $ logwatch -- -30
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["-30"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["-30"]
 $ logwatch -m -- -30
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={'m': 1} values={} rest=["-30"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={'m': 1} values={} rest=["-30"]
 $ logwatch -vq -m 10
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={'m': 1, 'q': 1, 'v': 1} values={} rest=["10"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={'m': 1, 'q': 1, 'v': 1} values={} rest=["10"]
 $ logwatch -z
 = error
 $ logwatch - 5
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["5"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["5"]
 + error
 > replaced: logwatch -- 5
 $ logwatch -m- 5
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={'m': 1} values={} rest=["5"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={'m': 1} values={} rest=["5"]
 + error
 > replaced: logwatch -m 5
 $ logwatch 5 6
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["5", "6"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={} values={} rest=["5", "6"]
 $ show --log-file=/var/log/ulogd.log log
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false, log_file: Some("/var/log/ulogd.log") } rest=["log"]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: false, filemode: false, table: None, line_numbers: false, routecache: false, brief: false, log_file: Some("/var/log/ulogd.log") } rest=["log"]
 > new option
 $ show -m --log-file /var/log/ulogd.log log 203.0.113
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: true, filemode: false, table: None, line_numbers: false, routecache: false, brief: false, log_file: Some("/var/log/ulogd.log") } rest=["log", "203.0.113"]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } show ShowOptions { verbose: 0, exact: false, macs: true, filemode: false, table: None, line_numbers: false, routecache: false, brief: false, log_file: Some("/var/log/ulogd.log") } rest=["log", "203.0.113"]
 > new option
 $ dump -x --log-file=/var/log/ulogd.log
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } dump opts={'x': 1} values={} long={"log-file": "/var/log/ulogd.log"} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } dump opts={'x': 1} values={} long={"log-file": "/var/log/ulogd.log"} rest=[]
 > new option
 $ hits --log-file=/var/log/ulogd.log -t
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } hits opts={'t': 1} values={} long={"log-file": "/var/log/ulogd.log"} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } hits opts={'t': 1} values={} long={"log-file": "/var/log/ulogd.log"} rest=[]
 > new option
 $ logwatch --log-file=/var/log/ulogd.log 10
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } logwatch opts={} values={} long={"log-file": "/var/log/ulogd.log"} rest=["10"]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } logwatch opts={} values={} long={"log-file": "/var/log/ulogd.log"} rest=["10"]
 > new option
 $ status --log-file=/var/log/ulogd.log
 = error
 $ version
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } version opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } version opts={} values={} rest=[]
 $ version -a
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } version opts={'a': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } version opts={'a': 1} values={} rest=[]
 $ version -x
 = error
 $ version -
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } version opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } version opts={} values={} rest=[]
 + error
 > replaced: version
 $ version --
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } version opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } version opts={} values={} rest=[]
 $ version extra
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } version opts={} values={} rest=["extra"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } version opts={} values={} rest=["extra"]
 $ version -aa
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } version opts={'a': 2} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } version opts={'a': 2} values={} rest=[]
 $ version -a extra
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } version opts={'a': 1} values={} rest=["extra"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } version opts={'a': 1} values={} rest=["extra"]
 # lifecycle
 $ status
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 $ status -i
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={'i': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={'i': 1} values={} rest=[]
 $ status -z
 = error
 $ status -
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={} values={} rest=[]
 + error
 > replaced: status
 $ status -i extra
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } status opts={'i': 1} values={} rest=["extra"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } status opts={'i': 1} values={} rest=["extra"]
 $ start
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={} values={} rest=[]
 $ start -f
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={'f': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={'f': 1} values={} rest=[]
 $ start -fpcC
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={'C': 1, 'c': 1, 'f': 1, 'p': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={'C': 1, 'c': 1, 'f': 1, 'p': 1} values={} rest=[]
 $ start -dTD
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={'D': 1, 'T': 1, 'd': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={'D': 1, 'T': 1, 'd': 1} values={} rest=[]
 $ start -n
 = error
 $ start @DIR@
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={} values={} rest=["@DIR@"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={} values={} rest=["@DIR@"]
 $ start -f -- @DIR@
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={'f': 1} values={} rest=["@DIR@"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={'f': 1} values={} rest=["@DIR@"]
 $ start - @DIR@
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={} values={} rest=["@DIR@"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={} values={} rest=["@DIR@"]
 + error
 > replaced: start -- @DIR@
 $ start -f- @DIR@
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={'f': 1} values={} rest=["@DIR@"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={'f': 1} values={} rest=["@DIR@"]
 + error
 > replaced: start -f @DIR@
 $ start -- -f
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } start opts={} values={} rest=["-f"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } start opts={} values={} rest=["-f"]
 $ restart -n
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } restart opts={'n': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } restart opts={'n': 1} values={} rest=[]
 $ restart -npfcC
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } restart opts={'C': 1, 'c': 1, 'f': 1, 'n': 1, 'p': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } restart opts={'C': 1, 'c': 1, 'f': 1, 'n': 1, 'p': 1} values={} rest=[]
 $ restart -dTDi
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } restart opts={'D': 1, 'T': 1, 'd': 1, 'i': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } restart opts={'D': 1, 'T': 1, 'd': 1, 'i': 1} values={} rest=[]
 $ restart -z
 = error
 $ restart -n- @DIR@
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } restart opts={'n': 1} values={} rest=["@DIR@"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } restart opts={'n': 1} values={} rest=["@DIR@"]
 + error
 > replaced: restart -n -- @DIR@
 $ reload -c
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } reload opts={'c': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } reload opts={'c': 1} values={} rest=[]
 $ reload -nf @DIR@
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } reload opts={'f': 1, 'n': 1} values={} rest=["@DIR@"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } reload opts={'f': 1, 'n': 1} values={} rest=["@DIR@"]
 $ restore -n -p -C keep
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } restore opts={'C': 1, 'n': 1, 'p': 1} values={} rest=["keep"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } restore opts={'C': 1, 'n': 1, 'p': 1} values={} rest=["keep"]
 $ restore -f
 = error
 $ save -C keep
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } save opts={'C': 1} values={} rest=["keep"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } save opts={'C': 1} values={} rest=["keep"]
 $ save -n
 = error
 $ save - keep
-- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } save opts={} values={} rest=["keep"]
+- Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } save opts={} values={} rest=["keep"]
 + error
 > replaced: save -- keep
 $ try -n @DIR@ 5s
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } try opts={'n': 1} values={} rest=["@DIR@", "5s"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } try opts={'n': 1} values={} rest=["@DIR@", "5s"]
 $ try @DIR@
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } try opts={} values={} rest=["@DIR@"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } try opts={} values={} rest=["@DIR@"]
 $ try -z @DIR@
 = error
 $ safe-start -nt 5s
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-start opts={'n': 1} values={'t': "5s"} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-start opts={'n': 1} values={'t': "5s"} rest=[]
 $ safe-start -t5s
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "5s"} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "5s"} rest=[]
 > now accepted
 $ safe-start -t=5s
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "5s"} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "5s"} rest=[]
 > now accepted
 $ safe-start -t 5s @DIR@
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "5s"} rest=["@DIR@"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "5s"} rest=["@DIR@"]
 $ safe-restart -n
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-restart opts={'n': 1} values={} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-restart opts={'n': 1} values={} rest=[]
 $ safe-reload -t
 = error
 $ safe-start -tn
 - error
-+ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "n"} rest=[]
++ Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "n"} rest=[]
 > now accepted
 $ safe-start -t 10
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "10"} rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-start opts={} values={'t': "10"} rest=[]
 $ safe-reload -n -- @DIR@
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } safe-reload opts={'n': 1} values={} rest=["@DIR@"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } safe-reload opts={'n': 1} values={} rest=["@DIR@"]
 $ stop
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } stop rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } stop rest=[]
 $ stop now
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } stop rest=["now"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } stop rest=["now"]
 $ clear
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } clear rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } clear rest=[]
 $ reset INPUT nat:PREROUTING
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } reset rest=["INPUT", "nat:PREROUTING"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } reset rest=["INPUT", "nat:PREROUTING"]
 $ forget keep
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } forget rest=["keep"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } forget rest=["keep"]
 $ savesets
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } savesets rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } savesets rest=[]
 $ enable eth1
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } enable rest=["eth1"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } enable rest=["eth1"]
 # commands without options
 $ iptrace -s 1.2.3.4
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } iptrace rest=["-s", "1.2.3.4"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } iptrace rest=["-s", "1.2.3.4"]
 $ iptrace -p tcp --dport 22
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } iptrace rest=["-p", "tcp", "--dport", "22"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } iptrace rest=["-p", "tcp", "--dport", "22"]
 $ noiptrace -s 1.2.3.4
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } noiptrace rest=["-s", "1.2.3.4"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } noiptrace rest=["-s", "1.2.3.4"]
 $ run echo -n hi
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } run rest=["echo", "-n", "hi"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } run rest=["echo", "-n", "hi"]
 $ call f -x
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } call rest=["f", "-x"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } call rest=["f", "-x"]
 $ blacklist 1.2.3.4 timeout 60
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } blacklist rest=["1.2.3.4", "timeout", "60"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } blacklist rest=["1.2.3.4", "timeout", "60"]
 $ blacklist! 1.2.3.4
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } blacklist! rest=["1.2.3.4"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } blacklist! rest=["1.2.3.4"]
 $ open all all tcp 22
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } open rest=["all", "all", "tcp", "22"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } open rest=["all", "all", "tcp", "22"]
 $ close 1
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } close rest=["1"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } close rest=["1"]
 $ drop -x
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } drop rest=["-x"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } drop rest=["-x"]
 $ allow from 1.2.3.4
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } allow rest=["from", "1.2.3.4"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } allow rest=["from", "1.2.3.4"]
 $ add eth1:1.2.3.4 loc
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } add rest=["eth1:1.2.3.4", "loc"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } add rest=["eth1:1.2.3.4", "loc"]
 $ delete loc 1.2.3.4
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } delete rest=["loc", "1.2.3.4"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } delete rest=["loc", "1.2.3.4"]
 $ ipcalc 10.0.0.1/8
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } ipcalc rest=["10.0.0.1/8"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } ipcalc rest=["10.0.0.1/8"]
 $ iprange 10.0.0.0-10.0.0.3
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } iprange rest=["10.0.0.0-10.0.0.3"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } iprange rest=["10.0.0.0-10.0.0.3"]
 $ ipdecimal -5
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } ipdecimal rest=["-5"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } ipdecimal rest=["-5"]
 $ help
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } help rest=[]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } help rest=[]
 $ help -x
-= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewalldir: None, rc: None, share_dir: None } help rest=["-x"]
+= Globals { family: None, verbose_offset: 0, use_verbosity: None, exact: false, fast: false, noroutes: false, timestamp: false, nopager: false, debugging: None, nolock: false, shorewallngdir: None, rc: None, share_dir: None } help rest=["-x"]

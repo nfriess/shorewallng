@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! Configuration file reader and preprocessor: continuation lines, comments,
 //! INCLUDE, `?IF/?ELSIF/?ELSE/?ENDIF`, `?SET/?RESET`, `?FORMAT`, `?COMMENT`,
 //! `?ERROR/?WARNING/?INFO`, `?REQUIRE`, `?SECTION` and embedded shell.
-//! Embedded Perl is not supported (a `Dropped` error).
+//! The obsolete embedded-code directives are refused (a `Dropped` error).
 
 use super::capabilities::Cap;
 use super::vars::{evaluate_expression, expand_variables, ExpandEnv};
@@ -13,8 +14,7 @@ use regex_lite::Regex;
 use std::path::{Path, PathBuf};
 
 bitflags::bitflags! {
-    /// What `Reader::read` does to a line (Perl: Config.pm `read_a_line`
-    /// options). `PLAIN_READ` is none of them.
+    /// What `Reader::read` does to a line. `PLAIN_READ` is none of them.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct ReadOpts: u32 {
         const EMBEDDED_ENABLED = 1;
@@ -44,8 +44,7 @@ pub struct ConfigPath {
 
 impl ConfigPath {
     /// Build from a CONFIG_PATH string.
-    // Perl: Config.pm::ensure_config_path
-    pub fn parse(path: &str, shorewall_dir: Option<&Path>, skip_system_dir: bool) -> ConfigPath {
+    pub fn parse(path: &str, shorewallng_dir: Option<&Path>, skip_system_dir: bool) -> ConfigPath {
         let mut p = path.to_string();
         let chop = p.starts_with(':');
         if chop {
@@ -70,7 +69,7 @@ impl ConfigPath {
                 PathBuf::from(d)
             })
             .collect();
-        if let Some(dir) = shorewall_dir {
+        if let Some(dir) = shorewallng_dir {
             let mut d = dir.to_string_lossy().into_owned();
             if !d.ends_with('/') {
                 d.push('/');
@@ -89,7 +88,6 @@ impl ConfigPath {
     }
 
     /// Search the path for a file.
-    // Perl: Config.pm::find_file
     pub fn find_file(&self, name: &str) -> PathBuf {
         if name.contains('/') {
             return PathBuf::from(name);
@@ -169,7 +167,7 @@ struct Source {
     number: u32,
     /// first physical line of the last logical line handed back
     line_start: u32,
-    /// `@ifstack` depth when the file was opened
+    /// Depth of the `?IF` stack when the file was opened
     if_base: usize,
 }
 
@@ -181,7 +179,7 @@ struct Open {
     /// The include stack it interrupted, the calling file last.
     includes: Vec<Saved>,
     /// [`Reader::section_allowed`] of the calling file: a macro or an
-    /// action file has no sections (Perl clears the section function).
+    /// action file has no sections.
     section_allowed: bool,
 }
 
@@ -261,7 +259,6 @@ impl Reader {
     }
 
     /// Message to print (via progress_message2) when the first non-blank line is read.
-    // Perl: Config.pm::first_entry
     pub fn first_entry(&mut self, msg: impl Into<String>) {
         self.first_entry = Some(msg.into());
     }
@@ -270,7 +267,6 @@ impl Reader {
     /// macro and action uses that led to it. An INCLUDE frame names the
     /// INCLUDE line; a macro or action frame names the first line of the
     /// entry that uses it.
-    // Perl: Config.pm::currentlineinfo
     pub fn location(&self) -> Option<Location> {
         let cur = self.cur.as_ref()?;
         let mut loc = Location::new(cur.name.clone(), cur.number.max(1));
@@ -326,7 +322,6 @@ impl Reader {
     }
 
     /// Open a configuration file. Returns false if it does not exist or is empty.
-    // Perl: Config.pm::open_file
     pub fn open_file(&mut self, config_path: &ConfigPath, fname: &str, max_format: u32, comments_allowed: bool, nocomment: bool, default_format: u32) -> Result<bool> {
         let path = config_path.find_file(fname);
         self.open_path(&path, max_format, comments_allowed, nocomment, default_format)
@@ -380,7 +375,6 @@ impl Reader {
         }
     }
 
-    // Perl: Config.pm::pop_include
     fn pop_include(&mut self) -> Result<()> {
         // (no current file: it was already closed at EOF and checked then)
         let cur_base = self.cur.as_ref().map(|c| c.if_base).unwrap_or(self.ifstack.len());
@@ -408,7 +402,6 @@ impl Reader {
     }
 
     /// Close the current file early.
-    // Perl: Config.pm::close_file
     pub fn close_file(&mut self) -> Result<()> {
         if self.cur.is_some() {
             self.first_entry = None;
@@ -418,10 +411,9 @@ impl Reader {
     }
 
     /// Open a file while another one is being read (action files, macros),
-    /// as every caller in Perl does: FORMAT 2 at most and by default,
+    /// with FORMAT 2 at most and by default,
     /// comments allowed. `kind` says what the entry being processed uses
     /// (for the locations).
-    // Perl: Config.pm::push_open
     pub fn push_open(&mut self, kind: FrameKind, config_path: &ConfigPath, fname: &str, nocomment: bool) -> Result<bool> {
         self.push_include();
         let includes: Vec<Saved> = std::mem::take(&mut self.includes);
@@ -431,7 +423,6 @@ impl Reader {
         self.open_file(config_path, fname, 2, true, nocomment, 2)
     }
 
-    // Perl: Config.pm::pop_open
     pub fn pop_open(&mut self) -> Result<()> {
         if let Some(o) = self.opens.pop() {
             self.includes = o.includes;
@@ -442,7 +433,6 @@ impl Reader {
         self.pop_include()
     }
 
-    // Perl: Config.pm::clear_comment
     pub fn clear_comment(&mut self) {
         self.comment.clear();
         self.nocomment = false;
@@ -450,7 +440,6 @@ impl Reader {
     }
 
     /// Read the next logical line (or `?SECTION`).
-    // Perl: Config.pm::read_a_line
     pub fn read(&mut self, env: &mut ReadEnv, options: ReadOpts) -> Result<Option<Item>> {
         'line: while self.cur.is_some() {
             let mut currentline = String::new();
@@ -471,7 +460,7 @@ impl Reader {
                 };
                 let mut l = text;
 
-                // ?BUILTIN <name> replaces the embedded Perl of the original action files
+                // ?BUILTIN <name>: an action whose body is built into the compiler
                 if let Some(name) = builtin_directive(&l) {
                     if self.omitting {
                         continue;
@@ -508,13 +497,9 @@ impl Reader {
                 }
 
                 if options.contains(ReadOpts::EMBEDDED_ENABLED) {
-                    if let Some(rest) = embedded_perl(&currentline) {
-                        let _ = rest;
+                    if super::migration::removed_directive(&currentline).is_some() {
                         self.handle_first_entry(env);
-                        return Err(self.err(
-                            ErrorKind::Dropped,
-                            "embedded Perl (?BEGIN PERL / ?PERL) is no longer supported; use ?BEGIN SHELL or rewrite the entry",
-                        ));
+                        return Err(self.err(ErrorKind::Dropped, super::migration::removed_directive_error()));
                     }
                     if let Some((multiline, rest)) = embedded_shell(&currentline) {
                         self.handle_first_entry(env);
@@ -579,7 +564,6 @@ impl Reader {
         }
     }
 
-    // Perl: Config.pm::read_a_line (INCLUDE)
     fn include(&mut self, env: &mut ReadEnv, line: &str) -> Result<()> {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.len() != 2 {
@@ -606,7 +590,6 @@ impl Reader {
         Ok(())
     }
 
-    // Perl: Config.pm::embedded_shell
     fn embedded_shell(&mut self, env: &mut ReadEnv, multiline: bool, rest: &str, linenumber: u32) -> Result<()> {
         if self.includes.len() >= INCLUDE_LIMIT {
             return Err(self.err(ErrorKind::Syntax, "INCLUDEs nested too deeply"));
@@ -672,7 +655,6 @@ impl Reader {
     }
 
     /// Process one `?` directive.
-    // Perl: Config.pm::process_compiler_directive
     fn process_directive(&mut self, env: &mut ReadEnv, line: &str, file: &str, lineno: u32) -> Result<()> {
         let derr = |msg: String| Self::err_at(ErrorKind::Preprocessor, msg, file, lineno);
         let Some(caps) = re_directive_full().captures(line) else {
@@ -829,7 +811,7 @@ impl Reader {
                 name = name.parse::<u64>().map(|n| n.to_string()).unwrap_or(name);
             }
             if !env.ex.act.active {
-                return Err(derr("Shorewall variables may only be SET in the body of an action".into()));
+                return Err(derr("Action variables may only be SET in the body of an action".into()));
             }
             let v = self.eval(env, &expr, file, lineno, false)?.to_str();
             env.ex.act.set(&name, v);
@@ -850,11 +832,11 @@ impl Reader {
             return Err(derr("missing RESET variable".into()));
         }
         let (sigil, name) = parse_set_var(&var).ok_or_else(|| derr(format!("invalid RESET variable ({})", var)))?;
-        // Perl: `$var = $2 || 'chain'`
+        // `@0` is the variable `@chain`
         let name = if sigil == '@' && name == "0" { "chain".to_string() } else { name };
         if sigil == '@' {
             if !env.ex.act.active {
-                return Err(derr("Shorewall variables may only be RESET in the body of an action".into()));
+                return Err(derr("Action variables may only be RESET in the body of an action".into()));
             }
             if env.ex.act.contains(&name) {
                 if matches!(name.as_str(), "loglevel" | "logtag" | "chain" | "disposition" | "caller" | "callfile" | "callline") {
@@ -866,7 +848,7 @@ impl Reader {
                     env.ex.act.modified = true;
                 }
             } else {
-                env.diag.warning(Some(&self.at(file, lineno)), &format!("Shorewall variable {} does not exist", name));
+                env.diag.warning(Some(&self.at(file, lineno)), &format!("Action variable {} does not exist", name));
             }
         } else if !env.ex.vars.remove(&name) {
             env.diag.warning(Some(&self.at(file, lineno)), &format!("Shell variable {} does not exist", name));
@@ -984,12 +966,6 @@ fn starts_section(l: &str) -> Option<String> {
     None
 }
 
-/// `^\s*\??(BEGIN\s+)PERL\s*;?` or `^\s*\??PERL\s*` (case-insensitive).
-fn embedded_perl(l: &str) -> Option<bool> {
-    let r = static_re!(r"(?i)^\s*\??(BEGIN\s+)?PERL(\s|;|$)");
-    r.captures(l).map(|c| c.get(1).is_some())
-}
-
 /// Recognise `[?]BEGIN SHELL`, `?SHELL` and `SHELL <cmd>`; returns (multiline, rest).
 fn embedded_shell(l: &str) -> Option<(bool, String)> {
     let r1 = static_re!(r"(?i)^\s*\??BEGIN\s+SHELL\s*;?");
@@ -1026,7 +1002,7 @@ fn parse_set_var(v: &str) -> Option<(char, String)> {
     } else {
         ('$', v)
     };
-    // The '@' pattern is not anchored at the end: Perl's $2 is the leading
+    // The '@' pattern is not anchored at the end: the name is the leading
     // digits, or a letter followed by word characters; the rest is ignored.
     let digits = name.bytes().take_while(|c| c.is_ascii_digit()).count();
     let ok = if sigil == '@' {
@@ -1050,7 +1026,7 @@ fn parse_set_var(v: &str) -> Option<(char, String)> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn set_variable_names_follow_the_perl_patterns() {
+    fn set_variable_names_follow_the_patterns() {
         use super::parse_set_var;
         assert_eq!(parse_set_var("$abc"), Some(('$', "abc".to_string())));
         assert_eq!(parse_set_var("abc_1"), Some(('$', "abc_1".to_string())));
@@ -1288,14 +1264,15 @@ mod tests {
     }
 
     #[test]
-    fn embedded_perl_is_dropped() {
-        for text in ["?BEGIN PERL\n1;\n?END PERL\n", "BEGIN PERL\nx\n", "?PERL print 1\n", "PERL foo\n"] {
+    fn removed_directives_are_refused() {
+        use crate::config::migration::{removed_directive_error, NOT_A_REMOVED_DIRECTIVE, REMOVED_DIRECTIVE_SAMPLES};
+        for text in REMOVED_DIRECTIVE_SAMPLES {
             let e = lines(text, NORMAL | ReadOpts::EMBEDDED_ENABLED).unwrap_err();
             assert_eq!(e.kind(), Some(ErrorKind::Dropped), "{}", text);
-            assert!(e.to_string().contains("Perl"));
+            assert!(e.to_string().contains(&removed_directive_error()));
         }
         // not recognised unless embedded scripts are enabled
-        assert!(lines("PERLZONE x\n", NORMAL).is_ok());
+        assert!(lines(NOT_A_REMOVED_DIRECTIVE, NORMAL).is_ok());
     }
 
     #[test]

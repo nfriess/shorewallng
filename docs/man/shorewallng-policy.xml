@@ -62,8 +62,7 @@
       POLICY for connections from the zone to itself is ACCEPT (with no
       logging or TCP connection rate limiting) but may be overridden by an
       entry in this file. The overriding entry must be explicit (specifying
-      the zone name in both SOURCE and DEST) or it must use "all+" (Shorewall
-      4.5.17 or later).</para>
+      the zone name in both SOURCE and DEST) or it must use "all+".</para>
 
       <para>Similarly, if you have IMPLICIT_CONTINUE=Yes in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>, then the
       implicit policy to/from any sub-zone is CONTINUE. These implicit
@@ -86,18 +85,17 @@
           <para>Source zone. Must be the name of a zone defined in <citerefentry><refentrytitle>shorewallng-zones</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
           $FW, "all" or "all+".</para>
 
-          <para>Support for <emphasis role="bold">all+</emphasis> was added in
-          Shorewall 4.5.17. <emphasis role="bold">all</emphasis> does not
+          <para><emphasis role="bold">all</emphasis> does not
           override the implicit intra-zone ACCEPT policy while <emphasis
           role="bold">all+</emphasis> does.</para>
 
-          <para>Beginning with Shorewall 5.0.12, multiple zones may be listed
+          <para>Multiple zones may be listed
           separated by commas. As above, if '+' is specified after two or more
           zone names, then the policy overrides the implicit intra-zone ACCEPT
           policy if the same <replaceable>zone</replaceable> appears in both
           the SOURCE and DEST columns.</para>
 
-          <para>Beginning with Shorewall 5.2.3, a comma-separated list of
+          <para>A comma-separated list of
           excluded zones preceded by "!" may follow <emphasis
           role="bold">all</emphasis> or <emphasis
           role="bold">all+.</emphasis></para>
@@ -116,17 +114,17 @@
           bridge, or it must be an ipv4 zone that is associated with only the
           same bridge.</para>
 
-          <para>Support for "all+" was added in Shorewall 4.5.17. "all" does
+          <para>"all" does
           not override the implicit intra-zone ACCEPT policy while "all+"
           does.</para>
 
-          <para>Beginning with Shorewall 5.0.12, multiple zones may be listed
+          <para>Multiple zones may be listed
           separated by commas. As above, if '+' is specified after two or more
           zone names, then the policy overrides the implicit intra-zone ACCEPT
           policy if the same <replaceable>zone</replaceable> appears in both
           the SOURCE and DEST columns.</para>
 
-          <para>Beginning with Shorewall 5.2.3, a comma-separated list of
+          <para>A comma-separated list of
           excluded zones preceded by "!" may follow <emphasis
           role="bold">all</emphasis> or <emphasis
           role="bold">all+</emphasis>.</para>
@@ -168,16 +166,15 @@
 
           <para>Actions can have parameters specified.</para>
 
-          <para>Beginning with Shorewall 4.5.10, the action name can be
+          <para>The action name can be
           followed optionally by a colon and a log level. The level will be
           applied to each rule in the action or body that does not already
           have a log level.</para>
 
-          <para>Beginning with Shorewall 5.1.2, multiple
+          <para>Multiple
           <replaceable>action</replaceable>[:<replaceable>level</replaceable>]
-          specification may be listeded, separated by commas. The actions are
-          invoked in the order listed. Also beginning with Shorewall 5.1.2,
-          the policy-action list can be prefixed with a plus sign ("+")
+          specification may be listed, separated by commas. The actions are
+          invoked in the order listed. The policy-action list can be prefixed with a plus sign ("+")
           indicating that the listed actions are in addition to those listed
           in the related _DEFAULT setting in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
 
@@ -213,7 +210,7 @@
               <term><emphasis role="bold">BLACKLIST</emphasis></term>
 
               <listitem>
-                <para>Added in Shorewall 5.1.1 and requires that the
+                <para>Requires that the
                 DYNAMIC_BLACKLIST setting in <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>
                 specifies ipset-based dynamic blacklisting. The SOURCE IP
                 address is added to the blacklist ipset and the connection
@@ -237,20 +234,19 @@
                 <para>Queue the request for a user-space application using the
                 nfnetlink_queue mechanism. If a
                 <replaceable>queuenumber1</replaceable> is not given, queue
-                zero (0) is assumed. Beginning with Shorewall 4.6.10, a second
+                zero (0) is assumed. A second
                 queue number (queuenumber2) may be given. This specifies a
                 range of queues to use. Packets are then balanced across the
                 given queues. This is useful for multicore systems: start
                 multiple instances of the userspace program on queues x, x+1,
                 .. x+n and use "x:x+n". Packets belonging to the same
-                connection are put into the same nfqueue. Beginning with
-                Shorewall 5.1.0, queuenumber2 may be followed by the letter
+                connection are put into the same nfqueue. Queuenumber2 may be followed by the letter
                 'c' to indicate that the CPU ID will be used as an index to
                 map packets to the queues. The idea is that you can improve
                 performance if there's a queue per CPU. Requires the NFQUEUE
                 CPU Fanout capability in your kernel and iptables.</para>
 
-                <para>Beginning with Shorewall 4.6.10, the keyword <emphasis
+                <para>The keyword <emphasis
                 role="bold">bypass</emphasis> can be given. By default, if no
                 userspace program is listening on an NFQUEUE, then all packets
                 that are to be queued are dropped. When this option is used,
@@ -354,7 +350,7 @@
           role="bold">shorewallng</emphasis> is assumed. Where more than one
           POLICY or rule specifies the same name, the connections counts for
           the policies are aggregated and the individual rates apply to the
-          aggregated count. Beginning with Shorewall 5.2.1, the <emphasis
+          aggregated count. The <emphasis
           role="bold">s</emphasis> or <emphasis role="bold">d</emphasis> may
           be followed by a slash ("/") and an integer
           <replaceable>vlsm</replaceable>. When a
@@ -363,7 +359,7 @@
           given prefix length and the so-created subnet will be subject to the
           rate limit.</para>
 
-          <para>Beginning with Shorewall 4.6.5, two<replaceable>
+          <para>Two<replaceable>
           limit</replaceable>s may be specified, separated by a comma. In this
           case, the first limit (<replaceable>name1</replaceable>,
           <replaceable>rate1</replaceable>, burst1) specifies the per-source
@@ -373,7 +369,7 @@
           <para>Example: <emphasis
           role="bold">client:10/sec:20,:60/sec:100</emphasis></para>
 
-          <para>Beginning with Shorewall 5.2.1, the table name, if any, may be
+          <para>The table name, if any, may be
           followed by two integers separated by commas and enclosed in
           parentheses. The first integer
           (<replaceable>ht-buckets</replaceable>) specifies the number of

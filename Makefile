@@ -14,7 +14,7 @@ CARGOFLAGS ?=
 -include local.mk
 export OPENWRT_IP
 
-.PHONY: all build release run test golden golden-update clean perl-ref test-kernel test-packets test-nft test-cli size openwrt openwrt-install openwrt-test clippy install uninstall man deb
+.PHONY: all build release run test golden golden-update clean test-kernel test-packets test-nft size openwrt openwrt-install openwrt-test clippy install uninstall man deb
 
 all: build
 
@@ -55,11 +55,8 @@ clean:
 	$(CARGO) clean
 	rm -rf $(OPENWRT_BUILD_FILES)
 
-# Regenerate tests/cases/*/perl/ from the Perl compiler (needs perl and ../old/shorewall).
-perl-ref:
-	tests/tools/gen-perl-ref.sh
-
-# Opt-in kernel acceptance tests (unshare -rn only; never touches the host firewall).
+# Opt-in kernel acceptance tests (unshare -rn only; never touches the host firewall),
+# with the CLI's command sequences (their transcripts are in tests/golden-kernel/).
 test-kernel:
 	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test kernel --test lock -- --ignored
 
@@ -74,13 +71,6 @@ test-packets:
 # same way (tests/largetest.rs; skipped without largetest/).
 test-nft:
 	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test nft --test largetest -- --ignored --nocapture
-
-# Opt-in side-by-side tests of the lifecycle commands against a sandbox install
-# of the original Shorewall 5.2.9 (staged from ../old/shorewall, read only),
-# each side in its own unshare -rnm namespace.
-test-cli:
-	PATH="$(RUST_BIN):$$PATH" $(CARGO) test --test cli_side -- --ignored
-
 
 size:
 	$(CARGO) build --release

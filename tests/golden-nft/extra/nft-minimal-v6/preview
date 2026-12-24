@@ -32,7 +32,7 @@ add rule ip6 shorewallng OUTPUT meta oiftype loopback counter accept
 add rule ip6 shorewallng OUTPUT counter drop
 add rule ip6 shorewallng fw-net ct state established,related counter accept
 add rule ip6 shorewallng fw-net counter accept comment "from the firewall: $HOME `id` back\\slash it's"
-add rule ip6 shorewallng net-all counter log prefix "Shorewall:net-all:DROP:" level info
+add rule ip6 shorewallng net-all counter log prefix "net-all DROP " level info
 add rule ip6 shorewallng net-all counter drop
 __EOF__
 

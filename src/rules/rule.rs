@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! One rule of the rules/blrules files, or of a macro or action body
-//! (Perl: Rules.pm::process_rule and its helpers).
+//! (`process_rule` and its helpers).
 //!
 //! The matches of the columns are built as typed matches and collected with
 //! the iptables text of the configuration (after `;;`) in a [`MatchSeq`],
-//! which is merged when the rule is expanded. This keeps Perl's option
-//! merging semantics.
+//! which is merged when the rule is expanded: repeated options are merged
+//! as `crate::chains::matches` describes.
 
 use crate::config::capabilities::Cap;
 use super::targets::TargetType;
@@ -21,7 +22,7 @@ use crate::config::columns::given;
 use crate::domatch::numeric_value;
 use crate::zones::ZoneType;
 
-/// A zone's name and type (Perl: the zone table reference).
+/// A zone's name and type.
 #[derive(Debug, Clone)]
 pub struct ZoneRef {
     pub name: String,
@@ -31,8 +32,7 @@ pub struct ZoneRef {
 }
 
 /// One rule while [`RuleBuilder::process_rule`] builds it: the columns, the
-/// decoded ACTION and what each step adds (Perl: the locals of
-/// Rules.pm::process_rule).
+/// decoded ACTION and what each step adds.
 struct RuleWork {
     /// The columns. SOURCE, DEST, PROTO, DPORT, ORIGDEST and HELPER change
     /// as the rule is built.
@@ -83,8 +83,8 @@ struct RuleWork {
     allip: String,
 }
 
-/// The columns of a rule that sets a conntrack helper (Perl: the arguments
-/// of Raw.pm::handle_helper_rule); `None` when not given.
+/// The columns of a rule that sets a conntrack helper; `None` when not
+/// given.
 struct HelperRule<'a> {
     helper: Option<&'a str>,
     source: Option<&'a str>,
@@ -102,8 +102,7 @@ struct HelperRule<'a> {
     rule: &'a MatchSeq,
 }
 
-/// The columns of a NONAT or ACCEPT+ rule (Perl: the arguments of
-/// Nat.pm::handle_nonat_rule).
+/// The columns of a NONAT or ACCEPT+ rule.
 struct NonatRule<'a> {
     action: &'a str,
     source: Option<&'a str>,
@@ -136,7 +135,6 @@ impl RuleBuilder<'_> {
         TargetType::empty()
     }
 
-    // Perl: Rules.pm::process_rule::handle_mark
     fn handle_mark(&self, target: &str, param: &str, marktype: MarkType) -> Result<String> {
         let (and_or, param) = match param.chars().next() {
             Some(c @ ('|' | '&')) => (c.to_string(), &param[1..]),
@@ -171,7 +169,6 @@ impl RuleBuilder<'_> {
         })
     }
 
-    // Perl: Rules.pm::handle_nfqueue
     pub fn handle_nfqueue(&self, params: &str) -> Result<String> {
         self.require_capability(Cap::NfqueueTarget, "NFQUEUE Rules and Policies", false)?;
         let inv = |m: String| self.err(ErrorKind::InvalidValue, m);
@@ -232,7 +229,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Create and populate an AUDIT chain if it doesn't exist; return its name.
-    // Perl: Chains.pm::ensure_audit_chain
     pub fn ensure_audit_chain(&mut self, target: &str, action: Option<&str>, tgt: Option<&str>, table: Table) -> Result<String> {
         if self.chains.find(table, target).is_none() {
             let save = std::mem::take(&mut self.chains.comment);
@@ -251,13 +247,11 @@ impl RuleBuilder<'_> {
         Ok(target.to_string())
     }
 
-    // Perl: Rules.pm::verify_audit
     pub fn verify_audit(&mut self, target: &str, audit: Option<&str>, tgt: Option<&str>) -> Result<String> {
         self.require_capability(Cap::AuditTarget, &format!("{} rules", target), false)?;
         self.ensure_audit_chain(target, audit, tgt, Table::Filter)
     }
 
-    // Perl: Chains.pm::require_audit
     pub fn require_audit(&mut self, action: &str, audit: &str, tgt: Option<&str>) -> Result<String> {
         if audit.is_empty() || audit == "-" {
             return Ok(action.to_string());
@@ -270,7 +264,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Fetch the inline matches of the current rule, optionally refusing `-j`.
-    // Perl: Chains.pm::get_inline_matches
     pub fn get_inline_matches(&self, allow_j: bool) -> Result<String> {
         let m = format!("{} ", self.rules.inline_matches);
         if !allow_j && static_re!(r"\s-j\s").is_match(&m) {
@@ -281,7 +274,6 @@ impl RuleBuilder<'_> {
 
     /// INLINE rules: the target may be in the free-form part.
     /// Returns (action, basictarget, param, loglevel, raw_matches).
-    // Perl: Chains.pm::handle_inline
     pub fn handle_inline(&self, table: TargetType, tablename: &str, _action: &str, basictarget: &str, param: &str, loglevel: &str) -> Result<(String, String, String, String, String)> {
         let inline_matches = self.get_inline_matches(true)?;
         let mut raw = String::new();
@@ -319,10 +311,10 @@ impl RuleBuilder<'_> {
         Ok((action, basictarget, param, loglevel, raw))
     }
 
-    /// Process one rule (Perl: Rules.pm::process_rule).
+    /// Process one rule.
     pub fn process_rule(&mut self, chainref: Option<ChainId>, rule: Vec<Match>, matches1: Vec<Match>, target: &str, current_param: &str, c: Cols) -> Result<bool> {
         let save_nat = self.rules.nat_columns.clone();
-        let r = self.process_rule0(chainref, rule, matches1, target, current_param, c);
+        let r = self.generate_rule(chainref, rule, matches1, target, current_param, c);
         self.rules.nat_columns = save_nat;
         r
     }
@@ -331,7 +323,7 @@ impl RuleBuilder<'_> {
     /// check the target; find the zones and the chain; expand an action or
     /// inline body; build the matches; the helper and NAT parts; the filter
     /// rule. Returns false when the rule generates nothing.
-    fn process_rule0(&mut self, chainref: Option<ChainId>, rule: Vec<Match>, matches1: Vec<Match>, target: &str, current_param: &str, c: Cols) -> Result<bool> {
+    fn generate_rule(&mut self, chainref: Option<ChainId>, rule: Vec<Match>, matches1: Vec<Match>, target: &str, current_param: &str, c: Cols) -> Result<bool> {
         let mut w = self.decode_rule_action(chainref, &rule, matches1, target, current_param, c)?;
         if w.actiontype == TargetType::MACRO {
             return self.expand_rule_macro(w);
@@ -393,8 +385,8 @@ impl RuleBuilder<'_> {
         } else {
             raw_matches = self.get_inline_matches(false)?;
         }
-        // early matches (Perl: `s/^s*\+//`)
-        if let Some(m) = static_re!(r"^s*\+").find(&raw_matches) {
+        // early matches: a `+` (after any blanks) at the start of the inline matches
+        if let Some(m) = static_re!(r"^\s*\+").find(&raw_matches) {
             prerule = raw_matches[m.end()..].to_string();
             raw_matches.clear();
         }
@@ -1011,8 +1003,8 @@ impl RuleBuilder<'_> {
         self.handle_helper_rule(&HelperRule {
             helper: c.helper.as_deref(),
             source: c.source.as_deref(),
-            // Perl: `$origdest || $dest`: an ORIGINAL DEST that is not given
-            // (`-`) is taken too, only an empty one gives the DEST
+            // an ORIGINAL DEST of `-` (not given) is taken too: only an empty one
+            // gives the DEST
             dest: if c.origdest.as_deref() == Some("") { c.dest.as_deref() } else { c.origdest.as_deref() },
             proto: c.proto.as_deref(),
             ports: c.ports.as_deref(),
@@ -1140,7 +1132,6 @@ impl RuleBuilder<'_> {
     }
 
     /// The single interface of a zone, or "".
-    // Perl: Zones.pm::single_interface
     pub fn single_interface(&self, zone: &str) -> String {
         let ifs = self.cx.zones.zone_interfaces(zone);
         if ifs.len() == 1 {
@@ -1151,7 +1142,6 @@ impl RuleBuilder<'_> {
     }
 
     /// `-m conntrack --ctstate` or `-m state` for a state list.
-    // Perl: Chains.pm::state_match
     pub fn state_match(&self, state: &str) -> Vec<Match> {
         if state == "ALL" || state == "-" {
             return Vec::new();
@@ -1165,7 +1155,6 @@ impl RuleBuilder<'_> {
 
     /// The raw-table part of an ACCEPT/NAT rule with a HELPER, or of an action
     /// that sets a helper.
-    // Perl: Raw.pm::handle_helper_rule
     fn handle_helper_rule(&mut self, h: &HelperRule) -> Result<()> {
         if let Some(helper) = h.helper {
             if !h.action_target.is_empty() {
@@ -1204,7 +1193,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Chains.pm::ensure_raw_chain
     pub fn ensure_raw_chain(&mut self, name: &str) -> Result<ChainId> {
         let c = self.chains.ensure_chain(Table::Raw, name)?;
         self.chains.get_mut(c).referenced = true;
@@ -1212,7 +1200,6 @@ impl RuleBuilder<'_> {
     }
 
     /// The nat-table part of NONAT and ACCEPT+.
-    // Perl: Nat.pm::handle_nonat_rule
     fn handle_nonat_rule(&mut self, n: NonatRule) -> Result<()> {
         let sourcezone = n.sourceref.name.clone();
         if let Some(d) = n.dest.filter(|d| d.contains(':')) {
@@ -1298,8 +1285,7 @@ impl RuleBuilder<'_> {
     }
 }
 
-/// `$section_rmap{$section}`: the name of the current section, empty before
-/// the first section (where Perl's lookup is undefined).
+/// The name of the current section, empty before the first section.
 pub fn section_rmap(s: Option<Section>) -> &'static str {
     s.map_or("", Section::name)
 }
@@ -1313,5 +1299,47 @@ mod tests {
         let v = vec![Match::p("6"), Match::module("tcp", "--dport 22")];
         assert_eq!(crate::chains::emit::matches_text(&v), "-p 6 -m tcp --dport 22 ");
         assert_eq!(crate::chains::emit::matches_text(&[]), "");
+    }
+
+    /// Inline matches that start with a `+`, after any blanks, come before
+    /// the rule's other matches in the rules, snat and mangle files, with
+    /// both back ends; without the `+` they come after them.
+    #[test]
+    fn early_inline_matches() {
+        use crate::compiler::tests_support::{case_ctx_with, case_preview_nftables};
+        let files = [
+            ("rules", "ACCEPT\tnet\t$FW\ttcp\t9101\t;;+-m length --length 100\nACCEPT\tnet\t$FW\ttcp\t9102\t;; \t+ -m length --length 200\nACCEPT\tnet\t$FW\ttcp\t9103\t;; -m length --length 300\n"),
+            ("snat", "MASQUERADE\t10.9.0.0/16\tNET_IF\ttcp\t9104\t;;+-m length --length 400\nMASQUERADE\t10.9.0.0/16\tNET_IF\ttcp\t9105\t;; +-m length --length 500\n"),
+            ("mangle", "MARK(1)\t-\t-\ttcp\t9106\t;;+-m length --length 600\nMARK(1)\t-\t-\ttcp\t9107\t;; +-m length --length 700\n"),
+        ];
+        let (mut c, _d) = case_ctx_with("v4-two-interfaces", &files);
+        let text = crate::compiler::compile_to_preview(&mut c).unwrap();
+        let rules: Vec<&str> = text.lines().filter(|l| l.contains("--length")).collect();
+        assert_eq!(
+            rules,
+            [
+                "-A NET_IF_masq -m length --length 400 -s 10.9.0.0/16 -p 6 --dport 9104 -j MASQUERADE",
+                "-A NET_IF_masq -m length --length 500 -s 10.9.0.0/16 -p 6 --dport 9105 -j MASQUERADE",
+                "-A PREROUTING -m length --length 600 -p 6 --dport 9106 -j MARK --set-mark 1",
+                "-A PREROUTING -m length --length 700 -p 6 --dport 9107 -j MARK --set-mark 1",
+                "-A net-fw -m length --length 100 -p 6 --dport 9101 -j ACCEPT",
+                "-A net-fw -m length --length 200 -p 6 --dport 9102 -j ACCEPT",
+                "-A net-fw -p 6 --dport 9103 -m length --length 300 -j ACCEPT",
+            ]
+        );
+        let text = case_preview_nftables("v4-two-interfaces", &files);
+        let rules: Vec<&str> = text.lines().filter(|l| l.contains("meta length")).collect();
+        assert_eq!(
+            rules,
+            [
+                "add rule ip shorewallng nat/NET_IF_masq meta length 400 ip saddr 10.9.0.0/16 tcp dport 9104 counter masquerade",
+                "add rule ip shorewallng nat/NET_IF_masq meta length 500 ip saddr 10.9.0.0/16 tcp dport 9105 counter masquerade",
+                "add rule ip shorewallng mangle/PREROUTING meta length 600 tcp dport 9106 counter meta mark set 1",
+                "add rule ip shorewallng mangle/PREROUTING meta length 700 tcp dport 9107 counter meta mark set 1",
+                "add rule ip shorewallng net-fw meta length 100 tcp dport 9101 counter accept",
+                "add rule ip shorewallng net-fw meta length 200 tcp dport 9102 counter accept",
+                "add rule ip shorewallng net-fw tcp dport 9103 meta length 300 counter accept",
+            ]
+        );
     }
 }

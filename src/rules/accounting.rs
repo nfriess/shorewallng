@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! The accounting file (Perl: Accounting.pm).
+// Modified for shorewallng since 2026.
+//! The accounting file: its sections, its rules and the accounting chains.
 
 use crate::config::values::TableOption;
 use crate::config::capabilities::Cap;
@@ -14,7 +15,7 @@ use crate::config::columns::{given, split_column_list};
 use crate::diag::ErrorKind;
 use indexmap::{IndexMap, IndexSet};
 
-/// A section of the accounting file (Perl: Accounting.pm's `LEGACY` ...
+/// A section of the accounting file (`LEGACY` ...
 /// `POSTROUTING`), in the order the sections must appear. `Legacy` is a
 /// file whose rules come without a SECTION.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,7 +28,7 @@ enum AcctSection {
     Postrouting,
 }
 
-/// Accounting state (Perl: Accounting.pm globals).
+/// Accounting state while the file is read.
 struct Acct {
     /// The current section; `None` before the first section or rule.
     asection: Option<AcctSection>,
@@ -65,8 +66,7 @@ impl AcctLine {
     }
 }
 
-/// The columns of one accounting rule, for one protocol (Perl: the
-/// arguments of Accounting.pm::process_accounting_rule1). A column is
+/// The columns of one accounting rule, for one protocol. A column is
 /// `None` when not given.
 struct AcctRule<'a> {
     action: &'a str,
@@ -95,7 +95,7 @@ struct AcctTarget {
     jump: bool,
 }
 
-/// Perl: Config.pm `%config_files`
+/// Configuration file names, which an accounting chain may not be named.
 const CONFIG_FILES: &[&str] = &[
     "actions", "blacklist", "clear", "conntrack", "ecn", "findgw", "hosts", "init", "initdone", "interfaces", "isusable", "maclist", "mangle", "masq", "nat", "netmap", "params", "policy", "providers", "proxyarp", "restored", "rawnat", "route_rules", "routes",
     "routestopped", "rtrules", "rules", "scfilter", "secmarks", "snat", "start", "started", "stop", "stopped", "stoppedrules", "tcclasses", "tcclear", "tcdevices", "tcfilters", "tcinterfaces", "tcpri", "tcrules", "tos", "tunnels", "zones",
@@ -143,7 +143,6 @@ impl RuleBuilder<'_> {
         }
     }
 
-    // Perl: Chains.pm::ensure_accounting_chain
     fn ensure_accounting_chain(&mut self, chain: &str, ipsec: &str, restriction: Restriction) -> Result<ChainId> {
         let table = self.acct_table();
         if let Some(c) = self.chains.find(table, chain) {
@@ -170,7 +169,6 @@ impl RuleBuilder<'_> {
         Ok(c)
     }
 
-    // Perl: Accounting.pm::process_section
     fn acct_section(&self, a: &mut Acct, name: &str) -> Result<()> {
         let newsect = match name {
             "PREROUTING" => AcctSection::Prerouting,
@@ -209,8 +207,7 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Accounting.pm::process_accounting_rule1
-    fn process_accounting_rule1(&mut self, a: &mut Acct, r: &AcctRule) -> Result<()> {
+    fn process_accounting_rule_for_proto(&mut self, a: &mut Acct, r: &AcctRule) -> Result<()> {
         if a.asection.is_none() {
             a.asection = Some(AcctSection::Legacy);
         }
@@ -228,8 +225,7 @@ impl RuleBuilder<'_> {
         rule.extend(self.do_test(r.mark, self.cx.cfg.conf.globals.tc_mask)?);
         rule.extend(self.do_headers(r.headers)?);
         let mut prerule = MatchSeq::new();
-        // Perl: `$raw_matches =~ s/^\s*+//` -- a possessive `\s*`, which always
-        // matches: all inline matches go to the front of the rule (reproduced).
+        // All inline matches go to the front of the rule.
         let raw = self.get_inline_matches(true)?;
         prerule.push_text(raw.trim_start());
         let t = self.acct_target(a, r.action, &mut rule, &mut prerule)?;
@@ -273,7 +269,7 @@ impl RuleBuilder<'_> {
         }
         if let Some(jc) = t.jumpchain {
             if a.asection != Some(AcctSection::Legacy) {
-                // Perl keeps `restricted` separately; here it is merged into `restriction`.
+                // The jump target's restriction is merged into this rule's.
                 let jr = self.chains.get(jc).restriction;
                 restriction |= jr;
             }
@@ -487,7 +483,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Accounting.pm::setup_accounting
     pub fn setup_accounting(&mut self) -> Result<()> {
         if !self.open_file("accounting", 1, true, false, 1)? {
             return Ok(());
@@ -528,7 +523,7 @@ impl RuleBuilder<'_> {
                     ipsec: c.ipsec.as_deref(),
                     headers: c.headers.as_deref(),
                 };
-                self.process_accounting_rule1(&mut a, &r)?;
+                self.process_accounting_rule_for_proto(&mut a, &r)?;
                 nonempty = true;
             }
         }
@@ -576,7 +571,7 @@ impl RuleBuilder<'_> {
             }
         }
         if a.asection == Some(AcctSection::Legacy) {
-            // Perl: accounting_chainrefs (filter table only)
+            // Filter-table accounting chains that no rule jumps to.
             let mut names: Vec<String> = self.chains.table(Table::Filter).values().copied().filter(|c| self.chains.get(*c).as_accounting().is_some() && self.chains.get(*c).references.is_empty()).map(|c| self.chains.get(c).name.clone()).collect();
             names.sort();
             for n in names {

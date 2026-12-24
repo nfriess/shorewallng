@@ -1,6 +1,6 @@
 # Golden-only case: IPv6 IPsec tunnel-src and tunnel-dst values (addresses
-# and networks, also with an embedded IPv4 part and the forms Shorewall
-# 5.2.9 rejected) in the zones file, the snat IPSEC column and the
+# and networks, also with an embedded IPv4 part and with `::` directly
+# before it, as in 64:ff9b::192.0.2.1) in the zones file, the snat IPSEC column and the
 # accounting IPSEC column.
 family = 6
 capabilities = "full6"

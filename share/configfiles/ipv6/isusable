@@ -1,7 +1,7 @@
-#
+# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng6 -- /etc/shorewallng6/isusable
 #
-# This script is called when Shorewall6 is attempting to determine
+# This script is called when shorewallng6 is attempting to determine
 # if an interface named in /etc/shorewallng6/providers is usable.
 #
 # The script is invoked inside a function that accepts an interface

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The rule files of the RuleSet stage, processed by
 //! [`crate::ruleset::RuleBuilder`]: rules, blrules, policies, actions and
-//! macros (Perl: Rules.pm), the common rules and the zone matrix (Perl:
-//! Misc.pm), and the accounting, arprules, conntrack, maclist, mangle,
-//! secmarks, nat, netmap, sets, snat and tunnels files. One submodule per file
-//! or Perl module.
+//! macros, the common rules and the zone matrix, and the accounting,
+//! arprules, conntrack, maclist, mangle, secmarks, nat, netmap, sets, snat and
+//! tunnels files. One submodule per file or group of files.
 //!
 //! This module holds what they share: the rules sections, the action table,
 //! the rule columns, the rules state ([`RulesState`]) and the helpers that
@@ -31,15 +31,15 @@ pub mod targets;
 
 use crate::chains::ChainId;
 use targets::TargetType;
-use crate::config::columns::{given, split_list, split_list2, split_list3, Split};
+use crate::config::columns::{given, split_list, split_colon_list, split_paren_args, Split};
 use crate::diag::{Error, ErrorKind, Result};
 use crate::family::Family;
 use indexmap::IndexMap;
 
-/// A section of the rules (Perl: Rules.pm's `*_SECTION` constants).
+/// A section of the rules.
 /// `Blacklist` is the blrules file and `PolicyAction` the policy actions;
 /// the others are the `?SECTION` names of the rules file. Before the first
-/// section the current section is `None` (Perl: `NULL_SECTION`).
+/// section the current section is `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     Blacklist,
@@ -54,7 +54,7 @@ pub enum Section {
 
 impl Section {
     /// The section's name in messages and in an action's SECTION parameter
-    /// (Perl: `%section_rmap`, which lacks POLICYACTION).
+    /// The section's name in messages and in an action's SECTION parameter.
     pub fn name(self) -> &'static str {
         match self {
             Section::Blacklist => "BLACKLIST",
@@ -68,7 +68,7 @@ impl Section {
         }
     }
 
-    /// A section that may be named in a `?SECTION` line (Perl: `%section_map`).
+    /// A section that may be named in a `?SECTION` line.
     pub fn from_name(n: &str) -> Option<Section> {
         Some(match n {
             "ALL" => Section::All,
@@ -83,8 +83,7 @@ impl Section {
 }
 
 bitflags::bitflags! {
-    /// The options of an action or inline action in an actions file
-    /// (Perl: Rules.pm `INLINE_OPT` ... `SECTION_OPT`).
+    /// The options of an action or inline action in an actions file.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct ActionOpts: u32 {
         const INLINE = 1;
@@ -104,9 +103,8 @@ bitflags::bitflags! {
 
 pub const MAX_MACRO_NEST_LEVEL: u32 = 10;
 
-/// The marks a MARK or CONNMARK target may set (Perl: `SMALLMARK`,
-/// `HIGHMARK`): a small mark is at most the small-mark maximum
-/// (`verify_small_mark`), a high mark any valid mark.
+/// The marks a MARK or CONNMARK target may set: a small mark is at most the
+/// small-mark maximum (`verify_small_mark`), a high mark any valid mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MarkType {
     Small,
@@ -132,7 +130,7 @@ pub struct ActionDef {
     pub actchain: u32,
 }
 
-/// The columns of a rule that follow the ACTION (Perl: `@columns`): of the
+/// The columns of a rule that follow the ACTION: of the
 /// rules and blrules files, and of the bodies of macros, actions and inline
 /// actions. A column is `None` when it is omitted or `-` ([`given`]); an
 /// empty value (`column=""`) is `Some("")`.
@@ -190,10 +188,10 @@ pub struct RulesState {
     pub family: Family,
     pub policy_chains: Vec<ChainId>,
     pub policy_actions: IndexMap<String, Vec<String>>,
-    /// The sections of the rules file that are done (Perl: the true
-    /// values of `%sections`): entered, passed or finished.
+    /// The sections of the rules file that are done: entered, passed or
+    /// finished.
     pub sections: indexmap::IndexSet<Section>,
-    /// The current section (Perl: `$section`); `None` before the first.
+    /// The current section; `None` before the first.
     pub section: Option<Section>,
     pub next_section: Option<Section>,
     pub actions: IndexMap<String, ActionDef>,
@@ -228,18 +226,16 @@ pub struct RulesState {
     pub nat_columns: NatColumns,
     /// The blrules file has entries.
     pub blrules: bool,
-    /// Number of SAME rules in the mangle file (Perl: `$sticky`).
+    /// Number of SAME rules in the mangle file.
     pub sticky: u32,
-    /// The arprules file (Perl: `$have_arptables` and ARP.pm's tables).
+    /// The arprules file.
     pub arp: Option<arp::ArpTables>,
     /// nat-file addresses to add (ADD_IP_ALIASES): (address, interface).
     pub addresses_to_add: Vec<(String, String)>,
-    /// perl_action_helper was given INLINE matches.
+    /// add_action_rule was given INLINE matches.
     pub helper_inline: bool,
     /// The interface chains that received the rules of an interface's
-    /// option chain (`add_interface_options`), by interfaces-table name
-    /// (Perl: the `use_input_chain`, `use_forward_chain` and
-    /// `use_output_chain` interface options).
+    /// option chain (`add_interface_options`), by interfaces-table name.
     pub iface_chains: indexmap::IndexSet<(String, IfaceChain)>,
 }
 
@@ -334,9 +330,8 @@ pub fn nft_action(cx: &crate::context::Ctx, text: &str) -> Result<String> {
 }
 
 /// Split an ACTION column into the action and the log level/tag.
-// Perl: Chains.pm::split_action
 pub fn split_action(action: &str) -> Result<(String, String)> {
-    let mut list = split_list2(action, "ACTION")?;
+    let mut list = split_colon_list(action, "ACTION")?;
     if list.len() > 3 {
         return Err(cfg_err(ErrorKind::InvalidValue, format!("Invalid ACTION ({})", action)));
     }
@@ -348,7 +343,6 @@ pub fn split_action(action: &str) -> Result<(String, String)> {
 }
 
 /// Split `NAME(param)` or `NAME/param` into name and parameter.
-// Perl: Chains.pm::get_target_param
 pub fn get_target_param(t: &str) -> (String, Option<String>) {
     if let Some((a, b)) = t.split_once('/') {
         return (a.to_string(), Some(b.to_string()));
@@ -362,12 +356,11 @@ pub fn get_target_param(t: &str) -> (String, Option<String>) {
 }
 
 /// Strips away trailing `/*`, `:*` and `(*)` from the first column.
-// Perl: Rules.pm::isolate_basic_target
 pub fn isolate_basic_target(target: &str) -> Result<String> {
     let t = if target.contains('/') {
         target.split('/').next().unwrap_or("").to_string()
     } else {
-        split_list2(target, "parameter")?.into_iter().next().unwrap_or_default()
+        split_colon_list(target, "parameter")?.into_iter().next().unwrap_or_default()
     };
     if let Some(open) = t.find('(') {
         if t.ends_with(')') && t[..open].chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && open > 0 {
@@ -378,13 +371,12 @@ pub fn isolate_basic_target(target: &str) -> Result<String> {
 }
 
 /// Determines the logging and params for a subordinate action or a rule within a superior action.
-// Perl: Rules.pm::merge_levels
 pub fn merge_levels(superior: &str, subordinate: &str) -> Result<String> {
     if matches!(subordinate, "FORMAT" | "COMMENT" | "DEFAULT" | "DEFAULTS") {
         return Ok(subordinate.to_string());
     }
-    let supparts = split_colon_perl_parens(superior)?;
-    let mut subparts = split_colon_perl_parens(subordinate)?;
+    let supparts = split_colon_list_trimmed(superior)?;
+    let mut subparts = split_colon_list_trimmed(subordinate)?;
     let nsub = subparts.len();
     let target = subparts.first().cloned().unwrap_or_default();
     if target.is_empty() {
@@ -428,21 +420,20 @@ pub fn merge_levels(superior: &str, subordinate: &str) -> Result<String> {
     Ok(subordinate.to_string())
 }
 
-/// `split_list2` with Perl's `split` semantics (trailing empty fields dropped).
-fn split_colon_perl_parens(s: &str) -> Result<Vec<String>> {
+/// `split_colon_list` with trailing empty fields dropped.
+fn split_colon_list_trimmed(s: &str) -> Result<Vec<String>> {
     if s.is_empty() {
         return Ok(Vec::new());
     }
     let mut t = s.to_string();
-    // Perl's split drops trailing empty fields before split_list2 sees them
+    // trailing empty fields are dropped before split_colon_list sees them
     while t.ends_with(':') && !t.ends_with("\\:") {
         t.pop();
     }
-    split_list2(&t, "Action")
+    split_colon_list(&t, "Action")
 }
 
 /// Substitute the parameter for the first part of `PARAM:level:tag`.
-// Perl: Rules.pm::substitute_param
 pub fn substitute_param(param: &str, action: &str) -> Result<String> {
     if action.contains(':') {
         let (_, logpart) = split_action(action)?;
@@ -456,7 +447,6 @@ pub fn substitute_param(param: &str, action: &str) -> Result<String> {
 /// after a `SOURCE`/`DEST` prefix, so possibly empty or `-`) with the
 /// invocation's (`None`: not given). A `-` body left that way stays inside
 /// the combined value (`net:-`), where the zone is split off later.
-// Perl: Rules.pm::merge_macro_source_dest
 pub fn merge_macro_source_dest(body: &str, invocation: Option<&str>) -> Option<String> {
     match invocation {
         // no invocation value: the body's, if it has one
@@ -488,7 +478,7 @@ pub fn split_params(parms: &str) -> Result<Vec<String>> {
     if parms.is_empty() {
         return Ok(Vec::new());
     }
-    split_list3(parms, "parameter")
+    split_paren_args(parms, "parameter")
 }
 
 #[cfg(test)]

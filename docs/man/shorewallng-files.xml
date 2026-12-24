@@ -161,7 +161,7 @@
         <para><filename>/etc/shorewallng/ecn</filename> (<citerefentry><refentrytitle>shorewallng-ecn</refentrytitle><manvolnum>5</manvolnum></citerefentry>)
         - disable Explicit Congestion Notification (ECN - RFC 3168) to remote
         hosts or networks. Superseded by ECN entries in
-        <filename>/etc/shorewallng/mangle</filename> in Shorewall 5.0.6.</para>
+        <filename>/etc/shorewallng/mangle</filename>.</para>
       </listitem>
 
       <listitem>
@@ -261,7 +261,10 @@
         <command>shorewallng</command> command run from it needs
         <option>-N</option>);
         <filename>scfilter</filename> - a filter for <command>shorewallng
-        show connections</command>. See <ulink url="https://shorewall.org/shorewall_extension_scripts.htm">https://shorewall.org/shorewall_extension_scripts.htm</ulink>.</para>
+        show connections</command>. A line <literal>INCLUDE
+        <replaceable>file</replaceable></literal> in a shell user exit
+        copies that file in its place; blanks may come before the word
+        INCLUDE and between the two words. See <ulink url="https://shorewall.org/shorewall_extension_scripts.htm">https://shorewall.org/shorewall_extension_scripts.htm</ulink>.</para>
       </listitem>
 
       <listitem>
@@ -293,12 +296,11 @@
     <option>?if __IPV6</option>.</para>
 
     <refsect2>
-      <title>Files not supported by shorewallng</title>
+      <title>Files that are refused</title>
 
-      <para>The following files of earlier Shorewall versions are not read.
-      If one of them is present and has entries, the compiler stops with an
-      error; convert the configuration with Shorewall 5.2
-      (<command>shorewall update</command>) first.</para>
+      <para>The following files are not read. If one of them is present
+      and has entries, the compiler stops with an error that names it
+      (MIGRATION.md says how to convert them).</para>
 
       <itemizedlist>
         <listitem>
@@ -328,9 +330,10 @@
 
         <listitem>
           <para><filename>compile</filename> and <filename>initdone</filename>
-          - user exits written in Perl and run by the Shorewall compiler.
-          Embedded Perl is not supported; a file with entries is an
-          error.</para>
+          - user exits that shorewallng does not run; a file with entries is
+          an error. Use the <filename>init</filename>,
+          <filename>start</filename> and <filename>started</filename> user
+          exits.</para>
         </listitem>
 
         <listitem>
@@ -500,9 +503,9 @@ ACCEPT      net:\
       </listitem>
     </itemizedlist>
 
-    <para>In Shorewall 5.0.3, the sample configuration files and the man pages
-    were updated to use the same column names in both the column headings and
-    in the alternate specification format. The following table shows the
+    <para>The sample configuration files and the man pages use the same
+    column names in both the column headings and in the alternate
+    specification format. The following table shows the
     column names for each of the table-oriented configuration files.</para>
 
     <note>
@@ -541,14 +544,14 @@ ACCEPT      net:\
           <row>
             <entry>ecn</entry>
 
-            <entry>interface,hosts. Beginning with Shorewall 4.5.4, 'host' is
+            <entry>interface,hosts. 'host' is
             a synonym for 'hosts'.</entry>
           </row>
 
           <row>
             <entry>hosts</entry>
 
-            <entry>zone,hosts,options. Beginning with Shorewall 4.5.4, 'host'
+            <entry>zone,hosts,options. 'host'
             is a synonym for 'hosts'.</entry>
           </row>
 
@@ -567,7 +570,8 @@ ACCEPT      net:\
           <row>
             <entry>mangle</entry>
 
-            <entry>action,source,dest,proto,dport,sport,user,test,length,tos,connbytes,helper,headers</entry>
+            <entry>action,source,dest,proto,dport,sport,user,test,length,tos,connbytes,helper,headers,probability,dscp,state,time,switch
+            (headers only in IPv6). 'mark' is a synonym for 'action'.</entry>
           </row>
 
           <row>
@@ -676,9 +680,7 @@ ACCEPT      net:\
           <row>
             <entry>tunnels</entry>
 
-            <entry>type,zone,gateway,gateway_zone. Beginning with Shorewall
-            4.5.3, 'gateways' is a synonym for 'gateway'. Beginning with
-            Shorewall 4.5.4, 'gateway_zones' is a synonym for
+            <entry>type,zone,gateway,gateway_zone. 'gateways' is a synonym for 'gateway'. 'gateway_zones' is a synonym for
             'gateway_zone'.</entry>
           </row>
 
@@ -702,7 +704,7 @@ DNAT            net               loc:10.0.0.1    tcp     80    ; mark="88"</pro
 ; action:"DNAT" source:"net"  dest:"loc:10.0.0.1" proto:"tcp" dport:"80" mark:"88"
 DNAT { source=net dest=loc:10.0.0.1 proto=tcp dport=80 mark=88 }</programlisting>
 
-    <para>Beginning with Shorewall 5.0.11, ip[6]table comments can be attached
+    <para>Ip[6]table comments can be attached
     to individual rules using the <option>comment</option> keyword.</para>
 
     <para>Example from the rules file:</para>
@@ -723,6 +725,13 @@ DNAT { source=net dest=loc:10.0.0.1 proto=tcp dport=80 mark=88 }</programlisting
     IPTABLES(...) and IP6TABLES(...) actions take an iptables target with
     its options. With <option>BACKEND=iptables</option> that text is
     written into the ruleset as it is.</para>
+
+    <para>In the rules, mangle and snat files, the matches after
+    <quote>;;</quote> follow the matches that the columns give. When they
+    begin with a <quote>+</quote> (blanks before it are allowed), the
+    <quote>+</quote> is removed and they come first instead (for example
+    <quote>;; +-m length --length 0:100</quote>). In the conntrack and
+    accounting files they always come first.</para>
 
     <para>With <option>BACKEND=nftables</option>, the default (see <citerefentry><refentrytitle>shorewallng.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>),
     the same text is read as iptables reads it (an option may be shortened
@@ -805,7 +814,7 @@ ACCEPT          loc     $FW     tcp     22      ;; -m length --length 0:100
         <term>contiguous</term>
 
         <listitem>
-          <para>Added in Shoreawll 5.0.12. When <emphasis
+          <para>When <emphasis
           role="bold">timestop</emphasis> is smaller than <emphasis
           role="bold">timestart</emphasis> value, match this as a single time
           period instead of distinct intervals. See the Examples below.</para>
@@ -834,7 +843,7 @@ ACCEPT          loc     $FW     tcp     22      ;; -m length --length 0:100
         <term>kerneltz</term>
 
         <listitem>
-          <para>Added in Shorewall 4.5.2. Times are expressed in Local Kernel
+          <para>Times are expressed in Local Kernel
           Time (requires iptables 1.4.12 or later).</para>
         </listitem>
       </varlistentry>
@@ -952,15 +961,14 @@ ACCEPT          loc     $FW     tcp     22      ;; -m length --length 0:100
   <refsect1>
     <title>Switches</title>
 
-    <para>here are times when you would like to enable or disable one or more
+    <para>There are times when you would like to enable or disable one or more
     rules in the configuration without having to do a <command>shorewallng
     reload</command> or <command>shorewallng restart</command>. This may be
     accomplished using the SWITCH column in <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry> or <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>. Using
     this column requires that your kernel and iptables include
-    <firstterm>Condition Match Support</firstterm> and you must be running
-    Shorewall 4.4.24 or later. See the output of <command>shorewallng show
-    capabilities</command> and <command>shorewallng version</command> to
-    determine if you can use this feature.</para>
+    <firstterm>Condition Match Support</firstterm>. See the output of
+    <command>shorewallng show capabilities</command> to determine if you
+    can use this feature.</para>
 
     <para>The SWITCH column contains the name of a
     <firstterm>switch.</firstterm> Each switch is initially in the <emphasis
@@ -1016,7 +1024,7 @@ DNAT        net             dmz:$BACKUP tcp         80           -         -    
   <refsect1>
     <title>Compiler Directives</title>
 
-    <para>The compiler directives of Shorewall 5.2 (<option>?INCLUDE</option>,
+    <para>The compiler directives (<option>?INCLUDE</option>,
     <option>?IF</option>/<option>?ELSIF</option>/<option>?ELSE</option>/<option>?ENDIF</option>,
     <option>?SET</option>, <option>?RESET</option>,
     <option>?COMMENT</option>, <option>?FORMAT</option>,
@@ -1024,31 +1032,24 @@ DNAT        net             dmz:$BACKUP tcp         80           -         -    
     SHELL</option>, <option>?SHELL</option>, <option>?WARNING</option>,
     <option>?INFO</option>, <option>?ERROR</option> and so on) are described
     at <ulink url="https://shorewall.org/configuration_file_basics.htm">https://shorewall.org/configuration_file_basics.htm</ulink>.
-    shorewallng differs as follows:</para>
+    In shorewallng:</para>
 
     <itemizedlist>
       <listitem>
-        <para>Embedded Perl is not supported: <option>?BEGIN PERL</option>,
-        <option>?END PERL</option> and <option>?PERL</option> are errors.
-        Use <option>?BEGIN SHELL</option> or rewrite the entries as plain
-        configuration.</para>
-      </listitem>
-
-      <listitem>
         <para>Expressions in <option>?IF</option>, <option>?ELSIF</option>
-        and <option>?SET</option> are evaluated by a small built-in parser,
-        not by Perl. It supports literals, <replaceable>$var</replaceable>,
+        and <option>?SET</option> are evaluated by a small built-in parser.
+        It supports literals, <replaceable>$var</replaceable>,
         <replaceable>__CAPABILITY</replaceable>, <option>__IPV4</option>,
         <option>__IPV6</option>, <replaceable>@n</replaceable>,
         <option>!</option>, <option>&amp;&amp;</option>,
         <option>||</option>, <option>and</option>, <option>or</option>,
         <option>not</option>, numeric and string comparisons,
         <option>=~</option> and <option>!~</option> (regular expressions,
-        without Perl-only extensions) and parentheses, with Perl-style
-        truth values. Anything else is an error that names the
-        expression.</para>
+        written <literal>/re/</literal> or <literal>/re/i</literal>) and
+        parentheses. A value is true unless it is empty, 0 or the number
+        0. Anything else is an error that names the expression.</para>
 
-        <para>As in Shorewall 5.2.9, an available capability has the value
+        <para>An available capability has the value
         1 (<option>$NAT_ENABLED</option>, <option>__NAT_ENABLED</option>),
         whether it was probed or read from a capabilities file;
         KERNELVERSION and CAPVERSION are numbers. The nftables
@@ -1081,14 +1082,13 @@ DNAT        net             dmz:$BACKUP tcp         80           -         -    
       <listitem>
         <para>In an action body, <option>?SET @</option><replaceable>n</replaceable>
         (for example <option>?SET @1 ...</option>) sets the numbered
-        parameter. Shorewall 5.2.9 set <option>@chain</option>
-        instead.</para>
+        parameter.</para>
       </listitem>
 
       <listitem>
-        <para>The shipped actions that used embedded Perl (Broadcast,
-        Multicast, DropSmurfs, Limit, AutoBL, forwardUPnP, IfEvent, SetEvent
-        and ResetEvent) are built into the compiler; their action files use
+        <para>The shipped actions Broadcast, Multicast, DropSmurfs, Limit,
+        AutoBL, forwardUPnP, IfEvent, SetEvent and ResetEvent are built into
+        the compiler; their action files use
         <option>?BUILTIN</option> <replaceable>name</replaceable>.
         <option>?BUILTIN</option> is only allowed in action files (including
         inline actions); anywhere else, <filename>shorewallng.conf</filename>
@@ -1102,7 +1102,7 @@ DNAT        net             dmz:$BACKUP tcp         80           -         -    
         <para><option>?SECTION</option> is allowed in the
         <filename>rules</filename> and <filename>accounting</filename> files
         and in the files they INCLUDE, but not in the macros and actions
-        they use, as in Shorewall 5.2.</para>
+        they use.</para>
       </listitem>
     </itemizedlist>
   </refsect1>

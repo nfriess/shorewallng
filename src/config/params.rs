@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
+// Modified for shorewallng since 2026.
 //! The `params` file: a native parser for plain `VAR=value` files and
 //! a `/bin/sh` fallback for anything that uses shell constructs.
 //!
@@ -239,7 +240,6 @@ fn assignment_line(text: &str, name: &str) -> Option<u32> {
 /// Read the params file text. `env` is the process environment; `exports`
 /// are the built-in variables, visible to the file and set in the shell's
 /// environment (`CONFDIR`, `SHAREDIR`, `VARDIR`, `PRODUCT`, `CONFIG_PATH`).
-// Perl: Config.pm::get_params
 pub fn get_params(text: &str, file: &str, env: &Environment, exports: &IndexMap<String, String>, conf: &RawConf, sys: &dyn System) -> Result<Params> {
     let (vars, used_shell) = match parse_native(text, file, env, exports) {
         // an assignment that leaves a value as it was sets nothing
@@ -257,6 +257,7 @@ pub fn get_params(text: &str, file: &str, env: &Environment, exports: &IndexMap<
         if !matches!(name.as_str(), "SHOREWALL_INIT_SCRIPT" | "SW_LOGGERTAG" | "SW_CONFDIR") {
             let reserved = name.starts_with("SW_")
                 || name.starts_with("SHOREWALL_")
+                || name.starts_with("SHOREWALLNG_")
                 || (conf.lookup(&name).is_some() && !env.contains(&name))
                 || RESERVED.contains(&name.as_str());
             if reserved {
@@ -389,7 +390,7 @@ mod tests {
 
     #[test]
     fn reserved_names() {
-        for name in ["COMMAND", "CONFDIR", "SHAREDIR", "VARDIR", "SW_FOO", "SHOREWALL_FOO", "LOG_LEVEL", "OPTIMIZE"] {
+        for name in ["COMMAND", "CONFDIR", "SHAREDIR", "VARDIR", "SW_FOO", "SHOREWALL_FOO", "SHOREWALLNG_VERSION", "LOG_LEVEL", "OPTIMIZE"] {
             let e = run(&format!("# comment\n{}=x\n", name)).unwrap_err();
             assert_eq!(e.kind(), Some(ErrorKind::InvalidValue), "{}", name);
             // at the line of the assignment

@@ -73,8 +73,7 @@
           <para>Types are as follows:</para>
 
           <programlisting>        <emphasis role="bold">6to4</emphasis> or <emphasis
-              role="bold">6in4</emphasis>  - 6to4 or 6in4 tunnel. The <emphasis
-              role="bold">6in4</emphasis> synonym was added in 4.4.24.
+              role="bold">6in4</emphasis>  - 6to4 or 6in4 tunnel.
         <emphasis role="bold">ipsec</emphasis>         - IPv4 IPSEC
         <emphasis role="bold">ipsecnat</emphasis>      - IPv4 IPSEC with NAT Traversal (UDP port 4500 encapsulation)
         <emphasis role="bold">ipip</emphasis>          - IPv4 encapsulated in IPv4 (Protocol 4)
@@ -86,7 +85,7 @@
         <emphasis role="bold">openvpnclient</emphasis> - OpenVPN client runs on the firewall
         <emphasis role="bold">openvpnserver</emphasis> - OpenVPN server runs on the firewall
         <emphasis role="bold">generic</emphasis>       - Other tunnel type
-        <emphasis role="bold">tinc</emphasis>          - TINC (added in Shorewall 4.6.6)</programlisting>
+        <emphasis role="bold">tinc</emphasis>          - TINC</programlisting>
 
           <para>If the type is <emphasis role="bold">ipsec</emphasis>, it may
           be followed by <emphasis role="bold">:ah</emphasis> to indicate that
@@ -130,7 +129,7 @@
           ?COMMENT.</para>
 
           <note>
-            <para>Beginning with Shorewall 4.5.11, ?COMMENT is a synonym for
+            <para>?COMMENT is a synonym for
             COMMENT and is preferred.</para>
           </note>
         </listitem>
@@ -159,7 +158,7 @@
           network address and if your kernel and iptables include iprange
           match support then IP address ranges are also allowed.</para>
 
-          <para>Beginning with Shorewall 4.5.3, a list of addresses or ranges
+          <para>A list of addresses or ranges
           may be given. Exclusion (<citerefentry><refentrytitle>shorewallng-exclusion</refentrytitle><manvolnum>5</manvolnum></citerefentry> ) is not supported.</para>
         </listitem>
       </varlistentry>

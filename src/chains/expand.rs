@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-//! `expand_rule`: the uniform way to generate rules from SOURCE, DEST and ORIGINAL DEST
-//! (Perl: Chains.pm::expand_rule, expand_rule1, handle_exclusion and helpers).
+// Modified for shorewallng since 2026.
+//! `expand_rule`: the uniform way to generate rules from SOURCE, DEST and
+//! ORIGINAL DEST.
 //!
 //! A rule's SOURCE and DEST give an interface and a list of networks each,
 //! possibly with exclusions (`!`), and ORIGINAL DEST a list of addresses.
@@ -22,7 +23,7 @@ use crate::diag::{Error, ErrorKind, Result};
 use crate::family::Family;
 use regex_lite::Regex;
 
-/// Arguments of `expand_rule` (Perl passes a long positional list).
+/// Arguments of `expand_rule`.
 #[derive(Debug, Clone)]
 pub struct ExpandArgs {
     pub chain: ChainId,
@@ -83,7 +84,6 @@ impl ExpandArgs {
 }
 
 /// Split `a,b!c` into nets and exclusions.
-// Perl: Chains.pm::handle_network_list
 pub(crate) fn handle_network_list(list: &str, srcdst: &str) -> Result<(String, String)> {
     let bad = || Error::config(ErrorKind::InvalidValue, format!("Invalid {} network list ({})", srcdst, list), None);
     let mut nets = String::new();
@@ -126,13 +126,12 @@ pub(crate) fn handle_network_list(list: &str, srcdst: &str) -> Result<(String, S
 }
 
 /// Split an interface:address pair of a SOURCE column.
-// Perl: Chains.pm::isolate_source_interface
 pub fn isolate_interface(family: Family, spec: &str) -> (String, String) {
     isolate(family, spec, true)
 }
 
 /// Split an interface:address pair of a DEST column.
-// Perl: Chains.pm::isolate_dest_interface (the non-detect part)
+// (`detect` is handled by `detect_addresses`)
 pub fn isolate_dest(family: Family, spec: &str) -> (String, String) {
     isolate(family, spec, false)
 }
@@ -181,7 +180,6 @@ fn isolate(family: Family, spec: &str, source: bool) -> (String, String) {
 }
 
 /// Split a host list, keeping `[...]` and `(...)` groups together.
-// Perl: Chains.pm::split_host_list
 pub fn split_host_list(input: &str, loose: bool) -> Result<Vec<String>> {
     let bad = |m: String| Error::config(ErrorKind::InvalidValue, m, None);
     let list = crate::config::columns::split_list(input, "host")?;
@@ -221,8 +219,8 @@ pub fn split_host_list(input: &str, loose: bool) -> Result<Vec<String>> {
     Ok(result)
 }
 
-/// One expansion of a rule (one SOURCE and one DEST) while `expand_rule1`
-/// builds it (Perl: the locals of Chains.pm::expand_rule1).
+/// One expansion of a rule (one SOURCE and one DEST) while `expand_source_dest`
+/// builds it.
 struct Expansion {
     chain: ChainId,
     table: Table,
@@ -267,20 +265,19 @@ impl RuleBuilder<'_> {
         split_host_list(list, false).unwrap_or_else(|_| list.split(',').map(str::to_string).collect())
     }
 
-    /// Source network match (Perl: match_source_net), recording MAC usage.
+    /// Source network match, recording MAC usage.
     fn src_match(&mut self, net: &str, restriction: Restriction, mac: &mut bool) -> Result<Vec<Match>> {
         let t = self.match_net(net, restriction, true, Some(mac))?;
         self.merge_matches(&t.into())
     }
 
-    /// Destination network match (Perl: match_dest_net).
+    /// Destination network match.
     fn dst_match(&mut self, net: &str, restriction: Restriction) -> Result<Vec<Match>> {
         let t = self.match_net(net, restriction, false, None)?;
         self.merge_matches(&t.into())
     }
 
     /// Add a rule with a builtin target, splitting long port lists and ICMP type lists.
-    // Perl: Chains.pm::add_rule (with $expandports)
     pub fn add_rule_expandports(&mut self, chain: ChainId, target: &str, matches: Vec<Match>) -> Result<()> {
         let mut text = String::new();
         for m in &matches {
@@ -342,7 +339,8 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    /// Perl: Chains.pm::expand_rule
+    /// Expand a rule: one `expand_source_dest` for each SOURCE and DEST
+    /// combination. Returns the destination interface, if any.
     pub fn expand_rule(&mut self, a: ExpandArgs) -> Result<Option<String>> {
         if self.chains.get(a.chain).complete {
             return Ok(None);
@@ -358,11 +356,11 @@ impl RuleBuilder<'_> {
             }
         };
         // a parenthesised list: one expansion per element (an empty element
-        // is `-`, split_list3); an empty or `-` value is none
+        // is `-`, split_paren_args); an empty or `-` value is none
         let list = |v: &Option<String>, kind: &str| -> Result<Vec<Option<String>>> {
             let one = |v: &str| Some(unparen(v)).filter(|v| !v.is_empty()).and_then(given_owned);
             match v.as_deref() {
-                Some(t) if paren.is_match(t) => Ok(crate::config::columns::split_list3(t, kind)?.iter().map(|e| one(e)).collect()),
+                Some(t) if paren.is_match(t) => Ok(crate::config::columns::split_paren_args(t, kind)?.iter().map(|e| one(e)).collect()),
                 Some(t) => Ok(vec![one(t)]),
                 None => Ok(vec![None]),
             }
@@ -377,7 +375,7 @@ impl RuleBuilder<'_> {
                 b.source = s.clone();
                 b.dest = d.clone();
                 b.origdest = origdest.clone();
-                if let Some(r) = self.expand_rule1(b)? {
+                if let Some(r) = self.expand_source_dest(b)? {
                     let tc = self.cx.cfg.conf.tc_enabled.value;
                     if !a.device.is_empty() && a.device != r && matches!(tc, TcEnabled::Internal | TcEnabled::Shared) {
                         return Err(self.err(ErrorKind::InvalidValue, format!("Class Id {} is not associated with device {}", a.classid, r)));
@@ -393,8 +391,7 @@ impl RuleBuilder<'_> {
     /// the networks and exclusions, then the rules (in an exclusion chain
     /// when the exclusion is not trivial). Returns the destination
     /// interface, if any.
-    // Perl: Chains.pm::expand_rule1
-    fn expand_rule1(&mut self, a: ExpandArgs) -> Result<Option<String>> {
+    fn expand_source_dest(&mut self, a: ExpandArgs) -> Result<Option<String>> {
         let Some(mut x) = self.expansion(&a)? else {
             return Ok(None);
         };
@@ -569,7 +566,6 @@ impl RuleBuilder<'_> {
 
     /// Exclusion in a RETURN or CONTINUE rule: mark the excluded packets and
     /// make the rule match only unmarked ones.
-    // Perl: Chains.pm::handle_exclusion
     fn mark_exclusions(&mut self, x: &mut Expansion) -> Result<()> {
         let chain = x.chain;
         if x.table != Table::Mangle {
@@ -721,7 +717,7 @@ impl RuleBuilder<'_> {
                         self.add_target_jump(chain, targetref, &a.target, matches)?;
                     } else {
                         let lc = self.chains.logchain(&mut self.cx.here(), chain, &LogJump { level: &x.loglevel, tag: &x.logtag, exceptionrule: &a.exceptionrule, disposition: &x.disposition, target: &a.target })?;
-                        // Perl: add_expanded_jump( ..., $terminating{$basictarget} || $targetref->{complete}, ... )
+                        // a goto when the target terminates or its chain is complete
                         let goto = self.chains.goto_ok && (self.chains.terminating.contains(&x.basictarget) || targetref.is_some_and(|t| self.chains.get(t).complete));
                         self.chains.add_ijump(chain, if goto { Jump::G } else { Jump::J }, To::Chain(lc), pm)?;
                     }
@@ -741,14 +737,12 @@ impl RuleBuilder<'_> {
     }
 
     /// Open a run-time loop or conditional in a chain; `end` closes it.
-    // Perl: Chains.pm::push_command
     fn push_command(&mut self, chain: ChainId, command: &str, end: &str, ends: &mut Vec<String>) {
         self.chains.add_commands(chain, &[command]);
         self.chains.incr_cmd_level(chain);
         ends.push(end.to_string());
     }
 
-    // Perl: Chains.pm::pop_commands
     fn pop_commands(&mut self, chain: ChainId, ends: &mut Vec<String>) {
         while let Some(e) = ends.pop() {
             self.chains.decr_cmd_level(chain);
@@ -758,7 +752,6 @@ impl RuleBuilder<'_> {
 
     /// `detect:<interfaces>`: match the first address of each interface at run time.
     /// `flag` is `-d` (PREROUTING destination) or `--ctorigdst` (ORIGINAL DEST).
-    // Perl: Chains.pm::isolate_dest_interface / handle_original_dest (detect branches)
     fn detect_addresses(&mut self, chain: ChainId, list: &str, ends: &mut Vec<String>, flag: &str) -> Result<Vec<Match>> {
         let nil = crate::rtvars::nilip(self.cx.family);
         let interfaces: Vec<&str> = list.split_whitespace().collect();
@@ -787,7 +780,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Returns (networks, exclusions) of the ORIGINAL DEST column; may add matches to `rule`.
-    // Perl: Chains.pm::handle_original_dest
     fn handle_original_dest(&mut self, origdest: &str, chain: ChainId, rule: &mut Vec<Match>, ends: &mut Vec<String>) -> Result<(String, String)> {
         if !self.cx.cfg.caps.feature(Cap::ConntrackMatch) {
             return Ok((String::new(), String::new()));
@@ -817,7 +809,6 @@ impl RuleBuilder<'_> {
     }
 
     /// `-m conntrack --ctorigdst` for one network.
-    // Perl: Chains.pm::match_orig_dest
     pub fn match_orig_dest(&mut self, net: &str) -> Result<Vec<Match>> {
         if net == self.cx.family.allip() || !self.cx.cfg.caps.feature(Cap::ConntrackMatch) {
             return Ok(Vec::new());
@@ -842,7 +833,6 @@ impl RuleBuilder<'_> {
     }
 
     /// Add the target rule: a goto/jump to a chain or a builtin target.
-    // Perl: Chains.pm::add_expanded_jump / add_rule
     fn add_target_jump(&mut self, chain: ChainId, targetref: Option<ChainId>, target: &str, matches: Vec<Match>) -> Result<()> {
         match targetref {
             Some(t) => {
@@ -856,7 +846,6 @@ impl RuleBuilder<'_> {
         Ok(())
     }
 
-    // Perl: Chains.pm::verify_source_interface
     fn verify_source_interface(&mut self, iiface: &str, restriction: Restriction, chain: ChainId, ends: &mut Vec<String>) -> Result<Vec<Match>> {
         let name = iiface.strip_prefix('!').unwrap_or(iiface);
         self.check_interface_name(name)?;
@@ -874,11 +863,11 @@ impl RuleBuilder<'_> {
             if self.chains.get(chain).table == Table::Nat {
                 if !self.rules.idiotcount {
                     self.rules.idiotcount = true;
-                    self.warn("Using an interface as the masq SOURCE requires the interface to be up and configured when Shorewallng starts/restarts/reloads");
+                    self.warn("Using an interface as the masq SOURCE requires the interface to be up and configured when shorewallng starts/restarts/reloads");
                 }
             } else if !self.rules.idiotcount1 {
                 self.rules.idiotcount1 = true;
-                self.warn("Using an interface as the SOURCE in a T: rule requires the interface to be up and configured when Shorewallng starts/restarts/reloads");
+                self.warn("Using an interface as the SOURCE in a T: rule requires the interface to be up and configured when shorewallng starts/restarts/reloads");
             }
             let nets = self.get_interface_nets(name);
             self.push_command(chain, &format!("for source in {}; do", nets), "done", ends);
@@ -891,7 +880,6 @@ impl RuleBuilder<'_> {
         self.imatch_source_dev(iiface)
     }
 
-    // Perl: Chains.pm::verify_dest_interface
     fn verify_dest_interface(&mut self, diface: &str, restriction: Restriction, chain: ChainId, iiface: &str, ends: &mut Vec<String>) -> Result<Vec<Match>> {
         let name = diface.strip_prefix('!').unwrap_or(diface);
         self.check_interface_name(name)?;
@@ -935,7 +923,6 @@ impl RuleBuilder<'_> {
 
 impl Chains {
     /// Next exclusion chain name for a table.
-    // Perl: Chains.pm::newexclusionchain
     pub fn new_exclusion_name(&mut self, t: Table) -> String {
         let v = self.next_seq(t.name()) - 1;
         format!("~excl{}", v)
@@ -980,7 +967,7 @@ fn split_piece(matches: &[Match], piece: &str) -> Option<MatchSeq> {
     Some(seq)
 }
 
-// Perl: Chains.pm::handle_port_list
+// Split a long `--sports`/`--dports` list into rules of at most 15 ports.
 fn handle_port_list(rule: &str, dport: bool, first: &str, ports: &str, rest: &str, out: &mut Vec<String>) {
     let sports = static_re!(r"^(.* --sports\s+)([^ ]+)(.*)$");
     if ports.matches([',', ':']).count() + 1 > 15 {
