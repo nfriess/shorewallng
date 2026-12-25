@@ -1,0 +1,14 @@
+# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.Beats
+#
+# This macro handles Elastic Beats traffic to Logstash.
+# It allows 5044/tcp, the default port of the Logstash Beats input, which
+# Filebeat, Metricbeat, Packetbeat, Winlogbeat and the other Beats send
+# their events to. SOURCE runs the Beat, DEST runs Logstash. A Beat that
+# sends directly to Elasticsearch uses its HTTP port (9200/tcp by
+# default) instead, which this macro does not allow.
+#
+###############################################################################
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER
+
+PARAM	-	-	tcp	5044

@@ -1,0 +1,15 @@
+# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.NFSv4
+#
+# This macro handles NFSv4 traffic (NFS 4.0, 4.1 and 4.2) over TCP.
+# It allows 2049/tcp only: NFS version 4 needs neither rpcbind nor
+# mountd. DEST is the NFS server. With NFS version 4.0, delegations also
+# need a callback connection from the server to the client, which this
+# macro does not allow; version 4.1 and later use the client's own
+# connection. For NFS with rpcbind and mountd see macro.NFS.
+# You should only allow NFS traffic between hosts you fully trust.
+#
+###############################################################################
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER
+
+PARAM	-	-	tcp	2049

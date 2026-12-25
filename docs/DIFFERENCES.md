@@ -77,6 +77,11 @@ truthiness. Anything else is an error that names the expression.
     sets `hashlimit.shorewallng0`, ...; Shorewall: `shorewall0`, ...).
 * The shipped data lives in one merged tree (`share/`): per-family differences
   use `?if __IPV4` / `?if __IPV6`, and IPv6-only macros are in `share/ipv6/Macros`.
+* The SIP macro also allows SIP over TCP, 5060/tcp, and SIP over TLS,
+  5061/tcp, without an explicit helper (the sip helper can only be
+  attached to udp, and it cannot inspect encrypted signalling). Its
+  5060/udp rule, with the sip helper when helpers are attached explicitly,
+  is unchanged.
 * The templates and samples do not set STARTUP_ENABLED, PAGER, PERL,
   PERL_HASH_SEED, RSH_COMMAND, RCP_COMMAND, FIREWALL, LOGFILE, STARTUP_LOG,
   LOG_VERBOSITY or DISABLE_IPV6, which shorewallng has removed (see "Dropped features"
@@ -742,6 +747,15 @@ or where its behaviour depends on chance.
   owner can read (`O_EXCL`, so a symbolic link planted at its name is never
   followed), synced to disk before it is renamed into place. What to do:
   remove the file or choose another output path.
+* **AUTOHELPERS defaults to No.** Shorewall 5.2.9 treated a missing or
+  empty AUTOHELPERS as Yes: the shipped `conntrack` file then attaches every
+  available helper to its standard port on all interfaces. shorewallng
+  treats it as No, and all its templates and samples set No: only the
+  macros (`FTP`, `SIP`, ...), the HELPER column and your own `conntrack`
+  entries attach helpers. Traffic that only a policy accepts (`loc net
+  ACCEPT`) therefore gets no helper, which active FTP, PPTP and SIP through
+  NAT need. An explicit Yes or No means what it did. What to do: see
+  MIGRATION.md, section 7.
 * **IGNOREUNKNOWNVARIABLES defaults to No.** Shorewall 5.2.9's code
   treated a missing IGNOREUNKNOWNVARIABLES line as Yes, although its man
   page and templates say No: an undefined `$NAME` in a configuration line

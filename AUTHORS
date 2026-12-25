@@ -13,7 +13,9 @@ shorewallng
 
   2026 Nathan Friess <nathan.friess@gmail.com>
        The Rust compiler and command-line tool, the nftables back end and
-       its run-time library, the packaging, and the changes to everything
+       its run-time library, the packaging, the macros Beats, DNSTLS,
+       HASS, HEOS, Loki, MikroTikWinbox, NFSv4 and WireGuard (share/Macros),
+       and the changes to everything
        derived from Shorewall.
 
 
@@ -24,7 +26,8 @@ Shorewall 5.2.9, from which shorewallng is derived
        Shorewall: the compiler and the command-line tool (translated to
        Rust in src/), the run-time shell library (share/runtime/lib.common,
        lib.runtime, prog.footer), the actions and macros (share/Actions,
-       share/Macros, share/actions.std, share/helpers), the configuration
+       share/Macros but for the macros named above, share/actions.std,
+       share/helpers), the configuration
        templates (share/configfiles), wait4ifup, the SysV init script
        (pkg/init.sh), the systemd units (with Jonathan Underwood) and the
        manual pages (docs/man).

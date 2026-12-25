@@ -1,9 +1,9 @@
 # Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 # shorewallng -- /usr/share/shorewallng/Macros/macro.Cockpit
 #
-# This macro handles Time protocol (RFC868).
-# Unless you are supporting extremely old hardware or software,
-# you shouldn't be using this.  NTP is a superior alternative.
+# This macro handles Cockpit web-based server administration traffic.
+# It allows 9090/tcp, the default port of the Cockpit web interface.
+# DEST is the server that runs Cockpit.
 #
 #		By Eric Teeter
 ###############################################################################

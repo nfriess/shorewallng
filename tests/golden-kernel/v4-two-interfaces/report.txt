@@ -1335,6 +1335,7 @@ Macros in <SHARE>:
   Apcupsd	 handles apcupsd traffic
   Auth		 handles Auth (identd) traffic
   BGP		 handles BGP4 traffic
+  Beats		 handles Elastic Beats traffic to Logstash
   BitTorrent	 handles BitTorrent traffic for BitTorrent 3.1 and earlier
   BitTorrent32	 handles BitTorrent traffic for BitTorrent 3.2 and later
   Bitcoin	 handles Bitcoin P2P traffic
@@ -1345,11 +1346,12 @@ Macros in <SHARE>:
   BitcoinZMQ	 handles Bitcoin ZMQ traffic
   CVS		 handles connections to the CVS pserver
   Citrix	 handles Citrix/ICA traffic (ICA, ICA Browser, CGP a.k.a
-  Cockpit	 handles Time protocol (RFC868)
+  Cockpit	 handles Cockpit web-based server administration traffic
   DAAP		 handles DAAP (Digital Audio Access Protocol) traffic
   DCC		 handles DCC (Distributed Checksum Clearinghouse) traffic
   DHCPfwd	 (bidirectional) handles forwarded DHCP traffic
   DNS		 handles DNS traffic
+  DNSTLS	 handles encrypted DNS traffic on port 853 (DNS over TLS)
   Distcc	 handles connections to the Distributed Compiler service
   DropUPnP	 silently drops UPnP probes on UDP port 1900
   Edonkey	 handles Edonkey traffic
@@ -1361,6 +1363,8 @@ Macros in <SHARE>:
   Git		 handles Git traffic
   Gnutella	 handles Gnutella traffic
   Goto-Meeting	 handles Citrix/Goto Meeting
+  HASS		 handles Home Assistant web interface and API traffic
+  HEOS		 handles HEOS control traffic (Denon and Marantz audio)
   HKP		 handles OpenPGP HTTP keyserver protocol traffic
   HTTP		 handles plaintext HTTP (WWW) traffic
   HTTPS		 handles HTTPS (WWW over TLS) traffic
@@ -1392,14 +1396,17 @@ Macros in <SHARE>:
   L2TP		 (bidirectional) handles Layer 2 Tunneling Protocol traffic
   LDAP		 handles plaintext LDAP traffic
   LDAPS		 handles encrypted LDAP traffic
+  Loki		 handles Grafana Loki HTTP API and gRPC traffic
   MSA		 handles mail message submission agent (MSA) traffic
   MSNP		 handles MSNP (MicroSoft Notification Protocol)
   MSSQL		 handles MSSQL (Microsoft SQL Server)
   Mail		 handles SMTP (email secure and insecure) traffic
+  MikroTikWinbox	 handles MikroTik Winbox traffic (RouterOS management)
   MongoDB	 handles MongoDB Daemon/Router traffic
   Munin		 handles Munin networked resource monitoring traffic
   MySQL		 handles connections to the MySQL server
   NFS		 handles NFS v4.1+ traffic with default ports
+  NFSv4		 handles NFSv4 traffic (NFS 4.0, 4.1 and 4.2) over TCP
   NNTP		 handles plaintext NNTP traffic (Usenet)
   NNTPS		 handles encrypted NNTP traffic (Usenet)
   NTP		 handles NTP traffic
@@ -1469,6 +1476,7 @@ Macros in <SHARE>:
   Webcache	 handles Web Caches and Dansguardian traffic
   Webmin	 handles Webmin traffic
   Whois		 handles whois (nicname) traffic
+  WireGuard	 handles WireGuard VPN traffic
   Xymon		 handles Xymon traffic
   Zabbix	 handles Zabbix monitoring software traffic from server to agent
   mDNS		 handles multicast DNS traffic from DEST zone

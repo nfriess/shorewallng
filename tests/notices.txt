@@ -281,7 +281,6 @@ share/Actions/action.rejNotSyn	# (c) 2017 Tom Eastep (teastep@shorewall.net)
 share/Actions/action.rejNotSyn	# it under the terms of Version 2 of the GNU General Public License
 share/Actions/action.rejNotSyn	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Actions/action.template	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
-share/Macros/IPFS-swarm	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.AMQP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.A_AllowICMPs	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.A_DropDNSrep	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
@@ -291,6 +290,7 @@ share/Macros/macro.Amanda	# Derived from Shorewall 5.2.9, (c) Tom Eastep and con
 share/Macros/macro.Apcupsd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Auth	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.BGP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Beats	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
 share/Macros/macro.BitTorrent	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.BitTorrent32	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Bitcoin	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
@@ -306,6 +306,7 @@ share/Macros/macro.DAAP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contr
 share/Macros/macro.DCC	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.DHCPfwd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.DNS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.DNSTLS	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
 share/Macros/macro.Distcc	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.DropUPnP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Edonkey	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
@@ -317,6 +318,8 @@ share/Macros/macro.GRE	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contri
 share/Macros/macro.Git	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Gnutella	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Goto-Meeting	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.HASS	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+share/Macros/macro.HEOS	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
 share/Macros/macro.HKP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.HTTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.HTTPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
@@ -348,14 +351,17 @@ share/Macros/macro.Kpasswd	# Derived from Shorewall 5.2.9, (c) Tom Eastep and co
 share/Macros/macro.L2TP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.LDAP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.LDAPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.Loki	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
 share/Macros/macro.MSA	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.MSNP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.MSSQL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Mail	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.MikroTikWinbox	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
 share/Macros/macro.MongoDB	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Munin	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.MySQL	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.NFS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.NFSv4	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
 share/Macros/macro.NNTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.NNTPS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.NTP	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
@@ -425,6 +431,7 @@ share/Macros/macro.Web	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contri
 share/Macros/macro.Webcache	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Webmin	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Whois	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
+share/Macros/macro.WireGuard	# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
 share/Macros/macro.Xymon	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.Zabbix	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.
 share/Macros/macro.mDNS	# Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Modified for shorewallng since 2026.

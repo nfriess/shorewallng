@@ -1,0 +1,14 @@
+# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.DNSTLS
+#
+# This macro handles encrypted DNS traffic on port 853 (DNS over TLS).
+# It allows 853/tcp, DNS over TLS (DoT, RFC 7858), and 853/udp, DNS over
+# DTLS (RFC 8094) and DNS over QUIC (DoQ, RFC 9250). DEST is the DNS
+# resolver. For plain DNS on port 53 see macro.DNS; DNS over HTTPS uses
+# 443/tcp (macro.HTTPS) and 443/udp (macro.QUIC).
+#
+###############################################################################
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER
+
+PARAM	-	-	udp	853
+PARAM	-	-	tcp	853

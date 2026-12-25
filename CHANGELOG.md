@@ -39,6 +39,11 @@ gives the steps.
   to keep the old prefix for tools that search the log for it (section 7
   of [docs/MIGRATION.md](docs/MIGRATION.md)). With the default, a zone
   name may have up to 10 characters (it was 5).
+* **AUTOHELPERS defaults to No** (it was Yes), and all templates and samples
+  set No. A configuration that does not set it, or sets it empty, attaches
+  conntrack helpers only through the macros, the HELPER column and its own
+  `conntrack` entries. Set `AUTOHELPERS=Yes` to keep the old behaviour
+  (section 7 of [docs/MIGRATION.md](docs/MIGRATION.md)).
 * **Names in the compiled script and the running firewall:** the nat chain
   `SHOREWALL` is `SHOREWALLNG` (`DOCKER=Yes`), `SHOREWALL_VERSION` is
   `SHOREWALLNG_VERSION`, `shorewall[6]_is_started` is
@@ -187,6 +192,20 @@ gives the steps.
   action's SW_DBL_IPSET and SW_DBL_TIMEOUT are set from DYNAMIC_BLACKLIST,
   as in Shorewall 5.2.9. Earlier versions did not set them, and the action
   failed.
+* **New macros** in share/Macros, for both IPv4 and IPv6: `Beats`
+  (Elastic Beats to the Logstash Beats input, 5044/tcp), `DNSTLS` (DNS
+  over TLS, DTLS and QUIC, 853/tcp and 853/udp), `HASS` (Home Assistant,
+  8123/tcp), `HEOS` (HEOS control, 1255/tcp), `Loki` (Grafana Loki, HTTP
+  3100/tcp and gRPC 9095/tcp), `MikroTikWinbox` (MikroTik Winbox,
+  8291/tcp), `NFSv4` (NFS version 4 only, 2049/tcp) and `WireGuard`
+  (WireGuard, 51820/udp). A configuration's own `macro.<name>` (in its
+  configuration directory, or in another CONFIG_PATH directory) still takes
+  the place of the bundled macro of the same name.
+* **The SIP macro also allows SIP over TCP and TLS**: 5060/tcp and
+  5061/tcp, without an explicit helper (the sip helper can only be
+  attached to udp, and it cannot inspect encrypted signalling). Its
+  5060/udp rule is unchanged, with the sip helper when helpers are
+  attached explicitly (docs/DIFFERENCES.md).
 
 ### Generated rules
 

@@ -254,6 +254,15 @@ Shorewall 5.2.9".
   Inside `shorewallng.conf` itself an undefined variable is always an
   error. `?IF` tests are not affected. Define the variable, in `params` or
   the environment, or set IGNOREUNKNOWNVARIABLES=Yes.
+* **AUTOHELPERS defaults to No.** A configuration that sets AUTOHELPERS,
+  to Yes or No, works as before. If yours does not set it, or sets it empty,
+  Shorewall 5.2.9 attached the conntrack helpers to all traffic on their
+  standard ports; now only the macros (`FTP`, `SIP`, ...), the HELPER column
+  and your own `conntrack` entries do. Connections that a policy accepts
+  (`loc net ACCEPT`), or a rule without a macro or helper (`ACCEPT loc net
+  tcp 21`), lose the helper that active FTP, PPTP or SIP through NAT needs.
+  Add a macro rule such as `FTP(ACCEPT) loc net`, or set AUTOHELPERS=Yes to
+  keep the old behaviour.
 * **HELPERS** takes the documented helper names only: write `ftp`, not
   `ftp-0` (the same for `irc`, `sane`, `sip` and `tftp`).
 * **RPFILTER_DISPOSITION** takes DROP or A_DROP. REJECT and A_REJECT are
@@ -513,7 +522,8 @@ not an open firewall.
 5. Delete the removed options (section 5), and move your own variables
    from `shorewallng.conf` to `params` or the environment (section 6).
 6. Check numbers with a leading 0, AUTOMAKE, quoted values,
-   IGNOREUNKNOWNVARIABLES, HELPERS and RPFILTER_DISPOSITION (section 7).
+   IGNOREUNKNOWNVARIABLES, AUTOHELPERS, HELPERS and RPFILTER_DISPOSITION
+   (section 7).
 7. Set the variables the configuration needs at boot in
    `/etc/default/shorewallng[6]` (section 8).
 8. Replace old command-line forms in `/etc/default/shorewallng[6]`, init

@@ -304,7 +304,7 @@ options! {
     Exportmodules = "EXPORTMODULES", exportmodules: bool, YesNo(No), -;
     UsePhysicalNames = "USE_PHYSICAL_NAMES", use_physical_names: bool, YesNo(No), -;
     Helpers = "HELPERS", helpers: String, Special, -;
-    Autohelpers = "AUTOHELPERS", autohelpers: bool, YesNo(Yes), -;
+    Autohelpers = "AUTOHELPERS", autohelpers: bool, YesNo(No), -;
     RestoreRoutemarks = "RESTORE_ROUTEMARKS", restore_routemarks: bool, YesNo(Yes), -;
     // read while the file is read, so by the CLI too
     Ignoreunknownvariables = "IGNOREUNKNOWNVARIABLES", ignoreunknownvariables: bool, YesNo(No), CLI;

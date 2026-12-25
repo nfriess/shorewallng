@@ -7,7 +7,8 @@ Comment: Derived from Shorewall 5.2.9, © Tom Eastep and contributors.
  derived from the Shorewall compiler and command-line tool.
  The configuration templates, samples, actions, macros, the run-time shell
  library, the manual pages and the init and service files are adapted from
- Shorewall 5.2.9 (https://shorewall.org).
+ Shorewall 5.2.9 (https://shorewall.org), except for the macros that the
+ AUTHORS file credits to shorewallng.
  .
  shorewallng as a whole is licensed under the GPL, version 2 or later.
  The sample configurations are under the LGPL, version 2.1 or later, and

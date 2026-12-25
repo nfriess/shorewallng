@@ -1,0 +1,13 @@
+# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.MikroTikWinbox
+#
+# This macro handles MikroTik Winbox traffic (RouterOS management).
+# It allows 8291/tcp only, the port on which MikroTik RouterOS accepts
+# Winbox connections. DEST is the MikroTik device. The RouterOS API
+# (8728/tcp, 8729/tcp with TLS), MikroTik Neighbor Discovery (MNDP,
+# 5678/udp) and MAC-Telnet and MAC-Winbox (20561/udp) are not allowed.
+#
+###############################################################################
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER
+
+PARAM	-	-	tcp	8291

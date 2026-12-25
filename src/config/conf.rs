@@ -1758,6 +1758,7 @@ mod tests {
         assert_eq!(c.globals.blacklist_states, "NEW,ESTABLISHED,INVALID,UNTRACKED");
         assert!(c.accounting);
         assert!(!c.implicit_continue);
+        assert!(!c.autohelpers);
         assert_eq!(c.globals.dbl, DblFlags::CLASSIC);
         assert!(!c.ignoreunknownvariables);
         assert!(!c.ignore_unknown_variables());

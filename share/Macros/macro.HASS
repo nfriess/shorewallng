@@ -1,0 +1,12 @@
+# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.HASS
+#
+# This macro handles Home Assistant web interface and API traffic.
+# It allows 8123/tcp, the default HTTP port of Home Assistant (HASS),
+# used by its web interface, its companion apps and its REST and
+# WebSocket APIs. DEST runs Home Assistant.
+#
+###############################################################################
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER
+
+PARAM	-	-	tcp	8123

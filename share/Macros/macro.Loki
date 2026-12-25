@@ -1,0 +1,15 @@
+# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.Loki
+#
+# This macro handles Grafana Loki HTTP API and gRPC traffic.
+# It allows 3100/tcp, Loki's default HTTP port, which log agents (such
+# as Promtail and Grafana Alloy) use to push logs and Grafana uses to
+# query them, and 9095/tcp, Loki's default gRPC port, which the
+# components of a distributed Loki use to talk to each other and some
+# clients use to push logs. DEST runs Loki.
+#
+###############################################################################
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER
+
+PARAM	-	-	tcp	3100
+PARAM	-	-	tcp	9095

@@ -453,43 +453,55 @@ ACCEPT    $FW                 eth0:192.0.2.10     tcp     -       22</programlis
         role="bold">Yes</emphasis>|<emphasis role="bold">No</emphasis>]</term>
 
         <listitem>
-          <para>When set to <option>Yes</option>
-          (the default), the generated ruleset will automatically associate
-          helpers with applications that require them (FTP, IRC, etc.). When
-          configuring your firewall on systems running kernel 3.5 or later, it
-          is recommended that you:</para>
+          <para>Controls how Netfilter helpers are attached to the
+          connections of applications that need them (FTP, SIP, PPTP, TFTP,
+          etc.). A helper follows such an application's control connection,
+          so that the related connections it negotiates are recognized. The
+          default, used when the option is not set or is empty, is
+          <option>No</option>.</para>
 
-          <orderedlist>
-            <listitem>
-              <para>Set AUTOHELPERS=No.</para>
-            </listitem>
+          <variablelist>
+            <varlistentry>
+              <term><option>No</option></term>
 
-            <listitem>
-              <para>Modify the HELPERS setting (see below) to list the helpers
-              that you need.</para>
-            </listitem>
+              <listitem>
+                <para>Helpers are attached only where the configuration asks
+                for them: by a rule that uses the macro of such an
+                application (for example FTP or SIP), by a rule with a helper
+                in the HELPER column of
+                <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>,
+                or by an entry that you add to
+                <citerefentry><refentrytitle>shorewallng-conntrack</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+              </listitem>
+            </varlistentry>
 
-            <listitem>
-              <para>Either:</para>
+            <varlistentry>
+              <term><option>Yes</option></term>
 
-              <orderedlist numeration="loweralpha">
-                <listitem>
-                  <para>Modify <citerefentry><refentrytitle>shorewallng-conntrack</refentrytitle><manvolnum>5</manvolnum></citerefentry> to only apply helpers where they are required; or</para>
-                </listitem>
+              <listitem>
+                <para>The shipped
+                <citerefentry><refentrytitle>shorewallng-conntrack</refentrytitle><manvolnum>5</manvolnum></citerefentry>
+                file attaches every available helper that HELPERS (see below)
+                enables to all traffic to the helper's standard port, on every
+                interface and from the firewall itself.</para>
+              </listitem>
+            </varlistentry>
+          </variablelist>
 
-                <listitem>
-                  <para>Specify the appropriate helper in the HELPER column in
-                  <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>.</para>
+          <para>Set AUTOHELPERS=Yes when connections that need a helper are
+          accepted by a policy rather than by a rule, and you do not want to
+          list them. For example, with the policy <quote>loc net
+          ACCEPT</quote> and no rule for FTP, hosts in the
+          <emphasis>loc</emphasis> zone need it for active FTP to servers on
+          the Internet; the same applies to PPTP and SIP through NAT. With
+          Yes, helpers also process traffic from untrusted networks, so list
+          only the helpers that you need in HELPERS.</para>
 
-                  <note>
-                    <para>The macros for those applications requiring a helper
-                    automatically specify the appropriate HELPER where
-                    required.</para>
-                  </note>
-                </listitem>
-              </orderedlist>
-            </listitem>
-          </orderedlist>
+          <para>To attach one helper without AUTOHELPERS=Yes, add a rule to
+          <citerefentry><refentrytitle>shorewallng-rules</refentrytitle><manvolnum>5</manvolnum></citerefentry>:</para>
+
+          <programlisting>#ACTION         SOURCE          DEST            PROTO   DPORT
+FTP(ACCEPT)     loc             net</programlisting>
         </listitem>
       </varlistentry>
 

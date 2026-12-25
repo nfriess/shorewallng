@@ -1,0 +1,13 @@
+# (c) 2026 Nathan Friess. Licensed under the GNU General Public License, version 2 or later.
+# shorewallng -- /usr/share/shorewallng/Macros/macro.HEOS
+#
+# This macro handles HEOS control traffic (Denon and Marantz audio).
+# It allows 1255/tcp, the port of the HEOS command-line interface (CLI)
+# protocol, which controllers such as Home Assistant use to control HEOS
+# speakers and receivers. DEST is the HEOS device. HEOS devices are found
+# with SSDP (see macro.SSDP), which this macro does not allow.
+#
+###############################################################################
+#ACTION	SOURCE	DEST	PROTO	DPORT	SPORT	ORIGDEST	RATE	USER
+
+PARAM	-	-	tcp	1255
