@@ -78,11 +78,11 @@ size:
 
 # Build check with the OpenWrt SDK.
 openwrt:
-	$(MAKE) -C ../openwrt package/shorewallng/compile
+	$(MAKE) -C $(OPENWRT_SDK) package/shorewallng/compile
 
 # Copy the packages built by `make openwrt` to the OpenWrt test router at
 # $(OPENWRT_IP) (set in local.mk or the environment) and install them there.
-OPENWRT_PKGDIR := ../openwrt/bin/packages/x86_64/base
+OPENWRT_PKGDIR := $(OPENWRT_SDK)/bin/packages/x86_64/base
 OPENWRT_RELEASE := $(shell sed -n 's/^PKG_RELEASE:=//p' pkg/openwrt/Makefile)
 OPENWRT_APKS = shorewallng-$(VERSION)-r$(OPENWRT_RELEASE).apk shorewallng6-$(VERSION)-r$(OPENWRT_RELEASE).apk
 
@@ -97,7 +97,7 @@ openwrt-install:
 OPENWRT_TEST_ARGS ?=
 
 openwrt-test:
-	cd ../../nftestsuite && PYTHONPATH=src python3 -m nftestsuite $(OPENWRT_TEST_ARGS)
+	cd $(NFTESTSUITE_PATH) && PYTHONPATH=src python3 -m nftestsuite $(OPENWRT_TEST_ARGS)
 
 # Man pages: DocBook XML in docs/man, rendered with the
 # docbook-xsl manpages stylesheet into target/man (not committed). Offline:
@@ -185,8 +185,8 @@ install: release $(if $(MANDIR),$(MAN_STAMP))
 	for f in 4 6; do \
 	    if [ $$f = 6 ]; then d=$(DESTDIR)$(CONFDIR)/shorewallng6; else d=$(DESTDIR)$(CONFDIR)/shorewallng; fi; \
 	    if [ ! -d $$d ]; then \
-	        $(INSTALL) -d -m 0700 $$d; \
-	        for c in share/configfiles/ipv$$f/*; do $(INSTALL) -m 0600 $$c $$d/; done; \
+	        $(INSTALL) -d -m 0755 $$d; \
+	        for c in share/configfiles/ipv$$f/*; do $(INSTALL) -m 0644 $$c $$d/; done; \
 	    fi; \
 	done
 	if [ -n "$(MANDIR)" ]; then \

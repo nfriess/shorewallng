@@ -339,3 +339,17 @@ gives the steps.
 * The compiler's `-t`/`--timestamp`, `-l`/`--log=FILE` and
   `--log-verbosity=N` options, which earlier versions accepted and ignored,
   are usage errors (exit status 2).
+
+### Packaging
+
+* The OpenWrt binary is built with the release profile, like the other
+  builds: it aborts on a panic (the panic hook reports it and exits with
+  status 70) and has no overflow checks. OpenWrt's Rust build settings had
+  turned on unwinding and overflow checks. It is also linked without
+  unwind tables. Together this makes /usr/sbin/shorewallng about a quarter
+  smaller on x86-64 and a sixth smaller on 32-bit ARM.
+* The configuration directories /etc/shorewallng and /etc/shorewallng6 and
+  their templates are installed readable by everyone (directories 0755,
+  files 0644) by `make install`, the Debian packages and the OpenWrt
+  packages. Only root can write them; the commands that compile warn about
+  a directory or file that others can write.

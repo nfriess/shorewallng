@@ -99,8 +99,10 @@ exist. The package installs templates into `/etc/shorewallng[6]`; the copy
 replaces those of the same name. The others are the same as Shorewall
 5.2's templates, which a Shorewall configuration directory also had unless
 you deleted them (note `conntrack`, which attaches the conntrack helpers
-when AUTOHELPERS=Yes). Keep the directories readable only by root (the
-templates are installed with mode 0700/0600).
+when AUTOHELPERS=Yes). The templates are installed with mode 0755/0644:
+everyone may read them, only root may write them. Others must not be able
+to write the directories or their files (the commands that compile warn
+when they can).
 
 A `capabilities` file copied from Shorewall can be used. A capability that
 it does not list is probed when the configuration first needs it (as

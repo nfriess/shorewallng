@@ -550,7 +550,7 @@ test-packets`, `make test-nft`, `make golden-update`) are described in
 
 `make install` builds the release binary and installs it. It honours DESTDIR
 (staging, no root needed), PREFIX, SBINDIR, SHAREDIR and CONFDIR.
-`/etc/shorewallng[6]` get the default (empty) templates, mode 0700/0600, only
+`/etc/shorewallng[6]` get the default (empty) templates, mode 0755/0644, only
 if they do not exist yet. These parts are optional; each is skipped when its
 variable is empty, which is the default:
 
@@ -656,6 +656,9 @@ OpenWrt 25.12 uses apk v3 packages, which are not tar files: list one with
 About the packages:
 
 * No man pages or other documentation, to save space.
+* The binary is built with the release profile of `Cargo.toml`, like the
+  other builds (it aborts on a panic and has no overflow checks), and
+  without unwind tables.
 * `/etc/shorewallng[6]` are conffiles. Their `shorewallng[6].conf` has the
   OpenWrt settings: `LOG_LEVEL="warn"`, `SUBSYSLOCK=/var/lock/shorewallng[6]`
   and `PATH="/usr/sbin:/usr/bin:/sbin:/bin"`. They are applied at package

@@ -114,6 +114,32 @@ endef
 # Build/Compile comes from rust-package.mk (`cargo install` for the target
 # triple into $(PKG_INSTALL_DIR)).
 
+# The release profile of Cargo.toml, as `make release` and `make deb` build
+# it. rust-values.mk puts CARGO_PROFILE_RELEASE_PANIC=unwind and
+# CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true in the environment of every
+# Rust package's cargo, and environment variables override
+# [profile.release]. These assignments come after OpenWrt's on the same
+# command line, so they win: the binary aborts on a panic (the panic hook
+# reports it and exits with status 70) and has no overflow checks.
+CARGO_PKG_VARS += \
+	CARGO_PROFILE_RELEASE_PANIC=abort \
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=false
+
+# With panic=abort nothing unwinds, but the binary would still hold the
+# unwind tables (.eh_frame, .eh_frame_hdr and .gcc_except_table, or
+# .ARM.exidx and .ARM.extab on 32-bit ARM), from our code and from the
+# target's prebuilt std. The linker leaves them out (files/no-unwind.ld,
+# which keeps the .eh_frame of crtbegin and crtend). OpenWrt's strip step
+# (RSTRIP, sstrip by default) keeps every loaded section, so it would not
+# remove them. They are left out at the link rather than removed afterwards
+# with objcopy: objcopy drops the binary's GNU_RELRO segment when it removes
+# a loaded section, and it would leave crtbegin registering an address that
+# is no longer mapped, which crashes the binary at start-up.
+# RUSTFLAGS applies to the target only (cargo builds for a --target), not
+# to build scripts or proc macros.
+CARGO_RUSTFLAGS += -Clink-arg=-Wl,--no-eh-frame-hdr \
+	-Clink-arg=-Wl,-T,$(PKG_DIR_REAL)/files/no-unwind.ld
+
 # $(1): staged configuration file, $(2): product. Fails the build when an
 # edit of InstallConf's sed did not apply (the template changed).
 define CheckConf
@@ -126,12 +152,11 @@ endef
 # $(1): package root, $(2): product, $(3): ipv4 or ipv6, $(4): vardir file.
 define InstallConf
 	$(INSTALL_DIR) $(1)/etc/$(2)
-	chmod 0700 $(1)/etc/$(2)
-	$(INSTALL_CONF) $(PKG_BUILD_DIR)/share/configfiles/$(3)/* $(1)/etc/$(2)/
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/share/configfiles/$(3)/* $(1)/etc/$(2)/
 	sed -f ./files/openwrt-conf.sed -e 's|^SUBSYSLOCK=|SUBSYSLOCK=/var/lock/$(2)|' \
 		$(PKG_BUILD_DIR)/share/configfiles/$(3)/$(2).conf > $(1)/etc/$(2)/$(2).conf
 	$(call CheckConf,$(1)/etc/$(2)/$(2).conf,$(2))
-	$(INSTALL_CONF) ./files/$(4) $(1)/etc/$(2)/vardir
+	$(INSTALL_DATA) ./files/$(4) $(1)/etc/$(2)/vardir
 endef
 
 # The share tree without Samples and the configuration templates (no

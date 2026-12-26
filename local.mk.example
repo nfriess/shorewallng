@@ -4,3 +4,7 @@
 #
 # Address of the OpenWrt test router for `make openwrt-install`.
 OPENWRT_IP ?=
+# Where the OpenWRT SDK is set up to build with
+OPENWRT_SDK ?=
+# Where nftestsuite is checked out to test with
+NFTESTSUITE_PATH ?=

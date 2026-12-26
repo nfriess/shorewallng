@@ -91,6 +91,7 @@ make golden-update  # rewrite both golden snapshots after an intended change
 make clippy       # must exit 0
 make man          # render man pages (xsltproc, docbook-xsl)
 make release      # optimized build (opt-level=z, LTO, panic=abort, stripped)
+make openwrt      # the OpenWrt packages, with the SDK in ../openwrt
 make test-kernel  # opt-in: real firewalls and the CLI's command sequences in `unshare -rnm`
 make test-packets # opt-in: probes through a started firewall between namespaces
 make test-nft     # opt-in: nft --check and loads of the nftables output in `unshare -rn`
@@ -1164,6 +1165,22 @@ documents them.
   `After=network-online.target`), the SysV init script, the defaults file,
   Debian packaging and OpenWrt packaging (the OpenWrt `vardir`
   file moves `VARDIR` to `/tmp/state`).
+* `pkg/openwrt/Makefile` builds with the SDK's Rust toolchain and the
+  release profile of `Cargo.toml`. OpenWrt's Rust build settings turn on
+  unwinding and overflow checks for every Rust package; the Makefile sets
+  `panic = "abort"` and no overflow checks again, so the OpenWrt binary
+  behaves like the one of `make release` on a panic (the panic hook,
+  status 70). Nothing unwinds with `panic = "abort"`, so the unwind
+  tables (`.eh_frame`, `.eh_frame_hdr`, `.gcc_except_table`, and
+  `.ARM.exidx` and `.ARM.extab` on 32-bit ARM) are left out at the link,
+  with the linker script `pkg/openwrt/files/no-unwind.ld`; the Makefile
+  says why they are not removed with `objcopy` afterwards.
+* The package build directory of every SDK is this repository
+  (`USE_SOURCE_DIR`), so SDKs for different targets share `ipkg-install/`,
+  the OpenWrt stamp files and `target/` (which has a directory per target
+  triple). Each SDK's `package/shorewallng/compile` runs cargo again and
+  installs its own binary before it packages it, so one SDK after another
+  needs no cleaning, but never build with two SDKs at the same time.
 
 ### 8.1 Versions and the changelog
 
