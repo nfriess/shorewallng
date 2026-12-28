@@ -1,16 +1,39 @@
 # shorewallng
 
+shorewallng is a spiritual successor to the shorewall firewall from
+https://gitlab.com/shorewall .  It has been rewritten in Rust, updated
+to support nftables and other improvements, and has diverged slightly
+from the original configuration and usage.
+
 shorewallng is a firewall for Linux hosts and routers, for IPv4 and IPv6,
-in one binary. You describe the network in a configuration directory:
-zones, the interfaces and hosts that belong to them, policies between the
-zones, rules, NAT, multiple providers, traffic shaping and the state of a
-stopped firewall. shorewallng checks that configuration and compiles it
-into a shell script that loads the whole ruleset in one step; its commands
-then start, stop, reload and inspect the firewall, and change it while it
-runs (blacklisting, temporary openings, dynamic zones). The ruleset is
-written for nftables, loaded with `nft` into shorewallng's own table (see
-"The nftables back end" below); with `BACKEND=iptables` it is an
-`iptables-restore` / `ip6tables-restore` ruleset.
+in one binary.  
+
+## Why Use shorewallng?
+
+1. The configuration syntax is simple, yet powerful, allowing for many
+   different configurations including simple filtering, NAT, traffic
+   control, multiple upstream routers, and so on.
+2. Although most Linux distributions have their own preferred tool,
+   the syntax is not common across tools, whereas shorewall runs on
+   most Linux distributions, including OpenWRT.
+3. It supports rules when in "stopped" state, to default to a secure
+   configuration without locking the administrator out.
+4. It has a powerful syntax with conditionals, capability detection,
+   and the ability to add direct nft/iptables arguments for anything
+   that is not built-in.
+5. It has helper commands for dynamic changes and checking the current
+   state of the firewall.
+
+Compared to shorewall 5.2.9, shorewallng is...
+
+* Smaller, since it no longer requires perl
+* Fast
+* Supports nftables backend (and currently supports iptables during a
+  transition period)
+* Has been cleaned up for legacy code for outdated kernels and the like,
+  with more to go.
+
+## Overview
 
 shorewallng started as a Rust port of Shorewall 5.2.9 and reads Shorewall
 5.2 configurations after a few changes, which
@@ -18,8 +41,7 @@ shorewallng started as a Rust port of Shorewall 5.2.9 and reads Shorewall
 
 Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Licensed under
 GPL-2.0-or-later (see COPYING); the sample configurations are under
-LGPL-2.1-or-later, and 25 action files allow only version 2 of the GPL.
-AUTHORS lists the authors and credits.
+LGPL-2.1-or-later.  AUTHORS lists the authors and credits.
 
 Documentation:
 
@@ -187,33 +209,6 @@ started. Neither package stops the firewall on an upgrade, and on OpenWrt the up
 If the new version was installed while the old firewall was running, run
 `shorewallng start` (and `shorewallng6 start`): it loads the new rules in
 place of the old ones.
-
-## Versioning
-
-shorewallng uses [Semantic Versioning](https://semver.org/): a version is
-MAJOR.MINOR.PATCH, and [CHANGELOG.md](CHANGELOG.md) lists the changes of
-each one.
-
-* **A major version** (2.0.0) may make breaking changes. A breaking change
-  is one that can make a working configuration, script or tool fail or
-  behave differently after an upgrade: what a configuration file accepts or
-  what it means; a removed or renamed option, command or command-line
-  option; the exit statuses; the commands and state files of the compiled
-  script (what user exits and other tools may call or read); and the
-  format of the capabilities file.
-* **A minor version** (1.1.0) adds features and may deprecate an option or
-  a command. A deprecated option or command still works and warns; it is
-  removed only in the next major version, never without a minor version
-  that warned first.
-* **A patch version** (1.0.1) fixes bugs and changes nothing else.
-
-The configuration format of 1.0.0 is stable throughout 1.x: a
-configuration that 1.0.0 accepts is accepted, and means the same, in every
-1.x version. Moving from Shorewall is a one-time migration
-([docs/MIGRATION.md](docs/MIGRATION.md)); after it, upgrades within a
-major version need no change to the configuration. Messages, the
-formatting of `show` and `dump` output and the text of the compiled script
-are not part of this promise.
 
 ## The nftables back end
 
