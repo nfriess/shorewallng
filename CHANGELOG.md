@@ -348,6 +348,12 @@ gives the steps.
   turned on unwinding and overflow checks. It is also linked without
   unwind tables. Together this makes /usr/sbin/shorewallng about a quarter
   smaller on x86-64 and a sixth smaller on 32-bit ARM.
+* The OpenWrt package also builds with snapshot SDKs, which have Rust in
+  OpenWrt itself rather than in the packages feed. There the binary links
+  the Rust standard library dynamically, and the package depends on
+  libstd-rust. Such SDKs build every crate to abort at once on a panic, so
+  a panic aborts without the panic hook's report and without exit status
+  70.
 * The configuration directories /etc/shorewallng and /etc/shorewallng6 and
   their templates are installed readable by everyone (directories 0755,
   files 0644) by `make install`, the Debian packages and the OpenWrt

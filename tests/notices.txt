@@ -17,11 +17,11 @@ AUTHORS	  2011 Jonathan Underwood <jonathan.underwood@gmail.com>
 AUTHORS	  2008-2012 OpenWrt.org
 AUTHORS	  2017 Willem van den Akker <wvdakker@wilsoft.nl>
 COPYING	Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors.
-COPYING			    GNU GENERAL PUBLIC LICENSE
-COPYING	 Copyright (C) 1989, 1991 Free Software Foundation, Inc.
-COPYING	    Copyright (C) 19yy  <name of author>
+COPYING	                    GNU GENERAL PUBLIC LICENSE
+COPYING	 Copyright (C) 1989, 1991 Free Software Foundation, Inc.,
+COPYING	    Copyright (C) <year>  <name of author>
 COPYING	    the Free Software Foundation; either version 2 of the License, or
-COPYING	    Gnomovision version 69, Copyright (C) 19yy name of author
+COPYING	    Gnomovision version 69, Copyright (C) year name of author
 Cargo.toml	license = "GPL-2.0-or-later"
 README.md	Derived from Shorewall 5.2.9, (c) Tom Eastep and contributors. Licensed under
 docs/man/shorewallng-accounting.xml	      <firstname>Tom</firstname>

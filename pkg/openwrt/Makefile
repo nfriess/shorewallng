@@ -19,6 +19,20 @@
 # the staged configuration in Package/*/install, not with quilt: with
 # USE_SOURCE_DIR, patches would edit the source tree through the symlink.
 #
+# Two layouts of OpenWrt's Rust support are supported, chosen by what the
+# SDK has (RUST_IN_OPENWRT below):
+#   - Rust in OpenWrt itself ($(INCLUDE_DIR)/rust-package.mk; snapshot SDKs):
+#     a prebuilt host toolchain, and the target's std from the package
+#     libstd-rust. std is linked dynamically (libstd-<id>.so) when the SDK
+#     prefers it (CONFIG_RUST_PREFER_DYNAMIC, the default), and the package
+#     then depends on libstd-rust. With CONFIG_RUST_PANIC_IMMEDIATE_ABORT
+#     (the default) every crate, std included, aborts on a panic at once:
+#     the panic hook does not run, so a panic prints no report and does not
+#     exit with status 70.
+#   - Rust in the packages feed (feeds/packages/lang/rust; OpenWrt 25.12):
+#     the host toolchain is the package rust/host and std is linked
+#     statically.
+#
 
 PKG_DIR_REAL:=$(realpath $(dir $(lastword $(MAKEFILE_LIST))))
 
@@ -40,7 +54,13 @@ PKG_MAINTAINER:=Nathan Friess <nathan.friess@gmail.com>
 PKG_LICENSE:=GPL-2.0-or-later GPL-2.0-only
 PKG_LICENSE_FILES:=COPYING
 
+RUST_IN_OPENWRT:=$(if $(wildcard $(INCLUDE_DIR)/rust-package.mk),1)
+
+# With Rust in OpenWrt, rust-package.mk adds the build dependency on
+# libstd-rust itself.
+ifeq ($(RUST_IN_OPENWRT),)
 PKG_BUILD_DEPENDS:=rust/host
+endif
 PKG_BUILD_PARALLEL:=1
 
 # Compiled-in OpenWrt defaults (VARLIB=/lib); the vardir files installed
@@ -48,7 +68,15 @@ PKG_BUILD_PARALLEL:=1
 RUST_PKG_FEATURES:=openwrt
 
 include $(INCLUDE_DIR)/package.mk
+ifneq ($(RUST_IN_OPENWRT),)
+include $(INCLUDE_DIR)/rust-package.mk
+# The architectures with a Rust target, and libstd-rust when std is linked
+# dynamically (a Kconfig condition on RUST_PREFER_DYNAMIC).
+SHOREWALLNG_RUST_DEPENDS:=$(RUST_PKG_DEPENDS)
+else
 include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
+SHOREWALLNG_RUST_DEPENDS:=$(RUST_ARCH_DEPENDS)
+endif
 
 define Package/shorewallng/Default
   SECTION:=net
@@ -65,7 +93,7 @@ endef
 define Package/shorewallng
   $(call Package/shorewallng/Default)
   TITLE:=shorewallng zone-based firewall compiler (IPv4)
-  DEPENDS:=$(RUST_ARCH_DEPENDS) +ip +nftables-json +kmod-nft-core +kmod-nft-nat \
+  DEPENDS:=$(SHOREWALLNG_RUST_DEPENDS) +ip +nftables-json +kmod-nft-core +kmod-nft-nat \
 	+kmod-nft-fib +kmod-nf-log
 endef
 
@@ -93,7 +121,7 @@ endef
 define Package/shorewallng6
   $(call Package/shorewallng/Default)
   TITLE:=shorewallng zone-based firewall compiler (IPv6)
-  DEPENDS:=+shorewallng @IPV6 +kmod-nf-log6
+  DEPENDS:=+shorewallng @IPV6
 endef
 
 define Package/shorewallng6/description
@@ -115,12 +143,15 @@ endef
 # triple into $(PKG_INSTALL_DIR)).
 
 # The release profile of Cargo.toml, as `make release` and `make deb` build
-# it. rust-values.mk puts CARGO_PROFILE_RELEASE_PANIC=unwind and
-# CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true in the environment of every
+# it. rust-values.mk puts CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true, and
+# CARGO_PROFILE_RELEASE_PANIC=unwind (Rust in the packages feed) or abort
+# (Rust in OpenWrt, unwind with CONFIG_DEBUG), in the environment of every
 # Rust package's cargo, and environment variables override
 # [profile.release]. These assignments come after OpenWrt's on the same
-# command line, so they win: the binary aborts on a panic (the panic hook
-# reports it and exits with status 70) and has no overflow checks.
+# command line, so they win: the binary aborts on a panic and has no
+# overflow checks. With Rust in the packages feed the panic hook reports
+# the panic and exits with status 70; with Rust in OpenWrt,
+# -Cpanic=immediate-abort (see above) aborts before any hook runs.
 CARGO_PKG_VARS += \
 	CARGO_PROFILE_RELEASE_PANIC=abort \
 	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=false
@@ -135,6 +166,10 @@ CARGO_PKG_VARS += \
 # with objcopy: objcopy drops the binary's GNU_RELRO segment when it removes
 # a loaded section, and it would leave crtbegin registering an address that
 # is no longer mapped, which crashes the binary at start-up.
+# With Rust in OpenWrt, rust-values.mk already passes
+# -Cforce-unwind-tables=no and std is in libstd-<id>.so, so there are fewer
+# tables to leave out, but those of the statically linked C objects (libgcc)
+# remain; nothing unwinds there either, so the same link options apply.
 # RUSTFLAGS applies to the target only (cargo builds for a --target), not
 # to build scripts or proc macros.
 CARGO_RUSTFLAGS += -Clink-arg=-Wl,--no-eh-frame-hdr \

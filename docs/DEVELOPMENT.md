@@ -1175,6 +1175,19 @@ documents them.
   `.ARM.exidx` and `.ARM.extab` on 32-bit ARM) are left out at the link,
   with the linker script `pkg/openwrt/files/no-unwind.ld`; the Makefile
   says why they are not removed with `objcopy` afterwards.
+* The Makefile supports both layouts of OpenWrt's Rust support. OpenWrt
+  25.12 has Rust in the packages feed
+  (`feeds/packages/lang/rust/rust-package.mk`, the host toolchain from
+  `rust/host`, std linked statically). Snapshot SDKs have it in OpenWrt
+  itself (`include/rust-package.mk`, a prebuilt host toolchain, the
+  target's std from the package `libstd-rust`). The Makefile takes
+  `include/rust-package.mk` when the SDK has it (`RUST_IN_OPENWRT`).
+  There, std is linked dynamically (`libstd-<id>.so`, the SDK's default)
+  and the package depends on `libstd-rust` through the SDK's
+  `RUST_PKG_DEPENDS`. The SDK also builds every crate, std included, with
+  `-Cpanic=immediate-abort`, which no package can turn off: a panic aborts
+  at once, without the panic hook's report or status 70. The overrides
+  above (no overflow checks, no unwind tables) apply to both layouts.
 * The package build directory of every SDK is this repository
   (`USE_SOURCE_DIR`), so SDKs for different targets share `ipkg-install/`,
   the OpenWrt stamp files and `target/` (which has a directory per target

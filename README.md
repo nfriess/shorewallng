@@ -645,20 +645,24 @@ SDK's own Rust toolchain and the cargo feature `openwrt`:
     make openwrt    # make -C ../openwrt package/shorewallng/compile
 
 The `.apk` files are written to the SDK's `bin/packages/<arch>/base/`.
+The Makefile builds with OpenWrt 25.12 SDKs, whose Rust is in the packages
+feed, and with snapshot SDKs, which have Rust in OpenWrt itself and need
+its package `libstd-rust`.
 OpenWrt 25.12 uses apk v3 packages, which are not tar files: list one with
 `staging_dir/host/bin/apk adbdump FILE` in the SDK.
 
 | Package | Contents |
 |---------|----------|
-| shorewallng | /usr/sbin/shorewallng; /usr/share/shorewallng (the share tree without Samples, plus wait4ifup); /etc/shorewallng (templates, `vardir`); /etc/init.d/shorewallng (procd, START=50); /etc/hotplug.d/iface/05-shorewallng. Depends on ip and the core of nftables: nftables-json, kmod-nft-core, kmod-nft-nat, kmod-nft-fib and kmod-nf-log. The modules of the other features are optional; the package description lists them, and a compile that needs a missing one fails with an error that names the package. The iptables back end's packages are optional too (listed in the description). |
-| shorewallng6 | the /usr/sbin/shorewallng6 link; /etc/shorewallng6; /etc/init.d/shorewallng6; /etc/hotplug.d/iface/05-shorewallng6. Depends on shorewallng, IPv6 support and kmod-nf-log6. |
+| shorewallng | /usr/sbin/shorewallng; /usr/share/shorewallng (the share tree without Samples, plus wait4ifup); /etc/shorewallng (templates, `vardir`); /etc/init.d/shorewallng (procd, START=50); /etc/hotplug.d/iface/05-shorewallng. Depends on ip and the core of nftables: nftables-json, kmod-nft-core, kmod-nft-nat, kmod-nft-fib and kmod-nf-log. With a snapshot SDK it also depends on libstd-rust (the Rust standard library, linked dynamically). The modules of the other features are optional; the package description lists them, and a compile that needs a missing one fails with an error that names the package. The iptables back end's packages are optional too (listed in the description). |
+| shorewallng6 | the /usr/sbin/shorewallng6 link; /etc/shorewallng6; /etc/init.d/shorewallng6; /etc/hotplug.d/iface/05-shorewallng6. Depends on shorewallng and IPv6 support. |
 
 About the packages:
 
 * No man pages or other documentation, to save space.
 * The binary is built with the release profile of `Cargo.toml`, like the
   other builds (it aborts on a panic and has no overflow checks), and
-  without unwind tables.
+  without unwind tables. Built with a snapshot SDK, it aborts on a panic
+  at once, without the panic hook's report or exit status 70.
 * `/etc/shorewallng[6]` are conffiles. Their `shorewallng[6].conf` has the
   OpenWrt settings: `LOG_LEVEL="warn"`, `SUBSYSLOCK=/var/lock/shorewallng[6]`
   and `PATH="/usr/sbin:/usr/bin:/sbin:/bin"`. They are applied at package
