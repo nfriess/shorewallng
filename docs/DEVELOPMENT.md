@@ -1227,6 +1227,35 @@ difference from the program shorewallng is derived from also goes into
 version (`make deb` checks it), and the OpenWrt package reads it from
 `Cargo.toml`.
 
+### 8.2 Publishing a release
+
+`.github/workflows/release.yml` builds the release files on GitHub from
+committed files only: the source archive, the Debian packages, the OpenWrt
+packages (x86_64 only) and `SHA256SUMS`. To publish a version:
+
+1. Set the version in `Cargo.toml`, `Cargo.lock` and `pkg/deb/changelog`,
+   and finish its section in `CHANGELOG.md`. The workflow stops when they,
+   or the tag, disagree.
+2. Run `make test` and `make clippy`, and the opt-in tests the changes
+   call for. The workflow runs only `make test` (through `make deb`), and
+   without the private large test.
+3. Commit and push `main`, then start the workflow by hand on `main`
+   (Actions, "Release", "Run workflow"). This rehearsal builds everything
+   and creates no release; the files are in the run's artifact
+   `release-files`. It also fills the cache with the OpenWrt SDK's Rust
+   toolchain, which otherwise takes hours to build. GitHub drops the cache
+   after 7 days without use.
+4. Tag the same commit and push the tag:
+
+       git tag -a v1.2.3 -m "shorewallng 1.2.3"
+       git push origin v1.2.3
+
+5. The workflow creates a draft release. Check its files and notes on the
+   repository's Releases page, then publish it.
+
+The OpenWrt SDK's version, file name and checksum are at the top of the
+workflow.
+
 ---
 
 ## 9. Tests

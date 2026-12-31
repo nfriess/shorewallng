@@ -1,0 +1,266 @@
+# Builds the release files: the source archive, the Debian packages, the
+# OpenWrt packages (x86_64 only) and their SHA256SUMS.
+#
+# * Pushing a tag v<version> builds them and creates a draft release with
+#   the files attached. Nothing is public until the draft is published on
+#   the repository's Releases page.
+# * Starting the workflow by hand (Actions, "Release", "Run workflow")
+#   builds the same files as a rehearsal and creates no release. Download
+#   them from the run's page (artifact "release-files").
+#
+# docs/DEVELOPMENT.md section 8.2 has the steps of a release.
+#
+# Actions are pinned to commits, because a tag can be moved.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+defaults:
+  run:
+    # With an explicit bash, a failure anywhere in a pipe fails the step.
+    shell: bash
+
+env:
+  # The OpenWrt SDK. To change it, take the file name and the checksum from
+  # https://downloads.openwrt.org/releases/<version>/targets/x86/64/sha256sums
+  OPENWRT_VERSION: 25.12.6
+  OPENWRT_SDK_NAME: openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64
+  OPENWRT_SDK_SHA256: 1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
+
+jobs:
+  source:
+    name: Version check and source archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the versions agree
+        id: version
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          lock=$(sed -n '/^name = "shorewallng"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+          deb=$(dpkg-parsechangelog -l pkg/deb/changelog -S Version)
+          echo "Cargo.toml $version, Cargo.lock $lock, pkg/deb/changelog $deb, ref $GITHUB_REF_NAME"
+          status=0
+          fail() { echo "::error::$1"; status=1; }
+          [ -n "$version" ] || fail "no version in Cargo.toml"
+          [ "$lock" = "$version" ] || fail "Cargo.lock has version '$lock', Cargo.toml '$version'"
+          [ "$deb" = "$version" ] || fail "pkg/deb/changelog has version '$deb', Cargo.toml '$version'"
+          awk -v v="$version" '$1 == "##" && $2 == v { found = 1 } END { exit !found }' CHANGELOG.md ||
+              fail "CHANGELOG.md has no section for $version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              fail "the tag is $GITHUB_REF_NAME, but the version is $version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: Create the source archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir dist
+          git archive --format=tar.gz --prefix="shorewallng-$VERSION/" \
+              -o "dist/shorewallng-$VERSION.tar.gz" HEAD
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: dist/*
+          if-no-files-found: error
+
+  deb:
+    name: Debian packages
+    needs: source
+    # The packages are for Ubuntu 24.04 and need its glibc or a later one.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              build-essential debhelper dpkg-dev fakeroot \
+              cargo-1.91 rustc-1.91 \
+              xsltproc docbook-xsl docbook-xml libxml2-utils
+
+      # make deb vendors the crates offline, from cargo's registry.
+      - name: Fetch the crates
+        run: cargo-1.91 fetch --locked
+
+      # Runs make test as well (pkg/deb/rules).
+      - name: Build
+        run: make deb
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb
+          path: target/deb/*.deb
+          if-no-files-found: error
+
+  openwrt:
+    name: OpenWrt packages (x86_64)
+    needs: source
+    runs-on: ubuntu-24.04
+    # The SDK builds its Rust toolchain, LLVM included, from source when it
+    # is not in the cache. 360 minutes is the most GitHub allows.
+    timeout-minutes: 360
+    steps:
+      # The SDK goes next to the repository, as pkg/openwrt/Makefile expects.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: shorewallng
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              build-essential file flex bison gawk gettext git \
+              libncurses-dev libssl-dev python3 python3-setuptools \
+              rsync swig unzip wget zlib1g-dev zstd
+
+      # A run for a tag can read the caches of the default branch, but not
+      # those of another tag. GitHub drops a cache that is not used for 7
+      # days. A rehearsal on main shortly before the tag fills it.
+      - name: Restore the SDK with its Rust toolchain
+        id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: openwrt
+          key: openwrt-sdk-rust-${{ env.OPENWRT_SDK_SHA256 }}-1
+
+      - name: Free disk space for the Rust build
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Download the SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o sdk.tar.zst \
+              "https://downloads.openwrt.org/releases/$OPENWRT_VERSION/targets/x86/64/$OPENWRT_SDK_NAME.tar.zst"
+          echo "$OPENWRT_SDK_SHA256  sdk.tar.zst" | sha256sum -c -
+          mkdir openwrt
+          tar --zstd -xf sdk.tar.zst -C openwrt --strip-components=1
+          rm sdk.tar.zst
+
+      # feeds.conf.default names the commit of each feed.
+      - name: Build the SDK's Rust toolchain
+        if: steps.sdk.outputs.cache-hit != 'true'
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update packages
+          ./scripts/feeds install rust
+          make defconfig
+          make -j"$(nproc)" package/feeds/packages/rust/host/compile V=s
+          # Not needed once it is installed; keeps the cache small.
+          rm -rf dl/rustc*
+          df -h .
+
+      # Saved before the packages are built, so a failure there does not
+      # cost another toolchain build.
+      - name: Save the SDK with its Rust toolchain
+        if: steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: openwrt
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+
+      - name: Build
+        run: |
+          ln -sfn ../../shorewallng/pkg/openwrt openwrt/package/shorewallng
+          make -C openwrt defconfig
+          make -C shorewallng openwrt OPENWRT_SDK="$GITHUB_WORKSPACE/openwrt" V=s
+
+      # The SDK's file names do not say which OpenWrt they are for.
+      - name: Name the packages after their OpenWrt release and architecture
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          mkdir dist
+          for p in shorewallng shorewallng6; do
+              for f in openwrt/bin/packages/x86_64/base/"$p-$VERSION"-r*.apk; do
+                  cp "$f" "dist/$(basename "$f" .apk)_openwrt-${OPENWRT_VERSION%.*}_x86_64.apk"
+              done
+          done
+          ls -l dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openwrt
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Checksums and draft release
+    needs: [source, deb, openwrt]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum -- *.tar.gz *.deb *.apk > SHA256SUMS
+          cat SHA256SUMS
+          # The archive, two .deb and two .apk.
+          [ "$(wc -l < SHA256SUMS)" -eq 5 ]
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error
+
+      # Lets anyone check that this workflow built a file:
+      #   gh attestation verify FILE --repo OWNER/REPOSITORY
+      - name: Attest where the files were built
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+
+      - name: Create the draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
+          cat > notes.md <<END
+          See the [changelog]($url/CHANGELOG.md) for the changes, and the [README]($url/README.md) before you install or upgrade.
+
+          | File | For |
+          |------|-----|
+          | \`shorewallng_*_amd64.deb\`, \`shorewallng6_*_all.deb\` | Ubuntu 24.04 or later, Debian 13 or later (amd64) |
+          | \`shorewallng*_openwrt-${OPENWRT_VERSION%.*}_x86_64.apk\` | OpenWrt ${OPENWRT_VERSION%.*} on x86_64; install with \`apk add --allow-untrusted\` |
+          | \`shorewallng-$VERSION.tar.gz\` | The source |
+
+          The \`shorewallng6\` packages add IPv6 and need the \`shorewallng\` package. To check the files you downloaded: \`sha256sum -c --ignore-missing SHA256SUMS\`.
+          END
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "shorewallng $VERSION" --notes-file notes.md dist/*
